@@ -18,22 +18,16 @@ const ZY_ADMIN_MENU = [
   { t: null, c: '#10b981', items: [
       ['Live Access', 'live-access', 'fa-tower-broadcast'],
   ] },
-  { t: null, c: '#0d9488', items: [
-      ['VPS Health', 'vps-health', 'fa-server'],
-  ] },
-  { t: "NUMBERS & INVENTORY", i: 'fa-sim-card', c: '#2563eb', items: [
+  { t: "SMS RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool Hub', 'my-numbers', 'fa-mobile-screen'],
       ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Smart Excel Import', 'smart-sheet-import', 'fa-file-excel'],
       ['Upload & Blacklist', 'upload-numbers', 'fa-cloud-arrow-up'],
-      ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
   ] },
-  { t: "SMS & ANALYTICS", i: 'fa-chart-line', c: '#059669', items: [
+  { t: "SMS STATS", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'my-sms', 'fa-comment-sms'],
       ['Whitenoise Reports', 'cdr2', 'fa-tower-cell'],
-      ['Failed SMS', 'failed-sms', 'fa-triangle-exclamation'],
-      ['Live Monitor', 'live-otp-feed', 'fa-signal'],
       ['Analytics & Reports', 'sms-analytics', 'fa-chart-pie'],
   ] },
   { t: "PROVIDERS", i: 'fa-plug', c: '#0284c7', items: [
@@ -48,21 +42,27 @@ const ZY_ADMIN_MENU = [
       ['Statements', 'statements', 'fa-file-invoice-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
   ] },
-  { t: "ACCOUNTS & SECURITY", i: 'fa-shield-halved', c: '#4f46e5', items: [
-      ['Agents & Accounts', 'agents', 'fa-user-secret'],
-      ['Security & Firewall', 'firewall-dashboard', 'fa-shield-halved'],
-      ['Audit Logs', 'audit-logs', 'fa-clipboard-list'],
-  ] },
-  { t: "PLATFORM & SUPPORT", i: 'fa-sliders', c: '#7c3aed', items: [
-      ['General & Brand Settings', 'general-settings', 'fa-gear'],
-      ['Communication Hub', 'announcements', 'fa-bullhorn'],
-  ] },
-  { t: "AGENT REQUESTS", i: 'fa-inbox', c: '#d97706', items: [
+  { t: "AGENTS", i: 'fa-user-secret', c: '#4f46e5', items: [
+      ['Agents List', 'agents', 'fa-user-tie'],
       ['Agent Number Requests', 'agent-requests', 'fa-sim-card'],
       ['Registration Requests', 'registration-requests', 'fa-user-plus'],
   ] },
+  { t: "PLATFORM SETTINGS", i: 'fa-sliders', c: '#7c3aed', items: [
+      ['General Settings', 'general-settings', 'fa-gear'],
+      ['FX, Payterms & Limits', 'fx-limits-settings', 'fa-coins'],
+      ['Theme & Appearance', 'theme-settings', 'fa-palette'],
+      ['Method Vault Access', 'method-vault-settings', 'fa-film'],
+      ['Services & CLI', 'services-manager', 'fa-terminal'],
+      ['Security Settings', 'security-settings', 'fa-user-shield'],
+      ['Backup & Restore', 'backup-restore', 'fa-database'],
+      ['VPS Health', 'vps-health', 'fa-server'],
+  ] },
   { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
       ['My Profile', 'my-profile', 'fa-user'],
+      ['Communication Hub', 'announcements', 'fa-bullhorn'],
+      ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
+      ['Security & Firewall', 'firewall-dashboard', 'fa-shield-halved'],
+      ['Audit Logs', 'audit-logs', 'fa-clipboard-list'],
       ['Notifications', 'notifications', 'fa-bell'],
   ] }
 ];
@@ -129,7 +129,9 @@ if (typeof window.Chart === 'undefined') {
   }
 
   const side = document.getElementById('zy-sidenav');
-  if (side) side.innerHTML = ZY_ADMIN_MENU.map((g, gi) => {
+  if (side) {
+    side.classList.add('zy-sidenav-owner');
+    side.innerHTML = ZY_ADMIN_MENU.map((g, gi) => {
     if (!g.t) {
       return g.items.map(([label, page, icon]) => {
         const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`;
@@ -153,6 +155,7 @@ if (typeof window.Chart === 'undefined') {
               <i class="fas fa-chevron-down zy-caret"></i></div>
             <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
   }).join('');
+  }
 
   const foot = document.querySelector('.zy-side-foot');
   if (foot) {
@@ -202,7 +205,6 @@ const OWNER_ROUTE_PARENT = {
   'bulk-range-import': 'upload-numbers',
   'blacklist-management': 'upload-numbers',
   'number-transfers-log': 'allocation-history',
-  'live-traffic': 'live-otp-feed',
   'profit-stats': 'sms-analytics',
   'business-reports': 'sms-analytics',
   'number-requests': 'agent-requests',
@@ -217,10 +219,8 @@ const OWNER_ROUTE_PARENT = {
   'firewall-events': 'firewall-dashboard',
   'rate-limits': 'firewall-dashboard',
   'permissions': 'firewall-dashboard',
-  'security-settings': 'general-settings',
-  'cli-manager': 'general-settings',
-  'services-manager': 'general-settings',
-  'backup-restore': 'general-settings',
+  'cli-manager': 'services-manager',
+  'services-cli': 'services-manager',
   'profile': 'my-profile',
   'profile-security': 'my-profile',
   '2fa': 'my-profile',
@@ -232,7 +232,7 @@ const ZY_ADMIN_LABELS = {
   'live-chat': 'Live Chat',
   'app-links': 'Apps Links',
   'live-access': 'Live Access',
-  'vps-health': 'VPS & Server Health',
+  'vps-health': 'VPS Health',
   'smart-sheet-import': 'Smart Excel Import',
   'bulk-allocation': 'Bulk Allocation',
   'revoke-numbers': 'Blocked Numbers',
@@ -243,9 +243,7 @@ const ZY_ADMIN_LABELS = {
   'blacklist-management': 'Blacklist Management',
   'number-transfers-log': 'Transfer Log',
   'my-sms': 'Show Report',
-  'failed-sms': 'Failed SMS',
   'cdr2': 'Whitenoise Reports',
-  'live-traffic': 'Live Traffic',
   'profit-stats': 'Profit Stats',
   'business-reports': 'Business Reports',
   'login-panels': 'Web Scraping Panels',
@@ -259,7 +257,7 @@ const ZY_ADMIN_LABELS = {
   'eur-statements': 'EUR Statements',
   'gbp-statements': 'GBP Statements',
   'credit-notes': 'Credit Notes',
-  'agents': 'Agents',
+  'agents': 'Agents List',
   'users': 'All Accounts',
   'login-activity': 'Login Activity',
   'firewall-dashboard': 'Security & Firewall',
@@ -267,6 +265,10 @@ const ZY_ADMIN_LABELS = {
   'firewall-events': 'Firewall Events',
   'rate-limits': 'Rate Limits',
   'permissions': 'Permissions',
+  'general-settings': 'General Settings',
+  'fx-limits-settings': 'FX, Payterms & Limits',
+  'theme-settings': 'Theme & Appearance',
+  'method-vault-settings': 'Method Vault Access',
   'security-settings': 'Security Settings',
   'my-profile': 'My Profile',
   'profile': 'My Profile',
@@ -275,8 +277,9 @@ const ZY_ADMIN_LABELS = {
   'audit-logs': 'Audit Logs',
   'payout-requests': 'Agent Payment Requests',
   'agent-requests': 'Agent Number Requests',
+  'announcements': 'Communication Hub',
   'cli-manager': 'CLI Manager',
-  'services-manager': 'Services Manager',
+  'services-manager': 'Services & CLI',
   'backup-restore': 'Backup & Restore',
   'support-tickets': 'Support Tickets'
 };
@@ -1002,6 +1005,7 @@ window.zyClearOwnerCdrSearch = function () {
 window.zyExportCdrAdminStream = function() {
   const val = id => (document.getElementById(id) || {}).value || '';
   const checkedBoxes = Array.from(document.querySelectorAll('.grp-chk:checked')).map(cb => cb.value);
+  const st = window._ownerCdrSort;
   zyExportCdrStream({
     date_from: val('rp-from'),
     date_to: val('rp-to'),
@@ -1010,7 +1014,9 @@ window.zyExportCdrAdminStream = function() {
     agent_id: val('rp-agent'),
     status: val('rp-status'),
     search: val('rp-search').trim(),
-    group_by: checkedBoxes.join(',')
+    group_by: checkedBoxes.join(','),
+    sort_by: st && st.sortKey ? st.sortKey : '',
+    sort_dir: st ? (st.dir === 1 ? 'asc' : 'desc') : ''
   });
 };
 window.zyExportCdrVideoFormat = window.zyExportCdrAdminStream;
@@ -1042,6 +1048,13 @@ async function renderMySmsLoad(pageOrSummary = 1) {
   const status = val('rp-status');
 
   const checkedBoxes = Array.from(document.querySelectorAll('.grp-chk:checked')).map(cb => cb.value);
+  const groupSig = checkedBoxes.join(',');
+  const defaultCol = checkedBoxes.length ? checkedBoxes.length : 0;
+  const defaultSortKey = checkedBoxes.length ? 'sms_count' : 'date';
+  if (!window._ownerCdrSort || window._ownerCdrSort.groupSig !== groupSig) {
+    window._ownerCdrSort = { groupSig, col: defaultCol, dir: -1, sortKey: defaultSortKey };
+  }
+  const activeSort = window._ownerCdrSort;
 
   const params = new URLSearchParams();
   if (from) params.append('date_from', from);
@@ -1052,6 +1065,10 @@ async function renderMySmsLoad(pageOrSummary = 1) {
   if (search) params.append('search', search);
   if (status && status !== 'All') params.append('status', status);
   if (checkedBoxes.length) params.append('group_by', checkedBoxes.join(','));
+  if (activeSort.sortKey) {
+    params.append('sort_by', activeSort.sortKey);
+    params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
+  }
 
   const limitVal = val('rp-limit') || String(window._ownerCdrLimit || '25');
   window._ownerCdrLimit = limitVal;
@@ -1113,17 +1130,25 @@ async function renderMySmsLoad(pageOrSummary = 1) {
         `<td><b>${zyFmtMoney(totalAgentPayout, 4)}</b></td>` +
         `<td><b>${zyFmtMoney(totalProfit, 4)}</b></td>`;
 
+      const normGrpKey = (k) => (k === 'daily' || k === 'day') ? 'date' : (k === 'service' ? 'cli' : k);
+      const sortKeys = [...checkedBoxes.map(normGrpKey), 'sms_count', 'currency', 'my_payout', 'agent_payout', 'profit'];
+
       body.innerHTML = zyDT2('dt-cdr', {
         cols,
         rows,
-        sort: checkedBoxes.length,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => renderMySmsLoad(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._ownerCdrSort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'sms_count' };
+          renderMySmsLoad(1);
+        },
         onSizeChange: (s) => {
           window._ownerCdrLimit = String(s);
           const sel = document.getElementById('rp-limit');
@@ -1216,18 +1241,25 @@ async function renderMySmsLoad(pageOrSummary = 1) {
         `<td><b>Profit<br>$${zyFmtMoney(usdPr, 4)}</b></td>` +
         '<td></td>';
 
+      const sortKeys = ['date', 'provider', 'range', 'number', 'cli', 'message', 'agent', 'currency', 'my_payout', 'agent_payout', 'profit', 'cause'];
+
       body.innerHTML = zyDT2('dt-cdr', {
         cols,
         rows,
         hiddenCols: { 1: true },
-        sort: 0,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => renderMySmsLoad(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._ownerCdrSort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'date' };
+          renderMySmsLoad(1);
+        },
         onSizeChange: (s) => {
           window._ownerCdrLimit = String(s);
           const sel = document.getElementById('rp-limit');
@@ -1711,6 +1743,7 @@ window.zyResetCdr2Filters = function () {
 window.zyExportCdr2AdminStream = function () {
   const val = id => (document.getElementById(id) || {}).value || '';
   const checkedBoxes = Array.from(document.querySelectorAll('.cdr2-grp-chk:checked')).map(cb => cb.value);
+  const st = window._ownerCdr2Sort;
   const params = new URLSearchParams();
   const map = {
     date_from: val('cdr2-from'),
@@ -1718,7 +1751,9 @@ window.zyExportCdr2AdminStream = function () {
     range: val('cdr2-range'),
     agent_id: val('cdr2-agent'),
     search: val('cdr2-search').trim(),
-    group_by: checkedBoxes.join(',')
+    group_by: checkedBoxes.join(','),
+    sort_by: st && st.sortKey ? st.sortKey : '',
+    sort_dir: st ? (st.dir === 1 ? 'asc' : 'desc') : ''
   };
   Object.entries(map).forEach(([k, v]) => { if (v != null && v !== '') params.append(k, v); });
   params.append('export', 'csv');
@@ -1753,6 +1788,14 @@ async function renderOwnerCdr2Load(targetPage = 1) {
   </div>`;
 
   const checkedBoxes = Array.from(document.querySelectorAll('.cdr2-grp-chk:checked')).map(cb => cb.value);
+  const groupSig = checkedBoxes.join(',');
+  const defaultCol = checkedBoxes.length ? checkedBoxes.length : 0;
+  const defaultSortKey = checkedBoxes.length ? 'sms_count' : 'date';
+  if (!window._ownerCdr2Sort || window._ownerCdr2Sort.groupSig !== groupSig) {
+    window._ownerCdr2Sort = { groupSig, col: defaultCol, dir: -1, sortKey: defaultSortKey };
+  }
+  const activeSort = window._ownerCdr2Sort;
+
   const params = new URLSearchParams();
   if (from) params.append('date_from', from);
   if (to) params.append('date_to', to);
@@ -1760,6 +1803,10 @@ async function renderOwnerCdr2Load(targetPage = 1) {
   if (agentId) params.append('agent_id', agentId);
   if (search) params.append('search', search);
   if (checkedBoxes.length) params.append('group_by', checkedBoxes.join(','));
+  if (activeSort.sortKey) {
+    params.append('sort_by', activeSort.sortKey);
+    params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
+  }
 
   const limitVal = val('cdr2-limit') || '25';
   params.append('limit', limitVal);
@@ -1819,11 +1866,15 @@ async function renderOwnerCdr2Load(targetPage = 1) {
         `<td class="monospace"><b>$${zyFmtMoney(totalAgentPayout, 4)}</b></td>` +
         `<td class="monospace" style="color:#059669;"><b>$${zyFmtMoney(totalProfit, 4)}</b></td>`;
 
+      const normGrpKey = (k) => (k === 'daily' || k === 'day') ? 'date' : (k === 'service' ? 'cli' : k);
+      const sortKeys = [...checkedBoxes.map(normGrpKey), 'sms_count', 'cycle', 'my_payout', 'agent_payout', 'profit'];
+
       body.innerHTML = zyDT2('dt-cdr2', {
         cols,
         rows,
-        sort: checkedBoxes.length,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         hideToolbar: true,
@@ -1831,6 +1882,10 @@ async function renderOwnerCdr2Load(targetPage = 1) {
         totalPages: logs.total_pages || 1,
         page: logs.page || pageNum,
         onPageChange: (p) => renderOwnerCdr2Load(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._ownerCdr2Sort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'sms_count' };
+          renderOwnerCdr2Load(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('cdr2-limit');
           if (sel) sel.value = String(s);
@@ -1884,11 +1939,14 @@ async function renderOwnerCdr2Load(targetPage = 1) {
         `<td class="monospace" style="color:#059669;"><b>$${zyFmtMoney(usdPr, 4)}</b></td>` +
         `<td><b>Monthly (30/5) {W}</b></td>`;
 
+      const sortKeys = ['date', 'range', 'number', 'cli', 'agent', 'sms_count', 'unit_rate', 'my_payout', 'agent_payout', 'profit', 'cycle'];
+
       body.innerHTML = zyDT2('dt-cdr2', {
         cols,
         rows,
-        sort: 0,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         hideToolbar: true,
@@ -1896,6 +1954,10 @@ async function renderOwnerCdr2Load(targetPage = 1) {
         totalPages: logs.total_pages || 1,
         page: logs.page || pageNum,
         onPageChange: (p) => renderOwnerCdr2Load(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._ownerCdr2Sort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'date' };
+          renderOwnerCdr2Load(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('cdr2-limit');
           if (sel) sel.value = String(s);

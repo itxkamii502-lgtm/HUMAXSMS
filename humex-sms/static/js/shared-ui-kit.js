@@ -145,7 +145,9 @@ function zy2Render(id) {
     page = t.page = Math.max(1, Math.min(t.page || 1, pages));
     from = (total > 0 && t.rows.length > 0) ? (page - 1) * (t.perPage || 25) + 1 : 0;
     to = from > 0 ? Math.min(total, from + t.rows.length - 1) : 0;
-    if (t.sort != null && t.sort >= 0 && Array.isArray(t.rows)) {
+    if (typeof t.onSortChange === 'function') {
+      slice = t.rows;
+    } else if (t.sort != null && t.sort >= 0 && Array.isArray(t.rows)) {
       slice = [...t.rows].sort((a, b) => {
         const va = zyCell2(a[t.sort]).v;
         const vb = zyCell2(b[t.sort]).v;
@@ -190,7 +192,11 @@ function zy2Render(id) {
     t.cols.map((c, i) => {
       if (!isColVisible(i)) return '';
       const cName = typeof c === 'string' ? c : (c && (c.title || c.name || c.label || '')) || '';
+      const isSortable = !Array.isArray(t.sortKeys) || t.sortKeys[i] !== null;
       const cls = `${i === t.sort ? 'sorted' : ''} ${zyColClass(cName)}`.trim();
+      if (!isSortable) {
+        return `<th class="${cls}" style="cursor:default;">${c}</th>`;
+      }
       return `<th class="${cls}" onclick="zy2Sort('${id}',${i})">${c}${zySortIc(i === t.sort, t.dir)}</th>`;
     }).join('');
 
@@ -307,8 +313,14 @@ function zy2Render(id) {
 function zy2Sort(id, i) {
   const t = ZYT2[id];
   if (!t) return;
+  if (Array.isArray(t.sortKeys) && t.sortKeys[i] === null) return;
   if (t.sort === i) t.dir = -t.dir; else { t.sort = i; t.dir = 1; }
   t.page = 1;
+  if (t.serverMode && typeof t.onSortChange === 'function') {
+    const sortKey = Array.isArray(t.sortKeys) ? (t.sortKeys[i] || '') : '';
+    t.onSortChange(t.sort, t.dir, sortKey);
+    return;
+  }
   zy2Render(id);
 }
 function zy2Page(id, p) {

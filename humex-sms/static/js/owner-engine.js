@@ -344,12 +344,6 @@ function renderOwnerHubTabs(hub, activePage) {
       ['profit-stats', 'fa-coins', 'Profit Stats'],
       ['business-reports', 'fa-briefcase', 'Business Reports']
     ],
-    settings: [
-      ['general-settings', 'fa-sliders', 'General Settings'],
-      ['security-settings', 'fa-user-shield', 'Security Settings'],
-      ['services-manager', 'fa-mobile-screen-button', 'Services & CLI'],
-      ['backup-restore', 'fa-database', 'Backup & Restore']
-    ],
     comm: [
       ['announcements', 'fa-bullhorn', 'Announcements'],
       ['support-tickets', 'fa-headset', 'Support Tickets']
@@ -689,6 +683,9 @@ function loadPage(page) {
     'rate-limits': renderRateLimits,
     'firewall-rates': renderRateLimits,
     'general-settings': renderGeneralSettings,
+    'fx-limits-settings': renderFxLimitsSettings,
+    'theme-settings': renderThemeSettings,
+    'method-vault-settings': renderMethodVaultSettings,
     'security-settings': renderSecuritySettings,
     'backup-restore': renderBackupRestore,
     'cli-manager': renderCliManager,
@@ -1754,6 +1751,11 @@ async function zyOwnerLoadNumbers(targetPage = 1) {
   const searchVal = (document.getElementById('num-filter')?.value || '').trim();
   const perPage = Number(window._zyOwnerNumLimit) || 25;
 
+  if (!window._zyOwnerNumSort) {
+    window._zyOwnerNumSort = { col: 0, dir: -1, sortKey: 'date' };
+  }
+  const activeSort = window._zyOwnerNumSort;
+
   const params = new URLSearchParams();
   params.set('page', String(Math.max(1, parseInt(targetPage, 10) || 1)));
   params.set('limit', String(perPage));
@@ -1762,6 +1764,10 @@ async function zyOwnerLoadNumbers(targetPage = 1) {
   if (agVal) params.set('agent_id', agVal);
   if (statusVal) params.set('status', statusVal);
   if (searchVal) params.set('search', searchVal);
+  if (activeSort.sortKey) {
+    params.set('sort_by', activeSort.sortKey);
+    params.set('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
+  }
 
   bodyEl.innerHTML = '<div class="zy-loading" style="padding:30px;text-align:center;">Loading numbers…</div>';
 
@@ -1883,10 +1889,15 @@ function zyOwnerRenderNumbersTable() {
 
   ZY_OWNER_NUMROWS = rows;
   if (typeof zyDT2 === 'function') {
+    const activeSort = window._zyOwnerNumSort || { col: 0, dir: -1, sortKey: 'date' };
+    const sortKeys = ['date', 'provider', 'range', 'prefix', 'number', 'agent', 'cost', 'payout', null, 'status', null];
     bodyEl.innerHTML = zyDT2('dt-numbers', {
       cols: ['Date', 'Provider', 'Range', 'Prefix', 'Number', 'Agents', 'Cost', 'Payout', 'Limits', 'Status', 'Action'],
       rows,
       hiddenCols: { 1: true },
+      sortKeys,
+      sort: activeSort.col,
+      dir: activeSort.dir,
       check: true,
       perPage,
       serverMode: true,
@@ -1894,6 +1905,10 @@ function zyOwnerRenderNumbersTable() {
       totalPages,
       page: currentPage,
       onPageChange: (p) => zyOwnerLoadNumbers(p),
+      onSortChange: (colIdx, dirVal, sortKey) => {
+        window._zyOwnerNumSort = { col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'date' };
+        zyOwnerLoadNumbers(1);
+      },
       onSizeChange: (s) => {
         window._zyOwnerNumLimit = s;
         zyOwnerLoadNumbers(1);
@@ -5448,7 +5463,6 @@ async function renderAdminAgents(page = 1, search = '') {
         </div>
       </div>
       <div class="card">
-        ${renderManagementTabs('agents')}
         <div class="filters-bar" style="margin-bottom:12px;">
           <input id="ag-dir-search" placeholder="Search agent username or full name…" value="${escapeHtml(search || '')}"
             oninput="if(window._agSearchT)clearTimeout(window._agSearchT);window._agSearchT=setTimeout(()=>renderAdminAgents(1,this.value),180)">
@@ -7336,84 +7350,51 @@ async function saveRateLimits() {
 let _gsSelectedDefaultThemeKey = 'daylight_cobalt';
 let _gsEditingThemeKey = '';
 
+function gsBuildFontOptionsHtml(curFont) {
+  const fontOptions = [
+    { key: 'system', name: 'System Default (Native OS)' },
+    { key: 'inter', name: 'Inter (Clean & Modern)' },
+    { key: 'poppins', name: 'Poppins (Geometric & Friendly)' },
+    { key: 'roboto', name: 'Roboto (Google Standard)' },
+    { key: 'outfit', name: 'Outfit (Trendy & High-Tech)' },
+    { key: 'montserrat', name: 'Montserrat (Bold & Modern)' },
+    { key: 'opensans', name: 'Open Sans (Neutral & Legible)' },
+    { key: 'jakarta', name: 'Plus Jakarta Sans (Premium UI)' },
+    { key: 'monospace', name: 'Monospace (Terminal / Tech)' }
+  ];
+  return fontOptions.map(f => `<option value="${f.key}" ${curFont === f.key ? 'selected' : ''}>${f.name}</option>`).join('');
+}
+
 async function renderGeneralSettings() {
   try {
     const data = await apiFetch('/api/settings') || {};
-    const curFont = data.font_family || 'system';
     const curLogo = data.logo_url || '/static/img/humex-sms-logo.png';
     const curSiteName = data.site_name || 'HUMAX SMS';
     const curTagline = data.tagline || 'Wholesale SMS Termination Gateway';
     const curFooter = data.footer_text || `© ${new Date().getFullYear()} ${curSiteName}. All rights reserved.`;
 
-    const catalog = (window.BrandTheme && typeof window.BrandTheme.getThemes === 'function')
-      ? window.BrandTheme.getThemes(data)
-      : (Array.isArray(data.theme_catalog) ? data.theme_catalog : []);
-
-    _gsSelectedDefaultThemeKey = (data.default_theme_key && catalog.some(t => t.key === data.default_theme_key))
-      ? data.default_theme_key
-      : (catalog[0]?.key || 'daylight_cobalt');
-    _gsEditingThemeKey = '';
-
-    const activeTheme = catalog.find(t => t.key === _gsSelectedDefaultThemeKey) || catalog[0] || {
-      key: 'daylight_cobalt',
-      name: 'Daylight Crisp & Cobalt',
-      structure_tone: 'light',
-      structure_bg: '#ffffff',
-      structure_text: '#0f172a',
-      structure_table_bg: '#f1f5f9',
-      structure_table_text: '#334155',
-      primary_btn: '#2563eb',
-      primary_btn_text: '#ffffff',
-      warning_btn: '#d97706',
-      warning_btn_text: '#ffffff',
-      danger_btn: '#dc2626'
-    };
-
-    const fontOptions = [
-      { key: 'system', name: 'System Default (Native OS)' },
-      { key: 'inter', name: 'Inter (Clean & Modern)' },
-      { key: 'poppins', name: 'Poppins (Geometric & Friendly)' },
-      { key: 'roboto', name: 'Roboto (Google Standard)' },
-      { key: 'outfit', name: 'Outfit (Trendy & High-Tech)' },
-      { key: 'montserrat', name: 'Montserrat (Bold & Modern)' },
-      { key: 'opensans', name: 'Open Sans (Neutral & Legible)' },
-      { key: 'jakarta', name: 'Plus Jakarta Sans (Premium UI)' },
-      { key: 'monospace', name: 'Monospace (Terminal / Tech)' }
-    ];
-
     const c = document.getElementById('page-content');
     c.innerHTML = `
       <div class="page-header">
         <div>
-          <div class="page-title"><i class="fas fa-sliders" style="margin-right:8px;color:var(--theme-btn-primary,#2563eb);"></i> General &amp; Appearance Settings</div>
-          <div class="page-subtitle">Configure brand identity, unified Role-Based Themes, typography, FX rates, and system defaults</div>
+          <div class="page-title"><i class="fas fa-gear" style="margin-right:8px;color:var(--theme-btn-primary,#2563eb);"></i> General Settings</div>
+          <div class="page-subtitle">Configure brand identity, logo, timezone, currency defaults, maintenance mode &amp; system log cleanup</div>
         </div>
         <div class="page-actions">
-          <button type="button" class="btn btn-primary" onclick="saveSettings()"><i class="fas fa-save"></i> Save All Settings</button>
+          <button type="button" class="btn btn-primary" onclick="saveSettings()"><i class="fas fa-save"></i> Save General Settings</button>
         </div>
       </div>
-      ${renderOwnerHubTabs('settings', 'general-settings')}
 
-      <div class="gs-subtabs" id="gs-section-tabs">
-        <button type="button" class="gs-subtab-btn active" data-gs-tab="brand" onclick="switchGsSectionTab('brand', this)"><i class="fas fa-palette"></i> Brand &amp; Role Theme Studio</button>
-        <button type="button" class="gs-subtab-btn" data-gs-tab="rates" onclick="switchGsSectionTab('rates', this)"><i class="fas fa-coins"></i> FX, Payterms &amp; Limits</button>
-        <button type="button" class="gs-subtab-btn" data-gs-tab="vault" onclick="switchGsSectionTab('vault', this)"><i class="fas fa-film"></i> Method Vault Access</button>
-        <button type="button" class="gs-subtab-btn" data-gs-tab="system" onclick="switchGsSectionTab('system', this)"><i class="fas fa-server"></i> System &amp; Cleanup</button>
-        <button type="button" class="gs-subtab-btn" data-gs-tab="all" onclick="switchGsSectionTab('all', this)"><i class="fas fa-layer-group"></i> Show All</button>
-      </div>
-
-      <div class="settings-two-col" id="gs-main-grid">
-        <!-- Left Column: Brand & System Settings -->
-        <div id="gs-left-col" style="display:flex; flex-direction:column; gap:20px; width:100%;">
-          <!-- Brand & Identity -->
-          <div class="card gs-card-section" data-gs-sec="brand">
+      <div class="settings-two-col">
+        <div style="display:flex; flex-direction:column; gap:20px; width:100%;">
+          <div class="card">
             <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;">
               <div class="card-title"><i class="fas fa-building" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> Brand &amp; Logo Settings</div>
             </div>
 
             <div class="form-group">
               <label class="form-label" style="font-weight:600;">Panel / Site Name</label>
-              <input type="text" value="${escapeHtml(curSiteName)}" id="s-site-name" oninput="gsUpdateLiveRolePreview()" placeholder="e.g. HUMAX SMS" style="font-size:15px;font-weight:600;">
+              <input type="text" value="${escapeHtml(curSiteName)}" id="s-site-name" placeholder="e.g. HUMAX SMS" style="font-size:15px;font-weight:600;">
               <div class="text-muted fs-12" style="margin-top:4px;">Displayed in header logo, login screen, and browser tab title across all panels.</div>
             </div>
 
@@ -7456,7 +7437,7 @@ async function renderGeneralSettings() {
 
             <div class="form-group">
               <label class="form-label" style="font-weight:600;">Logo Image URL (Optional Direct Link)</label>
-              <input type="text" value="${escapeHtml(curLogo)}" id="s-logo-url" oninput="document.getElementById('logo-preview-img').src=this.value; var p=document.getElementById('preview-bar-logo'); if(p)p.src=this.value;" placeholder="/static/img/... or https://...">
+              <input type="text" value="${escapeHtml(curLogo)}" id="s-logo-url" oninput="document.getElementById('logo-preview-img').src=this.value;" placeholder="/static/img/... or https://...">
             </div>
 
             <div class="form-group">
@@ -7464,95 +7445,10 @@ async function renderGeneralSettings() {
               <input type="text" value="${escapeHtml(curFooter)}" id="s-footer-text" placeholder="© 2026 Brand Name. All rights reserved.">
             </div>
           </div>
+        </div>
 
-          <!-- OTP & Payout Controls -->
-          <div class="card gs-card-section gs-hidden" data-gs-sec="rates">
-            <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;">
-              <div class="card-title"><i class="fas fa-coins" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> OTP, Payout &amp; Currency FX Controls</div>
-            </div>
-            <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                <div style="font-size:12.5px;font-weight:700;color:#14532d;">
-                  <i class="fas fa-money-bill-transfer" style="margin-right:5px;color:#16a34a;"></i> Global Exchange Rate (USD → PKR)
-                </div>
-                <span id="s-fx-preview-badge" class="badge" style="background:#fff;color:#15803d;border:1px solid #86efac;font-size:11px;font-weight:700;">
-                  1 USD = Rs. ${zyFmtMoney(Number(data.usd_to_pkr_rate || 280), 4)} PKR
-                </span>
-              </div>
-              <div class="form-row" style="align-items:end;margin-bottom:8px;">
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:12px;font-weight:600;color:#166534;">PKR per 1 USD *</label>
-                  <input type="number" step="0.01" min="0.01" max="100000" value="${zyFmtMoney(Number(data.usd_to_pkr_rate || 280), 4)}" id="s-usd-to-pkr" oninput="zyUpdateFxPreview()" placeholder="280">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:12px;font-weight:600;color:#166534;">Client Min Payout (PKR)</label>
-                  <input type="number" step="1" min="0" value="${zyFmtMoney(data.min_payout_pkr != null ? Number(data.min_payout_pkr) : (Number(data.min_payout || 50) * Number(data.usd_to_pkr_rate || 280)), 4)}" id="s-min-payout-pkr" placeholder="Auto: Min USD × FX">
-                </div>
-              </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <div id="s-fx-preview-text" class="text-muted fs-11" style="color:#166534;">
-                  Used across Agent Client Rate Set margin caps and Client PKR conversion ($0.0100 USD ≈ Rs. ${zyFmtMoney((0.01 * Number(data.usd_to_pkr_rate || 280)), 4)} PKR).
-                </div>
-                <button type="button" class="btn btn-primary btn-sm" id="s-save-fx-btn" onclick="zySaveFxRateOnly()" style="white-space:nowrap;">
-                  <i class="fas fa-check"></i> Update FX Rate
-                </button>
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Global OTP Limit (per number / day)</label>
-              <input type="number" value="${data.otp_limit || 5}" id="s-otp-limit">
-            </div>
-            <div class="form-group">
-              <label class="form-label">Default Payout Rate (%)</label>
-              <input type="number" value="${data.payout_rate || 0.85}" step="0.01" id="s-payout-rate">
-            </div>
-            <div class="form-group">
-              <label class="form-label">Minimum Payout Threshold ($ USD for Agents)</label>
-              <input type="number" value="${data.min_payout || 50}" id="s-min-payout">
-            </div>
-            <div class="form-group">
-              <label class="form-label" style="font-weight:600;"><i class="fas fa-calendar-alt"></i> Master Payterm List (Owner Only)</label>
-              <input type="text" value="${escapeHtml((data.payterms && data.payterms.length ? data.payterms.filter(p => !String(p).toLowerCase().includes('biweek')) : ['Weekly', 'Monthly']).join(', '))}" id="s-payterms" placeholder="Weekly, Monthly">
-              <div class="text-muted fs-11" style="margin-top:4px;">Active schedules: Weekly (7/3 · 3d hold) for standard routes, Monthly (30/5 {W} · 5d hold) for Whitenoise routes.</div>
-            </div>
-            <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:12px 14px;margin-top:14px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                <div style="font-size:12.5px;font-weight:700;color:#312e81;">
-                  <i class="fas fa-calendar-check" style="margin-right:5px;color:#4f46e5;"></i> Auto-Advancing 30-Day Monthly Cycle (${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}d Hold {W})
-                </div>
-                <span class="badge" style="background:#fff;color:#4338ca;border:1px solid #c7d2fe;font-weight:700;font-size:10.5px;">Cycle #${data.monthly_cycle?.cycle_number || 1} · ${data.monthly_cycle?.days_remaining ?? 30}d left</span>
-              </div>
-              <div class="form-row" style="align-items:end;margin-bottom:8px;">
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Cycle Anchor Start</label>
-                  <input type="date" id="s-mc-start" value="${escapeHtml(data.monthly_cycle?.anchor_start_date || data.monthly_cycle?.start_date || '')}" oninput="zySyncMonthlyCycleInputs('s-mc')">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Hold Days (5 / 10 / 15…)</label>
-                  <input type="number" id="s-mc-hold" min="0" max="90" step="1" value="${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}" oninput="zySyncMonthlyCycleInputs('s-mc')">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Active 30d End (Auto)</label>
-                  <input type="date" id="s-mc-end" value="${escapeHtml(data.monthly_cycle?.end_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Company Clear Date (Auto)</label>
-                  <input type="date" id="s-mc-clear" value="${escapeHtml(data.monthly_cycle?.clear_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
-                </div>
-              </div>
-              <div id="s-mc-preview-line" style="font-size:11px;color:#312e81;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-                <span>Active Window: <b>${escapeHtml(data.monthly_cycle?.start_date || '—')} → ${escapeHtml(data.monthly_cycle?.end_date || '—')}</b> (Strict 30d) · Unlocks: <b>${escapeHtml(data.monthly_cycle?.clear_date || '—')}</b></span>
-                <span>Next Auto Cycle: <b>${escapeHtml(data.monthly_cycle?.next_cycle_start || '—')}</b></span>
-              </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div class="text-muted fs-11" style="color:#4338ca;">Set once — auto-rolls every 30 days &amp; Hold Days update Owner, Agent &amp; Client payouts system-wide.</div>
-                <button type="button" class="btn btn-primary btn-sm" id="s-save-mc-btn" onclick="zySaveMonthlyCycleOnly()"><i class="fas fa-check"></i> Save Monthly Cycle</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- System Defaults & Maintenance -->
-          <div class="card gs-card-section gs-hidden" data-gs-sec="system">
+        <div style="display:flex; flex-direction:column; gap:20px; width:100%;">
+          <div class="card">
             <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;">
               <div class="card-title"><i class="fas fa-server" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> System Defaults</div>
             </div>
@@ -7599,8 +7495,137 @@ async function renderGeneralSettings() {
             </div>
           </div>
 
-          <!-- Number Acquisition Mode & Hierarchy Limits -->
-          <div class="card gs-card-section gs-hidden" data-gs-sec="rates">
+          <div class="card" style="border: 1px solid #fed7aa; background: #fffaf0;">
+            <div class="card-header" style="border-bottom:1px solid #fde68a;padding-bottom:12px;margin-bottom:14px;">
+              <div class="card-title" style="color:#b45309;"><i class="fas fa-trash-can" style="margin-right:6px;"></i> System Logs &amp; Notification Cleanup</div>
+            </div>
+            <p class="fs-12 text-muted" style="margin-bottom:14px;">Role: <strong>Owner / Admin only</strong>. Safely purge old activity records, notifications, or login history to keep the database fast and clean.</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAuditLogs()"><i class="fas fa-file-shield"></i> Clear Audit Logs</button>
+              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearLoginActivity()"><i class="fas fa-user-clock"></i> Clear Login Logs</button>
+              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAllNotifications()"><i class="fas fa-bell-slash"></i> Clear Notifications</button>
+              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAllAnnouncements()"><i class="fas fa-bullhorn"></i> Clear Announcements</button>
+              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearFirewallEvents()"><i class="fas fa-shield-halved"></i> Clear Firewall Logs</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    console.error('General settings error:', err);
+    toast('Failed to load general settings', 'error');
+  }
+}
+
+async function renderFxLimitsSettings() {
+  try {
+    const data = await apiFetch('/api/settings') || {};
+    const c = document.getElementById('page-content');
+    c.innerHTML = `
+      <div class="page-header">
+        <div>
+          <div class="page-title"><i class="fas fa-coins" style="margin-right:8px;color:var(--theme-btn-primary,#2563eb);"></i> FX, Payterms &amp; Limits</div>
+          <div class="page-subtitle">Manage USD → PKR conversion rate, payout thresholds, monthly hold cycle &amp; number acquisition policy</div>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" onclick="saveSettings()"><i class="fas fa-save"></i> Save FX &amp; Limits</button>
+        </div>
+      </div>
+
+      <div class="settings-two-col">
+        <div class="card">
+          <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;">
+            <div class="card-title"><i class="fas fa-coins" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> OTP, Payout &amp; Currency FX Controls</div>
+          </div>
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div style="font-size:12.5px;font-weight:700;color:#14532d;">
+                <i class="fas fa-money-bill-transfer" style="margin-right:5px;color:#16a34a;"></i> Global Exchange Rate (USD → PKR)
+              </div>
+              <span id="s-fx-preview-badge" class="badge" style="background:#fff;color:#15803d;border:1px solid #86efac;font-size:11px;font-weight:700;">
+                1 USD = Rs. ${zyFmtMoney(Number(data.usd_to_pkr_rate || 280), 4)} PKR
+              </span>
+            </div>
+            <div class="form-row" style="align-items:end;margin-bottom:8px;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label" style="font-size:12px;font-weight:600;color:#166534;">PKR per 1 USD *</label>
+                <input type="number" step="0.01" min="0.01" max="100000" value="${zyFmtMoney(Number(data.usd_to_pkr_rate || 280), 4)}" id="s-usd-to-pkr" oninput="zyUpdateFxPreview()" placeholder="280">
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label" style="font-size:12px;font-weight:600;color:#166534;">Client Min Payout (PKR)</label>
+                <input type="number" step="1" min="0" value="${zyFmtMoney(data.min_payout_pkr != null ? Number(data.min_payout_pkr) : (Number(data.min_payout || 50) * Number(data.usd_to_pkr_rate || 280)), 4)}" id="s-min-payout-pkr" placeholder="Auto: Min USD × FX">
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div id="s-fx-preview-text" class="text-muted fs-11" style="color:#166534;">
+                Used across Agent Client Rate Set margin caps and Client PKR conversion ($0.0100 USD ≈ Rs. ${zyFmtMoney((0.01 * Number(data.usd_to_pkr_rate || 280)), 4)} PKR).
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="s-save-fx-btn" onclick="zySaveFxRateOnly()" style="white-space:nowrap;">
+                <i class="fas fa-check"></i> Update FX Rate
+              </button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Global OTP Limit (per number / day)</label>
+            <input type="number" value="${data.otp_limit || 5}" id="s-otp-limit">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default Payout Rate (%)</label>
+            <input type="number" value="${data.payout_rate || 0.85}" step="0.01" id="s-payout-rate">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Minimum Payout Threshold ($ USD for Agents)</label>
+            <input type="number" value="${data.min_payout || 50}" id="s-min-payout">
+          </div>
+          <div class="form-group">
+            <label class="form-label" style="font-weight:600;"><i class="fas fa-calendar-alt"></i> Master Payterm List (Owner Only)</label>
+            <input type="text" value="${escapeHtml((data.payterms && data.payterms.length ? data.payterms.filter(p => !String(p).toLowerCase().includes('biweek')) : ['Weekly', 'Monthly']).join(', '))}" id="s-payterms" placeholder="Weekly, Monthly">
+            <div class="text-muted fs-11" style="margin-top:4px;">Active schedules: Weekly (7/3 · 3d hold) for standard routes, Monthly (30/5 {W} · 5d hold) for Whitenoise routes.</div>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:20px; width:100%;">
+          <div class="card">
+            <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;">
+              <div class="card-title"><i class="fas fa-calendar-check" style="color:#4f46e5;margin-right:6px;"></i> Auto-Advancing 30-Day Monthly Cycle</div>
+            </div>
+            <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:12px 14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="font-size:12.5px;font-weight:700;color:#312e81;">
+                  Hold Duration: ${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}d Hold {W}
+                </div>
+                <span class="badge" style="background:#fff;color:#4338ca;border:1px solid #c7d2fe;font-weight:700;font-size:10.5px;">Cycle #${data.monthly_cycle?.cycle_number || 1} · ${data.monthly_cycle?.days_remaining ?? 30}d left</span>
+              </div>
+              <div class="form-row" style="align-items:end;margin-bottom:8px;">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label class="form-label" style="font-size:11.5px;">Cycle Anchor Start</label>
+                  <input type="date" id="s-mc-start" value="${escapeHtml(data.monthly_cycle?.anchor_start_date || data.monthly_cycle?.start_date || '')}" oninput="zySyncMonthlyCycleInputs('s-mc')">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label class="form-label" style="font-size:11.5px;">Hold Days (5 / 10 / 15…)</label>
+                  <input type="number" id="s-mc-hold" min="0" max="90" step="1" value="${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}" oninput="zySyncMonthlyCycleInputs('s-mc')">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label class="form-label" style="font-size:11.5px;">Active 30d End (Auto)</label>
+                  <input type="date" id="s-mc-end" value="${escapeHtml(data.monthly_cycle?.end_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label class="form-label" style="font-size:11.5px;">Company Clear Date (Auto)</label>
+                  <input type="date" id="s-mc-clear" value="${escapeHtml(data.monthly_cycle?.clear_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
+                </div>
+              </div>
+              <div id="s-mc-preview-line" style="font-size:11px;color:#312e81;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                <span>Active Window: <b>${escapeHtml(data.monthly_cycle?.start_date || '—')} → ${escapeHtml(data.monthly_cycle?.end_date || '—')}</b> (Strict 30d) · Unlocks: <b>${escapeHtml(data.monthly_cycle?.clear_date || '—')}</b></span>
+                <span>Next Auto Cycle: <b>${escapeHtml(data.monthly_cycle?.next_cycle_start || '—')}</b></span>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div class="text-muted fs-11" style="color:#4338ca;">Set once — auto-rolls every 30 days &amp; Hold Days update Owner, Agent &amp; Client payouts system-wide.</div>
+                <button type="button" class="btn btn-primary btn-sm" id="s-save-mc-btn" onclick="zySaveMonthlyCycleOnly()"><i class="fas fa-check"></i> Save Monthly Cycle</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
             <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;">
               <div class="card-title"><i class="fas fa-sliders" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> Number Acquisition Mode &amp; Limits</div>
             </div>
@@ -7644,207 +7669,222 @@ async function renderGeneralSettings() {
               </label>
             </div>
           </div>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    console.error('FX & Limits settings error:', err);
+    toast('Failed to load FX & Limits settings', 'error');
+  }
+}
 
-          <!-- Apps Method Video Vault Access Control (Owner Only) -->
-          <div class="card gs-card-section gs-hidden" data-gs-sec="vault" id="gs-method-vault-card">
-            <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-              <div class="card-title"><i class="fas fa-film" style="color:#7c3aed;margin-right:6px;"></i> Apps Method Video Vault — Agent Access &amp; 25 GB Storage Guard</div>
-              <button type="button" class="btn btn-outline btn-sm" onclick="loadOwnerMethodVaultAccess()"><i class="fas fa-rotate"></i> Refresh</button>
-            </div>
-            <div id="gs-method-vault-body">
-              <div class="text-muted fs-12" style="padding:18px;text-align:center;"><i class="fas fa-spinner fa-spin"></i> Loading Method Vault storage &amp; agent access…</div>
-            </div>
+async function renderThemeSettings() {
+  try {
+    const data = await apiFetch('/api/settings') || {};
+    const curFont = data.font_family || 'system';
+    const curLogo = data.logo_url || '/static/img/humex-sms-logo.png';
+    const curSiteName = data.site_name || 'HUMAX SMS';
+
+    const catalog = (window.BrandTheme && typeof window.BrandTheme.getThemes === 'function')
+      ? window.BrandTheme.getThemes(data)
+      : (Array.isArray(data.theme_catalog) ? data.theme_catalog : []);
+
+    _gsSelectedDefaultThemeKey = (data.default_theme_key && catalog.some(t => t.key === data.default_theme_key))
+      ? data.default_theme_key
+      : (catalog[0]?.key || 'daylight_cobalt');
+    _gsEditingThemeKey = '';
+
+    const activeTheme = catalog.find(t => t.key === _gsSelectedDefaultThemeKey) || catalog[0] || {
+      key: 'daylight_cobalt',
+      name: 'Daylight Crisp & Cobalt',
+      structure_tone: 'light',
+      structure_bg: '#ffffff',
+      structure_text: '#0f172a',
+      structure_table_bg: '#f1f5f9',
+      structure_table_text: '#334155',
+      primary_btn: '#2563eb',
+      primary_btn_text: '#ffffff',
+      warning_btn: '#d97706',
+      warning_btn_text: '#ffffff',
+      danger_btn: '#dc2626'
+    };
+
+    const c = document.getElementById('page-content');
+    c.innerHTML = `
+      <div class="page-header">
+        <div>
+          <div class="page-title"><i class="fas fa-palette" style="margin-right:8px;color:var(--theme-btn-primary,#2563eb);"></i> Theme &amp; Appearance</div>
+          <div class="page-subtitle">Customize unified Role Themes, live preview components, custom palettes, global typography &amp; default display mode</div>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" onclick="saveSettings()"><i class="fas fa-save"></i> Save Appearance Settings</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="card-title">
+            <i class="fas fa-palette" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> Role Theme Studio
+          </div>
+          <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;font-size:11px;padding:4px 9px;">
+            3-Role Unified System
+          </span>
+        </div>
+
+        <div style="margin-bottom:18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+            <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.8px; color:#475569; font-weight:800;">
+              <i class="fas fa-eye" style="margin-right:4px;"></i> Live Component Preview
+            </span>
+            <span id="gs-preview-label" style="font-size:11px; font-weight:700; color:var(--theme-btn-primary,#2563eb);">Active Default: ${escapeHtml(activeTheme.name)}</span>
           </div>
 
-          <!-- System Logs & Data Maintenance Card -->
-          <div class="card gs-card-section gs-hidden" data-gs-sec="system" style="border: 1px solid #fed7aa; background: #fffaf0;">
-            <div class="card-header" style="border-bottom:1px solid #fde68a;padding-bottom:12px;margin-bottom:14px;">
-              <div class="card-title" style="color:#b45309;"><i class="fas fa-trash-can" style="margin-right:6px;"></i> System Logs &amp; Notification Cleanup</div>
+          <div id="gs-preview-shell" style="border-radius:10px; overflow:hidden; border:1px solid #cbd5e1; background:#f8fafc;">
+            <div id="gs-prev-topbar" style="height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; background:${activeTheme.structure_bg}; color:${activeTheme.structure_text}; border-bottom:1px solid ${activeTheme.structure_border || '#e2e8f0'};">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <img id="preview-bar-logo" src="${escapeHtml(curLogo)}" alt="Logo" style="height:22px; width:22px; border-radius:50%; background:#fff; padding:1px; object-fit:contain;">
+                <span id="preview-bar-title" style="font-weight:800; font-size:12.5px;">${escapeHtml(curSiteName)}</span>
+              </div>
+              <span style="font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; background:${activeTheme.structure_item_bg || 'rgba(0,0,0,0.08)'};">Owner Panel</span>
             </div>
-            <p class="fs-12 text-muted" style="margin-bottom:14px;">Role: <strong>Owner / Admin only</strong>. Safely purge old activity records, notifications, or login history to keep the database fast and clean.</p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAuditLogs()"><i class="fas fa-file-shield"></i> Clear Audit Logs</button>
-              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearLoginActivity()"><i class="fas fa-user-clock"></i> Clear Login Logs</button>
-              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAllNotifications()"><i class="fas fa-bell-slash"></i> Clear Notifications</button>
-              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearAllAnnouncements()"><i class="fas fa-bullhorn"></i> Clear Announcements</button>
-              <button type="button" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;background:#fff;" onclick="clearFirewallEvents()"><i class="fas fa-shield-halved"></i> Clear Firewall Logs</button>
+
+            <div style="display:grid; grid-template-columns:130px 1fr; min-height:142px;">
+              <div id="gs-prev-sidebar" style="background:${activeTheme.structure_side_bg || activeTheme.structure_bg}; color:${activeTheme.structure_text}; padding:8px; border-right:1px solid ${activeTheme.structure_border || '#e2e8f0'}; display:flex; flex-direction:column; gap:5px;">
+                <div id="gs-prev-nav-active" style="padding:6px 8px; border-radius:6px; font-size:11px; font-weight:700; background:${activeTheme.primary_btn}; color:${activeTheme.primary_btn_text};">
+                  <i class="fas fa-gauge-high" style="margin-right:4px;"></i> Dashboard
+                </div>
+                <div id="gs-prev-nav-item" style="padding:6px 8px; border-radius:6px; font-size:11px; font-weight:600; background:${activeTheme.structure_item_bg || 'rgba(255,255,255,0.08)'};">
+                  <i class="fas fa-comment-sms" style="margin-right:4px;"></i> SMS Reports
+                </div>
+                <div style="padding:6px 8px; border-radius:6px; font-size:11px; opacity:0.82;">
+                  <i class="fas fa-user" style="margin-right:4px;"></i> My Profile
+                </div>
+              </div>
+
+              <div style="background:#ffffff; padding:10px; display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <span id="gs-prev-btn-pri" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.primary_btn}; color:${activeTheme.primary_btn_text};">Submit / Save</span>
+                  <span id="gs-prev-btn-warn" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.warning_btn}; color:${activeTheme.warning_btn_text};">Export CSV</span>
+                  <span id="gs-prev-btn-dng" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.danger_btn}; color:#ffffff;">Delete</span>
+                  <span style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:#ffffff; color:#334155; border:1px solid #cbd5e1;">Reset</span>
+                </div>
+                <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                  <div id="gs-prev-th" style="background:${activeTheme.structure_table_bg}; color:${activeTheme.structure_table_text}; padding:5px 8px; font-size:10.5px; font-weight:700; display:grid; grid-template-columns:1fr 1fr 1fr;">
+                    <span>DATE</span><span>RANGE</span><span>STATUS</span>
+                  </div>
+                  <div style="background:#ffffff; color:#334155; padding:5px 8px; font-size:10.5px; display:grid; grid-template-columns:1fr 1fr 1fr; border-top:1px solid #f1f5f9;">
+                    <span>Today</span><span>UK O2</span><span>Success</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Right Column: Unified Role Theme Studio -->
-        <div class="card settings-sticky-card gs-card-section" data-gs-sec="brand">
-          <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-            <div class="card-title">
-              <i class="fas fa-palette" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> Role Theme Studio
+        <div style="margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+            <div>
+              <div style="font-size:13.5px; font-weight:800; color:#0f172a;">Published Role Themes Catalog</div>
+              <div style="font-size:11.5px; color:#64748b;">Agents &amp; Clients pick only from these published themes in their My Profile page.</div>
             </div>
-            <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;font-size:11px;padding:4px 9px;">
-              4-Role Unified System
-            </span>
+            <button type="button" class="btn btn-outline btn-sm" onclick="gsResetLivePreview()">
+              <i class="fas fa-rotate-left"></i> End Live Preview
+            </button>
+          </div>
+          <div id="gs-role-catalog-grid" class="gs-role-studio-grid"></div>
+        </div>
+
+        <div style="border-top:1px solid #eef2f6; padding-top:16px; margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
+            <div>
+              <div id="gs-builder-heading" style="font-size:13.5px; font-weight:800; color:#0f172a;"><i class="fas fa-wand-magic-sparkles" style="color:var(--theme-btn-primary,#2563eb);margin-right:5px;"></i> Create / Customize Role Theme</div>
+              <div style="font-size:11.5px; color:#64748b;">Cards &amp; workspace stay crisp white; set Structure, Primary Buttons, Warning/Export, and Danger colors cleanly.</div>
+            </div>
+            <span id="gs-wcag-badge" class="badge" style="font-size:11px; padding:3px 8px;">WCAG AA Check</span>
           </div>
 
-          <!-- 1. Live Interactive Mini-Panel Preview -->
-          <div style="margin-bottom:18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-              <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.8px; color:#475569; font-weight:800;">
-                <i class="fas fa-eye" style="margin-right:4px;"></i> Live Component Preview
-              </span>
-              <span id="gs-preview-label" style="font-size:11px; font-weight:700; color:var(--theme-btn-primary,#2563eb);">Active Default: ${escapeHtml(activeTheme.name)}</span>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label" style="font-size:12px; font-weight:700;">Theme Name *</label>
+            <input type="text" id="gs-build-name" placeholder="e.g. Royal Ocean Executive" value="">
+          </div>
+
+          <div class="settings-subgrid-2" style="gap:10px; margin-bottom:10px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">1. Structure (Topbar, Sidebar &amp; Borders)</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="color" id="gs-build-struct" value="${activeTheme.structure_bg}" oninput="gsSyncBuilderHex('struct', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
+                <input type="text" id="gs-build-struct-hex" value="${activeTheme.structure_bg}" oninput="gsSyncBuilderColor('struct', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
+              </div>
             </div>
 
-            <div id="gs-preview-shell" style="border-radius:10px; overflow:hidden; border:1px solid #cbd5e1; background:#f8fafc;">
-              <!-- Mini Topbar -->
-              <div id="gs-prev-topbar" style="height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; background:${activeTheme.structure_bg}; color:${activeTheme.structure_text}; border-bottom:1px solid ${activeTheme.structure_border || '#e2e8f0'};">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <img id="preview-bar-logo" src="${escapeHtml(curLogo)}" alt="Logo" style="height:22px; width:22px; border-radius:50%; background:#fff; padding:1px; object-fit:contain;">
-                  <span id="preview-bar-title" style="font-weight:800; font-size:12.5px;">${escapeHtml(curSiteName)}</span>
-                </div>
-                <span style="font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; background:${activeTheme.structure_item_bg || 'rgba(0,0,0,0.08)'};">Owner Panel</span>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">Table Header (&lt;thead&gt; / &lt;th&gt;)</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="color" id="gs-build-table" value="${activeTheme.structure_table_bg}" oninput="gsSyncBuilderHex('table', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
+                <input type="text" id="gs-build-table-hex" value="${activeTheme.structure_table_bg}" oninput="gsSyncBuilderColor('table', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
               </div>
+            </div>
 
-              <div style="display:grid; grid-template-columns:130px 1fr; min-height:142px;">
-                <!-- Mini Sidebar -->
-                <div id="gs-prev-sidebar" style="background:${activeTheme.structure_side_bg || activeTheme.structure_bg}; color:${activeTheme.structure_text}; padding:8px; border-right:1px solid ${activeTheme.structure_border || '#e2e8f0'}; display:flex; flex-direction:column; gap:5px;">
-                  <div id="gs-prev-nav-active" style="padding:6px 8px; border-radius:6px; font-size:11px; font-weight:700; background:${activeTheme.primary_btn}; color:${activeTheme.primary_btn_text};">
-                    <i class="fas fa-gauge-high" style="margin-right:4px;"></i> Dashboard
-                  </div>
-                  <div id="gs-prev-nav-item" style="padding:6px 8px; border-radius:6px; font-size:11px; font-weight:600; background:${activeTheme.structure_item_bg || 'rgba(255,255,255,0.08)'};">
-                    <i class="fas fa-comment-sms" style="margin-right:4px;"></i> SMS Reports
-                  </div>
-                  <div style="padding:6px 8px; border-radius:6px; font-size:11px; opacity:0.82;">
-                    <i class="fas fa-user" style="margin-right:4px;"></i> My Profile
-                  </div>
-                </div>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">2. Primary Action Buttons</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="color" id="gs-build-primary" value="${activeTheme.primary_btn}" oninput="gsSyncBuilderHex('primary', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
+                <input type="text" id="gs-build-primary-hex" value="${activeTheme.primary_btn}" oninput="gsSyncBuilderColor('primary', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
+              </div>
+            </div>
 
-                <!-- Mini White Workspace Canvas + Unified Buttons + Table Header -->
-                <div style="background:#ffffff; padding:10px; display:flex; flex-direction:column; gap:8px;">
-                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <span id="gs-prev-btn-pri" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.primary_btn}; color:${activeTheme.primary_btn_text};">Submit / Save</span>
-                    <span id="gs-prev-btn-warn" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.warning_btn}; color:${activeTheme.warning_btn_text};">Export CSV</span>
-                    <span id="gs-prev-btn-dng" style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:${activeTheme.danger_btn}; color:#ffffff;">Delete</span>
-                    <span style="font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px; background:#ffffff; color:#334155; border:1px solid #cbd5e1;">Reset</span>
-                  </div>
-                  <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
-                    <div id="gs-prev-th" style="background:${activeTheme.structure_table_bg}; color:${activeTheme.structure_table_text}; padding:5px 8px; font-size:10.5px; font-weight:700; display:grid; grid-template-columns:1fr 1fr 1fr;">
-                      <span>DATE</span><span>RANGE</span><span>STATUS</span>
-                    </div>
-                    <div style="background:#ffffff; color:#334155; padding:5px 8px; font-size:10.5px; display:grid; grid-template-columns:1fr 1fr 1fr; border-top:1px solid #f1f5f9;">
-                      <span>Today</span><span>UK O2</span><span>Success</span>
-                    </div>
-                  </div>
-                </div>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">3. Warning / Export Buttons</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="color" id="gs-build-warn" value="${activeTheme.warning_btn}" oninput="gsSyncBuilderHex('warn', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
+                <input type="text" id="gs-build-warn-hex" value="${activeTheme.warning_btn}" oninput="gsSyncBuilderColor('warn', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
               </div>
             </div>
           </div>
 
-          <!-- 2. Owner-Published Role Themes Catalog -->
-          <div style="margin-bottom:18px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-              <div>
-                <div style="font-size:13.5px; font-weight:800; color:#0f172a;">Published Role Themes Catalog</div>
-                <div style="font-size:11.5px; color:#64748b;">Agents &amp; Clients pick only from these published themes in their My Profile page.</div>
+          <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px; flex:1; min-width:190px;">
+              <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">4. Danger / Destructive Buttons</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="color" id="gs-build-danger" value="${activeTheme.danger_btn}" oninput="gsSyncBuilderHex('danger', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
+                <input type="text" id="gs-build-danger-hex" value="${activeTheme.danger_btn}" oninput="gsSyncBuilderColor('danger', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
               </div>
-              <button type="button" class="btn btn-outline btn-sm" onclick="gsResetLivePreview()">
-                <i class="fas fa-rotate-left"></i> End Live Preview
-              </button>
             </div>
-            <div id="gs-role-catalog-grid" class="gs-role-studio-grid"></div>
+            <button type="button" class="btn btn-outline" onclick="gsPreviewBuilderTheme()">
+              <i class="fas fa-eye"></i> Preview Draft Live
+            </button>
+            <button type="button" class="btn btn-primary" onclick="gsSaveCustomRoleTheme()">
+              <i class="fas fa-plus-circle"></i> Save Theme to Catalog
+            </button>
           </div>
+        </div>
 
-          <!-- 3. Create / Edit Custom Role Theme -->
-          <div style="border-top:1px solid #eef2f6; padding-top:16px; margin-bottom:16px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
-              <div>
-                <div id="gs-builder-heading" style="font-size:13.5px; font-weight:800; color:#0f172a;"><i class="fas fa-wand-magic-sparkles" style="color:var(--theme-btn-primary,#2563eb);margin-right:5px;"></i> Create / Customize Role Theme</div>
-                <div style="font-size:11.5px; color:#64748b;">Cards &amp; workspace stay crisp white; set Structure, Primary Buttons, Warning/Export, and Danger colors cleanly.</div>
-              </div>
-              <span id="gs-wcag-badge" class="badge" style="font-size:11px; padding:3px 8px;">WCAG AA Check</span>
+        <div style="border-top:1px solid #eef2f6; padding-top:14px;">
+          <div class="settings-subgrid-2" style="gap:10px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <label class="form-label" style="font-size:12px; font-weight:700; margin-bottom:6px; display:block;">Global Font Family</label>
+              <select id="s-font-family" onchange="previewFontFamily(this.value)" style="font-size:13px; padding:6px 10px; width:100%; border-radius:6px; border:1px solid #cbd5e1; height:36px;">
+                ${gsBuildFontOptionsHtml(curFont)}
+              </select>
             </div>
-
-            <div class="form-group" style="margin-bottom:10px;">
-              <label class="form-label" style="font-size:12px; font-weight:700;">Theme Name *</label>
-              <input type="text" id="gs-build-name" placeholder="e.g. Royal Ocean Executive" value="">
-            </div>
-
-            <div class="settings-subgrid-2" style="gap:10px; margin-bottom:10px;">
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">1. Structure (Topbar, Sidebar &amp; Borders)</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input type="color" id="gs-build-struct" value="${activeTheme.structure_bg}" oninput="gsSyncBuilderHex('struct', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
-                  <input type="text" id="gs-build-struct-hex" value="${activeTheme.structure_bg}" oninput="gsSyncBuilderColor('struct', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
-                </div>
-              </div>
-
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">Table Header (&lt;thead&gt; / &lt;th&gt;)</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input type="color" id="gs-build-table" value="${activeTheme.structure_table_bg}" oninput="gsSyncBuilderHex('table', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
-                  <input type="text" id="gs-build-table-hex" value="${activeTheme.structure_table_bg}" oninput="gsSyncBuilderColor('table', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
-                </div>
-              </div>
-
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">2. Primary Action Buttons</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input type="color" id="gs-build-primary" value="${activeTheme.primary_btn}" oninput="gsSyncBuilderHex('primary', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
-                  <input type="text" id="gs-build-primary-hex" value="${activeTheme.primary_btn}" oninput="gsSyncBuilderColor('primary', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
-                </div>
-              </div>
-
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">3. Warning / Export Buttons</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input type="color" id="gs-build-warn" value="${activeTheme.warning_btn}" oninput="gsSyncBuilderHex('warn', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
-                  <input type="text" id="gs-build-warn-hex" value="${activeTheme.warning_btn}" oninput="gsSyncBuilderColor('warn', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
-                </div>
-              </div>
-            </div>
-
-            <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px;">
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px; flex:1; min-width:190px;">
-                <label class="form-label" style="font-size:11.5px; font-weight:700; margin-bottom:5px; display:block;">4. Danger / Destructive Buttons</label>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <input type="color" id="gs-build-danger" value="${activeTheme.danger_btn}" oninput="gsSyncBuilderHex('danger', this.value)" style="width:36px; height:32px; padding:2px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer;">
-                  <input type="text" id="gs-build-danger-hex" value="${activeTheme.danger_btn}" oninput="gsSyncBuilderColor('danger', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
-                </div>
-              </div>
-              <button type="button" class="btn btn-outline" onclick="gsPreviewBuilderTheme()">
-                <i class="fas fa-eye"></i> Preview Draft Live
-              </button>
-              <button type="button" class="btn btn-primary" onclick="gsSaveCustomRoleTheme()">
-                <i class="fas fa-plus-circle"></i> Save Theme to Catalog
-              </button>
-            </div>
-          </div>
-
-          <!-- 4. Global Typography & Default Display Mode -->
-          <div style="border-top:1px solid #eef2f6; padding-top:14px;">
-            <div class="settings-subgrid-2" style="gap:10px;">
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <label class="form-label" style="font-size:12px; font-weight:700; margin-bottom:6px; display:block;">Global Font Family</label>
-                <select id="s-font-family" onchange="previewFontFamily(this.value)" style="font-size:13px; padding:6px 10px; width:100%; border-radius:6px; border:1px solid #cbd5e1; height:36px;">
-                  ${fontOptions.map(f => `<option value="${f.key}" ${curFont === f.key ? 'selected' : ''}>${f.name}</option>`).join('')}
-                </select>
-              </div>
-              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
-                <span style="font-size:12px; font-weight:700; color:#334155; display:block; margin-bottom:8px;">System Default Display Mode</span>
-                <div style="display:flex; gap:14px; align-items:center;">
-                  <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:12.5px; font-weight:600;">
-                    <input type="radio" name="s-theme-mode" value="light" ${(!data.theme_mode || data.theme_mode === 'light') ? 'checked' : ''}>
-                    <i class="fas fa-sun" style="color:#f59e0b;"></i> Light
-                  </label>
-                  <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:12.5px; font-weight:600;">
-                    <input type="radio" name="s-theme-mode" value="dark" ${data.theme_mode === 'dark' ? 'checked' : ''}>
-                    <i class="fas fa-moon" style="color:#64748b;"></i> Dark
-                  </label>
-                </div>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px;">
+              <span style="font-size:12px; font-weight:700; color:#334155; display:block; margin-bottom:8px;">System Default Display Mode</span>
+              <div style="display:flex; gap:14px; align-items:center;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:12.5px; font-weight:600;">
+                  <input type="radio" name="s-theme-mode" value="light" ${(!data.theme_mode || data.theme_mode === 'light') ? 'checked' : ''}>
+                  <i class="fas fa-sun" style="color:#f59e0b;"></i> Light
+                </label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:12.5px; font-weight:600;">
+                  <input type="radio" name="s-theme-mode" value="dark" ${data.theme_mode === 'dark' ? 'checked' : ''}>
+                  <i class="fas fa-moon" style="color:#64748b;"></i> Dark
+                </label>
               </div>
             </div>
           </div>
+        </div>
 
-          <div style="margin-top:16px; text-align:right;">
-            <button type="button" class="btn btn-primary" onclick="saveSettings()" style="padding:10px 24px; font-size:14px; font-weight:700;"><i class="fas fa-save"></i> Save All Appearance Settings</button>
-          </div>
+        <div style="margin-top:16px; text-align:right;">
+          <button type="button" class="btn btn-primary" onclick="saveSettings()" style="padding:10px 24px; font-size:14px; font-weight:700;"><i class="fas fa-save"></i> Save Appearance Settings</button>
         </div>
       </div>
     `;
@@ -7852,10 +7892,39 @@ async function renderGeneralSettings() {
     window._roleThemeCatalog = catalog;
     gsRenderCatalogCards(catalog);
     gsUpdateLiveRolePreview(activeTheme);
-    loadOwnerMethodVaultAccess();
   } catch (err) {
-    console.error('General settings error:', err);
-    toast('Failed to load settings', 'error');
+    console.error('Theme settings error:', err);
+    toast('Failed to load theme settings', 'error');
+  }
+}
+
+async function renderMethodVaultSettings() {
+  try {
+    const c = document.getElementById('page-content');
+    c.innerHTML = `
+      <div class="page-header">
+        <div>
+          <div class="page-title"><i class="fas fa-film" style="margin-right:8px;color:#7c3aed;"></i> Method Vault Access</div>
+          <div class="page-subtitle">Control the 25 GB Apps Method Video Vault storage cap and enable/disable per-Agent access</div>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="loadOwnerMethodVaultAccess()"><i class="fas fa-rotate"></i> Refresh</button>
+        </div>
+      </div>
+
+      <div class="card" id="gs-method-vault-card">
+        <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="card-title"><i class="fas fa-film" style="color:#7c3aed;margin-right:6px;"></i> Apps Method Video Vault — Agent Access &amp; 25 GB Storage Guard</div>
+        </div>
+        <div id="gs-method-vault-body">
+          <div class="text-muted fs-12" style="padding:18px;text-align:center;"><i class="fas fa-spinner fa-spin"></i> Loading Method Vault storage &amp; agent access…</div>
+        </div>
+      </div>
+    `;
+    await loadOwnerMethodVaultAccess();
+  } catch (err) {
+    console.error('Method vault settings error:', err);
+    toast('Failed to load Method Vault access settings', 'error');
   }
 }
 
@@ -8193,7 +8262,7 @@ async function gsSaveCustomRoleTheme() {
       if (res.settings && window.BrandTheme) {
         window.BrandTheme.apply(res.settings);
       }
-      await renderGeneralSettings();
+      await renderThemeSettings();
     } else {
       toast(res?.error || 'Failed to save theme to catalog', 'error');
     }
@@ -8213,7 +8282,7 @@ async function gsDeleteRoleTheme(key, name) {
       if (res.settings && window.BrandTheme) {
         window.BrandTheme.apply(res.settings);
       }
-      await renderGeneralSettings();
+      await renderThemeSettings();
     } else {
       toast(res?.error || 'Could not delete theme', 'error');
     }
@@ -8763,37 +8832,79 @@ async function saveSettings(event) {
   if (event) event.preventDefault();
 
   try {
-    const selectedMode = document.querySelector('input[name="s-theme-mode"]:checked')?.value || 'light';
-    const selectedFont = document.getElementById('s-font-family')?.value || 'system';
-    const siteName = document.getElementById('s-site-name')?.value?.trim() || 'HUMAX SMS';
-    const tagline = document.getElementById('s-tagline')?.value?.trim() || '';
-    const logoUrl = document.getElementById('s-logo-url')?.value?.trim() || '/static/img/humex-sms-logo.png';
-    const footerText = document.getElementById('s-footer-text')?.value?.trim() || `© ${new Date().getFullYear()} ${siteName}. All rights reserved.`;
+    const payload = {};
 
-    const payload = {
-      site_name: siteName,
-      tagline: tagline,
-      logo_url: logoUrl,
-      default_theme_key: _gsSelectedDefaultThemeKey || 'daylight_cobalt',
-      theme_mode: selectedMode,
-      font_family: selectedFont,
-      footer_text: footerText,
-      otp_limit: parseInt(document.getElementById('s-otp-limit')?.value) || 5,
-      payout_rate: parseFloat(document.getElementById('s-payout-rate')?.value) || 0.85,
-      min_payout: parseFloat(document.getElementById('s-min-payout')?.value) || 50,
-      default_currency: document.getElementById('s-currency')?.value || 'USD',
-      timezone: document.getElementById('s-timezone')?.value || 'UTC',
-      admin_email: document.getElementById('s-admin-email')?.value?.trim() || '',
-      maintenance_mode: document.getElementById('s-maintenance')?.checked || false,
-      payterms: (document.getElementById('s-payterms')?.value || '').split(',').map(s => s.trim()).filter(Boolean),
-      agent_alloc_mode: document.getElementById('s-agent-alloc-mode')?.value || 'request',
-      agent_alloc_daily_limit: Math.max(0, parseInt(document.getElementById('s-agent-alloc-daily')?.value, 10) || 0),
-      agent_alloc_total_limit: Math.max(0, parseInt(document.getElementById('s-agent-alloc-total')?.value, 10) || 0),
-      client_alloc_mode: document.getElementById('s-client-alloc-mode')?.value || 'request',
-      client_alloc_daily_limit: Math.max(0, parseInt(document.getElementById('s-client-alloc-daily')?.value, 10) || 0),
-      client_alloc_total_limit: Math.max(0, parseInt(document.getElementById('s-client-alloc-total')?.value, 10) || 0),
-      allow_agent_alloc_config: document.getElementById('s-allow-ag-alloc')?.checked !== false
-    };
+    const siteNameEl = document.getElementById('s-site-name');
+    if (siteNameEl) payload.site_name = siteNameEl.value.trim() || 'HUMAX SMS';
+
+    const taglineEl = document.getElementById('s-tagline');
+    if (taglineEl) payload.tagline = taglineEl.value.trim();
+
+    const logoEl = document.getElementById('s-logo-url');
+    if (logoEl) payload.logo_url = logoEl.value.trim() || '/static/img/humex-sms-logo.png';
+
+    const footerEl = document.getElementById('s-footer-text');
+    if (footerEl) {
+      const sn = payload.site_name || window.__BRAND_SETTINGS__?.site_name || 'HUMAX SMS';
+      payload.footer_text = footerEl.value.trim() || `© ${new Date().getFullYear()} ${sn}. All rights reserved.`;
+    }
+
+    if (document.getElementById('gs-role-catalog-grid')) {
+      payload.default_theme_key = _gsSelectedDefaultThemeKey || 'daylight_cobalt';
+    }
+    const modeRadio = document.querySelector('input[name="s-theme-mode"]:checked');
+    if (modeRadio) payload.theme_mode = modeRadio.value || 'light';
+
+    const fontEl = document.getElementById('s-font-family');
+    if (fontEl) payload.font_family = fontEl.value || 'system';
+
+    const otpLimitEl = document.getElementById('s-otp-limit');
+    if (otpLimitEl) payload.otp_limit = parseInt(otpLimitEl.value, 10) || 5;
+
+    const payoutRateEl = document.getElementById('s-payout-rate');
+    if (payoutRateEl) payload.payout_rate = parseFloat(payoutRateEl.value) || 0.85;
+
+    const minPayoutEl = document.getElementById('s-min-payout');
+    if (minPayoutEl) payload.min_payout = parseFloat(minPayoutEl.value) || 50;
+
+    const currencyEl = document.getElementById('s-currency');
+    if (currencyEl) payload.default_currency = currencyEl.value || 'USD';
+
+    const tzEl = document.getElementById('s-timezone');
+    if (tzEl) payload.timezone = tzEl.value || 'UTC';
+
+    const adminEmailEl = document.getElementById('s-admin-email');
+    if (adminEmailEl) payload.admin_email = adminEmailEl.value.trim();
+
+    const maintEl = document.getElementById('s-maintenance');
+    if (maintEl) payload.maintenance_mode = Boolean(maintEl.checked);
+
+    const paytermsEl = document.getElementById('s-payterms');
+    if (paytermsEl) {
+      const paytermsList = paytermsEl.value.split(',').map(s => s.trim()).filter(Boolean);
+      if (!paytermsList.length) {
+        toast('Master Payterm List cannot be empty (e.g. Weekly, Monthly).', 'error');
+        return;
+      }
+      payload.payterms = paytermsList;
+    }
+
+    const agModeEl = document.getElementById('s-agent-alloc-mode');
+    if (agModeEl) {
+      payload.agent_alloc_mode = agModeEl.value || 'request';
+      payload.agent_alloc_daily_limit = Math.max(0, parseInt(document.getElementById('s-agent-alloc-daily')?.value, 10) || 0);
+      payload.agent_alloc_total_limit = Math.max(0, parseInt(document.getElementById('s-agent-alloc-total')?.value, 10) || 0);
+    }
+    const clModeEl = document.getElementById('s-client-alloc-mode');
+    if (clModeEl) {
+      payload.client_alloc_mode = clModeEl.value || 'request';
+      payload.client_alloc_daily_limit = Math.max(0, parseInt(document.getElementById('s-client-alloc-daily')?.value, 10) || 0);
+      payload.client_alloc_total_limit = Math.max(0, parseInt(document.getElementById('s-client-alloc-total')?.value, 10) || 0);
+    }
+    const allowAgAllocEl = document.getElementById('s-allow-ag-alloc');
+    if (allowAgAllocEl) {
+      payload.allow_agent_alloc_config = allowAgAllocEl.checked !== false;
+    }
 
     const fxEl = document.getElementById('s-usd-to-pkr');
     if (fxEl) {
@@ -8823,7 +8934,7 @@ async function saveSettings(event) {
     const result = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
 
     if (result) {
-      toast('All settings saved successfully!', 'success');
+      toast('Settings saved successfully!', 'success');
       const savedSettings = (result && result.settings) ? result.settings : result;
       try {
         let bs = JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
@@ -8989,7 +9100,6 @@ async function renderSecuritySettings() {
       <div class="page-header">
         <div><div class="page-title">Security Settings</div></div>
       </div>
-      ${renderOwnerHubTabs('settings', 'security-settings')}
       <div class="two-col">
         <div class="card">
           <div class="card-header"><div class="card-title">Credentials &amp; Two-Factor Auth</div></div>
@@ -9040,7 +9150,6 @@ function renderBackupRestore() {
     <div class="page-header">
       <div><div class="page-title">Backup &amp; Restore</div><div class="page-subtitle">Full system export — every client, agent, number, and log</div></div>
     </div>
-    ${renderOwnerHubTabs('settings', 'backup-restore')}
     <div class="two-col">
       <div class="card">
         <div class="card-header"><div class="card-title">Create Backup</div></div>
@@ -9173,7 +9282,6 @@ async function renderServicesManager() {
           <button class="btn btn-primary btn-sm" onclick="openAddServiceModal()"><i class="fas fa-plus"></i> Add Service</button>
         </div>
       </div>
-      ${renderOwnerHubTabs('settings', 'services-manager')}
       <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
         <button class="btn btn-primary btn-sm" onclick="loadPage('services-manager')"><i class="fas fa-mobile-screen"></i> Services Manager</button>
         <button class="btn btn-outline btn-sm" onclick="loadPage('cli-manager')"><i class="fas fa-terminal"></i> CLI Routes Manager</button>
@@ -9288,7 +9396,6 @@ async function renderCliManager() {
           <button class="btn btn-primary btn-sm" onclick="openAddCliModal()"><i class="fas fa-plus"></i> Add CLI</button>
         </div>
       </div>
-      ${renderOwnerHubTabs('settings', 'services-manager')}
       <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
         <button class="btn btn-outline btn-sm" onclick="loadPage('services-manager')"><i class="fas fa-mobile-screen"></i> Services Manager</button>
         <button class="btn btn-primary btn-sm" onclick="loadPage('cli-manager')"><i class="fas fa-terminal"></i> CLI Routes Manager</button>

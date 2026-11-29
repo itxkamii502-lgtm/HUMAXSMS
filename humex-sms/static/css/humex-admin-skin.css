@@ -280,3 +280,32 @@ aside#sidebar:nth-of-type(1) > div:nth-of-type(1) > div#zy-clock:nth-of-type(4),
     gap: 14px !important;
   }
 }
+
+/* ── Owner Sidebar: Uppercase Labels, Larger Crisp Font & Full Drawer Height ── */
+.adminui .zy-sidenav.zy-sidenav-owner .zy-snav {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.35px !important;
+}
+.adminui .zy-sidenav.zy-sidenav-owner .zy-snav .zy-snav-txt {
+  text-transform: uppercase !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.35px !important;
+}
+.adminui .zy-sidenav.zy-sidenav-owner .zy-ssub.open {
+  max-height: 620px;
+}
+.adminui .zy-sidenav.zy-sidenav-owner .zy-ssub div,
+.adminui .zy-sidenav.zy-sidenav-owner .zy-ssub a {
+  font-size: 11.8px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.25px !important;
+}
+.adminui .zy-sidenav.zy-sidenav-owner .zy-ssub .zy-sub-txt {
+  text-transform: uppercase !important;
+  font-size: 11.8px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.25px !important;
+}
+

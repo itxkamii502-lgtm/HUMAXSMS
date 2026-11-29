@@ -227,10 +227,11 @@ assertCheck('client-shell.js flattens all folders into direct links with custom 
 assertCheck('owner-shell.js uses zyToggleGroup and aria-expanded for accordion groups and removes CLI Search',
   speedAdminJs.includes('zyToggleGroup') && speedAdminJs.includes('aria-expanded') && speedAdminJs.includes('aria-controls') && !speedAdminJs.includes("'cli-search'")
 );
-assertCheck('owner-shell.js defines bottom AGENT REQUESTS and MY PROFILE folder (with Notifications)',
-  speedAdminJs.includes('"AGENT REQUESTS"') &&
+assertCheck('owner-shell.js defines AGENTS, PLATFORM SETTINGS and MY PROFILE folders (with Notifications)',
+  speedAdminJs.includes('"AGENTS"') &&
   speedAdminJs.includes("'payout-requests'") &&
   speedAdminJs.includes("'agent-requests'") &&
+  speedAdminJs.includes('"PLATFORM SETTINGS"') &&
   speedAdminJs.includes('"MY PROFILE"') &&
   speedAdminJs.includes("'my-profile'") &&
   speedAdminJs.includes("'notifications'")
@@ -1436,8 +1437,8 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
   );
 
   // 4. Admin panel integration
-  assertCheck('F5: owner-shell.js adds Failed SMS to sidebar and removes top CDR hub tabs',
-    speedAdminJs.includes("['Failed SMS', 'failed-sms'") &&
+  assertCheck('F5: owner-shell.js removes top CDR hub tabs and keeps SMS STATS sidebar',
+    speedAdminJs.includes('"SMS STATS"') &&
     !speedAdminJs.includes("renderOwnerHubTabs('cdr'") &&
     !speedOwnerEngineJs.includes("renderOwnerHubTabs('cdr'")
   );
@@ -1613,8 +1614,8 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
 
   // 13. Structural Refinements: Flat Profile, Split Payment & Request Queues, Target Relocation, Range Card Parity
   const sharedRouterJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-url-router.js'), 'utf8');
-  assertCheck('Refinement 13a: Owner bottom AGENT REQUESTS & Agent CLIENT USERS + MY PROFILE configured cleanly',
-    speedAdminJs.includes('"AGENT REQUESTS"') &&
+  assertCheck('Refinement 13a: Owner AGENTS & Agent CLIENT USERS + MY PROFILE configured cleanly',
+    speedAdminJs.includes('"AGENTS"') &&
     speedAdminJs.includes('Agent Payment Requests') &&
     speedAdminJs.includes('Agent Number Requests') &&
     ownerEngineJs.includes('Agent Payment Requests') &&
@@ -1891,6 +1892,65 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     serverJsSrc.includes("app.get('/api/owner/vps-health'") &&
     speedAdminJs.includes('window.renderVpsHealth') &&
     ownerEngineJs.includes("'vps-health'")
+  );
+
+  // 20. Full-Dataset Server-Side Multi-Page Sorting Across Selected Date Ranges
+  assertCheck('Sort 20a: server.js sorts full datasets before pagination in numbers and handleSmsLogsQuery (detailed + grouped)',
+    serverJsSrc.includes("if (tableName === 'numbers' && req.query.sort_by)") &&
+    serverJsSrc.includes('const reqSortBy = String(req.query.sort_by') &&
+    serverJsSrc.includes('getSmsSortVal(a, reqSortBy)') &&
+    serverJsSrc.includes('getGroupSortVal(a)')
+  );
+  assertCheck('Sort 20b: shared-ui-kit.js delegates serverMode column clicks via onSortChange and honors sortKeys',
+    sharedKitJs.includes("if (Array.isArray(t.sortKeys) && t.sortKeys[i] === null) return;") &&
+    sharedKitJs.includes("if (t.serverMode && typeof t.onSortChange === 'function')") &&
+    sharedKitJs.includes("t.onSortChange(t.sort, t.dir, sortKey)")
+  );
+  assertCheck('Sort 20c: Owner, Agent, and Client serverMode tables wire _Sort state, sortKeys, sort_by/sort_dir, and onSortChange',
+    speedAdminJs.includes('_ownerCdrSort') &&
+    speedAdminJs.includes('_ownerCdr2Sort') &&
+    ownerEngineJs.includes('_zyOwnerNumSort') &&
+    agentPagesJsSrc.includes('_agentCdrSort') &&
+    agentPagesJsSrc.includes('_agentCdr2Sort') &&
+    clientPagesJsSrc.includes('_clientCdrSort') &&
+    clientPagesJsSrc.includes('_clientCdr2Sort')
+  );
+  // 21. Owner Sidebar Reorganization, Standalone Platform Settings Pages & All-Caps Typography
+  const ownerMenuSlice = speedAdminJs.slice(speedAdminJs.indexOf('const ZY_ADMIN_MENU = ['), speedAdminJs.indexOf('/* ── chart fallback'));
+  assertCheck('Owner 21a: ZY_ADMIN_MENU organizes top links, SMS RANGES, SMS STATS, AGENTS, PLATFORM SETTINGS & MY PROFILE cleanly',
+    ownerMenuSlice.includes('"SMS RANGES"') &&
+    ownerMenuSlice.includes('"SMS STATS"') &&
+    !ownerMenuSlice.includes("'failed-sms'") &&
+    !ownerMenuSlice.includes("'live-otp-feed'") &&
+    !ownerMenuSlice.includes('"AGENT REQUESTS"') &&
+    ownerMenuSlice.includes('"AGENTS"') &&
+    ownerMenuSlice.includes('"PLATFORM SETTINGS"') &&
+    ownerMenuSlice.includes("'fx-limits-settings'") &&
+    ownerMenuSlice.includes("'theme-settings'") &&
+    ownerMenuSlice.includes("'method-vault-settings'") &&
+    ownerMenuSlice.includes("'vps-health'") &&
+    ownerMenuSlice.indexOf('"PLATFORM SETTINGS"') < ownerMenuSlice.indexOf("'vps-health'") &&
+    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'announcements'") &&
+    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'allocation-history'") &&
+    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'firewall-dashboard'") &&
+    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'audit-logs'")
+  );
+  assertCheck('Owner 21b: owner-engine.js splits Platform Settings into standalone pages without cross-page settings tabs or Agents tab strip',
+    ownerEngineJs.includes("'fx-limits-settings': renderFxLimitsSettings") &&
+    ownerEngineJs.includes("'theme-settings': renderThemeSettings") &&
+    ownerEngineJs.includes("'method-vault-settings': renderMethodVaultSettings") &&
+    !ownerEngineJs.includes("renderOwnerHubTabs('settings'") &&
+    !ownerEngineJs.includes("renderManagementTabs('agents')") &&
+    ownerEngineJs.includes("if (paytermsEl)")
+  );
+  assertCheck('Owner 21c: shared-url-router.js & humex-admin-skin.css wire split settings URLs and uppercase larger owner sidebar',
+    sharedRouterJs.includes("'fx-limits-settings': 'FXLimitsSettings'") &&
+    sharedRouterJs.includes("'theme-settings': 'ThemeSettings'") &&
+    sharedRouterJs.includes("'method-vault-settings': 'MethodVaultSettings'") &&
+    sharedRouterJs.includes("liveaccess: 'live-access'") &&
+    speedAdminJs.includes("zy-sidenav-owner") &&
+    adminSkinCss.includes(".zy-sidenav-owner") &&
+    adminSkinCss.includes("text-transform: uppercase")
   );
 })();
 

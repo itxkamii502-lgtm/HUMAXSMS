@@ -853,6 +853,7 @@ async function pgMySms() {
 window.zyClientExportReport = function() {
   const val = id => (document.getElementById(id) || {}).value || '';
   const checkedBoxes = Array.from(document.querySelectorAll('.grp-chk:checked')).map(cb => cb.value);
+  const st = window._clientCdrSort;
   zyExportCdrStream({
     client_id: typeof CLIENT_ID !== 'undefined' ? CLIENT_ID : '',
     date_from: val('rp-from'),
@@ -860,7 +861,9 @@ window.zyClientExportReport = function() {
     range: val('rp-range'),
     search: val('rp-search').trim(),
     status: val('rp-status') !== 'All' ? val('rp-status') : '',
-    group_by: checkedBoxes.join(',')
+    group_by: checkedBoxes.join(','),
+    sort_by: st && st.sortKey ? st.sortKey : '',
+    sort_dir: st ? (st.dir === 1 ? 'asc' : 'desc') : ''
   });
 };
 
@@ -891,6 +894,13 @@ async function pgMySmsLoad(page = 1) {
   const search = val('rp-search').trim();
 
   const checkedBoxes = Array.from(document.querySelectorAll('.grp-chk:checked')).map(cb => cb.value);
+  const groupSig = checkedBoxes.join(',');
+  const defaultCol = checkedBoxes.length ? checkedBoxes.length : 0;
+  const defaultSortKey = checkedBoxes.length ? 'sms_count' : 'date';
+  if (!window._clientCdrSort || window._clientCdrSort.groupSig !== groupSig) {
+    window._clientCdrSort = { groupSig, col: defaultCol, dir: -1, sortKey: defaultSortKey };
+  }
+  const activeSort = window._clientCdrSort;
 
   const params = new URLSearchParams();
   if (typeof CLIENT_ID !== 'undefined' && CLIENT_ID) params.append('client_id', CLIENT_ID);
@@ -899,6 +909,10 @@ async function pgMySmsLoad(page = 1) {
   if (rangeId) params.append('range', rangeId);
   if (search) params.append('search', search);
   if (checkedBoxes.length) params.append('group_by', checkedBoxes.join(','));
+  if (activeSort.sortKey) {
+    params.append('sort_by', activeSort.sortKey);
+    params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
+  }
 
   const limitVal = val('rp-limit') || '25';
   params.append('limit', limitVal);
@@ -958,17 +972,25 @@ async function pgMySmsLoad(page = 1) {
         `<td><b>Rs. ${zyFmtMoney(totalPayoutPkr, 4)}</b></td>`
       ];
 
+      const normGrpKey = (k) => (k === 'daily' || k === 'day') ? 'date' : (k === 'service' ? 'cli' : k);
+      const sortKeys = [...checkedBoxes.map(normGrpKey), 'sms_count', 'currency', 'my_payout'];
+
       body.innerHTML = zyDT2('dt-cdr', {
         cols,
         rows,
-        sort: checkedBoxes.length,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => pgMySmsLoad(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._clientCdrSort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'sms_count' };
+          pgMySmsLoad(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('rp-limit');
           if (sel) sel.value = String(s);
@@ -1018,17 +1040,24 @@ async function pgMySmsLoad(page = 1) {
         `<td><b>My Payout (PKR)<br>Rs. ${zyFmtMoney(totalPayoutPkr, 4)}</b></td>` +
         '<td></td>';
 
+      const sortKeys = ['date', 'provider', 'range', 'number', 'cli', 'message', 'currency', 'my_payout', 'cause'];
+
       body.innerHTML = zyDT2('dt-cdr', {
         cols,
         rows,
-        sort: 0,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => pgMySmsLoad(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._clientCdrSort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'date' };
+          pgMySmsLoad(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('rp-limit');
           if (sel) sel.value = String(s);
@@ -1272,6 +1301,7 @@ window.zyResetClientCdr2Filters = function() {
 window.zyClientExportCdr2Report = function() {
   const val = id => (document.getElementById(id) || {}).value || '';
   const checkedBoxes = Array.from(document.querySelectorAll('.cdr2-grp-chk:checked')).map(cb => cb.value);
+  const st = window._clientCdr2Sort;
   const p = new URLSearchParams({ export: 'csv' });
   if (typeof CLIENT_ID !== 'undefined' && CLIENT_ID) p.set('client_id', CLIENT_ID);
   if (val('cdr2-from')) p.set('date_from', val('cdr2-from'));
@@ -1279,6 +1309,10 @@ window.zyClientExportCdr2Report = function() {
   if (val('cdr2-range')) p.set('range', val('cdr2-range'));
   if (val('cdr2-search').trim()) p.set('search', val('cdr2-search').trim());
   if (checkedBoxes.length) p.set('group_by', checkedBoxes.join(','));
+  if (st && st.sortKey) {
+    p.set('sort_by', st.sortKey);
+    p.set('sort_dir', st.dir === 1 ? 'asc' : 'desc');
+  }
   if (typeof zyDownloadFile === 'function') zyDownloadFile(`/api/cdr2/export?${p.toString()}`, 'cdr2_monthly.csv');
 };
 
@@ -1301,6 +1335,14 @@ async function pgClientCdr2Load(page = 1) {
   body.innerHTML = `<div class="zy-loading" style="padding:36px;text-align:center;color:#64748b;"><i class="fas fa-spinner fa-spin fa-lg" style="color:#2563eb;"></i><div style="margin-top:8px;">Loading CDR 2 daily stats…</div></div>`;
 
   const checkedBoxes = Array.from(document.querySelectorAll('.cdr2-grp-chk:checked')).map(cb => cb.value);
+  const groupSig = checkedBoxes.join(',');
+  const defaultCol = checkedBoxes.length ? checkedBoxes.length : 0;
+  const defaultSortKey = checkedBoxes.length ? 'sms_count' : 'date';
+  if (!window._clientCdr2Sort || window._clientCdr2Sort.groupSig !== groupSig) {
+    window._clientCdr2Sort = { groupSig, col: defaultCol, dir: -1, sortKey: defaultSortKey };
+  }
+  const activeSort = window._clientCdr2Sort;
+
   const params = new URLSearchParams();
   if (typeof CLIENT_ID !== 'undefined' && CLIENT_ID) params.append('client_id', CLIENT_ID);
   if (from) params.append('date_from', from);
@@ -1308,6 +1350,10 @@ async function pgClientCdr2Load(page = 1) {
   if (rangeId) params.append('range', rangeId);
   if (search) params.append('search', search);
   if (checkedBoxes.length) params.append('group_by', checkedBoxes.join(','));
+  if (activeSort.sortKey) {
+    params.append('sort_by', activeSort.sortKey);
+    params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
+  }
   const limitVal = val('cdr2-limit') || '25';
   params.append('limit', limitVal);
   params.append('page', String(targetPage));
@@ -1352,18 +1398,26 @@ async function pgClientCdr2Load(page = 1) {
       const totalSms = sum.total_sms != null ? sum.total_sms : data.reduce((s, g) => s + (g.sms_count || 0), 0);
       const totalPkr = sum.client_payout_pkr != null ? Number(sum.client_payout_pkr) : data.reduce((s, g) => s + (Number(g.client_payout_pkr ?? ((g.client_payout || g.payout || 0) * fx)) || 0), 0);
 
+      const normGrpKey = (k) => (k === 'daily' || k === 'day') ? 'date' : (k === 'service' ? 'cli' : k);
+      const sortKeys = [...checkedBoxes.map(normGrpKey), 'sms_count', 'cycle', 'my_payout'];
+
       body.innerHTML = zyDT2('dt-cdr2', {
         cols,
         rows,
         hideToolbar: true,
-        sort: checkedBoxes.length,
-        dir: -1,
+        sortKeys,
+        sort: activeSort.col,
+        dir: activeSort.dir,
         perPage: effectiveLimit,
         serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => pgClientCdr2Load(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._clientCdr2Sort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'sms_count' };
+          pgClientCdr2Load(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('cdr2-limit');
           if (sel) sel.value = String(s);
@@ -1402,12 +1456,18 @@ async function pgClientCdr2Load(page = 1) {
       const totalSms = sum.total_sms != null ? sum.total_sms : data.reduce((a, s) => a + (Number(s.sms_count) || 1), 0);
       const totalPkr = sum.client_payout_pkr != null ? Number(sum.client_payout_pkr) : data.reduce((a, s) => a + (Number(s.client_amount_pkr ?? ((parseFloat(s.client_payout ?? s.client_rate ?? 0) || 0) * (Number(s.fx_usd_to_pkr) || fx))) || 0), 0);
 
+      const sortKeys = ['date', 'range', 'number', 'cli', 'sms_count', 'unit_rate', 'my_payout', 'cycle'];
+
       body.innerHTML = zyDT2('dt-cdr2', {
-        cols, rows, hideToolbar: true, sort: 0, dir: -1, perPage: effectiveLimit, serverMode: true,
+        cols, rows, hideToolbar: true, sortKeys, sort: activeSort.col, dir: activeSort.dir, perPage: effectiveLimit, serverMode: true,
         totalRecords: logs.total != null ? logs.total : data.length,
         totalPages: logs.total_pages || 1,
         page: logs.page || targetPage,
         onPageChange: (p) => pgClientCdr2Load(p),
+        onSortChange: (colIdx, dirVal, sortKey) => {
+          window._clientCdr2Sort = { groupSig, col: colIdx, dir: dirVal, sortKey: sortKey || sortKeys[colIdx] || 'date' };
+          pgClientCdr2Load(1);
+        },
         onSizeChange: (s) => {
           const sel = document.getElementById('cdr2-limit');
           if (sel) sel.value = String(s);

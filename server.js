@@ -15660,6 +15660,41 @@ function registerPaginatedCrud(routePath, tableName) {
       }
     }
 
+    if (tableName === 'numbers' && req.query.sort_by) {
+      const sortBy = String(req.query.sort_by || '').trim().toLowerCase();
+      const sortDir = String(req.query.sort_dir || '').trim().toLowerCase() === 'asc' ? 1 : -1;
+      const sortRanges = readDb('sms_ranges') || [];
+      const sortAgents = isOwner ? (readDb('agents') || []) : [];
+      const rangeByIdSort = new Map(sortRanges.map(r => [Number(r.id), r]));
+      const rangeLookupSort = new Map(sortRanges.map(r => [`${(r.country || '').trim().toLowerCase()}|${(r.provider || '').trim().toLowerCase()}`, r]));
+      const agByIdSort = new Map(sortAgents.map(a => [Number(a.id), String(a.username || a.name || '')]));
+      const clientsForSort = isOwner ? (readDb('clients') || []) : [];
+      const clToAgSort = new Map(clientsForSort.map(c => [Number(c.id), Number(c.agent_id)]));
+      const getNumSortVal = (d) => {
+        const rInfo = (d.range_id != null && rangeByIdSort.get(Number(d.range_id))) || rangeLookupSort.get(`${(d.country || '').trim().toLowerCase()}|${(d.provider || '').trim().toLowerCase()}`) || null;
+        if (sortBy === 'date') return String(d.assigned_at || d.created_at || d.created || '');
+        if (sortBy === 'provider') return isOwner ? String((rInfo && rInfo.provider) || d.provider || 'Manual') : '';
+        if (sortBy === 'range') return String(d.range_name || d.range_label || (rInfo && (rInfo.range_name || rInfo.name)) || d.country || '');
+        if (sortBy === 'prefix') return String(d.prefix || (rInfo && rInfo.prefix) || '');
+        if (sortBy === 'number') return String(d.number || '');
+        if (sortBy === 'agent') {
+          if (!isOwner) return '';
+          const effAgId = d.agent_id != null ? Number(d.agent_id) : (d.client_id != null ? clToAgSort.get(Number(d.client_id)) : null);
+          return (effAgId && agByIdSort.get(effAgId)) || String(d.agent_username || d.agent_name || d.agent || '');
+        }
+        if (sortBy === 'cost') return Number((rInfo && (rInfo.cost ?? rInfo.company_cost)) ?? d.cost ?? 0) || 0;
+        if (sortBy === 'payout') return Number((rInfo && rInfo.payout) ?? d.agent_rate ?? d.payout ?? 0) || 0;
+        if (sortBy === 'status') return String(d.status || 'active');
+        return String(d.assigned_at || d.created_at || d.created || '');
+      };
+      data = data.slice().sort((a, b) => {
+        const va = getNumSortVal(a);
+        const vb = getNumSortVal(b);
+        if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * sortDir;
+        return String(va ?? '').localeCompare(String(vb ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
+      });
+    }
+
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const rawLimit = String(req.query.limit || '').trim().toLowerCase();
     const isAll = rawLimit === 'all' || rawLimit === '0' || rawLimit === '-1';
@@ -22348,8 +22383,114 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
     );
   }
 
-  // Sort descending by timestamp
-  list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  const reqSortBy = String(req.query.sort_by || '').trim().toLowerCase();
+  const reqSortDir = String(req.query.sort_dir || '').trim().toLowerCase() === 'asc' ? 1 : -1;
+  const wnTagsForSort = getWhitenoiseProviderTags();
+  const fxRateForSort = getUsdToPkrRate();
+
+  const cmpSortVals = (va, vb, dir) => {
+    if (typeof va === 'number' && typeof vb === 'number') {
+      if (va !== vb) return (va - vb) * dir;
+      return 0;
+    }
+    return String(va ?? '').localeCompare(String(vb ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+  };
+
+  const getSmsSortVal = (s, key) => {
+    if (!key || key === 'date' || key === 'timestamp') {
+      return String(s.timestamp || s.date || s.date_ymd || s.created || '').replace('T', ' ').slice(0, 19);
+    }
+    if (key === 'provider') {
+      return maskProviderLabel(s.provider || '', isOwner, wnTagsForSort);
+    }
+    if (key === 'range') {
+      return scrubWhitenoiseName(s.range_name || s.range_label || s.range || s.country || '', isOwner);
+    }
+    if (key === 'number') {
+      return String(s.number || '');
+    }
+    if (key === 'cli' || key === 'service') {
+      return String(s.cli || s.app || s.sender || '');
+    }
+    if (key === 'message' || key === 'sms') {
+      return String(s.message || '');
+    }
+    if (key === 'agent') {
+      return isOwner ? String(s.agent || s.agent_username || s.agent_name || '') : '';
+    }
+    if (key === 'client') {
+      if (!isAgent) return '';
+      return String(s.client || s.client_username || s.client_name || s.user || '')
+        .replace(/\s*\((?:Deleted\s*)?#\d+\)/gi, '')
+        .replace(/\s*\(Deleted\)/gi, '')
+        .trim();
+    }
+    if (key === 'currency') {
+      return isClient ? 'PKR' : String(s.currency || '$');
+    }
+    if (key === 'sms_count') {
+      return (s.sms_count != null && Number(s.sms_count) > 0) ? Math.round(Number(s.sms_count)) : 1;
+    }
+    if (key === 'unit_rate') {
+      const cnt = (s.sms_count != null && Number(s.sms_count) > 0) ? Math.round(Number(s.sms_count)) : 1;
+      if (isOwner) {
+        const rev = parseFloat(s.company_rate ?? s.owner_revenue_usd ?? s.my_payout ?? 0) || 0;
+        return Number(s.unit_owner_rate_usd != null ? s.unit_owner_rate_usd : (cnt > 0 ? rev / cnt : 0)) || 0;
+      }
+      if (isAgent) {
+        const myP = parseFloat(s.agent_payout ?? s.agent_rate ?? s.my_payout ?? 0) || 0;
+        return Number(s.unit_agent_rate_usd != null ? s.unit_agent_rate_usd : (cnt > 0 ? myP / cnt : 0)) || 0;
+      }
+      const clPkr = s.client_amount_pkr != null
+        ? Number(s.client_amount_pkr)
+        : ((parseFloat(s.client_payout ?? s.client_rate ?? 0) || 0) * (Number(s.fx_usd_to_pkr) || fxRateForSort));
+      return Number(s.unit_client_rate_pkr != null ? s.unit_client_rate_pkr : (cnt > 0 ? clPkr / cnt : 0)) || 0;
+    }
+    if (key === 'my_payout' || key === 'payout') {
+      if (isOwner) return parseFloat(s.company_rate ?? s.company_payout ?? s.carrier_revenue ?? s.owner_revenue_usd ?? s.my_payout ?? 0) || 0;
+      if (isAgent) return parseFloat(s.agent_payout ?? s.agent_rate ?? s.my_payout ?? 0) || 0;
+      return s.client_amount_pkr != null
+        ? (Number(s.client_amount_pkr) || 0)
+        : round2((parseFloat(s.client_payout ?? s.client_amount ?? s.client_rate ?? 0) || 0) * (Number(s.fx_usd_to_pkr) || fxRateForSort));
+    }
+    if (key === 'agent_payout') {
+      return isOwner ? (parseFloat(s.agent_payout ?? s.agent_rate ?? 0) || 0) : 0;
+    }
+    if (key === 'client_payout') {
+      return isAgent ? (parseFloat(s.client_payout ?? s.client_rate ?? 0) || 0) : 0;
+    }
+    if (key === 'profit') {
+      if (isOwner) {
+        const myP = parseFloat(s.company_rate ?? s.company_payout ?? s.carrier_revenue ?? s.owner_revenue_usd ?? 0) || 0;
+        const agP = parseFloat(s.agent_payout ?? s.agent_rate ?? 0) || 0;
+        return parseFloat(s.owner_amount ?? s.profit ?? Math.max(0, myP - agP)) || 0;
+      }
+      if (isAgent) {
+        const agP = parseFloat(s.agent_payout ?? s.agent_rate ?? 0) || 0;
+        const clP = parseFloat(s.client_payout ?? s.client_rate ?? 0) || 0;
+        return parseFloat(s.agent_amount ?? Math.max(0, agP - clP)) || 0;
+      }
+      return 0;
+    }
+    if (key === 'cause' || key === 'status') {
+      return String(s.cause || (s.status === 'delivered' || s.status === 'success' ? 'Success' : (s.status || '')));
+    }
+    if (key === 'cycle') {
+      return String(s.clears_at || '');
+    }
+    return String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 19);
+  };
+
+  // Sort across the ENTIRE filtered list (default: timestamp descending)
+  if (reqSortBy && !group_by) {
+    list.sort((a, b) => {
+      const c = cmpSortVals(getSmsSortVal(a, reqSortBy), getSmsSortVal(b, reqSortBy), reqSortDir);
+      if (c !== 0) return c;
+      return (b.timestamp || '').localeCompare(a.timestamp || '');
+    });
+  } else {
+    list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  }
 
   const isExport = req.query.export === 'csv' || req.path.endsWith('/export');
   const fxRate = getUsdToPkrRate();
@@ -22463,7 +22604,33 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       }
 
       const groupedResult = Array.from(groups.values());
-      groupedResult.sort((a, b) => b.sms_count - a.sms_count);
+      if (reqSortBy) {
+        const mappedKey = (reqSortBy === 'daily' || reqSortBy === 'day') ? 'date' : (reqSortBy === 'service' ? 'cli' : reqSortBy);
+        const getGroupSortVal = (g) => {
+          if (['hour', 'date', 'month', 'year', 'provider', 'range', 'agent', 'client', 'number', 'cli'].includes(mappedKey)) {
+            if (mappedKey === 'client' && isOwner) return '';
+            if (mappedKey === 'agent' && !isOwner) return '';
+            return String(g[mappedKey] || '');
+          }
+          if (mappedKey === 'sms_count') return Number(g.sms_count || 0);
+          if (mappedKey === 'currency') return isClient ? 'PKR' : String(g.currency || 'USD');
+          if (mappedKey === 'my_payout' || mappedKey === 'payout') {
+            return isClient ? Number(g.client_payout_pkr || 0) : Number(g.payout || 0);
+          }
+          if (mappedKey === 'agent_payout') return isOwner ? Number(g.agent_payout || 0) : 0;
+          if (mappedKey === 'client_payout') return isAgent ? Number(g.client_payout || 0) : 0;
+          if (mappedKey === 'profit') return isClient ? 0 : Number(g.profit || 0);
+          if (mappedKey === 'cycle') return 'Monthly (30/5) {W}';
+          return Number(g.sms_count || 0);
+        };
+        groupedResult.sort((a, b) => {
+          const c = cmpSortVals(getGroupSortVal(a), getGroupSortVal(b), reqSortDir);
+          if (c !== 0) return c;
+          return (b.sms_count || 0) - (a.sms_count || 0);
+        });
+      } else {
+        groupedResult.sort((a, b) => b.sms_count - a.sms_count);
+      }
 
       // Global summary totals across all groups
       let totalSms = 0, totalDelivered = 0, totalFailed = 0, totalPayout = 0, totalAgentPayout = 0, totalClientPayout = 0, totalClientPayoutPkr = 0, totalProfit = 0;

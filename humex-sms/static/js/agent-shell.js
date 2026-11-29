@@ -21,36 +21,30 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#10b981', items: [
       ['Live Access', 'live-access', 'fa-tower-broadcast'],
   ] },
-  { t: "NUMBERS & INVENTORY", i: 'fa-sim-card', c: '#2563eb', items: [
+  { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['My Numbers', 'my-sms-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
-      ['Client Rate Set', 'client-rate-set', 'fa-tags'],
       ['Bulk Allocation', 'bulk-add', 'fa-cloud-arrow-up'],
       ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
   ] },
-  { t: "SMS & ANALYTICS", i: 'fa-chart-line', c: '#059669', items: [
+  { t: "CDR SMS", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'detailed-sms', 'fa-comment-sms'],
       ['Whitenoise Reports', 'cdr2', 'fa-tower-cell'],
   ] },
-  { t: "USERS & NOTIFICATIONS", i: 'fa-users', c: '#0284c7', items: [
+  { t: "CLIENT USERS", i: 'fa-users', c: '#0284c7', items: [
       ['Clients', 'my-clients', 'fa-users'],
-      ['Notifications', 'notifications', 'fa-bell'],
-  ] },
-  { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
-      ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
+      ['Client Rate Set', 'client-rate-set', 'fa-tags'],
+      ['Client Number Requests', 'client-requests', 'fa-sim-card'],
       ['Client Payment Requests', 'client-payment-requests', 'fa-money-bill-transfer'],
       ['Client Payment Tracker', 'client-payment-tracker', 'fa-bullseye'],
+      ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
+  ] },
+  { t: "MY PROFILE", i: 'fa-user-shield', c: '#4f46e5', items: [
+      ['My Profile', 'my-profile', 'fa-user'],
+      ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
       ['Statements', 'usd-statements', 'fa-file-invoice-dollar'],
-  ] },
-  { t: "CLIENT REQUESTS", i: 'fa-inbox', c: '#d97706', items: [
-      ['Client Number Requests', 'client-requests', 'fa-sim-card'],
-  ] },
-  { t: null, c: '#4f46e5', items: [
-      ['My Profile', 'my-profile', 'fa-user'],
-  ] },
-  { t: null, c: '#0d9488', items: [
-      ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
+      ['Notifications', 'notifications', 'fa-bell'],
   ] }
 ];
 
@@ -137,7 +131,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
       }
       const subItems = g.items.map(([label, page, icon]) => {
         const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
-        const hideSub = (page === 'cdr2' || page === 'notifications');
+        const hideSub = (page === 'cdr2');
         return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
               ${hideSub ? 'hidden style="display:none !important;"' : ''}
               onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">

@@ -55,15 +55,15 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "PLATFORM & SUPPORT", i: 'fa-sliders', c: '#7c3aed', items: [
       ['General & Brand Settings', 'general-settings', 'fa-gear'],
-      ['Notifications', 'notifications', 'fa-bell'],
       ['Communication Hub', 'announcements', 'fa-bullhorn'],
   ] },
   { t: "AGENT REQUESTS", i: 'fa-inbox', c: '#d97706', items: [
       ['Agent Number Requests', 'agent-requests', 'fa-sim-card'],
       ['Registration Requests', 'registration-requests', 'fa-user-plus'],
   ] },
-  { t: null, c: '#2563eb', items: [
+  { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
       ['My Profile', 'my-profile', 'fa-user'],
+      ['Notifications', 'notifications', 'fa-bell'],
   ] }
 ];
 
@@ -141,9 +141,7 @@ if (typeof window.Chart === 'undefined') {
     }
     const subItems = g.items.map(([label, page, icon]) => {
       const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`;
-      const hideSub = (page === 'notifications');
-      return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
-            ${hideSub ? 'hidden style="display:none !important;"' : ''}
+      return `<a class="zy-ssub-item" id="nav-${page}" data-page="${page}" href="${href}"
             onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
          <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>
        </a>`;

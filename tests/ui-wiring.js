@@ -227,46 +227,44 @@ assertCheck('client-shell.js flattens all folders into direct links with custom 
 assertCheck('owner-shell.js uses zyToggleGroup and aria-expanded for accordion groups and removes CLI Search',
   speedAdminJs.includes('zyToggleGroup') && speedAdminJs.includes('aria-expanded') && speedAdminJs.includes('aria-controls') && !speedAdminJs.includes("'cli-search'")
 );
-assertCheck('owner-shell.js defines bottom AGENT REQUESTS group and flattened direct My Profile link',
+assertCheck('owner-shell.js defines bottom AGENT REQUESTS and MY PROFILE folder (with Notifications)',
   speedAdminJs.includes('"AGENT REQUESTS"') &&
   speedAdminJs.includes("'payout-requests'") &&
   speedAdminJs.includes("'agent-requests'") &&
+  speedAdminJs.includes('"MY PROFILE"') &&
   speedAdminJs.includes("'my-profile'") &&
-  !speedAdminJs.includes('"MY PROFILE"')
+  speedAdminJs.includes("'notifications'")
 );
 
-// Agent menu items specification (Owner-aligned ZY_AGENT_MENU)
+// Agent menu items specification (reorganized Agent ZY_AGENT_MENU)
 assertCheck('agent-shell.js contains Dashboard in Agent menu', speedAgentJs.includes("'dashboard'"));
-assertCheck('agent-shell.js removes CLI Search from Agent menu', speedAgentJs.includes('"SMS & ANALYTICS"') && !speedAgentJs.includes("'access-search'"));
-assertCheck('agent-shell.js contains NUMBERS & INVENTORY group in Agent menu', speedAgentJs.includes('"NUMBERS & INVENTORY"'));
-assertCheck('agent-shell.js contains My Numbers, Ranges & Rate Card, Client Rate Set, Bulk Allocation under NUMBERS & INVENTORY',
+assertCheck('agent-shell.js removes CLI Search from Agent menu', speedAgentJs.includes('"CDR SMS"') && !speedAgentJs.includes("'access-search'"));
+assertCheck('agent-shell.js contains RANGES group in Agent menu with My Numbers, Ranges Add, Bulk Allocation, Blocked Numbers',
+  speedAgentJs.includes('"RANGES"') &&
   speedAgentJs.includes("'sms-ranges'") &&
   speedAgentJs.includes("'my-sms-numbers'") &&
-  speedAgentJs.includes("'client-rate-set'") &&
-  speedAgentJs.includes("'bulk-add'")
+  speedAgentJs.includes("'bulk-add'") &&
+  speedAgentJs.includes("'blocked-numbers'")
 );
 assertCheck('agent-shell.js removes SMS Test Panel from Agent menu', !speedAgentJs.includes("'smstest'") && !speedAgentJs.includes("'sms-test-panel'"));
-assertCheck('agent-shell.js contains USERS & NOTIFICATIONS group with Clients and Notifications',
-  speedAgentJs.includes('"USERS & NOTIFICATIONS"') &&
+assertCheck('agent-shell.js contains CLIENT USERS group with Clients, Client Rate Set, Client Requests, Payment Tracker & Allocation History',
+  speedAgentJs.includes('"CLIENT USERS"') &&
   speedAgentJs.includes("'my-clients'") &&
-  speedAgentJs.includes("'notifications'")
+  speedAgentJs.includes("'client-rate-set'") &&
+  speedAgentJs.includes("'client-requests'") &&
+  speedAgentJs.includes("'client-payment-requests'") &&
+  speedAgentJs.includes("'client-payment-tracker'") &&
+  speedAgentJs.includes("'allocation-history'")
 );
-assertCheck('agent-shell.js contains CDR & Statistics in Agent menu', speedAgentJs.includes('"SMS & ANALYTICS"') && speedAgentJs.includes("'detailed-sms'"));
-assertCheck('agent-shell.js contains PAYMENTS (My Payment Requests) and bottom CLIENT REQUESTS group in Agent menu',
-  speedAgentJs.includes('"PAYMENTS"') &&
+assertCheck('agent-shell.js contains CDR SMS group in Agent menu', speedAgentJs.includes('"CDR SMS"') && speedAgentJs.includes("'detailed-sms'"));
+assertCheck('agent-shell.js contains MY PROFILE folder with My Profile, My Payment Requests, Credit Notes, Statements & Notifications',
+  speedAgentJs.includes('"MY PROFILE"') &&
+  speedAgentJs.includes("'My Profile', 'my-profile'") &&
   speedAgentJs.includes('My Payment Requests') &&
   speedAgentJs.includes("'payment-requests'") &&
   speedAgentJs.includes("'credit-notes'") &&
   speedAgentJs.includes("'usd-statements'") &&
-  speedAgentJs.includes('"CLIENT REQUESTS"') &&
-  speedAgentJs.includes('Client Payment Requests') &&
-  speedAgentJs.includes("'client-payment-requests'") &&
-  speedAgentJs.includes('Client Number Requests') &&
-  speedAgentJs.includes("'client-requests'")
-);
-assertCheck('agent-shell.js flattens MY PROFILE into a single direct My Profile link and maps legacy profile routes',
-  !speedAgentJs.includes('"MY PROFILE"') &&
-  speedAgentJs.includes("'My Profile', 'my-profile'") &&
+  speedAgentJs.includes("'notifications'") &&
   speedAgentJs.includes("'profile-security': 'my-profile'") &&
   speedAgentJs.includes("'2fa': 'my-profile'") &&
   !speedAgentJs.includes("'api-tokens'") &&
@@ -1185,8 +1183,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     ['agent-shell.js', speedAgent, 'my-profile', 'audit-logs'],
     ['client-shell.js', speedClient, 'my-profile', 'audit-logs']
   ].forEach(([name, js, profileSlug, auditToken]) => {
-    assertCheck(`F2: ${name} flattens MY PROFILE folder into a single direct My Profile link (${profileSlug})`,
-      !js.includes('"MY PROFILE"') && (js.includes(`'My Profile', '${profileSlug}'`) || js.includes(`label: 'My Profile', page: '${profileSlug}'`))
+    assertCheck(`F2: ${name} includes MY PROFILE folder with My Profile link (${profileSlug})`,
+      (js.includes(`'My Profile', '${profileSlug}'`) || js.includes(`label: 'My Profile', page: '${profileSlug}'`)) &&
+      (name === 'client-shell.js' ? js.includes("groupId: 'sb-cl-profile'") : (js.includes('"MY PROFILE"') && js.includes("'notifications'")))
     );
     assertCheck(`F2: ${name} preserves route mappings for Password, 2FA & Audit Logs (and omits removed api-tokens)`,
       js.includes("'profile-security'") && js.includes("'2fa'") && !js.includes("'api-tokens'") && js.includes(auditToken)
@@ -1614,12 +1613,12 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
 
   // 13. Structural Refinements: Flat Profile, Split Payment & Request Queues, Target Relocation, Range Card Parity
   const sharedRouterJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-url-router.js'), 'utf8');
-  assertCheck('Refinement 13a: Owner bottom AGENT REQUESTS & Agent bottom CLIENT REQUESTS + My Payment Requests configured cleanly',
+  assertCheck('Refinement 13a: Owner bottom AGENT REQUESTS & Agent CLIENT USERS + MY PROFILE configured cleanly',
     speedAdminJs.includes('"AGENT REQUESTS"') &&
     speedAdminJs.includes('Agent Payment Requests') &&
     speedAdminJs.includes('Agent Number Requests') &&
     ownerEngineJs.includes('Agent Payment Requests') &&
-    speedAgentJs.includes('"CLIENT REQUESTS"') &&
+    speedAgentJs.includes('"CLIENT USERS"') &&
     speedAgentJs.includes('Client Payment Requests') &&
     speedAgentJs.includes('Client Number Requests') &&
     speedAgentJs.includes('My Payment Requests') &&

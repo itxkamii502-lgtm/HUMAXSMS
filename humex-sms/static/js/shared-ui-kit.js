@@ -4080,7 +4080,7 @@ window.zyRenderUnifiedDashboard = function (cfg) {
             ${wt.targetLabel ? `<div class="zy-ud-wt-target zy-ud-num">${zyEsc(wt.targetLabel)}</div>` : ''}
           </div>
           <div class="zy-ud-wt-right">
-            <div class="zy-ud-wt-status-txt">${zyEsc(wt.statusNote || '')}</div>
+            ${wt.statusNote ? `<div class="zy-ud-wt-status-txt">${zyEsc(wt.statusNote)}</div>` : ''}
             ${wtChips.length ? `<div class="zy-ud-wt-chips">${wtChips.map(c => `<span class="zy-ud-wt-chip zy-ud-num">${zyEsc(c)}</span>`).join('')}</div>` : ''}
           </div>
         </div>

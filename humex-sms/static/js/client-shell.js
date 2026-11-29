@@ -85,18 +85,27 @@ const ZY_CLIENT_ICONS = {
 };
 
 const ZY_CLIENT_MENU = [
-  { label: 'Dashboard', page: 'dashboard', color: '#1d4ed8', tint: 'rgba(29, 78, 216, 0.11)' },
-  { label: 'Ranges Add', page: 'sms-overview', color: '#059669', tint: 'rgba(5, 150, 105, 0.11)' },
-  { label: 'My Numbers', page: 'my-numbers', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)' },
-  { label: 'Show Report', page: 'my-sms', color: '#1d4ed8', tint: 'rgba(29, 78, 216, 0.11)' },
-  { label: 'Whitenoise Reports', page: 'cdr2', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.11)', hiddenByDefault: true },
-  { label: 'Live Access', page: 'live-access', color: '#10b981', tint: 'rgba(16, 185, 129, 0.12)', hiddenByDefault: true },
-  { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)', hiddenByDefault: true },
-  { label: 'Apps Method', page: 'apps-method', color: '#7c3aed', tint: 'rgba(124, 58, 237, 0.12)', hiddenByDefault: true },
-  { label: 'Notifications', page: 'news', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)', hiddenByDefault: true },
-  { label: 'Payment Requests', page: 'payout-requests', color: '#059669', tint: 'rgba(5, 150, 105, 0.11)' },
-  { label: 'Credit Notes', page: 'my-earnings', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.11)' },
-  { label: 'My Profile', page: 'my-profile', color: '#1d4ed8', tint: 'rgba(29, 78, 216, 0.11)' }
+  { label: 'Dashboard', page: 'dashboard', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)' },
+  { label: 'Ranges Add', page: 'sms-overview', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
+  { label: 'My Numbers', page: 'my-numbers', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)' },
+  { label: 'Show Report', page: 'my-sms', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
+  { label: 'Whitenoise Reports', page: 'cdr2', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)', hiddenByDefault: true },
+  { label: 'Live Access', page: 'live-access', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)', hiddenByDefault: true },
+  { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
+  { label: 'Apps Method', page: 'apps-method', color: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', hiddenByDefault: true },
+  { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)', hiddenByDefault: true },
+  {
+    label: 'My Profile',
+    groupId: 'sb-cl-profile',
+    icon: 'my-profile',
+    color: '#2563eb',
+    tint: 'rgba(37, 99, 235, 0.14)',
+    children: [
+      { label: 'My Profile', page: 'my-profile', color: '#2563eb' },
+      { label: 'Payment Requests', page: 'payout-requests', color: '#10b981' },
+      { label: 'Credit Notes', page: 'my-earnings', color: '#0d9488' }
+    ]
+  }
 ];
 const ZY_LABELS = {
   'dashboard': 'Dashboard',
@@ -150,6 +159,26 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
   if (side) {
     side.classList.add('zy-sidenav-flat');
     side.innerHTML = ZY_CLIENT_MENU.map((item) => {
+      if (Array.isArray(item.children) && item.children.length) {
+        const grpSvg = ZY_CLIENT_ICONS[item.icon] || ZY_CLIENT_ICONS['my-profile'];
+        const subHtml = item.children.map((sub) => {
+          const subSvg = ZY_CLIENT_ICONS[sub.page] || ZY_CLIENT_ICONS['my-profile'];
+          const subHref = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(sub.page) : `/ints/client/${sub.page}`;
+          return `<a class="zy-ssub-item" id="nav-${sub.page}" data-page="${sub.page}" href="${subHref}"
+                onclick="return window.zyNavClick ? window.zyNavClick(event, '${sub.page}') : (event.preventDefault(), loadPage('${sub.page}'), false)">
+             <span class="zy-sub-ic zy-cl-sub-ic" style="--ic-fg:${sub.color};" aria-hidden="true">${subSvg}</span>
+             <span class="zy-sub-txt">${sub.label}</span>
+           </a>`;
+        }).join('');
+        return `<div class="zy-snav zy-snav-direct" id="grp-cl-profile" role="button" tabindex="0" aria-expanded="false" aria-controls="${item.groupId}"
+                     onclick="zyToggleGroup('${item.groupId}', this)"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();zyToggleGroup('${item.groupId}', this);}">
+                  <span class="zy-ic zy-cl-ic-box" style="--ic-fg:${item.color};--ic-bg:${item.tint};">${grpSvg}</span>
+                  <span class="zy-snav-lbl">${item.label}</span>
+                  <i class="fas fa-chevron-down zy-caret" aria-hidden="true"></i>
+                </div>
+                <div class="zy-ssub" id="${item.groupId}" role="region">${subHtml}</div>`;
+      }
       const svg = ZY_CLIENT_ICONS[item.page] || ZY_CLIENT_ICONS.dashboard;
       const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(item.page) : `/ints/client/${item.page}`;
       return `<a class="zy-snav nav-item zy-snav-direct${item.hiddenByDefault ? ' zy-nav-hidden' : ''}" id="nav-${item.page}" data-page="${item.page}" href="${href}"
@@ -379,7 +408,6 @@ pgDashboard = async function () {
     const wtRaw = p.weekly_target || {};
     const wtStart = wtRaw.week_start || p.week_start || '';
     const wtEnd = wtRaw.week_end || p.week_end || '';
-    const wtNextMon = wtRaw.next_monday || p.next_monday || 'Monday';
     const wtEarned = Number(wtRaw.earned_pkr != null ? wtRaw.earned_pkr : (p.profit_week_pkr || 0));
     const wtThisWeekOnly = Number(wtRaw.this_week_only_pkr != null ? wtRaw.this_week_only_pkr : (p.profit_week_pkr || 0));
     const wtPendingUnpaid = Number(wtRaw.pending_unpaid_pkr != null ? wtRaw.pending_unpaid_pkr : (wtRaw.carried_over_pkr || 0));
@@ -387,9 +415,6 @@ pgDashboard = async function () {
     const wtCombinedWeeks = Number(wtRaw.combined_weeks_count || (wtCarried > 0.01 ? 2 : 1));
     const wtPrevReady = Number(wtRaw.prev_weeks_ready_pkr || 0);
     const wtReqWindowOpen = Boolean(wtRaw.request_window_open);
-    const wtWindowEnd = wtRaw.window_end_date || '';
-    const wtNextWinStart = wtRaw.next_window_start || wtNextMon;
-    const wtNextWinEnd = wtRaw.next_window_end || wtNextMon;
     const wtTarget = Number(wtRaw.target_pkr != null ? wtRaw.target_pkr : 1500);
     const wtRemaining = Number(wtRaw.remaining_pkr != null ? wtRaw.remaining_pkr : Math.max(0, wtTarget - wtEarned));
     const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : (wtTarget > 0 ? Math.min(100, (wtEarned / wtTarget) * 100) : 0));
@@ -401,48 +426,45 @@ pgDashboard = async function () {
     const wtBreakdown = Array.isArray(wtRaw.week_breakdown) ? wtRaw.week_breakdown : [];
 
     let wtBadgeText = `${wtRawPct.toFixed(1)}%`;
-    let wtStatusNote = `${fmtPkr(wtRemaining)} remaining to complete target`;
+    let wtStatusNote = '';
     let wtBadgeTone = '';
     if (wtStatus === 'paid') {
-      wtBadgeText = 'Paid This Week';
+      wtBadgeText = 'Paid';
       wtStatusNote = `Settled ${fmtPkr(wtRaw.week_paid_pkr || wtEarned)}`;
     } else if (wtStatus === 'partial') {
-      wtBadgeText = 'Partially Paid';
-      wtStatusNote = `Paid ${fmtPkr(wtRaw.week_paid_pkr || 0)} · Window ${wtNextWinStart}–${wtNextWinEnd}`;
+      wtBadgeText = 'Partial';
+      wtStatusNote = `Paid ${fmtPkr(wtRaw.week_paid_pkr || 0)}`;
       wtBadgeTone = 'amber';
     } else if (wtStatus === 'pending') {
-      wtBadgeText = 'Payout Pending';
-      wtStatusNote = 'Request queued for acceptance';
+      wtBadgeText = 'Pending';
+      wtStatusNote = 'Payout requested';
       wtBadgeTone = 'amber';
     } else if (wtReqWindowOpen && wtPrevReady > 0 && (wtTarget <= 0 || wtPrevReady >= wtTarget)) {
-      wtBadgeText = '2-Day Window Open';
-      wtStatusNote = `Mon–Tue Window Open: ${fmtPkr(wtPrevReady)} combined unpaid ready — request by Tue ${wtWindowEnd} (total paid together, else attaches to this week)`;
+      wtBadgeText = 'Ready to Request';
+      wtStatusNote = `Ready: ${fmtPkr(wtPrevReady)}`;
       wtBadgeTone = 'amber';
     } else if (wtCarried > 0) {
       if (wtReached) {
-        wtBadgeText = wtOver > 0 ? `${wtCombinedWeeks} Wks · Above Target` : `${wtCombinedWeeks} Wks · Target Done`;
-        wtStatusNote = wtOver > 0
-          ? `This Week ${fmtPkr(wtThisWeekOnly)} + Pending Previous ${fmtPkr(wtPendingUnpaid)} = +${fmtPkr(wtOver)} above target · Next 2-day window: ${wtNextWinStart} → ${wtNextWinEnd}`
-          : `This Week ${fmtPkr(wtThisWeekOnly)} + Pending Previous ${fmtPkr(wtPendingUnpaid)} · Next 2-day window: ${wtNextWinStart} → ${wtNextWinEnd}`;
+        wtBadgeText = wtOver > 0 ? `${wtCombinedWeeks} Wks · +${fmtPkr(wtOver)}` : `${wtCombinedWeeks} Wks · Done`;
       } else {
         wtBadgeText = `${wtCombinedWeeks} Wks · ${wtRawPct.toFixed(1)}%`;
-        wtStatusNote = `This Week ${fmtPkr(wtThisWeekOnly)} + Pending Previous ${fmtPkr(wtPendingUnpaid)} (${fmtPkr(wtRemaining)} left to hit target)`;
         wtBadgeTone = 'amber';
       }
     } else if (wtReached) {
-      wtBadgeText = wtOver > 0 ? `+${fmtPkr(wtOver)} Above Target` : 'Target Completed';
-      wtStatusNote = `2-day request window: Mon ${wtNextWinStart} → Tue ${wtNextWinEnd} (if skipped, attaches to next week)`;
+      wtBadgeText = wtOver > 0 ? `+${fmtPkr(wtOver)}` : 'Target Done';
     }
 
     const wtMeta = [
-      `This Week (Mon–Sun): ${fmtPkr(wtThisWeekOnly)} (${wtWeekSms.toLocaleString()} SMS)`
+      `This Week: ${fmtPkr(wtThisWeekOnly)} (${wtWeekSms.toLocaleString()} SMS)`
     ];
     if (wtPendingUnpaid > 0.01) {
-      wtMeta.push(`Pending Unpaid Attached: +${fmtPkr(wtPendingUnpaid)}`);
-    } else if (wtTarget > 0 && !wtReached) {
-      wtMeta.push(`Left: ${fmtPkr(wtRemaining)}`);
+      wtMeta.push(`Pending: +${fmtPkr(wtPendingUnpaid)}`);
     }
-    wtMeta.push(`2-Day Window: ${wtNextWinStart}–${wtNextWinEnd}`);
+    if (wtTarget > 0 && !wtReached && wtStatus !== 'paid') {
+      wtMeta.push(`Left: ${fmtPkr(wtRemaining)}`);
+    } else if (wtReached && wtOver > 0.01 && wtStatus !== 'paid') {
+      wtMeta.push(`Extra: +${fmtPkr(wtOver)}`);
+    }
 
     const attachedRows = wtBreakdown
       .filter(rw => rw && (rw.is_current_week || Number(rw.unpaid_pkr || 0) > 0.01))
@@ -454,10 +476,13 @@ pgDashboard = async function () {
         const tone = st === 'window_open_ready' || (isCur && rw.target_met)
           ? 'ready'
           : (!isCur ? 'amber' : '');
+        const shortLabel = isCur
+          ? (rw.target_met ? 'Target Hit' : 'This Week')
+          : (st === 'window_open_ready' ? 'Ready' : 'Pending');
         return {
           range: rw.week_start === 'Prior' ? 'Prior Balance' : `${rw.week_start} → ${rw.week_end}`,
           sms: Number(rw.sms_count || 0),
-          label: rw.status_label || (isCur ? 'This Week' : 'Pending Attached'),
+          label: shortLabel,
           amountText: fmtPkr(amt),
           isPending: !isCur && st !== 'window_open_ready',
           tone
@@ -465,10 +490,10 @@ pgDashboard = async function () {
       });
 
     const clientWeeklyTarget = {
-      title: wtPendingUnpaid > 0.01 ? `Weekly Target (${wtCombinedWeeks} Weeks Combined)` : 'Weekly Target (Mon–Sun UTC)',
-      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
+      title: wtPendingUnpaid > 0.01 ? `Weekly Target (${wtCombinedWeeks} Wks)` : 'Weekly Target',
+      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd}` : 'Mon–Sun',
       primaryValue: fmtPkr(wtPendingUnpaid > 0.01 && wtCarried <= 0.01 ? (wtThisWeekOnly + wtPendingUnpaid) : wtEarned),
-      targetLabel: wtTarget > 0 ? `/ ${fmtPkr(wtTarget)} target` : 'Mon–Sun API Earnings',
+      targetLabel: wtTarget > 0 ? `/ ${fmtPkr(wtTarget)}` : 'Mon–Sun',
       statusNote: wtStatusNote,
       badgeText: wtBadgeText,
       badgeTone: wtBadgeTone,
@@ -477,8 +502,8 @@ pgDashboard = async function () {
       reached: wtReached || wtStatus === 'paid' || (wtReqWindowOpen && wtPrevReady >= wtTarget),
       metaItems: wtMeta,
       attachedBox: (wtPendingUnpaid > 0.01 || attachedRows.length > 1) ? {
-        heading: 'Weekly Mon–Sun Reports & Pending Attached Balance',
-        rightLabel: wtPendingUnpaid > 0.01 ? `Pending Previous Weeks: ${fmtPkr(wtPendingUnpaid)}` : '',
+        heading: 'Weekly Breakdown',
+        rightLabel: wtPendingUnpaid > 0.01 ? `Pending: ${fmtPkr(wtPendingUnpaid)}` : '',
         rows: attachedRows
       } : null,
       page: 'payout-requests'

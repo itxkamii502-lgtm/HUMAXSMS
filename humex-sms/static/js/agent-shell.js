@@ -9,7 +9,7 @@ const ZY_LOGO_SRC = window.ZY_LOGO_SRC || '/static/img/humex-sms-logo.png';
 
 /* ── Agent menu model (exact Owner folder structure) ───────── */
 const ZY_AGENT_MENU = [
-  { t: null, c: '#1d4ed8', items: [
+  { t: null, c: '#2563eb', items: [
       ['Dashboard', 'dashboard', 'fa-gauge-high'],
   ] },
   { t: null, c: '#0284c7', items: [
@@ -21,7 +21,7 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#10b981', items: [
       ['Live Access', 'live-access', 'fa-tower-broadcast'],
   ] },
-  { t: "NUMBERS & INVENTORY", i: 'fa-sim-card', c: '#1d4ed8', items: [
+  { t: "NUMBERS & INVENTORY", i: 'fa-sim-card', c: '#2563eb', items: [
       ['My Numbers', 'my-sms-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Client Rate Set', 'client-rate-set', 'fa-tags'],
@@ -36,20 +36,20 @@ const ZY_AGENT_MENU = [
       ['Clients', 'my-clients', 'fa-users'],
       ['Notifications', 'notifications', 'fa-bell'],
   ] },
-  { t: "PAYMENTS", i: 'fa-wallet', c: '#059669', items: [
+  { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
       ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
       ['Client Payment Requests', 'client-payment-requests', 'fa-money-bill-transfer'],
       ['Client Payment Tracker', 'client-payment-tracker', 'fa-bullseye'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
       ['Statements', 'usd-statements', 'fa-file-invoice-dollar'],
   ] },
-  { t: "CLIENT REQUESTS", i: 'fa-inbox', c: '#0d9488', items: [
+  { t: "CLIENT REQUESTS", i: 'fa-inbox', c: '#d97706', items: [
       ['Client Number Requests', 'client-requests', 'fa-sim-card'],
   ] },
-  { t: null, c: '#1d4ed8', items: [
+  { t: null, c: '#4f46e5', items: [
       ['My Profile', 'my-profile', 'fa-user'],
   ] },
-  { t: null, c: '#0284c7', items: [
+  { t: null, c: '#0d9488', items: [
       ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
   ] }
 ];
@@ -130,7 +130,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
           return `<a class="zy-snav nav-item${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
                 ${hideDef ? 'hidden style="display:none !important;"' : ''}
                 onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
-             <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}" style="color:${g.c}"></i></span><span class="zy-snav-txt">${label}</span>
+             <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}"></i></span><span class="zy-snav-txt">${label}</span>
              <i class="fas fa-chevron-right zy-caret zy-caret-sm"></i>
            </a>`;
         }).join('');
@@ -147,10 +147,10 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
       return `<div class="zy-snav" id="grp-agt-${gi}" role="button" tabindex="0" aria-expanded="false" aria-controls="sb-${gi}"
                    onclick="zyToggleGroup('sb-${gi}', this)"
                    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();zyToggleGroup('sb-${gi}', this);}">
-                <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${g.i || 'fa-layer-group'}" style="color:${g.c}"></i></span><span class="zy-snav-txt">${g.t}</span>
+                <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${g.i || 'fa-layer-group'}"></i></span><span class="zy-snav-txt">${g.t}</span>
                 <i class="fas fa-chevron-down zy-caret"></i>
               </div>
-              <div class="zy-ssub" id="sb-${gi}" role="region">${subItems}</div>`;
+              <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
     }).join('');
   }
 
@@ -342,66 +342,13 @@ pgDashboard = async function () {
 
     const dashAlertHtml = '';
 
-    const wtRaw = p.weekly_target || {};
-    const wtStart = wtRaw.week_start || p.week_start || '';
-    const wtEnd = wtRaw.week_end || p.week_end || '';
-    const fmtPkr = v => `Rs. ${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-    const hasCap = Boolean(wtRaw.has_budget_cap && Number(wtRaw.target_pkr || 0) > 0);
-    const perClientTarget = Number(wtRaw.per_client_target_pkr || 1500);
-    const reachedCnt = Number(wtRaw.reached_clients_count || 0);
-    const totalClientsCnt = Number(wtRaw.total_clients_count != null ? wtRaw.total_clients_count : clientList.length);
-    const clientWeekPkr = Number(wtRaw.client_week_total_pkr != null ? wtRaw.client_week_total_pkr : (p.weekly_pkr_used || 0));
-    const carriedCnt = Number(wtRaw.carried_clients_count || 0);
-    const totalCarriedPkr = Number(wtRaw.total_carried_pkr || 0);
-    const reqWinOpen = Boolean(wtRaw.request_window_open);
-    const winStart = wtRaw.window_start_date || wtStart;
-    const winEnd = wtRaw.window_end_date || '';
-    const nextWinStart = wtRaw.next_window_start || '';
-    const nextWinEnd = wtRaw.next_window_end || '';
-    const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
-    const wtReached = Boolean(wtRaw.reached);
-    const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : 0);
-    const wtRawPct = Number(wtRaw.raw_percent != null ? wtRaw.raw_percent : wtPct);
-    const wtStatusNote = hasCap
-      ? (wtReached ? 'Weekly Target Completed' : `${fmtPkr(wtRaw.remaining_pkr || 0)} remaining`)
-      : (carriedCnt > 0
-          ? `${carriedCnt} client(s) rolled over (${fmtPkr(totalCarriedPkr)} combined) · ${reqWinOpen ? `2-Day Req Window Open (${winStart}–${winEnd})` : `Next 2-Day Window: ${nextWinStart}–${nextWinEnd}`}`
-          : (wtReached && totalClientsCnt > 0
-              ? `All Clients Completed · ${reqWinOpen ? `Req Window Open (${winStart}–${winEnd})` : `Next Window: ${nextWinStart}–${nextWinEnd}`}`
-              : `Mon–Sun Client API: ${fmtPkr(clientWeekPkr)}`));
-    const wtMeta = [
-      `API SMS: ${wtWeekSms.toLocaleString()}`,
-      `Client PKR: ${fmtPkr(clientWeekPkr)}`,
-      `Reached: ${reachedCnt}/${totalClientsCnt}`,
-      reqWinOpen ? 'Req Window: Open (Mon–Tue)' : `Next Window: ${nextWinStart || 'Mon'}`
-    ];
-    if (carriedCnt > 0) wtMeta.push(`Carried: ${fmtPkr(totalCarriedPkr)}`);
-    const agentWeeklyTarget = {
-      title: 'Weekly Target (Mon–Sun UTC)',
-      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
-      primaryValue: hasCap ? fmtPkr(wtRaw.earned_pkr || 0) : `${reachedCnt} / ${totalClientsCnt} Clients`,
-      targetLabel: hasCap
-        ? `/ ${fmtPkr(wtRaw.target_pkr || 0)} target`
-        : `Per-Client Target: ${fmtPkr(perClientTarget)}`,
-      statusNote: wtStatusNote,
-      badgeText: wtReached
-        ? 'Target Completed'
-        : (reachedCnt > 0 ? `${reachedCnt} Ready` : `${wtRawPct.toFixed(1)}%`),
-      badgeTone: (!wtReached && (reachedCnt > 0 || carriedCnt > 0)) ? 'amber' : '',
-      percent: wtPct,
-      displayPercent: wtRawPct,
-      reached: wtReached,
-      metaItems: wtMeta,
-      page: 'client-payment-tracker'
-    };
-
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Agent',
         alertHtml: dashAlertHtml,
         showQuickAccess: false,
-        weeklyTarget: agentWeeklyTarget,
+        weeklyTarget: null,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'detailed-sms',
         notificationsRoute: 'notifications',

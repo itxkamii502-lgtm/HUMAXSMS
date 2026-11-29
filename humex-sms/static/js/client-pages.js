@@ -1536,6 +1536,16 @@ async function pgClientPaymentRequests() {
   const weeklyPendingPkr = ww ? Number(ww.pending_pkr || 0) : pendingHoldPkr;
   const weeklyThisWeekLockedPkr = ww && ww.this_week_pkr != null ? Number(ww.this_week_pkr || 0) : thisWeekPkr;
   const weeklyNextMonday = ww?.next_monday_date || 'Next Monday';
+  const weeklyTargetPkr = Number(ww?.target_pkr || minPayoutPkr || 1500);
+  const weeklyReqWindowOpen = ww ? Boolean(ww.request_window_open) : true;
+  const weeklyWindowEnd = ww?.window_end_date || '';
+  const weeklyNextWinStart = ww?.next_window_start || weeklyNextMonday;
+  const weeklyNextWinEnd = ww?.next_window_end || weeklyNextMonday;
+  const weeklyPrevUnpaidPkr = Number(ww?.prev_weeks_unpaid_pkr || 0);
+  const weeklyCarriedOverPkr = Number(ww?.carried_over_pkr || 0);
+  const weeklyCombinedPkr = ww && ww.combined_week_pkr != null ? Number(ww.combined_week_pkr || 0) : weeklyThisWeekLockedPkr;
+  const weeklyCombinedWeeks = Number(ww?.combined_weeks_count || (weeklyCarriedOverPkr > 0.01 ? 2 : 1));
+  const weeklyCanRequestNow = weeklyReqWindowOpen && weeklyAvailPkr > 0 && (weeklyTargetPkr <= 0 || weeklyPrevUnpaidPkr + 1e-6 >= weeklyTargetPkr);
   const monthlyAvailPkr = mw ? Number(mw.available_pkr || 0) : 0;
   const monthlyHeldPkr = mw ? Number(mw.held_pkr || 0) : 0;
   const monthlyPendingPkr = mw ? Number(mw.pending_pkr || 0) : 0;
@@ -1641,16 +1651,82 @@ async function pgClientPaymentRequests() {
       </div>` : `
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.04);display:flex;flex-direction:column;justify-content:space-between;min-height:132px;">
         <div>
-          <div style="font-size:11.5px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.3px;">This Week Mon-Sun (PKR)</div>
-          <div style="font-size:24px;font-weight:800;color:#2563eb;margin:4px 0 6px;font-variant-numeric:tabular-nums;">Rs. <span id="cpr-week-val">${thisWeekPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>
-          <div style="font-size:11.5px;color:#64748b;display:flex;align-items:center;gap:4px;">
-            <i class="fas fa-calendar-alt" style="color:#8b5cf6;"></i> <span>${zyEsc(weekRangeStr)}</span>
+          <div style="font-size:11.5px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.3px;">${weeklyCarriedOverPkr > 0 ? `Running Pool (${weeklyCombinedWeeks} Wks Combined)` : 'This Week Mon-Sun (PKR)'}</div>
+          <div style="font-size:24px;font-weight:800;color:#2563eb;margin:4px 0 6px;font-variant-numeric:tabular-nums;">Rs. <span id="cpr-week-val">${(weeklyCarriedOverPkr > 0 ? weeklyCombinedPkr : thisWeekPkr).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>
+          <div style="font-size:11.5px;color:#64748b;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span><i class="fas fa-calendar-alt" style="color:#8b5cf6;"></i> ${zyEsc(weekRangeStr)}</span>
+            ${weeklyCarriedOverPkr > 0 ? `<span style="color:#4338ca;font-weight:700;">· Carried +Rs. ${weeklyCarriedOverPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })} + This Wk Rs. ${weeklyThisWeekLockedPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>` : ''}
           </div>
         </div>
         <div style="margin-top:12px;font-size:11.5px;color:#059669;font-weight:600;display:flex;align-items:center;gap:5px;">
-          <i class="fas fa-check-circle"></i> Settled directly in PKR by your Agent
+          <i class="fas fa-check-circle"></i> ${weeklyCarriedOverPkr > 0 ? `Next 2-day window: ${zyEsc(weeklyNextWinStart)} → ${zyEsc(weeklyNextWinEnd)}` : 'Settled directly in PKR by your Agent'}
         </div>
       </div>`;
+
+  const weeklyBadgeHtml = weeklyCanRequestNow
+    ? `<span class="badge" style="background:#dcfce7;color:#047857;border:1px solid #86efac;font-size:10px;font-weight:700;">2-DAY WINDOW OPEN · MON–TUE</span>`
+    : (weeklyCarriedOverPkr > 0
+        ? `<span class="badge" style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;font-size:10px;font-weight:700;">ATTACHED · ${weeklyCombinedWeeks} WKS COMBINED</span>`
+        : `<span class="badge badge-blue" style="font-size:10px;font-weight:700;">WEEKLY (7/3) · API</span>`);
+
+  const weeklyLockLabel = !weeklyReqWindowOpen
+    ? (weeklyCarriedOverPkr > 0
+        ? `2-Day Window Closed · Rolled Over (Next: ${zyEsc(weeklyNextWinStart)})`
+        : `Window Closed · Opens Mon ${zyEsc(weeklyNextWinStart)}`)
+    : (weeklyPrevUnpaidPkr > 0 && weeklyTargetPkr > 0 && weeklyPrevUnpaidPkr < weeklyTargetPkr
+        ? `Below Target (Rs. ${zyFmtMoney(weeklyPrevUnpaidPkr, 0)}/${zyFmtMoney(weeklyTargetPkr, 0)}) · Attached`
+        : (weeklyThisWeekLockedPkr > 0 ? `Unlocks Mon ${zyEsc(weeklyNextMonday)}` : 'No Completed-Week Balance'));
+
+  const weekBreakdown = Array.isArray(ww?.week_breakdown) ? ww.week_breakdown : [];
+  const weeklyPendingUnpaidPkr = Number(ww?.pending_unpaid_pkr != null ? ww.pending_unpaid_pkr : weeklyPrevUnpaidPkr);
+  const weeklyCombinedPoolTotal = Math.round((weeklyThisWeekLockedPkr + weeklyPendingUnpaidPkr) * 100) / 100;
+  const weeklyBreakdownHtml = weekBreakdown.length ? `
+    <div class="zy-panel" style="margin-bottom:16px;">
+      <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span><i class="fas fa-calendar-week" style="color:#2563eb;margin-right:6px;"></i> Weekly (Mon–Sun) Reports &amp; Pending Unpaid Payment</span>
+        <span style="font-size:12px;font-weight:700;color:${weeklyPendingUnpaidPkr > 0 ? '#b45309' : '#059669'};">
+          Pending Previous Weeks: Rs. ${zyFmtMoney(weeklyPendingUnpaidPkr, 2)} PKR · Combined Pool: Rs. ${zyFmtMoney(weeklyCombinedPoolTotal, 2)} PKR
+        </span>
+      </div>
+      <div class="zy-panel-body" style="padding:10px 14px;">
+        <div class="zy-table-wrap">
+          <table class="zy-table">
+            <thead>
+              <tr>
+                <th>Week (Mon–Sun UTC)</th>
+                <th>SMS Count</th>
+                <th>Week Earned (PKR)</th>
+                <th>Unpaid / Attached (PKR)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${weekBreakdown.map(rw => {
+                const isCur = Boolean(rw.is_current_week);
+                const unpaidAmt = isCur ? Number(rw.earned_pkr || 0) : Number(rw.unpaid_pkr || 0);
+                const badgeCls = rw.status === 'window_open_ready'
+                  ? 'badge-green'
+                  : (isCur ? 'badge-blue' : (unpaidAmt > 0 ? 'badge-amber' : 'badge-grey'));
+                return `
+                  <tr>
+                    <td><strong>${zyEsc(rw.week_start)}${rw.week_start === 'Prior' ? ' Balance' : ` → ${zyEsc(rw.week_end)}`}</strong></td>
+                    <td class="zy-ud-num">${Number(rw.sms_count || 0).toLocaleString()}</td>
+                    <td class="zy-ud-num">Rs. ${zyFmtMoney(Number(rw.earned_pkr || 0), 2)}</td>
+                    <td class="zy-ud-num" style="font-weight:700;color:${unpaidAmt > 0 ? (isCur ? '#2563eb' : '#d97706') : '#64748b'};">Rs. ${zyFmtMoney(unpaidAmt, 2)}</td>
+                    <td><span class="badge ${badgeCls}">${zyEsc(rw.status_label || rw.status || '—')}</span></td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${weeklyPendingUnpaidPkr > 0 ? `
+          <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;font-size:12px;color:#92400e;">
+            <i class="fas fa-link" style="margin-right:5px;"></i>
+            <strong>Pending Unpaid Attachment:</strong> Rs. ${zyFmtMoney(weeklyPendingUnpaidPkr, 2)} PKR from previous week(s) stays attached with This Week (Rs. ${zyFmtMoney(weeklyThisWeekLockedPkr, 2)}). During any 2-day Mon–Tue request window (when total ≥ Rs. ${zyFmtMoney(weeklyTargetPkr, 0)}), all accumulated previous weeks are requested together as <strong>one combined payout</strong>.
+          </div>
+        ` : ''}
+      </div>
+    </div>` : '';
 
   c.innerHTML = `
     <div class="page-header">
@@ -1664,25 +1740,28 @@ async function pgClientPaymentRequests() {
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(290px, 1fr));gap:12px;margin-bottom:16px;">
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #bfdbfe;background:#ffffff;box-shadow:0 1px 3px rgba(37,99,235,0.05);display:flex;flex-direction:column;justify-content:space-between;min-height:132px;">
         <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div style="font-size:11.5px;font-weight:700;color:#1d4ed8;text-transform:uppercase;letter-spacing:0.3px;">Weekly (API) Balance (PKR)</div>
-            <span class="badge badge-blue" style="font-size:10px;font-weight:700;">WEEKLY (7/3) · API</span>
+            ${weeklyBadgeHtml}
           </div>
-          <div style="font-size:24px;font-weight:800;color:${weeklyAvailPkr > 0 ? '#059669' : '#0f172a'};margin:4px 0 6px;font-variant-numeric:tabular-nums;">Rs. <span id="cpr-bal-val">${weeklyAvailPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span> <span style="font-size:11.5px;font-weight:600;color:#64748b;">previous weeks</span></div>
+          <div style="font-size:24px;font-weight:800;color:${weeklyCanRequestNow ? '#059669' : '#0f172a'};margin:4px 0 6px;font-variant-numeric:tabular-nums;">Rs. <span id="cpr-bal-val">${weeklyAvailPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span> <span style="font-size:11.5px;font-weight:600;color:#64748b;">${weeklyCanRequestNow ? 'combined ready in 2-day window' : 'requestable now'}</span></div>
           <div style="font-size:11.5px;color:#64748b;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span><i class="fas fa-info-circle" style="color:#0ea5e9;"></i> Min payout: <strong>Rs. ${zyFmtMoney(minPayoutPkr, 2)} PKR</strong></span>
-            <span>· <i class="fas fa-lock" style="color:#d97706;"></i> This Week (Unlocks Mon ${zyEsc(weeklyNextMonday)}): <b>Rs. ${weeklyThisWeekLockedPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b></span>
-            ${weeklyPendingPkr > 0 ? `<span style="color:#d97706;">· Pending: <b>Rs. ${zyFmtMoney(weeklyPendingPkr, 2)}</b></span>` : ''}
+            <span><i class="fas fa-bullseye" style="color:#0ea5e9;"></i> Target: <strong>Rs. ${zyFmtMoney(weeklyTargetPkr, 0)} PKR</strong></span>
+            ${weeklyCanRequestNow ? `<span>· <i class="fas fa-clock" style="color:#059669;"></i> Request ALL combined by <b>Tue ${zyEsc(weeklyWindowEnd)}</b> (or attaches to current week)</span>` : ''}
+            ${weeklyCarriedOverPkr > 0
+              ? `<span>· <i class="fas fa-link" style="color:#d97706;"></i> <b>${weeklyCombinedWeeks} Wks Attached</b>: Pending Prev <b>Rs. ${weeklyCarriedOverPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b> + This Wk <b>Rs. ${weeklyThisWeekLockedPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b> = <b>Rs. ${weeklyCombinedPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b> (Next Window: <b>${zyEsc(weeklyNextWinStart)} → ${zyEsc(weeklyNextWinEnd)}</b>)</span>`
+              : `<span>· <i class="fas fa-lock" style="color:#d97706;"></i> This Week (Unlocks Mon ${zyEsc(weeklyNextMonday)}): <b>Rs. ${weeklyThisWeekLockedPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b></span>`}
+            ${weeklyPendingPkr > 0 ? `<span style="color:#d97706;">· Requested Pending: <b>Rs. ${zyFmtMoney(weeklyPendingPkr, 2)}</b></span>` : ''}
           </div>
         </div>
         <div style="margin-top:12px;">
-          ${weeklyAvailPkr > 0 ? `
-            <button type="button" class="sp-btn-primary" style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;display:inline-flex;align-items:center;gap:6px;background:#10b981;border:none;color:#fff;cursor:pointer;" onclick="zyClientRequestPayoutModal(${weeklyAvailPkr}, ${minPayoutPkr}, 'weekly')">
-              <i class="fas fa-paper-plane"></i> Request Weekly (API) Payout
+          ${weeklyCanRequestNow ? `
+            <button type="button" class="sp-btn-primary" style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;display:inline-flex;align-items:center;gap:6px;background:#10b981;border:none;color:#fff;cursor:pointer;" onclick="zyClientRequestPayoutModal(${weeklyAvailPkr}, ${weeklyTargetPkr}, 'weekly')">
+              <i class="fas fa-paper-plane"></i> Request Combined Weekly Payout (Rs. ${zyFmtMoney(weeklyAvailPkr, 2)})
             </button>
           ` : `
-            <button type="button" disabled style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;display:inline-flex;align-items:center;gap:6px;background:#e2e8f0;border:none;color:#64748b;cursor:not-allowed;" title="Current week's earnings unlock on Monday (${zyEsc(weeklyNextMonday)}) after this week finishes">
-              <i class="fas fa-lock"></i> ${weeklyThisWeekLockedPkr > 0 ? `Unlocks Mon ${zyEsc(weeklyNextMonday)}` : 'No Completed-Week Balance'}
+            <button type="button" disabled style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;display:inline-flex;align-items:center;gap:6px;background:#e2e8f0;border:none;color:#64748b;cursor:not-allowed;" title="Requests open strictly 2 days/week (Mon–Tue UTC) once target Rs. ${zyFmtMoney(weeklyTargetPkr, 0)} is reached. Unrequested weeks stay combined.">
+              <i class="fas fa-lock"></i> ${weeklyLockLabel}
             </button>
           `}
         </div>
@@ -1690,6 +1769,7 @@ async function pgClientPaymentRequests() {
 
       ${monthlyCardHtml}
     </div>
+    ${weeklyBreakdownHtml}
     ${wnNoticeHtml}
 
     <div class="zy-panel">
@@ -1729,7 +1809,8 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
   } catch (e) { console.warn('Client settings fetch error:', e); }
 
   const savedDetails = (window.CLIENT_USER && (CLIENT_USER.iban || CLIENT_USER.wallet || CLIENT_USER.account_number)) || '';
-  const defaultAmt = currentBalPkr >= minPayoutPkr ? zyFmtMoney(currentBalPkr, 2) : zyFmtMoney(minPayoutPkr, 2);
+  const defaultAmt = Number(currentBalPkr || 0).toFixed(2);
+  const lockWeeklyCombined = !isMonthly;
 
   zyModal(modalTitle, `
     <div style="background:${isMonthly ? '#f5f3ff' : '#f8fafc'};border:1px solid ${isMonthly ? '#c7d2fe' : '#e2e8f0'};border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
@@ -1738,17 +1819,18 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
         ${typeBadge}
       </div>
       <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-        <span style="color:#64748b;">Available ${isMonthly ? 'Matured Monthly {W}' : 'Weekly (API)'} Balance (PKR):</span>
+        <span style="color:#64748b;">${isMonthly ? 'Available Matured Monthly {W}' : 'Combined Unpaid Completed Weeks'} (PKR):</span>
         <strong style="color:#10b981;font-size:15px;">Rs. ${Number(currentBalPkr).toLocaleString('en-US', { maximumFractionDigits: 2 })} PKR</strong>
       </div>
       <div style="display:flex;justify-content:space-between;">
-        <span style="color:#64748b;">Minimum Payout:</span>
+        <span style="color:#64748b;">${isMonthly ? 'Minimum Payout:' : 'Weekly Target:'}</span>
         <strong>Rs. ${zyFmtMoney(Number(minPayoutPkr), 2)} PKR</strong>
       </div>
+      ${lockWeeklyCombined ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #cbd5e1;font-size:11.5px;color:#0f766e;font-weight:600;"><i class="fas fa-layer-group" style="margin-right:4px;"></i> All unpaid completed weeks settle together as one combined payout (individual week selection disabled).</div>` : ''}
     </div>
     <div class="form-group" style="margin-bottom:12px;">
       <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
-      <input type="number" id="cpr-amount" class="zy-input" style="width:100%;height:38px;" step="0.01" min="${minPayoutPkr}" max="${Math.max(minPayoutPkr, currentBalPkr)}" value="${defaultAmt}">
+      <input type="number" id="cpr-amount" class="zy-input" style="width:100%;height:38px;${lockWeeklyCombined ? 'background:#f1f5f9;font-weight:700;cursor:not-allowed;' : ''}" step="0.01" min="${minPayoutPkr}" max="${Math.max(minPayoutPkr, currentBalPkr)}" value="${defaultAmt}" ${lockWeeklyCombined ? 'readonly' : ''}>
     </div>
     <div class="form-group" style="margin-bottom:12px;">
       <label class="zy-lbl" style="font-weight:600;">PKR Payment Method *</label>

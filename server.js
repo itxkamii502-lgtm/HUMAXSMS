@@ -1587,6 +1587,181 @@ function getMinPayoutPkr(agentId = null) {
   return getGlobalMinPayoutPkr();
 }
 
+function getAgentClientWeeklyTargetInfo(agentId = null) {
+  let targetPkr = 1500;
+  let targetSource = 'default';
+  if (agentId != null && Number(agentId) > 0) {
+    const agents = readDb('agents') || [];
+    const ag = agents.find(a => Number(a.id) === Number(agentId));
+    if (ag) {
+      if (ag.client_payment_target_pkr !== undefined && ag.client_payment_target_pkr !== null && ag.client_payment_target_pkr !== '') {
+        const v = Number(ag.client_payment_target_pkr);
+        if (Number.isFinite(v) && v >= 0) {
+          return { target_pkr: round2(v), target_source: 'custom_tracker' };
+        }
+      }
+      if (ag.client_min_payout_pkr !== undefined && ag.client_min_payout_pkr !== null && ag.client_min_payout_pkr !== '' && Number(ag.client_min_payout_pkr) > 0) {
+        return { target_pkr: round2(Number(ag.client_min_payout_pkr)), target_source: 'agent_min_payout' };
+      }
+    }
+  }
+  const globalMin = getGlobalMinPayoutPkr();
+  if (globalMin > 0) {
+    targetPkr = round2(globalMin);
+    targetSource = 'global_min_payout';
+  }
+  return { target_pkr: targetPkr, target_source: targetSource };
+}
+
+function countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, role = 'client', fxRate = 280) {
+  if (!carriedOverPkr || carriedOverPkr <= 0.01 || !Array.isArray(scopedSms)) return 0;
+  const weekTotals = new Map();
+  for (const s of scopedSms) {
+    if (!s || s.client_deleted) continue;
+    const isWn = Boolean(
+      s.is_whitenoise ||
+      String(s.source || '').toLowerCase() === 'whitenoise' ||
+      String(s.provider || '').toLowerCase().includes('whitenoise') ||
+      String(s.payout_schedule || '').toLowerCase() === 'monthly30_5'
+    );
+    const rawPt = isWn ? 'Monthly' : migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly');
+    if (isWn || rawPt === 'Monthly') continue;
+    const tsYmd = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
+    if (!tsYmd || tsYmd >= currentWeekStartYmd) continue;
+    const wkStart = getUtcWeekMondayYmd(tsYmd);
+    if (!wkStart) continue;
+    const amtUsd = role === 'client'
+      ? (Number(s.client_amount) || 0)
+      : (role === 'agent' ? (Number(s.agent_amount) || 0) : (Number(s.owner_amount) || 0));
+    const amtPkr = role === 'client'
+      ? (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : amtUsd * (Number(s.fx_usd_to_pkr) || fxRate))
+      : amtUsd * fxRate;
+    if (amtPkr > 0) {
+      weekTotals.set(wkStart, (weekTotals.get(wkStart) || 0) + amtPkr);
+    }
+  }
+  const sortedWeeks = Array.from(weekTotals.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  let accum = 0;
+  let count = 0;
+  for (const [, pkr] of sortedWeeks) {
+    accum += pkr;
+    count += 1;
+    if (accum + 0.01 >= carriedOverPkr) break;
+  }
+  return Math.max(1, count);
+}
+
+function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr, thisWeekSmsCount, currentWeekStartYmd, targetPkr, requestWindowOpen, role = 'client', fxRate = 280) {
+  const weekStats = new Map();
+  if (Array.isArray(scopedSms)) {
+    for (const s of scopedSms) {
+      if (!s || s.client_deleted) continue;
+      const isWn = Boolean(
+        s.is_whitenoise ||
+        String(s.source || '').toLowerCase() === 'whitenoise' ||
+        String(s.provider || '').toLowerCase().includes('whitenoise') ||
+        String(s.payout_schedule || '').toLowerCase() === 'monthly30_5'
+      );
+      const rawPt = isWn ? 'Monthly' : migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly');
+      if (isWn || rawPt === 'Monthly') continue;
+      const tsYmd = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
+      if (!tsYmd) continue;
+      const wkStart = getUtcWeekMondayYmd(tsYmd);
+      if (!wkStart) continue;
+      const amtUsd = role === 'client'
+        ? (Number(s.client_amount) || 0)
+        : (role === 'agent' ? (Number(s.agent_amount) || 0) : (Number(s.owner_amount) || 0));
+      const amtPkr = role === 'client'
+        ? (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : amtUsd * (Number(s.fx_usd_to_pkr) || fxRate))
+        : amtUsd * fxRate;
+      const cur = weekStats.get(wkStart) || { sms_count: 0, earned_pkr: 0 };
+      cur.sms_count += 1;
+      cur.earned_pkr += amtPkr;
+      weekStats.set(wkStart, cur);
+    }
+  }
+
+  const rows = [];
+  const curEntry = weekStats.get(currentWeekStartYmd) || { sms_count: thisWeekSmsCount || 0, earned_pkr: thisWeekWeeklyPkr || 0 };
+  const curPkr = round2(thisWeekWeeklyPkr != null ? thisWeekWeeklyPkr : curEntry.earned_pkr);
+  const curMet = targetPkr > 0 ? (curPkr + 1e-6 >= targetPkr) : (curPkr > 0);
+  rows.push({
+    week_start: currentWeekStartYmd,
+    week_end: addDaysYmd(currentWeekStartYmd, 6),
+    sms_count: Number(thisWeekSmsCount || curEntry.sms_count || 0),
+    earned_pkr: curPkr,
+    unpaid_pkr: curPkr,
+    is_current_week: true,
+    target_met: curMet,
+    status: 'current_week',
+    status_label: curMet ? 'This Week · Target Hit' : 'This Week (Mon–Sun)'
+  });
+
+  let remainingUnpaid = Math.max(0, round2(Number(prevWeeksFreePkr || 0)));
+  const poolMet = targetPkr > 0 ? (remainingUnpaid + 1e-6 >= targetPkr) : (remainingUnpaid > 0);
+  const priorStarts = Array.from(weekStats.keys())
+    .filter(w => w < currentWeekStartYmd)
+    .sort((a, b) => b.localeCompare(a));
+
+  for (const wkStart of priorStarts) {
+    if (remainingUnpaid <= 0.01 && rows.length >= 4) break;
+    const st = weekStats.get(wkStart);
+    const earned = round2(st.earned_pkr);
+    const unpaid = remainingUnpaid > 0.01 ? round2(Math.min(earned, remainingUnpaid)) : 0;
+    remainingUnpaid = Math.max(0, round2(remainingUnpaid - unpaid));
+    const singleMet = targetPkr > 0 ? (earned + 1e-6 >= targetPkr) : (earned > 0);
+
+    let status = 'paid';
+    let statusLabel = 'Paid / Settled';
+    if (unpaid > 0.01) {
+      if (!singleMet && !poolMet) {
+        status = 'below_target';
+        statusLabel = 'Incomplete · Pending Attached';
+      } else if (requestWindowOpen && poolMet) {
+        status = 'window_open_ready';
+        statusLabel = 'Ready (2-Day Window)';
+      } else if (!singleMet) {
+        status = 'below_target_pooled';
+        statusLabel = 'Incomplete · Attached in Pool';
+      } else {
+        status = 'window_missed_attached';
+        statusLabel = 'Window Missed · Attached';
+      }
+    }
+
+    if (unpaid > 0.01 || earned > 0.01) {
+      rows.push({
+        week_start: wkStart,
+        week_end: addDaysYmd(wkStart, 6),
+        sms_count: Number(st.sms_count || 0),
+        earned_pkr: earned,
+        unpaid_pkr: unpaid,
+        is_current_week: false,
+        target_met: singleMet,
+        status,
+        status_label: statusLabel
+      });
+    }
+    if (rows.length >= 8) break;
+  }
+
+  if (remainingUnpaid > 0.01) {
+    rows.push({
+      week_start: 'Prior',
+      week_end: 'Balance',
+      sms_count: 0,
+      earned_pkr: remainingUnpaid,
+      unpaid_pkr: remainingUnpaid,
+      is_current_week: false,
+      target_met: poolMet,
+      status: (requestWindowOpen && poolMet) ? 'window_open_ready' : (poolMet ? 'window_missed_attached' : 'below_target'),
+      status_label: (requestWindowOpen && poolMet) ? 'Ready (2-Day Window)' : 'Pending Attached'
+    });
+  }
+
+  return rows;
+}
+
 function resolveSessionAgentId(user) {
   if (!user) return null;
   const r = String(user.role || '').toLowerCase();
@@ -9097,30 +9272,27 @@ app.get('/api/sms/period-stats', (req, res) => {
 
   let weeklyTargetBlock = null;
   if (isClient) {
-    const reqAgentId = resolveSessionAgentId(sessionUser);
-    const agRec = reqAgentId ? ((readDb('agents') || []).find(a => Number(a.id) === Number(reqAgentId)) || {}) : {};
-    let targetPkr = 1500;
-    let targetSource = 'default';
-    if (agRec.client_payment_target_pkr !== undefined && agRec.client_payment_target_pkr !== null && agRec.client_payment_target_pkr !== '') {
-      const v = Number(agRec.client_payment_target_pkr);
-      if (Number.isFinite(v) && v >= 0) {
-        targetPkr = round2(v);
-        targetSource = 'custom_tracker';
-      }
-    } else if (agRec.client_min_payout_pkr !== undefined && agRec.client_min_payout_pkr !== null && agRec.client_min_payout_pkr !== '' && Number(agRec.client_min_payout_pkr) > 0) {
-      targetPkr = round2(Number(agRec.client_min_payout_pkr));
-      targetSource = 'agent_min_payout';
-    } else if (getGlobalMinPayoutPkr() > 0) {
-      targetPkr = round2(getGlobalMinPayoutPkr());
-      targetSource = 'global_min_payout';
-    }
-    const earnedPkr = round2(apiWeekPkr);
+    const allPayouts = readDb('payout_requests') || [];
+    const split = computeUserSplitWallets(sessionUser, allPayouts, now);
+    const ww = split.weekly_wallet || {};
+    const targetPkr = Number(ww.target_pkr || getAgentClientWeeklyTargetInfo(resolveSessionAgentId(sessionUser)).target_pkr || 1500);
+    const thisWeekOnlyPkr = round2(Number(ww.this_week_pkr != null ? ww.this_week_pkr : apiWeekPkr));
+    const carriedOverPkr = round2(Number(ww.carried_over_pkr || 0));
+    const carriedWeeksCnt = Number(ww.carried_weeks_count || 0);
+    const combinedWeeksCnt = Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1));
+    const requestWindowOpen = ww.request_window_open !== undefined ? Boolean(ww.request_window_open) : true;
+    const prevWeeksUnpaidPkr = round2(Number(ww.prev_weeks_unpaid_pkr || 0));
+    const prevWeeksReadyPkr = (requestWindowOpen && (targetPkr <= 0 || prevWeeksUnpaidPkr + 1e-6 >= targetPkr))
+      ? round2(Number(ww.available_pkr || 0))
+      : 0;
+    // When 2-day Mon-Tue window expired or prior week was below target, unpaid prior weeks attach directly into this week's combined count!
+    const earnedPkr = round2(Number(ww.combined_week_pkr != null ? ww.combined_week_pkr : (thisWeekOnlyPkr + carriedOverPkr)));
     const reached = targetPkr > 0 ? (earnedPkr + 1e-6 >= targetPkr) : (earnedPkr > 0);
     const remainingPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - earnedPkr)) : 0;
     const overPkr = targetPkr > 0 ? Math.max(0, round2(earnedPkr - targetPkr)) : 0;
-    const percent = targetPkr > 0 ? Math.min(100, Math.round((earnedPkr / targetPkr) * 1000) / 10) : (earnedPkr > 0 ? 100 : 0);
+    const rawPercent = targetPkr > 0 ? Math.round((earnedPkr / targetPkr) * 1000) / 10 : (earnedPkr > 0 ? 100 : 0);
+    const percent = Math.min(100, rawPercent);
 
-    const allPayouts = readDb('payout_requests') || [];
     const unameLow = String(sessionUser.username || '').trim().toLowerCase();
     const clientCid = Number(sessionUser.id);
     const clientWeeklyPayouts = allPayouts.filter(p => {
@@ -9139,9 +9311,11 @@ app.get('/api/sms/period-stats', (req, res) => {
     const pendingReqCount = clientWeeklyPayouts.filter(p => ['pending', 'approved'].includes(String(p.status || '').toLowerCase())).length;
 
     let wtStatus = 'tracking';
-    if (earnedPkr > 0 && paidWeekPkr >= earnedPkr - 0.01) wtStatus = 'paid';
+    if (earnedPkr > 0 && paidWeekPkr >= earnedPkr - 0.01 && carriedOverPkr <= 0.01) wtStatus = 'paid';
     else if (paidWeekPkr > 0) wtStatus = 'partial';
     else if (pendingReqCount > 0) wtStatus = 'pending';
+    else if (prevWeeksReadyPkr > 0 && requestWindowOpen) wtStatus = 'window_open';
+    else if (carriedOverPkr > 0.01) wtStatus = 'rolled_over';
     else if (reached) wtStatus = 'reached';
 
     weeklyTargetBlock = {
@@ -9149,20 +9323,32 @@ app.get('/api/sms/period-stats', (req, res) => {
       week_start: weekStartStr,
       week_end: weekEndStr,
       next_monday: nextMondayStr,
+      window_start_date: ww.window_start_date || weekStartStr,
+      window_end_date: ww.window_end_date || addDaysYmd(weekStartStr, 1),
+      next_window_start: ww.next_window_start || nextMondayStr,
+      next_window_end: ww.next_window_end || addDaysYmd(nextMondayStr, 1),
+      request_window_open: requestWindowOpen,
       day_of_week: dayOffset + 1,
       currency: 'PKR',
       target_pkr: targetPkr,
-      target_source: targetSource,
       earned_pkr: earnedPkr,
+      this_week_only_pkr: thisWeekOnlyPkr,
+      carried_over_pkr: carriedOverPkr,
+      carried_weeks_count: carriedWeeksCnt,
+      combined_weeks_count: combinedWeeksCnt,
+      prev_weeks_ready_pkr: prevWeeksReadyPkr,
       earned_usd: round4(apiWeekUsd),
       remaining_pkr: remainingPkr,
       over_pkr: overPkr,
+      raw_percent: rawPercent,
       percent,
       reached,
       week_sms: apiWeekMonSunSms || apiWeekCount,
       total_week_sms: weekCount,
       week_paid_pkr: paidWeekPkr,
       pending_requests_count: pendingReqCount,
+      pending_unpaid_pkr: prevWeeksUnpaidPkr,
+      week_breakdown: Array.isArray(ww.week_breakdown) ? ww.week_breakdown : [],
       status: wtStatus
     };
   } else if (isAgent) {
@@ -9173,13 +9359,18 @@ app.get('/api/sms/period-stats', (req, res) => {
     const perClientTarget = Number(tracker?.target_pkr || 1500);
     const clientWeekTotalPkr = round2(tracker?.summary?.overall?.week_total_pkr || agentTargetInfo?.weekly_pkr_used || 0);
     const clientWeekPaidPkr = round2(tracker?.summary?.overall?.week_paid_pkr || 0);
+    const allTrackerRows = [...(tracker?.reached_clients || []), ...(tracker?.tracking_clients || [])];
+    const carriedClientsCnt = allTrackerRows.filter(r => Number(r.carried_over_pkr || 0) > 0.01).length;
+    const totalCarriedPkr = round2(allTrackerRows.reduce((acc, r) => acc + Number(r.carried_over_pkr || 0), 0));
     const capTargetPkr = Number(agentTargetInfo?.weekly_pkr_target || 0);
-    const capUsedPkr = Number(agentTargetInfo?.weekly_pkr_used || clientWeekTotalPkr);
-    const percent = hasCap
-      ? Math.min(100, Number(agentTargetInfo?.weekly_pkr_percent || 0))
-      : (totalClientsCnt > 0 ? Math.min(100, Math.round((reachedClientsCnt / totalClientsCnt) * 1000) / 10) : (clientWeekTotalPkr > 0 ? 100 : 0));
+    const capUsedPkr = Number(agentTargetInfo?.weekly_pkr_used || 0);
+    const effectiveCapUsedPkr = round2(Math.max(capUsedPkr, clientWeekTotalPkr));
+    const rawPercent = hasCap
+      ? (capTargetPkr > 0 ? Math.round((effectiveCapUsedPkr / capTargetPkr) * 1000) / 10 : 0)
+      : (totalClientsCnt > 0 ? Math.round((reachedClientsCnt / totalClientsCnt) * 1000) / 10 : (clientWeekTotalPkr > 0 ? 100 : 0));
+    const percent = Math.min(100, rawPercent);
     const reached = hasCap
-      ? (capUsedPkr + 1e-6 >= capTargetPkr)
+      ? (effectiveCapUsedPkr + 1e-6 >= capTargetPkr)
       : (totalClientsCnt > 0 ? reachedClientsCnt >= totalClientsCnt : false);
 
     weeklyTargetBlock = {
@@ -9187,18 +9378,27 @@ app.get('/api/sms/period-stats', (req, res) => {
       week_start: weekStartStr,
       week_end: weekEndStr,
       next_monday: nextMondayStr,
+      window_start_date: tracker?.window_start_date || weekStartStr,
+      window_end_date: tracker?.window_end_date || addDaysYmd(weekStartStr, 1),
+      next_window_start: tracker?.next_window_start || nextMondayStr,
+      next_window_end: tracker?.next_window_end || addDaysYmd(nextMondayStr, 1),
+      request_window_open: tracker?.request_window_open !== undefined ? Boolean(tracker.request_window_open) : (dayOffset <= 1),
       day_of_week: dayOffset + 1,
       currency: 'PKR',
       has_budget_cap: hasCap,
       target_pkr: hasCap ? capTargetPkr : perClientTarget,
       per_client_target_pkr: perClientTarget,
-      earned_pkr: capUsedPkr,
+      earned_pkr: effectiveCapUsedPkr,
       agent_week_usd: round4(apiWeekUsd),
-      remaining_pkr: hasCap ? Math.max(0, round2(capTargetPkr - capUsedPkr)) : 0,
+      remaining_pkr: hasCap ? Math.max(0, round2(capTargetPkr - effectiveCapUsedPkr)) : 0,
+      over_pkr: hasCap ? Math.max(0, round2(effectiveCapUsedPkr - capTargetPkr)) : 0,
+      raw_percent: rawPercent,
       percent,
       reached,
       reached_clients_count: reachedClientsCnt,
       total_clients_count: totalClientsCnt,
+      carried_clients_count: carriedClientsCnt,
+      total_carried_pkr: totalCarriedPkr,
       client_week_total_pkr: clientWeekTotalPkr,
       client_week_paid_pkr: clientWeekPaidPkr,
       week_sms: apiWeekCount,
@@ -10118,22 +10318,33 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       latestAnyPayout?.wallet || latestAnyPayout?.address || cl.wallet || cl.iban || ''
     ).trim();
 
-    const targetReached = targetPkr > 0 ? (weekTotalPkr + 1e-6 >= targetPkr) : (weekTotalPkr > 0);
-    const remainingToTargetPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - weekTotalPkr)) : 0;
-    const overTargetPkr = targetPkr > 0 ? Math.max(0, round2(weekTotalPkr - targetPkr)) : 0;
-    const progressPct = targetPkr > 0
-      ? Math.min(999, Math.round((weekTotalPkr / targetPkr) * 1000) / 10)
-      : (weekTotalPkr > 0 ? 100 : 0);
+    const dayOffsetNow = (now.getUTCDay() + 6) % 7;
+    const isReqWindowOpenNow = (dayOffsetNow === 0 || dayOffsetNow === 1);
+    const carriedOverPkr = isCurrentWeek ? round2(Number(ww.carried_over_pkr || 0)) : 0;
+    const carriedWeeksCnt = isCurrentWeek ? Number(ww.carried_weeks_count || 0) : 0;
+    const combinedWeeksCnt = isCurrentWeek ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1)) : 1;
+    const effectiveWeekTotalPkr = isCurrentWeek ? round2(weekTotalPkr + carriedOverPkr) : weekTotalPkr;
+    const prevWeeksFreePkr = Math.max(0, round2(weeklyBalancePkr - weekTotalPkr - weeklyPendingPkr));
+    const prevWeeksReadyPkr = (isCurrentWeek && isReqWindowOpenNow && prevWeeksFreePkr > 0 && (targetPkr <= 0 || prevWeeksFreePkr + 1e-6 >= targetPkr))
+      ? prevWeeksFreePkr
+      : 0;
 
-    // Remaining unpaid amount specifically attributable to this tracked week (never exceeding total unpaid API balance)
+    const targetReached = targetPkr > 0 ? (effectiveWeekTotalPkr + 1e-6 >= targetPkr) : (effectiveWeekTotalPkr > 0);
+    const remainingToTargetPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - effectiveWeekTotalPkr)) : 0;
+    const overTargetPkr = targetPkr > 0 ? Math.max(0, round2(effectiveWeekTotalPkr - targetPkr)) : 0;
+    const progressPct = targetPkr > 0
+      ? Math.round((effectiveWeekTotalPkr / targetPkr) * 1000) / 10
+      : (effectiveWeekTotalPkr > 0 ? 100 : 0);
+
+    // Remaining unpaid amount attributable to this active/combined tracked cycle
     const weekRemainingUnpaidPkr = Math.max(0, round2(Math.min(
-      Math.max(0, weekTotalPkr - weekPaidPkr),
+      Math.max(0, effectiveWeekTotalPkr - weekPaidPkr),
       weeklyUnpaidPayablePkr
     )));
 
     // Status classification
     let status = 'tracking';
-    if (weekTotalPkr > 0 && ((weekPaidPkr > 0 && weekRemainingUnpaidPkr <= 0.01) || (weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && weekPaidPkr >= weekTotalPkr - 0.01))) {
+    if (effectiveWeekTotalPkr > 0 && ((weekPaidPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && carriedOverPkr <= 0.01) || (weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && weekPaidPkr >= effectiveWeekTotalPkr - 0.01))) {
       status = 'paid';
     } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
       status = 'partial';
@@ -10150,7 +10361,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       account_status: String(cl.status || 'active').toLowerCase(),
       days_pkr: dayPkrRounded,
       days_sms: bucket.day_sms,
-      week_total_pkr: weekTotalPkr,
+      this_week_only_pkr: weekTotalPkr,
+      carried_over_pkr: carriedOverPkr,
+      carried_weeks_count: carriedWeeksCnt,
+      combined_weeks_count: combinedWeeksCnt,
+      prev_weeks_ready_pkr: prevWeeksReadyPkr,
+      week_total_pkr: effectiveWeekTotalPkr,
       week_total_usd: weekTotalUsd,
       week_sms_count: bucket.week_sms_count,
       last_sms_at: bucket.last_sms_at,
@@ -10239,11 +10455,20 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     });
   }
 
+  const curDayOffset = (now.getUTCDay() + 6) % 7;
+  const curWindowOpen = (curDayOffset === 0 || curDayOffset === 1);
+  const nextMonStr = addDaysYmd(currentWeekStart, 7);
+
   return {
     week_start: weekStartYmd,
     week_end: weekEndYmd,
     today_ymd: todayYmd,
     is_current_week: isCurrentWeek,
+    request_window_open: curWindowOpen,
+    window_start_date: currentWeekStart,
+    window_end_date: addDaysYmd(currentWeekStart, 1),
+    next_window_start: nextMonStr,
+    next_window_end: addDaysYmd(nextMonStr, 1),
     prev_week_start: prevWeekStart,
     next_week_start: canGoNext ? nextWeekStart : null,
     available_weeks: availableWeeks,
@@ -10372,6 +10597,9 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     clients[cIdx].balance = Math.max(0, Math.round((currentBal - usdAmt) * 1000000) / 1000000);
     writeDb('clients', clients);
 
+    const reqMonYmd = getUtcWeekMondayYmd(existingReq.timestamp || existingReq.created || nowIso);
+    const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
+    const priorWeekEndYmd = addDaysYmd(priorWeekStartYmd, 6);
     payouts[pIdx] = {
       ...existingReq,
       status: 'paid',
@@ -10381,8 +10609,9 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       paid_amount_pkr: pkrAmt,
       txid: txid || existingReq.txid || '',
       notes: notes || existingReq.notes || '',
-      tracked_week_start: weekStartYmd,
-      tracked_week_end: weekEndYmd
+      settled_prior_weeks: true,
+      tracked_week_start: priorWeekStartYmd,
+      tracked_week_end: priorWeekEndYmd
     };
     writeDb('payout_requests', payouts);
     periodStatsCache.clear();
@@ -13369,6 +13598,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
 
   let thisWeekWeeklyUsd = 0;
   let thisWeekWeeklyPkr = 0;
+  let thisWeekWeeklySms = 0;
   for (const s of scopedSms) {
     if (!s) continue;
     const isWn = Boolean(
@@ -13389,6 +13619,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
         : amtUsd * fxRate;
       thisWeekWeeklyUsd += amtUsd;
       thisWeekWeeklyPkr += amtPkr;
+      thisWeekWeeklySms += 1;
     }
   }
   thisWeekWeeklyUsd = round4(thisWeekWeeklyUsd);
@@ -13396,10 +13627,77 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
 
   const weeklyDbPortionUsd = Math.max(0, round4(dbBalance - monthlyUnpaidLedgerUsd));
   const weeklyDbPortionPkr = Math.max(0, round2(dbBalancePkr - monthlyUnpaidLedgerPkr));
-  const weeklyMaturedUsd = Math.max(0, round4(weeklyDbPortionUsd - thisWeekWeeklyUsd));
-  const weeklyMaturedPkr = Math.max(0, round2(weeklyDbPortionPkr - thisWeekWeeklyPkr));
-  const weeklyAvailableUsd = Math.max(0, round4(weeklyMaturedUsd - weeklyPendingUsd));
-  const weeklyAvailablePkr = Math.max(0, round2(weeklyMaturedPkr - weeklyPendingPkr));
+  const prevWeeksUnpaidUsd = Math.max(0, round4(weeklyDbPortionUsd - thisWeekWeeklyUsd));
+  const prevWeeksUnpaidPkr = Math.max(0, round2(weeklyDbPortionPkr - thisWeekWeeklyPkr));
+
+  const dayOffsetNow = (refDate.getUTCDay() + 6) % 7; // 0 = Mon, 1 = Tue, 2..6 = Wed..Sun
+  const windowEndYmd = addDaysYmd(currentWeekStartYmd, 1); // Tue UTC
+  const nextWindowEndYmd = addDaysYmd(nextMondayYmd, 1);
+
+  const prevWeeksFreeUsd = Math.max(0, round4(prevWeeksUnpaidUsd - weeklyPendingUsd));
+  const prevWeeksFreePkr = Math.max(0, round2(prevWeeksUnpaidPkr - weeklyPendingPkr));
+
+  let weeklyMaturedUsd = prevWeeksUnpaidUsd;
+  let weeklyMaturedPkr = prevWeeksUnpaidPkr;
+  let weeklyAvailableUsd = prevWeeksFreeUsd;
+  let weeklyAvailablePkr = prevWeeksFreePkr;
+
+  let clientTargetPkr = 0;
+  let requestWindowOpen = true;
+  let carriedOverPkr = 0;
+  let carriedWeeksCount = 0;
+  let combinedWeekPkr = thisWeekWeeklyPkr;
+  let combinedWeeksCount = 1;
+  let weekBreakdown = [];
+
+  if (sRole === 'client') {
+    const clAgentId = userRec?.agent_id || sessionUser?.agent_id || resolveSessionAgentId(sessionUser);
+    clientTargetPkr = getAgentClientWeeklyTargetInfo(clAgentId).target_pkr;
+    requestWindowOpen = (dayOffsetNow === 0 || dayOffsetNow === 1); // Strictly 2 days per week (Mon & Tue UTC)
+
+    if (requestWindowOpen) {
+      if (clientTargetPkr > 0 && prevWeeksFreePkr + 1e-6 < clientTargetPkr) {
+        // Prior completed week(s) still below fixed target -> cannot request yet; rolls into active week to keep adding
+        weeklyAvailableUsd = 0;
+        weeklyAvailablePkr = 0;
+        carriedOverPkr = prevWeeksFreePkr;
+      } else {
+        carriedOverPkr = 0;
+      }
+    } else {
+      // Wed–Sun: 2-day request window has closed -> unrequested balance attaches to current week for combined counting
+      weeklyAvailableUsd = 0;
+      weeklyAvailablePkr = 0;
+      carriedOverPkr = prevWeeksFreePkr;
+    }
+
+    combinedWeekPkr = round2(thisWeekWeeklyPkr + carriedOverPkr);
+    carriedWeeksCount = countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, 'client', fxRate);
+    combinedWeeksCount = carriedOverPkr > 0.01 ? (carriedWeeksCount + 1) : 1;
+    weekBreakdown = buildWeeklyPkrBreakdown(
+      scopedSms,
+      prevWeeksFreePkr,
+      thisWeekWeeklyPkr,
+      thisWeekWeeklySms,
+      currentWeekStartYmd,
+      clientTargetPkr,
+      requestWindowOpen,
+      'client',
+      fxRate
+    );
+  } else {
+    weekBreakdown = buildWeeklyPkrBreakdown(
+      scopedSms,
+      prevWeeksFreePkr,
+      thisWeekWeeklyPkr,
+      thisWeekWeeklySms,
+      currentWeekStartYmd,
+      0,
+      true,
+      sRole,
+      fxRate
+    );
+  }
 
   const monthlyClearDate = moTerm.next_release_at
     ? String(moTerm.next_release_at).slice(0, 10)
@@ -13417,11 +13715,26 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     held_pkr: round2(Number(wkTerm.held_pkr) || 0),
     this_week_usd: thisWeekWeeklyUsd,
     this_week_pkr: thisWeekWeeklyPkr,
+    this_week_sms: thisWeekWeeklySms,
     matured_usd: weeklyMaturedUsd,
     matured_pkr: weeklyMaturedPkr,
     week_start_date: currentWeekStartYmd,
     week_end_date: currentWeekEndYmd,
     next_monday_date: nextMondayYmd,
+    target_pkr: clientTargetPkr,
+    request_window_open: requestWindowOpen,
+    window_days: 2,
+    window_start_date: currentWeekStartYmd,
+    window_end_date: windowEndYmd,
+    next_window_start: nextMondayYmd,
+    next_window_end: nextWindowEndYmd,
+    prev_weeks_unpaid_pkr: prevWeeksFreePkr,
+    pending_unpaid_pkr: prevWeeksFreePkr,
+    carried_over_pkr: carriedOverPkr,
+    carried_weeks_count: carriedWeeksCount,
+    combined_week_pkr: combinedWeekPkr,
+    combined_weeks_count: combinedWeeksCount,
+    week_breakdown: weekBreakdown,
     is_matured: sRole === 'client' ? weeklyAvailablePkr > 0 : weeklyAvailableUsd > 0,
     paid_usd: round4(weeklyPaidUsd),
     paid_pkr: round2(weeklyPaidPkr),
@@ -15702,13 +16015,27 @@ function registerPaginatedCrud(routePath, tableName) {
           const availWeekly = reqCurrency === 'PKR' ? ww.available_pkr : ww.available_usd;
           const thisWeekLocked = reqCurrency === 'PKR' ? Number(ww.this_week_pkr || 0) : Number(ww.this_week_usd || 0);
           const unlockMon = ww.next_monday_date || 'next Monday';
+          const nextWinEnd = ww.next_window_end || unlockMon;
+          if (isClient && ww.request_window_open === false) {
+            const carriedStr = reqCurrency === 'PKR'
+              ? `Rs. ${cleanMoneyStr(Number(ww.carried_over_pkr || 0), 2)} PKR`
+              : `$${cleanMoneyStr(Number(ww.carried_over_pkr || 0) / fx, 2)}`;
+            return res.status(400).json({
+              error: `The 2-day Weekly payout request window (Mon–Tue UTC) has closed.${Number(ww.carried_over_pkr || 0) > 0 ? ` Unrequested balance (${carriedStr}) has rolled into this week.` : ''} Next request window: ${unlockMon} – ${nextWinEnd}.`
+            });
+          }
+          if (isClient && Number(ww.target_pkr || 0) > 0 && Number(ww.prev_weeks_unpaid_pkr || 0) + 1e-6 < Number(ww.target_pkr)) {
+            return res.status(400).json({
+              error: `Weekly target of Rs. ${cleanMoneyStr(ww.target_pkr, 2)} PKR is not completed across previous weeks yet (Accumulated: Rs. ${cleanMoneyStr(ww.prev_weeks_unpaid_pkr || 0, 2)} PKR). It carries into this week until target is met.`
+            });
+          }
           if (availWeekly <= 0) {
             if (thisWeekLocked > 0) {
               const lockedStr = reqCurrency === 'PKR'
                 ? `Rs. ${cleanMoneyStr(thisWeekLocked, 2)} PKR`
                 : `$${cleanMoneyStr(thisWeekLocked, 2)}`;
               return res.status(400).json({
-                error: `Current week's Weekly (API) earnings (${lockedStr}) cannot be requested until this week ends. You can request payout starting Monday (${unlockMon}).`
+                error: `Current week's Weekly (API) earnings (${lockedStr}) cannot be requested until this week ends. You can request payout during the 2-day window starting Monday (${unlockMon} – ${nextWinEnd}).`
               });
             }
             return res.status(400).json({ error: 'No completed-week Weekly (API) balance available for payout.' });
@@ -15723,6 +16050,14 @@ function registerPaginatedCrud(routePath, tableName) {
               return res.status(400).json({ error: `Insufficient matured Weekly (API) PKR balance. Available from completed weeks: Rs. ${cleanMoneyStr(availWeekly, 2)} PKR.${lockedSuffix}` });
             }
             return res.status(400).json({ error: `Insufficient matured Weekly (API) balance. Available from completed weeks: $${cleanMoneyStr(availWeekly, 2)}.${lockedSuffix}` });
+          }
+          if (isClient && availWeekly > 0 && Math.abs(item.amount - availWeekly) > 0.05) {
+            const combinedStr = reqCurrency === 'PKR'
+              ? `Rs. ${cleanMoneyStr(availWeekly, 2)} PKR`
+              : `$${cleanMoneyStr(availWeekly, 2)}`;
+            return res.status(400).json({
+              error: `All completed unpaid weeks must be requested together as one combined payout of ${combinedStr} (selecting individual weeks separately is not allowed).`
+            });
           }
         }
       }
@@ -15797,6 +16132,9 @@ function registerPaginatedCrud(routePath, tableName) {
           metadata: { payout_id: item.id, payout_type: item.payout_type, agent_id: sessionUser.id, amount: item.amount, currency: reqCur }
         });
       }
+      periodStatsCache.clear();
+    } else if (tableName === 'payout_requests') {
+      periodStatsCache.clear();
     }
 
     const safeItem = isAccountTable ? safeUser(item) : { ...item };
@@ -16258,6 +16596,9 @@ function registerPaginatedCrud(routePath, tableName) {
 
     data[idx] = { ...data[idx], ...updates };
     writeDb(tableName, data);
+    if (tableName === 'payout_requests') {
+      periodStatsCache.clear();
+    }
     if (tableName === 'agents') {
       const aid = Number(data[idx].id || id);
       if ('method_vault_access' in updates) {
@@ -16381,6 +16722,9 @@ function registerPaginatedCrud(routePath, tableName) {
       return true;
     });
     writeDb(tableName, filtered);
+    if (tableName === 'payout_requests') {
+      periodStatsCache.clear();
+    }
     if (tableName === 'numbers' && removedItems.length > 0 && normRole(sessionUser?.role) === 'owner') {
       resetQuotasForOwnerRemovedNumbers(removedItems, {
         mode: 'delete',

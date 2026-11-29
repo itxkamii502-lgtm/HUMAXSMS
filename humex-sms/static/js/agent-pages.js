@@ -3826,11 +3826,14 @@ function zyCptRender(preserveFocus = false) {
       }
     }
 
+    const carriedTag = Number(r.carried_over_pkr || 0) > 0
+      ? `<div class="zy-cpt-sub-note" style="color:#4338ca;font-weight:700;">Carried +${zyCptFmtPkr(r.carried_over_pkr)} · ${Number(r.combined_weeks_count || 2)} wks combined</div>`
+      : '';
     const totalSubHtml = isTopBox
       ? (r.over_target_pkr > 0
-          ? `<div class="zy-cpt-over-tag">+${zyCptFmtPkr(r.over_target_pkr)} over target</div>`
-          : `<div class="zy-cpt-over-tag">Target hit (${Number(r.progress_pct || 100).toFixed(0)}%)</div>`)
-      : `<div class="zy-cpt-day-sms">${Number(r.week_sms_count || 0).toLocaleString()} SMS</div>`;
+          ? `<div class="zy-cpt-over-tag">+${zyCptFmtPkr(r.over_target_pkr)} over target</div>${carriedTag}`
+          : `<div class="zy-cpt-over-tag">Target hit (${Number(r.progress_pct || 100).toFixed(0)}%)</div>${carriedTag}`)
+      : `<div class="zy-cpt-day-sms">${Number(r.week_sms_count || 0).toLocaleString()} SMS</div>${carriedTag}`;
 
     return `
       <tr class="zy-cpt-row ${isTopBox ? 'is-reached-row' : ''} ${r.status === 'paid' ? 'is-paid-row' : ''}">
@@ -3890,7 +3893,7 @@ function zyCptRender(preserveFocus = false) {
           </span>
         </div>
         <div class="page-subtitle">
-          Mon–Sun UTC: <strong>${zyEsc(d.week_start)}</strong> to <strong>${zyEsc(d.week_end)}</strong> · Strictly API SMS traffic (Whitenoise excluded) · Updated ${zyEsc(lastSyncStr)}
+          Mon–Sun UTC: <strong>${zyEsc(d.week_start)}</strong> to <strong>${zyEsc(d.week_end)}</strong> · Strictly API SMS traffic (Whitenoise excluded) · ${d.request_window_open ? `<strong style="color:#059669;">2-Day Client Window OPEN (Mon–Tue until ${zyEsc(d.window_end_date || '')})</strong>` : `<span>2-Day Window Closed — Unrequested Rolled Into Week (Next: <strong>${zyEsc(d.next_window_start || '')} → ${zyEsc(d.next_window_end || '')}</strong>)</span>`} · Updated ${zyEsc(lastSyncStr)}
         </div>
       </div>
       <div class="zy-cpt-header-controls">

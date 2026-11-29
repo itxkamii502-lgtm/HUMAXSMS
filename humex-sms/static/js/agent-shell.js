@@ -351,9 +351,31 @@ pgDashboard = async function () {
     const reachedCnt = Number(wtRaw.reached_clients_count || 0);
     const totalClientsCnt = Number(wtRaw.total_clients_count != null ? wtRaw.total_clients_count : clientList.length);
     const clientWeekPkr = Number(wtRaw.client_week_total_pkr != null ? wtRaw.client_week_total_pkr : (p.weekly_pkr_used || 0));
+    const carriedCnt = Number(wtRaw.carried_clients_count || 0);
+    const totalCarriedPkr = Number(wtRaw.total_carried_pkr || 0);
+    const reqWinOpen = Boolean(wtRaw.request_window_open);
+    const winStart = wtRaw.window_start_date || wtStart;
+    const winEnd = wtRaw.window_end_date || '';
+    const nextWinStart = wtRaw.next_window_start || '';
+    const nextWinEnd = wtRaw.next_window_end || '';
     const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
     const wtReached = Boolean(wtRaw.reached);
     const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : 0);
+    const wtRawPct = Number(wtRaw.raw_percent != null ? wtRaw.raw_percent : wtPct);
+    const wtStatusNote = hasCap
+      ? (wtReached ? 'Weekly Target Completed' : `${fmtPkr(wtRaw.remaining_pkr || 0)} remaining`)
+      : (carriedCnt > 0
+          ? `${carriedCnt} client(s) rolled over (${fmtPkr(totalCarriedPkr)} combined) · ${reqWinOpen ? `2-Day Req Window Open (${winStart}–${winEnd})` : `Next 2-Day Window: ${nextWinStart}–${nextWinEnd}`}`
+          : (wtReached && totalClientsCnt > 0
+              ? `All Clients Completed · ${reqWinOpen ? `Req Window Open (${winStart}–${winEnd})` : `Next Window: ${nextWinStart}–${nextWinEnd}`}`
+              : `Mon–Sun Client API: ${fmtPkr(clientWeekPkr)}`));
+    const wtMeta = [
+      `API SMS: ${wtWeekSms.toLocaleString()}`,
+      `Client PKR: ${fmtPkr(clientWeekPkr)}`,
+      `Reached: ${reachedCnt}/${totalClientsCnt}`,
+      reqWinOpen ? 'Req Window: Open (Mon–Tue)' : `Next Window: ${nextWinStart || 'Mon'}`
+    ];
+    if (carriedCnt > 0) wtMeta.push(`Carried: ${fmtPkr(totalCarriedPkr)}`);
     const agentWeeklyTarget = {
       title: 'Weekly Target (Mon–Sun UTC)',
       rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
@@ -361,20 +383,15 @@ pgDashboard = async function () {
       targetLabel: hasCap
         ? `/ ${fmtPkr(wtRaw.target_pkr || 0)} target`
         : `Per-Client Target: ${fmtPkr(perClientTarget)}`,
-      statusNote: hasCap
-        ? (wtReached ? 'Weekly Target Completed' : `${fmtPkr(wtRaw.remaining_pkr || 0)} remaining`)
-        : (wtReached && totalClientsCnt > 0 ? 'All Clients Completed Target' : `Mon–Sun Client API: ${fmtPkr(clientWeekPkr)}`),
+      statusNote: wtStatusNote,
       badgeText: wtReached
         ? 'Target Completed'
-        : (reachedCnt > 0 ? `${reachedCnt} Ready` : `${wtPct.toFixed(1)}%`),
-      badgeTone: (!wtReached && reachedCnt > 0) ? 'amber' : '',
+        : (reachedCnt > 0 ? `${reachedCnt} Ready` : `${wtRawPct.toFixed(1)}%`),
+      badgeTone: (!wtReached && (reachedCnt > 0 || carriedCnt > 0)) ? 'amber' : '',
       percent: wtPct,
+      displayPercent: wtRawPct,
       reached: wtReached,
-      metaItems: [
-        `API SMS: ${wtWeekSms.toLocaleString()}`,
-        `Client PKR: ${fmtPkr(clientWeekPkr)}`,
-        `Reached: ${reachedCnt}/${totalClientsCnt}`
-      ],
+      metaItems: wtMeta,
       page: 'client-payment-tracker'
     };
 

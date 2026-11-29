@@ -4045,6 +4045,7 @@ window.zyRenderUnifiedDashboard = function (cfg) {
   let weeklyTargetHtml = '';
   if (wt && typeof wt === 'object') {
     const wtPct = Math.max(0, Math.min(100, Number(wt.percent || 0)));
+    const wtDispPct = wt.displayPercent != null ? Math.max(0, Number(wt.displayPercent || 0)) : wtPct;
     const wtReached = Boolean(wt.reached);
     const wtPage = wt.page ? String(wt.page) : '';
     const wtHref = wtPage ? ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(wtPage) : '#') : '#';
@@ -4070,7 +4071,7 @@ window.zyRenderUnifiedDashboard = function (cfg) {
             </div>
           </div>
           <span class="zy-ud-wt-badge zy-ud-num ${wtReached ? 'is-reached' : (wt.badgeTone === 'amber' ? 'is-amber' : '')}">
-            ${wtReached ? '<i class="fas fa-circle-check"></i> ' : ''}${zyEsc(wt.badgeText || `${wtPct.toFixed(wtPct % 1 === 0 ? 0 : 1)}%`)}
+            ${wtReached ? '<i class="fas fa-circle-check"></i> ' : ''}${zyEsc(wt.badgeText || `${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%`)}
           </span>
         </div>
         <div class="zy-ud-wt-main">
@@ -4087,8 +4088,28 @@ window.zyRenderUnifiedDashboard = function (cfg) {
           <div class="zy-ud-wt-track" role="progressbar" aria-valuenow="${Math.round(wtPct)}" aria-valuemin="0" aria-valuemax="100">
             <div class="zy-ud-wt-fill${wtReached ? ' is-reached' : ''}" style="width:${wtPct}%;"></div>
           </div>
-          <span class="zy-ud-wt-pct zy-ud-num">${wtPct.toFixed(wtPct % 1 === 0 ? 0 : 1)}%</span>
+          <span class="zy-ud-wt-pct zy-ud-num">${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%</span>
         </div>
+        ${wt.attachedBox && Array.isArray(wt.attachedBox.rows) && wt.attachedBox.rows.length ? `
+          <div class="zy-ud-wt-attached">
+            <div class="zy-ud-wt-att-head">
+              <span>${zyEsc(wt.attachedBox.heading || 'Mon–Sun Weekly Breakdown & Pending Unpaid')}</span>
+              ${wt.attachedBox.rightLabel ? `<span class="zy-ud-num" style="color:#d97706;">${zyEsc(wt.attachedBox.rightLabel)}</span>` : ''}
+            </div>
+            <div class="zy-ud-wt-att-list">
+              ${wt.attachedBox.rows.map(rw => `
+                <div class="zy-ud-wt-att-row${rw.isPending ? ' is-pending' : ''}">
+                  <div class="zy-ud-wt-att-left">
+                    <span class="zy-ud-num" style="font-weight:700;">${zyEsc(rw.range)}</span>
+                    <span style="opacity:0.75;">(${Number(rw.sms || 0).toLocaleString()} SMS)</span>
+                    <span class="zy-ud-wt-att-tag ${rw.tone === 'ready' ? 'is-ready' : (rw.tone === 'amber' ? 'is-amber' : '')}">${zyEsc(rw.label)}</span>
+                  </div>
+                  <div class="zy-ud-wt-att-amt zy-ud-num">${zyEsc(rw.amountText)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
       ${wtTagEnd}
     `;
   }

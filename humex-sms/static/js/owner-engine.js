@@ -1886,6 +1886,7 @@ function zyOwnerRenderNumbersTable() {
     bodyEl.innerHTML = zyDT2('dt-numbers', {
       cols: ['Date', 'Provider', 'Range', 'Prefix', 'Number', 'Agents', 'Cost', 'Payout', 'Limits', 'Status', 'Action'],
       rows,
+      hiddenCols: { 1: true },
       check: true,
       perPage,
       serverMode: true,
@@ -2819,11 +2820,10 @@ async function renderSmsRanges() {
           </strong>
         </div>
         ${buildTable(
-          ['Range Name', 'Country', 'Provider', 'Company Cost', 'Has Payout', 'Affected Numbers', 'Action'],
+          ['Range Name', 'Country', 'Company Cost', 'Has Payout', 'Affected Numbers', 'Action'],
           noRateList.map(nr => [
             `<strong>${escapeHtml(nr.range_name || '—')}</strong>`,
             escapeHtml(nr.country || '—'),
-            escapeHtml(nr.provider || '—'),
             nr.cost ? `$${nr.cost}` : 'Missing Cost',
             nr.has_payout ? 'Yes' : 'Missing Payout',
             `${nr.affected_numbers_count || 0} numbers`,
@@ -2907,6 +2907,7 @@ async function renderSmsRanges() {
       rangesHost.innerHTML = zyDT2('dt-ranges', {
         cols: ['Range', 'Provider', 'Prefix', 'Currency', 'Payterm', 'Cost', 'Weekly (7/3)', 'Monthly (30/5) {W}', 'Total', 'Free Pool', 'Held', 'Status', 'Action'],
         rows: rangeRows,
+        hiddenCols: { 1: true },
         perPage: 25
       });
       if (typeof zy2Render === 'function') zy2Render('dt-ranges');
@@ -4607,12 +4608,11 @@ async function renderFailedSms(page = 1) {
       </div>
       <div class="card">
         ${buildTable(
-          ['#', 'Number', 'App', 'Provider', 'Error', 'Timestamp'],
+          ['#', 'Number', 'App', 'Error', 'Timestamp'],
           (data.data || []).map(s => [
             s.id || '—',
             `<span class="monospace">${s.number || '—'}</span>`,
             `<span style="color:${appColor(s.app)}">${s.app || '—'}</span>`,
-            s.provider || '—',
             badge(s.error || 'Route Error', 'red'),
             fmtShort(s.timestamp)
           ])

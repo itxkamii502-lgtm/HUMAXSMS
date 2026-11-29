@@ -4041,6 +4041,58 @@ window.zyRenderUnifiedDashboard = function (cfg) {
     ? 'zy-ud-top-row zy-ud-top-row-full'
     : (moneyCards.length === 1 ? 'zy-ud-top-row zy-ud-top-row-2col' : 'zy-ud-top-row');
 
+  const wt = cfg.weeklyTarget || null;
+  let weeklyTargetHtml = '';
+  if (wt && typeof wt === 'object') {
+    const wtPct = Math.max(0, Math.min(100, Number(wt.percent || 0)));
+    const wtReached = Boolean(wt.reached);
+    const wtPage = wt.page ? String(wt.page) : '';
+    const wtHref = wtPage ? ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(wtPage) : '#') : '#';
+    const wtNavAttr = wtPage
+      ? `onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(wtPage)}') : (event.preventDefault(), loadPage('${zyEsc(wtPage)}'), false)"`
+      : '';
+    const wtTagStart = wtPage
+      ? `<a class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''} is-clickable" href="${zyEsc(wtHref)}" ${wtNavAttr}>`
+      : `<div class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''}">`;
+    const wtTagEnd = wtPage ? `</a>` : `</div>`;
+    const wtChips = Array.isArray(wt.metaItems) ? wt.metaItems.filter(Boolean) : [];
+    weeklyTargetHtml = `
+      <!-- Weekly Target Column (Mon–Sun UTC) -->
+      ${wtTagStart}
+        <div class="zy-ud-wt-top">
+          <div class="zy-ud-wt-title-wrap">
+            <span class="zy-ud-wt-ic${wtReached ? ' is-reached' : ''}">
+              <i class="fas ${zyEsc(wt.icon || (wtReached ? 'fa-trophy' : 'fa-bullseye'))}"></i>
+            </span>
+            <div style="min-width:0;">
+              <div class="zy-ud-wt-title">${zyEsc(wt.title || 'Weekly Target (Mon–Sun UTC)')}</div>
+              <div class="zy-ud-wt-range zy-ud-num">${zyEsc(wt.rangeLabel || 'Monday → Sunday UTC')}</div>
+            </div>
+          </div>
+          <span class="zy-ud-wt-badge zy-ud-num ${wtReached ? 'is-reached' : (wt.badgeTone === 'amber' ? 'is-amber' : '')}">
+            ${wtReached ? '<i class="fas fa-circle-check"></i> ' : ''}${zyEsc(wt.badgeText || `${wtPct.toFixed(wtPct % 1 === 0 ? 0 : 1)}%`)}
+          </span>
+        </div>
+        <div class="zy-ud-wt-main">
+          <div class="zy-ud-wt-val-group">
+            <div class="zy-ud-wt-val zy-ud-num">${zyEsc(wt.primaryValue || '0')}</div>
+            ${wt.targetLabel ? `<div class="zy-ud-wt-target zy-ud-num">${zyEsc(wt.targetLabel)}</div>` : ''}
+          </div>
+          <div class="zy-ud-wt-right">
+            <div class="zy-ud-wt-status-txt">${zyEsc(wt.statusNote || '')}</div>
+            ${wtChips.length ? `<div class="zy-ud-wt-chips">${wtChips.map(c => `<span class="zy-ud-wt-chip zy-ud-num">${zyEsc(c)}</span>`).join('')}</div>` : ''}
+          </div>
+        </div>
+        <div class="zy-ud-wt-bar-row">
+          <div class="zy-ud-wt-track" role="progressbar" aria-valuenow="${Math.round(wtPct)}" aria-valuemin="0" aria-valuemax="100">
+            <div class="zy-ud-wt-fill${wtReached ? ' is-reached' : ''}" style="width:${wtPct}%;"></div>
+          </div>
+          <span class="zy-ud-wt-pct zy-ud-num">${wtPct.toFixed(wtPct % 1 === 0 ? 0 : 1)}%</span>
+        </div>
+      ${wtTagEnd}
+    `;
+  }
+
   container.innerHTML = `
     <div class="zy-ud">
       ${alertHtml}
@@ -4075,7 +4127,9 @@ window.zyRenderUnifiedDashboard = function (cfg) {
         </div>` : ''}
       </div>
 
-      ${shortcuts.length ? `
+      ${weeklyTargetHtml}
+
+      ${(cfg.showQuickAccess === true && shortcuts.length) ? `
       <!-- Row 2: Quick Access Grid -->
       <div class="zy-ud-card">
         <div class="zy-ud-card-head">
@@ -4873,6 +4927,16 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
   const isOwner = role === 'owner' || role === 'admin';
   const c = document.getElementById('page-content');
   if (!c) return;
+  if (!isOwner) {
+    const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+    if (me && typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
+    if (!me || !me.live_access_enabled) {
+      try { sessionStorage.setItem(role === 'client' ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      return;
+    }
+  }
   if (typeof zyCrumb === 'function') zyCrumb(['Live Access']);
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = 'Live Access';

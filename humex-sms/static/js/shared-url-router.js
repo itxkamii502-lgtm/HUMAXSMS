@@ -224,6 +224,17 @@
     } catch (e) {}
   }
 
+  function isFeaturePageBlocked(p) {
+    if (role !== 'agent' && role !== 'client') return false;
+    if (!window._zyAuthMeLoaded) return false;
+    const k = String(p || '').toLowerCase();
+    if (k === 'cdr2') return !window.ZY_WHITENOISE_ACCESS;
+    if (k === 'app-links') return !window.ZY_APP_LINKS_ACCESS;
+    if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
+    if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
+    return false;
+  }
+
   window.zyPageUrl = urlFor;
   window.zySyncNavHrefs = syncAllNavHrefs;
   window.zyNavClick = function (e, page) {
@@ -234,6 +245,10 @@
       if (typeof window.zyOpenClientAppsMethodDrawer === 'function') {
         window.zyOpenClientAppsMethodDrawer();
       }
+      return false;
+    }
+    if (isFeaturePageBlocked(page)) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
       return false;
     }
     // Allow native browser new-tab / new-window actions (Ctrl+Click, Cmd+Click, Shift+Click, Middle-Click)
@@ -343,6 +358,9 @@
         first = false;
         const want = pageFromUrl();
         if (want && want !== page) page = want;
+      }
+      if (isFeaturePageBlocked(page)) {
+        page = 'dashboard';
       }
 
       const prevActivePage = activeRouterPage;

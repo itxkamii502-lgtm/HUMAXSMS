@@ -1048,25 +1048,27 @@ async function pgMySmsLoad(page = 1) {
 /* ═══ CDR 2 (MONTHLY ROUTE — EXCEL DAILY STATS · PKR · MONTHLY 30/5 {W}) ═══ */
 async function pgCdr2() {
   const c = document.getElementById('page-content');
-  zyCrumb(['SMS & Analytics', 'Whitenoise Reports']);
+  if (!c) return;
 
   try {
     const me = await apiFetch('/api/auth/me', { silent: true });
     if (typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
     if (!me || !me.whitenoise_access) {
-      c.innerHTML = `
-        <div class="zy-panel" style="border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:42px 24px;text-align:center;">
-          <div style="width:48px;height:48px;border-radius:50%;background:#fef2f2;color:#ef4444;display:inline-flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:12px;">
-            <i class="fas fa-lock"></i>
-          </div>
-          <h3 style="margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a;">Whitenoise Reports Access Not Enabled</h3>
-          <p style="max-width:460px;margin:0 auto;font-size:13px;color:#64748b;line-height:1.5;">
-            Whitenoise Reports (Monthly 30/5 {W}) access is not enabled for your account. Please ask your Agent to enable Whitenoise Reports Access for you.
-          </p>
-        </div>`;
+      try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
       return;
     }
-  } catch (_) {}
+  } catch (_) {
+    if (!window.ZY_WHITENOISE_ACCESS) {
+      try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      return;
+    }
+  }
+
+  zyCrumb(['SMS & Analytics', 'Whitenoise Reports']);
 
   const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
   const defaultFrom = `${today.slice(0, 7)}-01 00:00:00`;
@@ -1912,11 +1914,9 @@ async function pgAppLinks(tabOverride, pageOverride) {
     const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
     if (me && typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
     if (!me || !me.app_links_access) {
-      c.innerHTML = `<div class="zy-card"><div class="zy-empty" style="padding:36px 18px;">
-        <i class="fas fa-lock" style="font-size:28px;color:#94a3b8;margin-bottom:10px;"></i>
-        <div style="font-weight:700;font-size:15px;margin-bottom:6px;">Apps Links Access Not Enabled</div>
-        <div style="color:#64748b;font-size:13px;">Ask your Agent to enable Apps Links for your account.</div>
-      </div></div>`;
+      try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
       return;
     }
 
@@ -2085,6 +2085,13 @@ function zyRenderClientAppLinksBody() {
   };
   const prev = loadPage;
   loadPage = function (page) {
+    if (window._zyAuthMeLoaded && (
+      (page === 'cdr2' && !window.ZY_WHITENOISE_ACCESS) ||
+      (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
+      (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+    )) {
+      page = 'dashboard';
+    }
     if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
     if (map[page]) {
       document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));

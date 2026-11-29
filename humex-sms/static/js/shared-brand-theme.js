@@ -1322,6 +1322,74 @@
             }
           }
         }
+        if (payload.type === 'whitenoise_access_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          if ((isAgentPanel && (!payload.target_role || payload.target_role === 'agent')) ||
+              (isClientPanel && (!payload.target_role || payload.target_role === 'client'))) {
+            const enabled = Boolean(payload.whitenoise_access);
+            window.ZY_WHITENOISE_ACCESS = enabled;
+            window._zyAuthMeLoaded = true;
+            try {
+              if (window.AGENT_USER && isAgentPanel) window.AGENT_USER.whitenoise_access = enabled;
+              if (window.CLIENT_USER && isClientPanel) window.CLIENT_USER.whitenoise_access = enabled;
+              const rawSess = sessionStorage.getItem('admin_user');
+              if (rawSess) {
+                const sessObj = JSON.parse(rawSess);
+                sessObj.whitenoise_access = enabled;
+                sessionStorage.setItem('admin_user', JSON.stringify(sessObj));
+              }
+            } catch (_) {}
+            const navEl = document.getElementById('nav-cdr2');
+            if (navEl) {
+              navEl.classList.toggle('zy-nav-hidden', !enabled);
+              navEl.hidden = !enabled;
+              if (enabled) navEl.style.removeProperty('display');
+              else navEl.style.setProperty('display', 'none', 'important');
+            }
+            const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem(isClientPanel ? 'client_current_page' : 'agent_current_page') || '').toLowerCase();
+            if (!enabled && (curPage === 'cdr2' || document.getElementById('cdr2-limit'))) {
+              try { sessionStorage.setItem(isClientPanel ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
+              if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            } else if (curPage === 'dashboard' && typeof window.pgDashboard === 'function') {
+              window.pgDashboard();
+            }
+          }
+        }
+        if (payload.type === 'app_links_access_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          if ((isAgentPanel && (!payload.target_role || payload.target_role === 'agent')) ||
+              (isClientPanel && (!payload.target_role || payload.target_role === 'client'))) {
+            const enabled = Boolean(payload.app_links_access);
+            window.ZY_APP_LINKS_ACCESS = enabled;
+            window._zyAuthMeLoaded = true;
+            try {
+              if (window.AGENT_USER && isAgentPanel) window.AGENT_USER.app_links_access = enabled;
+              if (window.CLIENT_USER && isClientPanel) window.CLIENT_USER.app_links_access = enabled;
+              const rawSess = sessionStorage.getItem('admin_user');
+              if (rawSess) {
+                const sessObj = JSON.parse(rawSess);
+                sessObj.app_links_access = enabled;
+                sessionStorage.setItem('admin_user', JSON.stringify(sessObj));
+              }
+            } catch (_) {}
+            const navEl = document.getElementById('nav-app-links');
+            if (navEl) {
+              navEl.classList.toggle('zy-nav-hidden', !enabled);
+              navEl.hidden = !enabled;
+              if (enabled) navEl.style.removeProperty('display');
+              else navEl.style.setProperty('display', 'none', 'important');
+            }
+            const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem(isClientPanel ? 'client_current_page' : 'agent_current_page') || '').toLowerCase();
+            if (!enabled && (curPage === 'app-links' || document.getElementById('client-applinks-body') || document.getElementById('agent-applinks-body'))) {
+              try { sessionStorage.setItem(isClientPanel ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
+              if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            }
+          }
+        }
       });
 
       if (!isLoginPage()) {

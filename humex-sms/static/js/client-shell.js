@@ -93,7 +93,7 @@ const ZY_CLIENT_MENU = [
   { label: 'Live Access', page: 'live-access', color: '#10b981', tint: 'rgba(16, 185, 129, 0.12)', hiddenByDefault: true },
   { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)', hiddenByDefault: true },
   { label: 'Apps Method', page: 'apps-method', color: '#7c3aed', tint: 'rgba(124, 58, 237, 0.12)', hiddenByDefault: true },
-  { label: 'Notifications', page: 'news', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)' },
+  { label: 'Notifications', page: 'news', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.11)', hiddenByDefault: true },
   { label: 'Payment Requests', page: 'payout-requests', color: '#059669', tint: 'rgba(5, 150, 105, 0.11)' },
   { label: 'Credit Notes', page: 'my-earnings', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.11)' },
   { label: 'My Profile', page: 'my-profile', color: '#1d4ed8', tint: 'rgba(29, 78, 216, 0.11)' }
@@ -199,6 +199,7 @@ window.ZY_WHITENOISE_ACCESS = false;
 window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
+window._zyAuthMeLoaded = false;
 function _zySetClientNavVisible(el, visible) {
   if (!el) return;
   const show = Boolean(visible);
@@ -215,6 +216,7 @@ window.zySyncLiveAccessNav = function(enabled) {
   _zySetClientNavVisible(document.getElementById('nav-live-access'), window.ZY_LIVE_ACCESS_ENABLED);
 };
 window.zyRefreshWhitenoiseNav = function(me) {
+  window._zyAuthMeLoaded = true;
   const allowed = Boolean(me && me.whitenoise_access);
   window.ZY_WHITENOISE_ACCESS = allowed;
   _zySetClientNavVisible(document.getElementById('nav-cdr2'), allowed);
@@ -226,6 +228,18 @@ window.zyRefreshWhitenoiseNav = function(me) {
   _zySetClientNavVisible(document.getElementById('nav-apps-method'), mvAllowed);
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
+  }
+  if (!mvAllowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
+    window.zyCloseClientAppsMethodDrawer();
+  }
+  const curPage = String(sessionStorage.getItem('client_current_page') || document.body?.dataset?.zyPage || '').toLowerCase();
+  if (
+    (curPage === 'cdr2' && !allowed) ||
+    (curPage === 'app-links' && !appAllowed) ||
+    (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+  ) {
+    try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+    if (typeof window.loadPage === 'function') window.loadPage('dashboard');
   }
 };
 if (typeof apiFetch === 'function') {
@@ -362,10 +376,60 @@ pgDashboard = async function () {
 
     const fmtPkr = v => `Rs. ${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
+    const wtRaw = p.weekly_target || {};
+    const wtStart = wtRaw.week_start || p.week_start || '';
+    const wtEnd = wtRaw.week_end || p.week_end || '';
+    const wtNextMon = wtRaw.next_monday || p.next_monday || 'Monday';
+    const wtEarned = Number(wtRaw.earned_pkr != null ? wtRaw.earned_pkr : (p.profit_week_pkr || 0));
+    const wtTarget = Number(wtRaw.target_pkr != null ? wtRaw.target_pkr : 1500);
+    const wtRemaining = Number(wtRaw.remaining_pkr != null ? wtRaw.remaining_pkr : Math.max(0, wtTarget - wtEarned));
+    const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : (wtTarget > 0 ? Math.min(100, (wtEarned / wtTarget) * 100) : 0));
+    const wtReached = Boolean(wtRaw.reached != null ? wtRaw.reached : (wtTarget > 0 ? wtEarned >= wtTarget : wtEarned > 0));
+    const wtStatus = String(wtRaw.status || (wtReached ? 'reached' : 'tracking'));
+    const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
+
+    let wtBadgeText = `${wtPct.toFixed(1)}%`;
+    let wtStatusNote = `${fmtPkr(wtRemaining)} remaining to complete target`;
+    let wtBadgeTone = '';
+    if (wtStatus === 'paid') {
+      wtBadgeText = 'Paid This Week';
+      wtStatusNote = `Settled ${fmtPkr(wtRaw.week_paid_pkr || wtEarned)}`;
+    } else if (wtStatus === 'partial') {
+      wtBadgeText = 'Partially Paid';
+      wtStatusNote = `Paid ${fmtPkr(wtRaw.week_paid_pkr || 0)} · Unlocks ${wtNextMon}`;
+      wtBadgeTone = 'amber';
+    } else if (wtStatus === 'pending') {
+      wtBadgeText = 'Payout Pending';
+      wtStatusNote = 'Request queued for acceptance';
+      wtBadgeTone = 'amber';
+    } else if (wtReached) {
+      wtBadgeText = 'Target Completed';
+      wtStatusNote = `Ready — requestable starting Monday (${wtNextMon})`;
+    }
+
+    const clientWeeklyTarget = {
+      title: 'Weekly Target (Mon–Sun UTC)',
+      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
+      primaryValue: fmtPkr(wtEarned),
+      targetLabel: wtTarget > 0 ? `/ ${fmtPkr(wtTarget)} target` : 'Mon–Sun API Earnings',
+      statusNote: wtStatusNote,
+      badgeText: wtBadgeText,
+      badgeTone: wtBadgeTone,
+      percent: wtPct,
+      reached: wtReached || wtStatus === 'paid',
+      metaItems: [
+        `API SMS: ${wtWeekSms.toLocaleString()}`,
+        wtTarget > 0 && !wtReached ? `Left: ${fmtPkr(wtRemaining)}` : `Unlock Mon: ${wtNextMon}`
+      ],
+      page: 'payout-requests'
+    };
+
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Client',
+        showQuickAccess: false,
+        weeklyTarget: clientWeeklyTarget,
         rangesRoute: 'sms-overview',
         reportsRoute: 'my-sms',
         notificationsRoute: 'news',

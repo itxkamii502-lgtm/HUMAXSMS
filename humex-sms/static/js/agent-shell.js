@@ -126,7 +126,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
       if (!g.t) {
         return g.items.map(([label, page, icon]) => {
           const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
-          const hideDef = (page === 'live-access' || page === 'method-vault');
+          const hideDef = (page === 'live-access' || page === 'method-vault' || page === 'app-links');
           return `<a class="zy-snav nav-item${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
                 ${hideDef ? 'hidden style="display:none !important;"' : ''}
                 onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
@@ -137,7 +137,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
       }
       const subItems = g.items.map(([label, page, icon]) => {
         const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
-        const hideSub = (page === 'cdr2');
+        const hideSub = (page === 'cdr2' || page === 'notifications');
         return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
               ${hideSub ? 'hidden style="display:none !important;"' : ''}
               onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
@@ -189,9 +189,10 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
 })();
 
 window.ZY_WHITENOISE_ACCESS = false;
-window.ZY_APP_LINKS_ACCESS = true;
+window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
+window._zyAuthMeLoaded = false;
 function _zySetNavVisible(el, visible) {
   if (!el) return;
   const show = Boolean(visible);
@@ -208,16 +209,28 @@ window.zySyncLiveAccessNav = function(enabled) {
   _zySetNavVisible(document.getElementById('nav-live-access'), window.ZY_LIVE_ACCESS_ENABLED);
 };
 window.zyRefreshWhitenoiseNav = function(me) {
+  window._zyAuthMeLoaded = true;
   const allowed = Boolean(me && me.whitenoise_access);
   window.ZY_WHITENOISE_ACCESS = allowed;
   _zySetNavVisible(document.getElementById('nav-cdr2'), allowed);
-  window.ZY_APP_LINKS_ACCESS = true;
-  _zySetNavVisible(document.getElementById('nav-app-links'), true);
+  const appAllowed = Boolean(me && me.app_links_access);
+  window.ZY_APP_LINKS_ACCESS = appAllowed;
+  _zySetNavVisible(document.getElementById('nav-app-links'), appAllowed);
   const mvAllowed = Boolean(me && me.method_vault_access);
   window.ZY_METHOD_VAULT_ACCESS = mvAllowed;
   _zySetNavVisible(document.getElementById('nav-method-vault'), mvAllowed);
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
+  }
+  const curPage = String(sessionStorage.getItem('agent_current_page') || document.body?.dataset?.zyPage || '').toLowerCase();
+  if (
+    (curPage === 'cdr2' && !allowed) ||
+    (curPage === 'app-links' && !appAllowed) ||
+    (curPage === 'method-vault' && !mvAllowed) ||
+    (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+  ) {
+    try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+    if (typeof window.loadPage === 'function') window.loadPage('dashboard');
   }
 };
 if (typeof apiFetch === 'function') {
@@ -231,6 +244,7 @@ if (typeof apiFetch === 'function') {
         window.AGENT_ID = AGENT_ID;
         window.AGENT_USER = AGENT_USER;
         window.AGENT_USERNAME = AGENT_USERNAME;
+        try { sessionStorage.setItem('admin_user', JSON.stringify(AGENT_USER)); } catch (_) {}
         const uEl = document.getElementById('panel-username-side') || document.getElementById('agent-username');
         if (uEl) uEl.textContent = AGENT_USERNAME;
       }
@@ -328,11 +342,49 @@ pgDashboard = async function () {
 
     const dashAlertHtml = '';
 
+    const wtRaw = p.weekly_target || {};
+    const wtStart = wtRaw.week_start || p.week_start || '';
+    const wtEnd = wtRaw.week_end || p.week_end || '';
+    const fmtPkr = v => `Rs. ${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+    const hasCap = Boolean(wtRaw.has_budget_cap && Number(wtRaw.target_pkr || 0) > 0);
+    const perClientTarget = Number(wtRaw.per_client_target_pkr || 1500);
+    const reachedCnt = Number(wtRaw.reached_clients_count || 0);
+    const totalClientsCnt = Number(wtRaw.total_clients_count != null ? wtRaw.total_clients_count : clientList.length);
+    const clientWeekPkr = Number(wtRaw.client_week_total_pkr != null ? wtRaw.client_week_total_pkr : (p.weekly_pkr_used || 0));
+    const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
+    const wtReached = Boolean(wtRaw.reached);
+    const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : 0);
+    const agentWeeklyTarget = {
+      title: 'Weekly Target (Mon–Sun UTC)',
+      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
+      primaryValue: hasCap ? fmtPkr(wtRaw.earned_pkr || 0) : `${reachedCnt} / ${totalClientsCnt} Clients`,
+      targetLabel: hasCap
+        ? `/ ${fmtPkr(wtRaw.target_pkr || 0)} target`
+        : `Per-Client Target: ${fmtPkr(perClientTarget)}`,
+      statusNote: hasCap
+        ? (wtReached ? 'Weekly Target Completed' : `${fmtPkr(wtRaw.remaining_pkr || 0)} remaining`)
+        : (wtReached && totalClientsCnt > 0 ? 'All Clients Completed Target' : `Mon–Sun Client API: ${fmtPkr(clientWeekPkr)}`),
+      badgeText: wtReached
+        ? 'Target Completed'
+        : (reachedCnt > 0 ? `${reachedCnt} Ready` : `${wtPct.toFixed(1)}%`),
+      badgeTone: (!wtReached && reachedCnt > 0) ? 'amber' : '',
+      percent: wtPct,
+      reached: wtReached,
+      metaItems: [
+        `API SMS: ${wtWeekSms.toLocaleString()}`,
+        `Client PKR: ${fmtPkr(clientWeekPkr)}`,
+        `Reached: ${reachedCnt}/${totalClientsCnt}`
+      ],
+      page: 'client-payment-tracker'
+    };
+
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Agent',
         alertHtml: dashAlertHtml,
+        showQuickAccess: false,
+        weeklyTarget: agentWeeklyTarget,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'detailed-sms',
         notificationsRoute: 'notifications',

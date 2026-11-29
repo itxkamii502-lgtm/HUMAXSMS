@@ -2323,25 +2323,27 @@ async function zyCdrLoad(page = 1) {
 /* ═══ CDR 2 (MONTHLY ROUTE — EXCEL DAILY STATS · MONTHLY 30/5 {W}) ═══ */
 async function pgCdr2() {
   const c = document.getElementById('page-content');
-  zyCrumb(['SMS & Analytics', 'Whitenoise Reports']);
+  if (!c) return;
 
   try {
     const me = await apiFetch('/api/auth/me', { silent: true });
     if (typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
     if (!me || !me.whitenoise_access) {
-      c.innerHTML = `
-        <div class="zy-panel" style="border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:42px 24px;text-align:center;">
-          <div style="width:48px;height:48px;border-radius:50%;background:#fef2f2;color:#ef4444;display:inline-flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:12px;">
-            <i class="fas fa-lock"></i>
-          </div>
-          <h3 style="margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a;">Whitenoise Reports Access Not Enabled</h3>
-          <p style="max-width:460px;margin:0 auto;font-size:13px;color:#64748b;line-height:1.5;">
-            Your Agent account does not currently have Whitenoise Reports (Monthly 30/5 {W}) permission enabled. Contact Owner to enable Whitenoise Reports Access for your account.
-          </p>
-        </div>`;
+      try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
       return;
     }
-  } catch (_) {}
+  } catch (_) {
+    if (!window.ZY_WHITENOISE_ACCESS) {
+      try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      return;
+    }
+  }
+
+  zyCrumb(['SMS & Analytics', 'Whitenoise Reports']);
 
   const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
   const defaultFrom = `${today.slice(0, 7)}-01 00:00:00`;
@@ -2368,7 +2370,8 @@ async function pgCdr2() {
         <div class="page-title"><i class="fas fa-chart-column" style="color:#2563eb;"></i> Whitenoise Reports</div>
         <div class="page-subtitle">Monthly (30/5) {W} · 5-day hold · Updated daily from official company stats report</div>
       </div>
-      <div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" onclick="zyOpenAgentCdr2ClientAccessModal()"><i class="fas fa-users"></i> Client Access</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="zyAgentExportCdr2Report()"><i class="fas fa-download"></i> Export CSV</button>
       </div>
     </div>
@@ -2480,7 +2483,7 @@ window.zyRenderAgentCdr2PanelAccess = function(panel) {
         <div class="zy-wn-portal-title">
           <i class="fas fa-key" style="color:#2563eb;"></i>
           <span>Client Panel Access</span>
-          <span class="zy-wn-portal-badge">Visible to All Your Clients</span>
+          <span class="zy-wn-portal-badge">Visible to Allowed Whitenoise Clients</span>
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="btn-save-agent-cdr2-pa" onclick="window.zySaveAgentCdr2PanelAccess()">
           <i class="fas fa-save"></i> Save Details
@@ -2516,6 +2519,65 @@ window.zyRenderAgentCdr2PanelAccess = function(panel) {
         </div>
       </div>
     </div>`;
+};
+
+window._zyAgentCdr2Clients = [];
+window.zyOpenAgentCdr2ClientAccessModal = async function() {
+  zyModal('Client Whitenoise Access', `<div id="zy-cdr2-client-access-list" style="padding:24px;text-align:center;color:#64748b;"><i class="fas fa-spinner fa-spin"></i> Loading clients…</div>`,
+    `<button type="button" class="zy-btn-grey" onclick="closeModal()">Close</button>`);
+  await window.zyRefreshAgentCdr2ClientAccessModal();
+};
+window.zyRefreshAgentCdr2ClientAccessModal = async function() {
+  const host = document.getElementById('zy-cdr2-client-access-list');
+  if (!host) return;
+  try {
+    const res = await apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=500`, { silent: true });
+    const list = zyList(res).slice().sort((a, b) => String(a.username || '').localeCompare(String(b.username || ''), undefined, { sensitivity: 'base' }));
+    window._zyAgentCdr2Clients = list;
+    if (!list.length) {
+      host.innerHTML = `<div class="zy-empty" style="padding:24px;">No clients found.</div>`;
+      return;
+    }
+    host.style.textAlign = 'left';
+    host.style.padding = '0';
+    host.innerHTML = `
+      <div style="font-size:12px;color:var(--text-muted,#64748b);margin-bottom:10px;padding:9px 12px;background:var(--bg-hover,#f8fafc);border-radius:8px;">
+        <i class="fas fa-circle-info" style="color:#2563eb;margin-right:6px;"></i>
+        Choose which of your Clients see <strong>Whitenoise Reports</strong> in their sidebar. Disabled clients have Whitenoise completely hidden.
+      </div>
+      <div class="zy-access-list" style="max-height:380px;overflow-y:auto;">
+        ${list.map(cl => {
+          const on = Boolean(cl.whitenoise_access);
+          return `
+            <div class="zy-access-row">
+              <div>
+                <div style="font-weight:700;font-size:13px;">${zyEsc(cl.username || '—')} <span style="font-weight:400;color:var(--text-muted,#64748b);font-size:12px;">${cl.full_name ? `· ${zyEsc(cl.full_name)}` : ''}</span></div>
+                <div style="font-size:11.5px;color:var(--text-muted,#64748b);">Status: ${zyEsc(cl.status || 'active')}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="badge ${on ? 'badge-green' : ''}" style="${on ? '' : 'background:var(--bg-hover,#f1f5f9);color:#64748b;'}">${on ? 'Visible' : 'Hidden'}</span>
+                <button type="button" class="${on ? 'zy-btn-grey' : 'zy-btn-blue'}" onclick="zyAgentToggleClientWhitenoise(${Number(cl.id)}, ${on ? 'false' : 'true'})">
+                  <i class="fas fa-${on ? 'eye-slash' : 'check'}" style="margin-right:4px;"></i>${on ? 'Disable' : 'Enable'}
+                </button>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`;
+  } catch (err) {
+    host.innerHTML = `<div class="zy-empty" style="padding:20px;color:#dc2626;">Could not load clients.</div>`;
+  }
+};
+window.zyAgentToggleClientWhitenoise = async function(clientId, enable) {
+  const res = await apiFetch(`/api/clients/${clientId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ whitenoise_access: Boolean(enable) })
+  });
+  if (res && (res.id || res.success)) {
+    toast(enable ? 'Whitenoise Reports enabled for this client.' : 'Whitenoise Reports hidden for this client.', 'success');
+    await window.zyRefreshAgentCdr2ClientAccessModal();
+  } else {
+    toast(res?.error || 'Could not update Whitenoise access.', 'error');
+  }
 };
 
 window.zySaveAgentCdr2PanelAccess = async function() {
@@ -4889,6 +4951,14 @@ async function pgAppLinks(tabOverride, pageOverride) {
   if (!c) return;
 
   if (!document.getElementById('agent-applinks-body')) {
+    const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+    if (me && typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
+    if (!me || !me.app_links_access) {
+      try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+      c.innerHTML = '';
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      return;
+    }
     c.innerHTML = `
       <div class="zy-card" style="padding:16px 18px;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
@@ -7024,6 +7094,14 @@ window.zyMvSubmitDirectSend = async function(methodId) {
   };
   const prev = loadPage;
   loadPage = function (page) {
+    if (window._zyAuthMeLoaded && (
+      (page === 'cdr2' && !window.ZY_WHITENOISE_ACCESS) ||
+      (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
+      (page === 'method-vault' && !window.ZY_METHOD_VAULT_ACCESS) ||
+      (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+    )) {
+      page = 'dashboard';
+    }
     if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
     if (page !== 'client-payment-tracker' && window.zyCptStopLiveTimer) window.zyCptStopLiveTimer();
     if (map[page]) {

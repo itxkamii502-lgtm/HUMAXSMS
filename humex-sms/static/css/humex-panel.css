@@ -6938,6 +6938,227 @@ body.dark .zy-ud-qtile-green:hover {
   color: #f1f5f9;
 }
 
+/* Row 1b: Weekly Target Column (Mon-Sun UTC) */
+a.zy-ud-wt-card {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+.zy-ud-wt-card {
+  padding: 16px 20px;
+  background: var(--sp-bg-card, #ffffff);
+  border: 1px solid #d1e4f6;
+}
+.zy-ud-wt-card.is-reached {
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 65%, #ecfdf5 100%);
+  border-color: rgba(16, 185, 129, 0.42);
+}
+.zy-ud-wt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.zy-ud-wt-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.zy-ud-wt-ic {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(29, 78, 216, 0.10);
+  color: #1d4ed8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+}
+.zy-ud-wt-ic.is-reached {
+  background: rgba(5, 150, 105, 0.14);
+  color: #059669;
+}
+.zy-ud-wt-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sp-text-primary, #0f172a);
+  letter-spacing: -0.01em;
+}
+.zy-ud-wt-range {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sp-text-muted, #64748b);
+  margin-top: 2px;
+}
+.zy-ud-wt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(29, 78, 216, 0.10);
+  color: #1d4ed8;
+  white-space: nowrap;
+}
+.zy-ud-wt-badge.is-reached {
+  background: rgba(5, 150, 105, 0.13);
+  color: #047857;
+}
+.zy-ud-wt-badge.is-amber {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+.zy-ud-wt-main {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.zy-ud-wt-val-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.zy-ud-wt-val {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--sp-text-primary, #0f172a);
+}
+.zy-ud-wt-target {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sp-text-muted, #64748b);
+}
+.zy-ud-wt-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.zy-ud-wt-status-txt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sp-text-secondary, #334155);
+}
+.zy-ud-wt-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.zy-ud-wt-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--sp-bg-subtle, #f1f5f9);
+  color: var(--sp-text-secondary, #334155);
+  border: 1px solid var(--sp-border, #e2e8f0);
+}
+.zy-ud-wt-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.zy-ud-wt-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.zy-ud-wt-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #059669 100%);
+  transition: width 0.35s ease;
+}
+.zy-ud-wt-fill.is-reached {
+  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+}
+.zy-ud-wt-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sp-text-secondary, #334155);
+  min-width: 40px;
+  text-align: right;
+}
+@media (max-width: 639px) {
+  .zy-ud-wt-card {
+    padding: 14px 15px;
+  }
+  .zy-ud-wt-val {
+    font-size: 20px;
+  }
+  .zy-ud-wt-right {
+    align-items: flex-start;
+  }
+  .zy-ud-wt-chips {
+    justify-content: flex-start;
+  }
+}
+[data-theme="dark"] .zy-ud-wt-card,
+body.dark .zy-ud-wt-card {
+  background: #111c30;
+  border-color: rgba(59, 130, 246, 0.28);
+}
+[data-theme="dark"] .zy-ud-wt-card.is-reached,
+body.dark .zy-ud-wt-card.is-reached {
+  background: linear-gradient(135deg, #111c30 0%, #0f2422 65%, #0d2922 100%);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+[data-theme="dark"] .zy-ud-wt-ic,
+body.dark .zy-ud-wt-ic {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+[data-theme="dark"] .zy-ud-wt-ic.is-reached,
+body.dark .zy-ud-wt-ic.is-reached {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+[data-theme="dark"] .zy-ud-wt-badge,
+body.dark .zy-ud-wt-badge {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+}
+[data-theme="dark"] .zy-ud-wt-badge.is-reached,
+body.dark .zy-ud-wt-badge.is-reached {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+[data-theme="dark"] .zy-ud-wt-badge.is-amber,
+body.dark .zy-ud-wt-badge.is-amber {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+[data-theme="dark"] .zy-ud-wt-chip,
+body.dark .zy-ud-wt-chip {
+  background: #17253e;
+  border-color: #243656;
+  color: #cbd5e1;
+}
+[data-theme="dark"] .zy-ud-wt-track,
+body.dark .zy-ud-wt-track {
+  background: #1e293b;
+}
+
+
 /* ═══════════════════════════════════════════════════════════════
    STEP 2: CLEAN TOPBAR (FAR-RIGHT BELL), COMPACT DRAWER & LOGOUT
    ═══════════════════════════════════════════════════════════════ */

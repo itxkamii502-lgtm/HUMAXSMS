@@ -141,7 +141,9 @@ if (typeof window.Chart === 'undefined') {
     }
     const subItems = g.items.map(([label, page, icon]) => {
       const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`;
-      return `<a class="zy-ssub-item" id="nav-${page}" data-page="${page}" href="${href}"
+      const hideSub = (page === 'notifications');
+      return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
+            ${hideSub ? 'hidden style="display:none !important;"' : ''}
             onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
          <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>
        </a>`;
@@ -377,11 +379,41 @@ renderDashboard = async function () {
 
     const alertHtml = '';
 
+    const wtRaw = p.weekly_target || {};
+    const wtStart = wtRaw.week_start || p.week_start || '';
+    const wtEnd = wtRaw.week_end || p.week_end || '';
+    const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
+    const wtTotalWeekSms = Number(wtRaw.total_week_sms != null ? wtRaw.total_week_sms : (p.week || wtWeekSms));
+    const wtSmsTarget = Number(wtRaw.sms_target || 0);
+    const wtReached = Boolean(wtRaw.reached);
+    const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : 0);
+    const wtEarnedUsd = Number(wtRaw.earned_usd != null ? wtRaw.earned_usd : (p.profit_week || 0));
+    const ownerWeeklyTarget = {
+      title: 'Weekly Target (Mon–Sun UTC)',
+      rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd} (Mon–Sun UTC)` : 'Monday → Sunday UTC',
+      primaryValue: `${wtWeekSms.toLocaleString()} SMS`,
+      targetLabel: wtSmsTarget > 0 ? `/ ${wtSmsTarget.toLocaleString()} SMS target` : `Day ${Number(wtRaw.day_of_week || 1)} of 7 · Mon–Sun Record`,
+      statusNote: wtSmsTarget > 0
+        ? (wtReached ? 'Weekly SMS Target Completed' : `${Math.max(0, wtSmsTarget - wtWeekSms).toLocaleString()} SMS remaining`)
+        : `Weekly Profit: $${typeof zyFmtMoney === 'function' ? zyFmtMoney(wtEarnedUsd, 4) : wtEarnedUsd.toFixed(4)}`,
+      badgeText: wtSmsTarget > 0 ? (wtReached ? 'Target Completed' : `${wtPct.toFixed(1)}%`) : 'Mon–Sun Live',
+      percent: wtPct,
+      reached: wtReached,
+      metaItems: [
+        `API SMS: ${wtWeekSms.toLocaleString()}`,
+        `All SMS: ${wtTotalWeekSms.toLocaleString()}`,
+        `USD: $${typeof zyFmtMoney === 'function' ? zyFmtMoney(wtEarnedUsd, 2) : wtEarnedUsd.toFixed(2)}`
+      ],
+      page: 'my-sms'
+    };
+
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Owner',
         alertHtml,
+        showQuickAccess: false,
+        weeklyTarget: ownerWeeklyTarget,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'my-sms',
         notificationsRoute: 'notifications',

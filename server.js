@@ -2060,12 +2060,22 @@ function hasAppLinksAccess(userOrRef) {
   if (!userOrRef) return false;
   const role = normRole(userOrRef.role);
   if (role === 'owner') return true;
-  // All Agents automatically see all visible Owner App Links and curate which ones their Clients see
-  if (role === 'agent') return true;
+  if (role === 'agent') {
+    const agents = readDb('agents') || [];
+    const ag = agents.find(a => Number(a.id) === Number(userOrRef.id) || (userOrRef.username && String(a.username || '').toLowerCase() === String(userOrRef.username).toLowerCase()));
+    return Boolean(ag ? ag.app_links_access : userOrRef.app_links_access);
+  }
   if (role === 'client') {
     const clients = readDb('clients') || [];
     const cl = clients.find(c => Number(c.id) === Number(userOrRef.id) || (userOrRef.username && String(c.username || '').toLowerCase() === String(userOrRef.username).toLowerCase()));
-    return Boolean(cl && cl.app_links_access);
+    if (!cl || !cl.app_links_access) return false;
+    const agId = cl.agent_id || userOrRef.agent_id;
+    if (agId) {
+      const agents = readDb('agents') || [];
+      const ag = agents.find(a => Number(a.id) === Number(agId));
+      if (!ag || !ag.app_links_access) return false;
+    }
+    return true;
   }
   return false;
 }
@@ -8090,7 +8100,11 @@ app.post('/api/auth/login', (req, res) => {
       agent_id: user.agent_id || null,
       commission_rate: user.commission_rate || 5.0,
       theme_key: user.theme_key || '',
-      theme_mode: (user.theme_mode === 'dark' || user.theme_mode === 'light' || user.theme_mode === 'system') ? user.theme_mode : ''
+      theme_mode: (user.theme_mode === 'dark' || user.theme_mode === 'light' || user.theme_mode === 'system') ? user.theme_mode : '',
+      whitenoise_access: hasWhitenoiseAccess({ ...user, role }),
+      app_links_access: hasAppLinksAccess({ ...user, role }),
+      method_vault_access: hasMethodVaultAccess({ ...user, role }),
+      live_access_enabled: hasLiveAccess({ ...user, role })
     };
 
     activeSessions.set(hashedToken, {
@@ -8867,11 +8881,13 @@ app.get('/api/sms/period-stats', (req, res) => {
   const yestUtcStr = new Date(todayStartMs - 86400000).toISOString().slice(0, 10);
   const yesterdaySet = new Set([yestUtcStr]);
 
-  // 2. Weekly SMS: calendar week Monday 00:00 UTC to now
+  // 2. Weekly SMS: calendar week Monday 00:00 UTC to Sunday 23:59 UTC
   const dayOffset = (now.getUTCDay() + 6) % 7;
   const mondayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - dayOffset, 0, 0, 0, 0));
   const weekStartMs = mondayUtc.getTime();
   const weekStartStr = mondayUtc.toISOString().slice(0, 10);
+  const weekEndStr = addDaysYmd(weekStartStr, 6);
+  const nextMondayStr = addDaysYmd(weekStartStr, 7);
 
   // Rolling 7d / 30d bounds
   const last7StartMs = todayStartMs - 6 * 86400000;
@@ -8926,8 +8942,12 @@ app.get('/api/sms/period-stats', (req, res) => {
   let earningsSum = 0;
   let profitTodaySum = 0;
   let profitWeekSum = 0;
+  let apiWeekUsd = 0;
+  let apiWeekPkr = 0;
+  let apiWeekMonSunSms = 0;
   const topAccessMap = new Map();
 
+  const fxRate = getUsdToPkrRate();
   const isOwner = sRole === 'owner' || sRole === 'admin';
   const isAgent = sRole === 'agent';
   const isClient = sRole === 'client';
@@ -8978,7 +8998,7 @@ app.get('/api/sms/period-stats', (req, res) => {
 
     const isToday = (dStr && todaySet.has(dStr)) || (sMs !== null && sMs >= todayStartMs && sMs <= nowUtc + 86400000);
     const isYesterday = !isToday && ((dStr && yesterdaySet.has(dStr)) || (sMs !== null && sMs >= todayStartMs - 86400000 && sMs < todayStartMs));
-    const isWeek = (sMs !== null) ? (sMs >= weekStartMs && sMs <= nowUtc + 86400000) : (dStr && dStr >= weekStartStr);
+    const isWeek = (sMs !== null) ? (sMs >= weekStartMs && sMs <= nowUtc + 86400000) : (dStr && dStr >= weekStartStr && dStr <= weekEndStr);
     const isLast7 = (sMs !== null) ? (sMs >= last7StartMs && sMs <= nowUtc + 86400000) : (dStr && dStr >= last7StartStr);
     const isLast30 = (sMs !== null) ? (sMs >= last30StartMs && sMs <= nowUtc + 86400000) : (dStr && dStr >= last30StartStr);
     const isMonth = (sMs !== null) ? (sMs >= monthStartMs && sMs <= nowUtc + 86400000) : (dStr && dStr >= monthStartStr);
@@ -9005,6 +9025,17 @@ app.get('/api/sms/period-stats', (req, res) => {
       if (isWnRow) wnWeekCount += weight;
       else apiWeekCount += weight;
       profitWeekSum += amt;
+    }
+    const isStrictMonSunApi = !isWnRow
+      && migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly') !== 'Monthly'
+      && (dStr ? (dStr >= weekStartStr && dStr <= weekEndStr) : isWeek);
+    if (isStrictMonSunApi) {
+      apiWeekMonSunSms += weight;
+      apiWeekUsd += amt;
+      const pkrRow = isClient
+        ? (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : (amt * (Number(s.fx_usd_to_pkr) || fxRate)))
+        : (amt * (Number(s.fx_usd_to_pkr) || fxRate));
+      apiWeekPkr += pkrRow;
     }
     if (isLast7) {
       if (isWnRow) wnLast7Count += weight;
@@ -9048,7 +9079,6 @@ app.get('/api/sms/period-stats', (req, res) => {
     .sort((a, b) => b.total - a.total)
     .slice(0, 6);
 
-  const fxRate = getUsdToPkrRate();
   let earningsPkrSum = 0;
   let profitTodayPkrSum = 0;
   let profitWeekPkrSum = 0;
@@ -9064,6 +9094,143 @@ app.get('/api/sms/period-stats', (req, res) => {
   }
 
   const agentTargetInfo = isAgent ? getAgentClientWeeklyPkrStats(sessionUser.id) : null;
+
+  let weeklyTargetBlock = null;
+  if (isClient) {
+    const reqAgentId = resolveSessionAgentId(sessionUser);
+    const agRec = reqAgentId ? ((readDb('agents') || []).find(a => Number(a.id) === Number(reqAgentId)) || {}) : {};
+    let targetPkr = 1500;
+    let targetSource = 'default';
+    if (agRec.client_payment_target_pkr !== undefined && agRec.client_payment_target_pkr !== null && agRec.client_payment_target_pkr !== '') {
+      const v = Number(agRec.client_payment_target_pkr);
+      if (Number.isFinite(v) && v >= 0) {
+        targetPkr = round2(v);
+        targetSource = 'custom_tracker';
+      }
+    } else if (agRec.client_min_payout_pkr !== undefined && agRec.client_min_payout_pkr !== null && agRec.client_min_payout_pkr !== '' && Number(agRec.client_min_payout_pkr) > 0) {
+      targetPkr = round2(Number(agRec.client_min_payout_pkr));
+      targetSource = 'agent_min_payout';
+    } else if (getGlobalMinPayoutPkr() > 0) {
+      targetPkr = round2(getGlobalMinPayoutPkr());
+      targetSource = 'global_min_payout';
+    }
+    const earnedPkr = round2(apiWeekPkr);
+    const reached = targetPkr > 0 ? (earnedPkr + 1e-6 >= targetPkr) : (earnedPkr > 0);
+    const remainingPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - earnedPkr)) : 0;
+    const overPkr = targetPkr > 0 ? Math.max(0, round2(earnedPkr - targetPkr)) : 0;
+    const percent = targetPkr > 0 ? Math.min(100, Math.round((earnedPkr / targetPkr) * 1000) / 10) : (earnedPkr > 0 ? 100 : 0);
+
+    const allPayouts = readDb('payout_requests') || [];
+    const unameLow = String(sessionUser.username || '').trim().toLowerCase();
+    const clientCid = Number(sessionUser.id);
+    const clientWeeklyPayouts = allPayouts.filter(p => {
+      if (!p || getPayoutRequestType(p) !== 'weekly') return false;
+      const pRole = String(p.role || p.recipient_role || '').toLowerCase();
+      if (pRole && pRole !== 'client') return false;
+      const pUser = String(p.recipient_username || p.username || p.user || '').trim().toLowerCase();
+      return (pUser && pUser === unameLow) || Number(p.client_id || p.user_id) === clientCid;
+    });
+    const payoutPkrVal = p => (String(p.currency || 'PKR').toUpperCase() === 'PKR')
+      ? Number(p.paid_amount_pkr != null ? p.paid_amount_pkr : (p.amount_pkr != null ? p.amount_pkr : (p.amount || 0)))
+      : (Number(p.amount || 0) * (Number(p.fx_usd_to_pkr) || fxRate));
+    const paidWeekPkr = round2(clientWeeklyPayouts
+      .filter(p => ['paid', 'completed'].includes(String(p.status || '').toLowerCase()) && String(p.tracked_week_start || '') === weekStartStr)
+      .reduce((acc, p) => acc + payoutPkrVal(p), 0));
+    const pendingReqCount = clientWeeklyPayouts.filter(p => ['pending', 'approved'].includes(String(p.status || '').toLowerCase())).length;
+
+    let wtStatus = 'tracking';
+    if (earnedPkr > 0 && paidWeekPkr >= earnedPkr - 0.01) wtStatus = 'paid';
+    else if (paidWeekPkr > 0) wtStatus = 'partial';
+    else if (pendingReqCount > 0) wtStatus = 'pending';
+    else if (reached) wtStatus = 'reached';
+
+    weeklyTargetBlock = {
+      role: 'client',
+      week_start: weekStartStr,
+      week_end: weekEndStr,
+      next_monday: nextMondayStr,
+      day_of_week: dayOffset + 1,
+      currency: 'PKR',
+      target_pkr: targetPkr,
+      target_source: targetSource,
+      earned_pkr: earnedPkr,
+      earned_usd: round4(apiWeekUsd),
+      remaining_pkr: remainingPkr,
+      over_pkr: overPkr,
+      percent,
+      reached,
+      week_sms: apiWeekMonSunSms || apiWeekCount,
+      total_week_sms: weekCount,
+      week_paid_pkr: paidWeekPkr,
+      pending_requests_count: pendingReqCount,
+      status: wtStatus
+    };
+  } else if (isAgent) {
+    const tracker = computeAgentClientPaymentTracker(sessionUser.id, weekStartStr);
+    const hasCap = Number(agentTargetInfo?.weekly_pkr_target || 0) > 0;
+    const reachedClientsCnt = Array.isArray(tracker?.reached_clients) ? tracker.reached_clients.length : 0;
+    const totalClientsCnt = Number(tracker?.summary?.total_clients || 0);
+    const perClientTarget = Number(tracker?.target_pkr || 1500);
+    const clientWeekTotalPkr = round2(tracker?.summary?.overall?.week_total_pkr || agentTargetInfo?.weekly_pkr_used || 0);
+    const clientWeekPaidPkr = round2(tracker?.summary?.overall?.week_paid_pkr || 0);
+    const capTargetPkr = Number(agentTargetInfo?.weekly_pkr_target || 0);
+    const capUsedPkr = Number(agentTargetInfo?.weekly_pkr_used || clientWeekTotalPkr);
+    const percent = hasCap
+      ? Math.min(100, Number(agentTargetInfo?.weekly_pkr_percent || 0))
+      : (totalClientsCnt > 0 ? Math.min(100, Math.round((reachedClientsCnt / totalClientsCnt) * 1000) / 10) : (clientWeekTotalPkr > 0 ? 100 : 0));
+    const reached = hasCap
+      ? (capUsedPkr + 1e-6 >= capTargetPkr)
+      : (totalClientsCnt > 0 ? reachedClientsCnt >= totalClientsCnt : false);
+
+    weeklyTargetBlock = {
+      role: 'agent',
+      week_start: weekStartStr,
+      week_end: weekEndStr,
+      next_monday: nextMondayStr,
+      day_of_week: dayOffset + 1,
+      currency: 'PKR',
+      has_budget_cap: hasCap,
+      target_pkr: hasCap ? capTargetPkr : perClientTarget,
+      per_client_target_pkr: perClientTarget,
+      earned_pkr: capUsedPkr,
+      agent_week_usd: round4(apiWeekUsd),
+      remaining_pkr: hasCap ? Math.max(0, round2(capTargetPkr - capUsedPkr)) : 0,
+      percent,
+      reached,
+      reached_clients_count: reachedClientsCnt,
+      total_clients_count: totalClientsCnt,
+      client_week_total_pkr: clientWeekTotalPkr,
+      client_week_paid_pkr: clientWeekPaidPkr,
+      week_sms: apiWeekCount,
+      total_week_sms: weekCount,
+      enforce_mode: agentTargetInfo?.weekly_pkr_enforce_mode || 'warn',
+      status: reached ? 'reached' : (reachedClientsCnt > 0 ? 'partial' : 'tracking')
+    };
+  } else {
+    const appSettings = readDb('settings') || {};
+    const ownerSmsTarget = Math.max(0, Math.round(Number(appSettings.owner_weekly_sms_target || 0)));
+    const reached = ownerSmsTarget > 0 ? apiWeekCount >= ownerSmsTarget : false;
+    const percent = ownerSmsTarget > 0
+      ? Math.min(100, Math.round((apiWeekCount / ownerSmsTarget) * 1000) / 10)
+      : Math.min(100, Math.round(((dayOffset + 1) / 7) * 1000) / 10);
+    weeklyTargetBlock = {
+      role: 'owner',
+      week_start: weekStartStr,
+      week_end: weekEndStr,
+      next_monday: nextMondayStr,
+      day_of_week: dayOffset + 1,
+      currency: 'USD',
+      sms_target: ownerSmsTarget,
+      week_sms: apiWeekCount,
+      total_week_sms: weekCount,
+      earned_usd: round4(apiWeekUsd),
+      profit_week: Math.round(profitWeekSum * 10000) / 10000,
+      remaining_sms: ownerSmsTarget > 0 ? Math.max(0, ownerSmsTarget - apiWeekCount) : 0,
+      percent,
+      reached,
+      status: reached ? 'reached' : 'tracking'
+    };
+  }
 
   const result = {
     today: todayCount,
@@ -9095,6 +9262,10 @@ app.get('/api/sms/period-stats', (req, res) => {
     earnings_pkr: round2(earningsPkrSum),
     profit_today_pkr: round2(profitTodayPkrSum),
     profit_week_pkr: round2(profitWeekPkrSum),
+    week_start: weekStartStr,
+    week_end: weekEndStr,
+    next_monday: nextMondayStr,
+    weekly_target: weeklyTargetBlock,
     ...(agentTargetInfo ? agentTargetInfo : {}),
     today_sms: todayCount,
     yesterday_sms: yesterdayCount,
@@ -9745,6 +9916,7 @@ app.put('/api/agent/pkr-target', requireAuth, (req, res) => {
     }
   }
   writeDb('agents', agents);
+  periodStatsCache.clear();
   const stats = getAgentClientWeeklyPkrStats(sessionUser.id);
   res.json({ success: true, ...stats });
 });
@@ -10123,6 +10295,7 @@ app.put('/api/agent/client-payment-tracker/target', requireAuth, (req, res) => {
     agents[idx].client_min_payout_pkr = round2(target);
   }
   writeDb('agents', agents);
+  periodStatsCache.clear();
   logAudit(sessionUser.username || 'Agent', 'Update Client Payment Target', `Set per-client weekly target to Rs. ${round2(target)} PKR`, 'agents');
   res.json({
     success: true,
@@ -10212,6 +10385,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       tracked_week_end: weekEndYmd
     };
     writeDb('payout_requests', payouts);
+    periodStatsCache.clear();
 
     try {
       const creditNotes = readDb('credit_notes') || [];
@@ -10339,6 +10513,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
 
   payouts.unshift(newPayout);
   writeDb('payout_requests', payouts);
+  periodStatsCache.clear();
 
   try {
     const creditNotes = readDb('credit_notes') || [];
@@ -12554,6 +12729,9 @@ app.post('/api/app-links/agent-toggle', requireAuth, (req, res) => {
   if (role !== 'agent') {
     return res.status(403).json({ error: 'Only Agents can curate App Links for their Clients.' });
   }
+  if (!hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
+  }
   const myId = Number(req.sessionUser.id);
   const body = req.body || {};
   const rawIds = Array.isArray(body.ids) ? body.ids : (body.id != null ? [body.id] : []);
@@ -12624,6 +12802,9 @@ app.post('/api/app-links', requireAuth, (req, res) => {
   const role = normRole(req.sessionUser.role);
   if (role !== 'owner' && role !== 'agent') {
     return res.status(403).json({ error: 'Only Owner or Agent can add App Links.' });
+  }
+  if (role === 'agent' && !hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
   }
   const body = req.body || {};
   const name = String(body.name || '').trim();
@@ -12751,7 +12932,7 @@ app.post('/api/app-links/reorder', requireAuth, (req, res) => {
       it.updated_at = nowIso;
     });
     writeDb('app_links', reordered);
-    return res.json({ success: true, total: reordered.length });
+    return res.json({ success: true, total: reordered.length, data: reordered });
   }
 
   const targetId = Number(body.id);
@@ -12788,13 +12969,16 @@ app.post('/api/app-links/reorder', requireAuth, (req, res) => {
   });
   const sorted = sortAppLinksList(list);
   writeDb('app_links', sorted);
-  res.json({ success: true, total: sorted.length });
+  res.json({ success: true, total: sorted.length, data: sorted });
 });
 
 app.patch('/api/app-links/:id', requireAuth, (req, res) => {
   const role = normRole(req.sessionUser.role);
   if (role !== 'owner' && role !== 'agent') {
     return res.status(403).json({ error: 'Only Owner or Agent can edit App Links.' });
+  }
+  if (role === 'agent' && !hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
   }
   const id = Number(req.params.id);
   const list = readDb('app_links') || [];
@@ -12831,6 +13015,9 @@ app.delete('/api/app-links/:id', requireAuth, (req, res) => {
   const role = normRole(req.sessionUser.role);
   if (role !== 'owner' && role !== 'agent') {
     return res.status(403).json({ error: 'Only Owner or Agent can delete App Links.' });
+  }
+  if (role === 'agent' && !hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
   }
   const id = Number(req.params.id);
   const list = readDb('app_links') || [];
@@ -16071,8 +16258,22 @@ function registerPaginatedCrud(routePath, tableName) {
 
     data[idx] = { ...data[idx], ...updates };
     writeDb(tableName, data);
-    if (tableName === 'agents' && ('method_vault_access' in updates)) {
-      broadcastMethodVaultAccessForAgent(Number(data[idx].id || id), Boolean(data[idx].method_vault_access));
+    if (tableName === 'agents') {
+      const aid = Number(data[idx].id || id);
+      if ('method_vault_access' in updates) {
+        broadcastMethodVaultAccessForAgent(aid, Boolean(data[idx].method_vault_access));
+      }
+      if ('whitenoise_access' in updates) {
+        broadcastWhitenoiseAccessForAgent(aid, Boolean(data[idx].whitenoise_access));
+      }
+      if ('app_links_access' in updates) {
+        broadcastAppLinksAccessForAgent(aid, Boolean(data[idx].app_links_access));
+      }
+    } else if (tableName === 'clients' && (('whitenoise_access' in updates) || ('app_links_access' in updates))) {
+      broadcastClientFeatureAccess(data[idx], {
+        whitenoise: 'whitenoise_access' in updates,
+        appLinks: 'app_links_access' in updates
+      });
     }
     logAudit(sessionUser.username || 'Owner', `Update ${tableName}`, `Updated item #${id}`, tableName);
 
@@ -27971,6 +28172,103 @@ function broadcastMethodVaultAccessForAgent(agentId, enabled) {
     });
   } catch (e) {
     console.error('broadcastMethodVaultAccessForAgent error:', e);
+  }
+}
+
+function sendWsPayloadToSessionUser(roleLower, userId, payload) {
+  try {
+    const msg = JSON.stringify(payload);
+    wss.clients.forEach(sock => {
+      if (sock.readyState !== 1 || !sock.user) return;
+      const r = normRole(sock.user.role);
+      if (r === roleLower && Number(sock.user.id) === Number(userId)) {
+        sock.send(msg);
+      }
+    });
+  } catch (e) {
+    console.error('sendWsPayloadToSessionUser error:', e);
+  }
+}
+
+function broadcastWhitenoiseAccessForAgent(agentId, enabled) {
+  const aid = Number(agentId);
+  if (!Number.isInteger(aid) || aid <= 0) return;
+  const flag = Boolean(enabled);
+  try {
+    sendWsPayloadToSessionUser('agent', aid, {
+      type: 'whitenoise_access_updated',
+      target_role: 'agent',
+      agent_id: aid,
+      whitenoise_access: flag
+    });
+    const clients = readDb('clients') || [];
+    clients.forEach(cl => {
+      if (cl && Number(cl.agent_id) === aid) {
+        sendWsPayloadToSessionUser('client', Number(cl.id), {
+          type: 'whitenoise_access_updated',
+          target_role: 'client',
+          agent_id: aid,
+          client_id: Number(cl.id),
+          whitenoise_access: Boolean(flag && cl.whitenoise_access)
+        });
+      }
+    });
+  } catch (e) {
+    console.error('broadcastWhitenoiseAccessForAgent error:', e);
+  }
+}
+
+function broadcastAppLinksAccessForAgent(agentId, enabled) {
+  const aid = Number(agentId);
+  if (!Number.isInteger(aid) || aid <= 0) return;
+  const flag = Boolean(enabled);
+  try {
+    sendWsPayloadToSessionUser('agent', aid, {
+      type: 'app_links_access_updated',
+      target_role: 'agent',
+      agent_id: aid,
+      app_links_access: flag
+    });
+    const clients = readDb('clients') || [];
+    clients.forEach(cl => {
+      if (cl && Number(cl.agent_id) === aid) {
+        sendWsPayloadToSessionUser('client', Number(cl.id), {
+          type: 'app_links_access_updated',
+          target_role: 'client',
+          agent_id: aid,
+          client_id: Number(cl.id),
+          app_links_access: Boolean(flag && cl.app_links_access)
+        });
+      }
+    });
+  } catch (e) {
+    console.error('broadcastAppLinksAccessForAgent error:', e);
+  }
+}
+
+function broadcastClientFeatureAccess(clientRec, opts = {}) {
+  if (!clientRec || clientRec.id == null) return;
+  const cid = Number(clientRec.id);
+  const aid = clientRec.agent_id != null ? Number(clientRec.agent_id) : null;
+  if (opts.whitenoise) {
+    const effWn = hasWhitenoiseAccess({ role: 'Client', id: cid, agent_id: aid, whitenoise_access: clientRec.whitenoise_access });
+    sendWsPayloadToSessionUser('client', cid, {
+      type: 'whitenoise_access_updated',
+      target_role: 'client',
+      agent_id: aid,
+      client_id: cid,
+      whitenoise_access: effWn
+    });
+  }
+  if (opts.appLinks) {
+    const effAl = hasAppLinksAccess({ role: 'Client', id: cid, agent_id: aid, app_links_access: clientRec.app_links_access });
+    sendWsPayloadToSessionUser('client', cid, {
+      type: 'app_links_access_updated',
+      target_role: 'client',
+      agent_id: aid,
+      client_id: cid,
+      app_links_access: effAl
+    });
   }
 }
 

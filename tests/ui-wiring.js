@@ -1952,6 +1952,41 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     adminSkinCss.includes(".zy-sidenav-owner") &&
     adminSkinCss.includes("text-transform: uppercase")
   );
+  assertCheck('Owner 21d: ZY_ADMIN_MENU follows exact order Dashboard -> SMS RANGES -> SMS STATS -> PROVIDERS -> Apps Links -> Live Access -> AGENTS -> PAYMENTS -> PLATFORM SETTINGS -> MY PROFILE',
+    ownerMenuSlice.indexOf("'dashboard'") < ownerMenuSlice.indexOf('"SMS RANGES"') &&
+    ownerMenuSlice.indexOf('"SMS RANGES"') < ownerMenuSlice.indexOf('"SMS STATS"') &&
+    ownerMenuSlice.indexOf('"SMS STATS"') < ownerMenuSlice.indexOf('"PROVIDERS"') &&
+    ownerMenuSlice.indexOf('"PROVIDERS"') < ownerMenuSlice.indexOf("'app-links'") &&
+    ownerMenuSlice.indexOf("'app-links'") < ownerMenuSlice.indexOf("'live-access'") &&
+    ownerMenuSlice.indexOf("'live-access'") < ownerMenuSlice.indexOf('"AGENTS"') &&
+    ownerMenuSlice.indexOf('"AGENTS"') < ownerMenuSlice.indexOf('"PAYMENTS"') &&
+    ownerMenuSlice.indexOf('"PAYMENTS"') < ownerMenuSlice.indexOf('"PLATFORM SETTINGS"') &&
+    ownerMenuSlice.indexOf('"PLATFORM SETTINGS"') < ownerMenuSlice.indexOf('"MY PROFILE"')
+  );
+
+  // 22. CDR Provider Column Exclusivity (Owner Only — Hidden from Agent & Client)
+  const agentCdrSlice = speedAgentPagesJs.slice(
+    speedAgentPagesJs.indexOf('async function zyCdrPage'),
+    speedAgentPagesJs.indexOf('async function pgCdr2')
+  );
+  const clientCdrSlice = speedClientPagesJs.slice(
+    speedClientPagesJs.indexOf('async function pgMySms'),
+    speedClientPagesJs.indexOf('async function pgCdr2')
+  );
+  assertCheck('CDR 22a: Owner CDR keeps Provider column, filter, and group_by chip',
+    speedAdminJs.includes("'Provider'") &&
+    speedAdminJs.includes('id="rp-provider"') &&
+    speedAdminJs.includes("val: 'provider'")
+  );
+  assertCheck('CDR 22b: Agent and Client CDR remove Provider column, sortKey, search hint, and server payload deletes provider for non-owners',
+    !agentCdrSlice.includes("'Provider'") &&
+    !agentCdrSlice.includes("'provider'") &&
+    !agentCdrSlice.includes('s.provider') &&
+    !clientCdrSlice.includes("'Provider'") &&
+    !clientCdrSlice.includes("'provider'") &&
+    !clientCdrSlice.includes('s.provider') &&
+    serverJsSrc.includes('delete item.provider;')
+  );
 })();
 
 if (failed) {

@@ -2045,7 +2045,7 @@ async function zyCdrPage(defaultGroup = null) {
         </div>
         <div class="zy-groupby-search-wrap">
           <input type="text" id="rp-search" class="zy-groupby-search-input"
-            placeholder="Search Date, Provider, Range, Number, CLI, SMS, Client, Payout..."
+            placeholder="Search Date, Range, Number, CLI, SMS, Client, Payout..."
             autocomplete="off"
             oninput="zyHandleCdrSearchInput(this, 'rp-search-clear', () => zyCdrLoad(1))"
             onkeydown="if(event.key==='Enter'){event.preventDefault();if(window._zyCdrSearchTimer){clearTimeout(window._zyCdrSearchTimer);}zyCdrLoad(1);}">
@@ -2184,7 +2184,6 @@ async function zyCdrLoad(page = 1) {
         date: 'Date',
         daily: 'Date',
         month: 'Month',
-        provider: 'Provider',
         range: 'Range',
         client: 'Client',
         number: 'Number',
@@ -2267,7 +2266,7 @@ async function zyCdrLoad(page = 1) {
         if (!s) return '';
         return ['—', '-', 'direct', 'general', 'unallocated', 'unassigned', 'test panel', 'unknown', 'none', 'null'].includes(s.toLowerCase()) ? '' : s;
       };
-      const cols = ['Date', 'Provider', 'Range', 'Number', 'CLI', 'SMS', 'Client', 'Curr.', 'My Payout', 'Client Payout', 'My Profit'];
+      const cols = ['Date', 'Range', 'Number', 'CLI', 'SMS', 'Client', 'Curr.', 'My Payout', 'Client Payout', 'My Profit'];
       const rows = data.map(s => {
         const dtCell = typeof zyFormatDateTimeStacked === 'function'
           ? zyFormatDateTimeStacked(s.timestamp || s.date)
@@ -2289,7 +2288,6 @@ async function zyCdrLoad(page = 1) {
 
         return [
           dtCell,
-          zyEsc(s.provider || '—'),
           zyEsc(s.range_name || s.range_label || s.range || (s.country || '—')),
           { v: numStr, h: numStr ? `<span class="monospace" style="font-weight:600;">${zyEsc(numStr)}</span>` : '—' },
           { v: fullCli, h: `<span class="monospace">${zyEsc(fullCli)}</span>` },
@@ -2309,12 +2307,12 @@ async function zyCdrLoad(page = 1) {
       const totalProfit = (sum.profit != null) ? sum.profit : Math.max(0, totalPayout - totalClientPayout);
 
       const footRow = `<td><b>Total SMS<br>${totalSms.toLocaleString()}</b></td>` +
-        '<td></td>'.repeat(7) +
+        '<td></td>'.repeat(6) +
         `<td><b>My Payout<br>${zyFmtMoney(Number(totalPayout), 4)}</b></td>` +
         `<td><b>Client Payout<br>${zyFmtMoney(Number(totalClientPayout), 4)}</b></td>` +
         `<td><b>My Profit<br>${zyFmtMoney(Number(totalProfit), 4)}</b></td>`;
 
-      const sortKeys = ['date', 'provider', 'range', 'number', 'cli', 'message', 'client', 'currency', 'my_payout', 'client_payout', 'profit'];
+      const sortKeys = ['date', 'range', 'number', 'cli', 'message', 'client', 'currency', 'my_payout', 'client_payout', 'profit'];
 
       body.innerHTML = zyDT2('dt-cdr', {
         cols,

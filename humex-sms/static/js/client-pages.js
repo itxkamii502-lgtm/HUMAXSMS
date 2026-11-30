@@ -795,7 +795,7 @@ async function pgMySms() {
         </div>
         <div class="zy-groupby-search-wrap">
           <input type="text" id="rp-search" class="zy-groupby-search-input"
-            placeholder="Search Date, Provider, Range, Number, CLI, SMS, PKR, Cause..."
+            placeholder="Search Date, Range, Number, CLI, SMS, PKR, Cause..."
             autocomplete="off"
             oninput="zyHandleCdrSearchInput(this, 'rp-search-clear', () => pgMySmsLoad(1))"
             onkeydown="if(event.key==='Enter'){event.preventDefault();if(window._zyCdrSearchTimer){clearTimeout(window._zyCdrSearchTimer);}pgMySmsLoad(1);}">
@@ -1000,7 +1000,7 @@ async function pgMySmsLoad(page = 1) {
       });
       zy2Render('dt-cdr');
     } else {
-      const cols = ['Date', 'Provider', 'Range', 'Number', 'CLI', 'SMS', 'Currency', 'My Payout (PKR)', 'Cause'];
+      const cols = ['Date', 'Range', 'Number', 'CLI', 'SMS', 'Currency', 'My Payout (PKR)', 'Cause'];
       const rows = data.map(s => {
         const dtCell = typeof zyFormatDateTimeStacked === 'function'
           ? zyFormatDateTimeStacked(s.timestamp || s.date)
@@ -1018,7 +1018,6 @@ async function pgMySmsLoad(page = 1) {
 
         return [
           dtCell,
-          zyEsc(s.provider || '—'),
           zyEsc(s.range_name || s.range_label || s.range || (s.country || '—')),
           { v: numStr, h: numStr ? `<span class="monospace" style="font-weight:600;">${zyEsc(numStr)}</span>` : '—' },
           { v: fullCli, h: `<span class="monospace">${zyEsc(fullCli)}</span>` },
@@ -1035,12 +1034,12 @@ async function pgMySmsLoad(page = 1) {
         : data.reduce((acc, s) => acc + (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : ((parseFloat(s.client_payout != null ? s.client_payout : (s.client_rate || 0)) || 0) * (Number(s.fx_usd_to_pkr) || fx))), 0);
 
       const footRow = `<td><b>Total SMS<br>${totalSms.toLocaleString()}</b></td>` +
-        '<td></td>'.repeat(5) +
+        '<td></td>'.repeat(4) +
         `<td><span class="badge" style="background:var(--sp-bg-subtle);">PKR</span></td>` +
         `<td><b>My Payout (PKR)<br>Rs. ${zyFmtMoney(totalPayoutPkr, 4)}</b></td>` +
         '<td></td>';
 
-      const sortKeys = ['date', 'provider', 'range', 'number', 'cli', 'message', 'currency', 'my_payout', 'cause'];
+      const sortKeys = ['date', 'range', 'number', 'cli', 'message', 'currency', 'my_payout', 'cause'];
 
       body.innerHTML = zyDT2('dt-cdr', {
         cols,

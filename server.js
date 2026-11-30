@@ -22217,10 +22217,10 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
     }
   }
 
-  if (req.query.provider) {
+  if (req.query.provider && isOwner) {
     const pLower = String(req.query.provider).trim().toLowerCase();
     const wnTags = getWhitenoiseProviderTags();
-    list = list.filter(s => String(maskProviderLabel(s.provider || '', isOwner, wnTags)).toLowerCase().includes(pLower));
+    list = list.filter(s => String(maskProviderLabel(s.provider || '', true, wnTags)).toLowerCase().includes(pLower));
   }
 
   // Predefined period filtering (today, yesterday, month, year, etc.)
@@ -22314,7 +22314,7 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
           s.timestamp || '',
           s.date || '',
           s.date_ymd || '',
-          visibleProvider,
+          isOwner ? visibleProvider : '',
           s.range_name || '',
           s.range_label || '',
           s.range || '',
@@ -22401,7 +22401,7 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       return String(s.timestamp || s.date || s.date_ymd || s.created || '').replace('T', ' ').slice(0, 19);
     }
     if (key === 'provider') {
-      return maskProviderLabel(s.provider || '', isOwner, wnTagsForSort);
+      return isOwner ? maskProviderLabel(s.provider || '', true, wnTagsForSort) : '';
     }
     if (key === 'range') {
       return scrubWhitenoiseName(s.range_name || s.range_label || s.range || s.country || '', isOwner);
@@ -22508,7 +22508,7 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
 
     const validKeys = rawKeys
       .map(k => (k === 'service' ? 'cli' : k))
-      .filter(k => ['hour', 'date', 'daily', 'day', 'month', 'year', 'provider', 'range', 'agent', 'client', 'number', 'cli'].includes(k));
+      .filter(k => (k !== 'provider' || isOwner) && ['hour', 'date', 'daily', 'day', 'month', 'year', 'provider', 'range', 'agent', 'client', 'number', 'cli'].includes(k));
 
     if (validKeys.length > 0) {
       const groups = new Map();
@@ -22828,14 +22828,14 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       : (isOwner
         ? ['Date Time', 'Provider', 'Range', 'Number', 'CLI', 'SMS', 'Agent', 'Currency', 'My Payout', 'Agent Payout', 'Profit', 'Cause']
         : isAgent
-        ? ['Date Time', 'Provider', 'Range', 'Number', 'CLI', 'SMS', 'Client', 'Currency', 'My Payout', 'Client Payout', 'My Profit']
-        : ['Date Time', 'Provider', 'Range', 'Number', 'CLI', 'SMS', 'Currency', 'My Payout (PKR)', 'Cause']);
+        ? ['Date Time', 'Range', 'Number', 'CLI', 'SMS', 'Client', 'Currency', 'My Payout', 'Client Payout', 'My Profit']
+        : ['Date Time', 'Range', 'Number', 'CLI', 'SMS', 'Currency', 'My Payout (PKR)', 'Cause']);
     res.write(headers.map(h => `"${h}"`).join(',') + '\r\n');
     for (const s of list) {
       const safeMsg = String(s.message || '');
       const sanitizedMsg = /^[=\+\-@\t\r]/.test(safeMsg) ? "'" + safeMsg : safeMsg;
       const dtStr = useExcelCsv ? (s.date_ymd || extractDateStr(s) || '') : (s.timestamp || '').replace('T', ' ').slice(0, 19);
-      const provStr = maskProviderLabel(s.provider || '—', isOwner, wnTags) || '—';
+      const provStr = isOwner ? (maskProviderLabel(s.provider || '—', true, wnTags) || '—') : '';
       const rngStr = scrubWhitenoiseName(s.range_name || s.range_label || s.range || s.country || '—', isOwner);
       const cliStr = String(s.cli || s.service || s.app || s.sender || '').trim();
       const smsCnt = (s.sms_count != null && Number(s.sms_count) > 0) ? Math.round(Number(s.sms_count)) : 1;
@@ -22863,9 +22863,9 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
         row = [dtStr, provStr, rngStr, s.number || '', cliStr, sanitizedMsg, s.agent || '', curStr, cleanMoneyStr(myP, 4), cleanMoneyStr(agpVal, 4), cleanMoneyStr(prof, 4), causeStr];
       } else if (isAgent) {
         const prof = Number(s.agent_amount ?? Math.max(0, agpVal - cpVal));
-        row = [dtStr, provStr, rngStr, s.number || '', cliStr, sanitizedMsg, clientColVal, curStr, cleanMoneyStr(agpVal, 4), cleanMoneyStr(cpVal, 4), cleanMoneyStr(prof, 4)];
+        row = [dtStr, rngStr, s.number || '', cliStr, sanitizedMsg, clientColVal, curStr, cleanMoneyStr(agpVal, 4), cleanMoneyStr(cpVal, 4), cleanMoneyStr(prof, 4)];
       } else {
-        row = [dtStr, provStr, rngStr, s.number || '', cliStr, sanitizedMsg, 'PKR', cleanMoneyStr(cpPkrVal, 4), causeStr];
+        row = [dtStr, rngStr, s.number || '', cliStr, sanitizedMsg, 'PKR', cleanMoneyStr(cpPkrVal, 4), causeStr];
       }
       res.write(row.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',') + '\r\n');
     }
@@ -22878,8 +22878,8 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       : (isOwner
         ? [`Total SMS: ${summary.total_sms}`, '', '', '', '', '', '', summary.currency, cleanMoneyStr(summary.payout, 4), cleanMoneyStr(summary.agent_payout, 4), cleanMoneyStr(summary.profit, 4), `Delivered: ${summary.delivered_count}`]
         : isAgent
-        ? [`Total SMS: ${summary.total_sms}`, '', '', '', '', '', '', summary.currency, cleanMoneyStr(summary.payout, 4), cleanMoneyStr(summary.client_payout, 4), cleanMoneyStr(summary.profit, 4)]
-        : [`Total SMS: ${summary.total_sms}`, '', '', '', '', '', 'PKR', cleanMoneyStr(summary.client_payout_pkr, 4), `Delivered: ${summary.delivered_count}`]);
+        ? [`Total SMS: ${summary.total_sms}`, '', '', '', '', '', summary.currency, cleanMoneyStr(summary.payout, 4), cleanMoneyStr(summary.client_payout, 4), cleanMoneyStr(summary.profit, 4)]
+        : [`Total SMS: ${summary.total_sms}`, '', '', '', '', 'PKR', cleanMoneyStr(summary.client_payout_pkr, 4), `Delivered: ${summary.delivered_count}`]);
     res.write(footRow.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',') + '\r\n');
     return res.end();
   }
@@ -22900,8 +22900,8 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
 
     if (!isOwner) {
       item.cli = String(item.cli || item.app || item.sender || '—').trim() || '—';
-      item.provider = maskProviderLabel(item.provider || '', false, wnTags);
-      if (item.company) item.company = maskProviderLabel(item.company, false, wnTags);
+      delete item.provider;
+      delete item.company;
       if (item.source && isWhitenoiseText(item.source)) item.source = 'monthly_route';
       if (item.range_name) item.range_name = scrubWhitenoiseName(item.range_name, false);
       if (item.range_label) item.range_label = scrubWhitenoiseName(item.range_label, false);

@@ -12,12 +12,6 @@ const ZY_ADMIN_MENU = [
   { t: null, c: '#2563eb', items: [
       ['Dashboard', 'dashboard', 'fa-gauge-high'],
   ] },
-  { t: null, c: '#0284c7', items: [
-      ['Apps Links', 'app-links', 'fa-link'],
-  ] },
-  { t: null, c: '#10b981', items: [
-      ['Live Access', 'live-access', 'fa-tower-broadcast'],
-  ] },
   { t: "SMS RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool Hub', 'my-numbers', 'fa-mobile-screen'],
       ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
@@ -35,17 +29,23 @@ const ZY_ADMIN_MENU = [
       ['Web Scraping Panels', 'login-panels', 'fa-globe'],
       ['Whitenoise Excel Reports', 'whitenoise-panels', 'fa-file-excel'],
   ] },
+  { t: null, c: '#0284c7', items: [
+      ['Apps Links', 'app-links', 'fa-link'],
+  ] },
+  { t: null, c: '#10b981', items: [
+      ['Live Access', 'live-access', 'fa-tower-broadcast'],
+  ] },
+  { t: "AGENTS", i: 'fa-user-secret', c: '#4f46e5', items: [
+      ['Agents List', 'agents', 'fa-user-tie'],
+      ['Agent Number Requests', 'agent-requests', 'fa-sim-card'],
+      ['Registration Requests', 'registration-requests', 'fa-user-plus'],
+  ] },
   { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
       ['Agent Payment Requests', 'payout-requests', 'fa-hand-holding-dollar'],
       ['My Payouts', 'my-payouts', 'fa-sack-dollar'],
       ['Account Balances', 'account-balances', 'fa-coins'],
       ['Statements', 'statements', 'fa-file-invoice-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
-  ] },
-  { t: "AGENTS", i: 'fa-user-secret', c: '#4f46e5', items: [
-      ['Agents List', 'agents', 'fa-user-tie'],
-      ['Agent Number Requests', 'agent-requests', 'fa-sim-card'],
-      ['Registration Requests', 'registration-requests', 'fa-user-plus'],
   ] },
   { t: "PLATFORM SETTINGS", i: 'fa-sliders', c: '#7c3aed', items: [
       ['General Settings', 'general-settings', 'fa-gear'],

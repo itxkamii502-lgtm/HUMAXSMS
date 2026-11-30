@@ -1726,7 +1726,8 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedClientPagesJs.includes('/api/cdr2/logs') &&
     speedClientPagesJs.includes('/api/cdr2/export') &&
     speedClientPagesJs.includes('Monthly (30/5) {W}') &&
-    speedClientPagesJs.includes('Monthly Cycle (30/5) {W} Settlement Box') &&
+    speedClientPagesJs.includes('Monthly Target') &&
+    speedClientPagesJs.includes('zyClientOpenWithdrawPicker') &&
     speedClientPagesJs.includes("'cdr2': pgCdr2")
   );
 
@@ -2018,6 +2019,25 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     serverJsSrc.includes("item.status = String(item.status || '').trim().toLowerCase() || 'active';") &&
     speedAgentPagesJs.includes("['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt)") &&
     speedAgentPagesJs.includes("status: 'active'")
+  );
+
+  // 24. Simplified Client My Payments Cards + Direct Withdraw Flow
+  const clientPaymentsSlice = speedClientPagesJs.slice(
+    speedClientPagesJs.indexOf('async function pgClientPaymentRequests()'),
+    speedClientPagesJs.indexOf('async function pgClientPaymentRequestsLoad()')
+  );
+  assertCheck('Client 24a: Client My Payments renders clean 5-card layout (Weekly Target, New Tracking, Old Pending, Pending, Monthly Target) + Withdraw picker',
+    clientPaymentsSlice.includes('My Payments') &&
+    clientPaymentsSlice.includes('id="btn-client-withdraw"') &&
+    clientPaymentsSlice.includes('zyClientOpenWithdrawPicker') &&
+    clientPaymentsSlice.includes('Weekly Target') &&
+    clientPaymentsSlice.includes('New Tracking') &&
+    clientPaymentsSlice.includes('Old Pending') &&
+    clientPaymentsSlice.includes('Pending') &&
+    clientPaymentsSlice.includes('Monthly Target') &&
+    !clientPaymentsSlice.includes('Pending Unpaid Attachment:') &&
+    !clientPaymentsSlice.includes('Completed 30-Day Whitenoise Cycles') &&
+    clientPaymentsSlice.includes('zyClientRequestPayoutModal')
   );
 })();
 

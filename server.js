@@ -6860,6 +6860,14 @@ app.get(['/dashboard.html', '/static/dashboard.html'], (req, res) => res.redirec
 app.get(['/static/:file(*.html)', '/:file(*.html)'], (req, res, next) => {
   const baseName = path.basename(req.params.file || '').toLowerCase();
   if (baseName === 'login.html') {
+    const forceLogout = String(req.query.logout || '') === '1';
+    if (!forceLogout) {
+      const activeUser = getSessionUser(req, { touch: false });
+      if (activeUser) {
+        const uRole = (activeUser.role || '').toLowerCase();
+        return res.redirect(ROLE_HOME_URL[uRole] || '/ints/owner/SMSDashboard');
+      }
+    }
     return sendInjectedHtml(res, path.join(STATIC_DIR, 'login.html'), req);
   }
   if (DIRECT_HTML_ROLES[baseName]) {
@@ -7374,6 +7382,7 @@ function sendInjectedHtml(res, filePath, req = null) {
       font_family: settings.font_family || 'jakarta',
       default_theme_key: defaultThemeKey,
       theme_catalog: themeCatalog,
+      session_timeout: (Number.isFinite(Number(settings.session_timeout)) && Number(settings.session_timeout) >= 5) ? Math.round(Number(settings.session_timeout)) : 60,
       footer_text: settings.footer_text || `© ${new Date().getFullYear()} ${settings.site_name || 'HUMAX SMS'}. All rights reserved.`
     };
 
@@ -7520,8 +7529,23 @@ const PANELS = {
 // ── Auth APIs & Session Management ──────────────────────────────
 const activeSessions = new Map();
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
-const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h
-const SESSION_IDLE_TIMEOUT_MS = 4 * 60 * 60 * 1000; // 4h
+const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h baseline
+const SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 60m default fallback
+
+function getSessionIdleTimeoutMs() {
+  try {
+    const cfg = readDb('settings') || {};
+    const mins = Number(cfg.session_timeout);
+    if (Number.isFinite(mins) && mins >= 5) {
+      return Math.min(30 * 24 * 60, Math.round(mins)) * 60 * 1000;
+    }
+  } catch (_) {}
+  return SESSION_IDLE_TIMEOUT_MS;
+}
+
+function getSessionMaxAgeMs() {
+  return Math.max(SESSION_MAX_AGE_MS, getSessionIdleTimeoutMs());
+}
 
 function hashSessionToken(token) {
   if (!token || typeof token !== 'string') return '';
@@ -7551,9 +7575,11 @@ function loadPersistedSessions() {
     if (fs.existsSync(SESSIONS_FILE)) {
       const data = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
       const now = Date.now();
+      const maxAgeMs = getSessionMaxAgeMs();
+      const idleTimeoutMs = getSessionIdleTimeoutMs();
       let pruned = false;
       for (const [hashedToken, sess] of Object.entries(data)) {
-        const withinWindow = sess && now - (sess.created || now) < SESSION_MAX_AGE_MS && now - (sess.lastActive || now) < SESSION_IDLE_TIMEOUT_MS;
+        const withinWindow = sess && now - (sess.created || now) < maxAgeMs && now - (sess.lastActive || now) < idleTimeoutMs;
         const dbUser = withinWindow ? findSessionDbUser(sess) : null;
         const isDisabled = dbUser && (dbUser.status === 'suspended' || dbUser.status === 'inactive' || dbUser.status === 'deactivated' || dbUser.status === 'disabled');
         if (withinWindow && dbUser && !isDisabled) {
@@ -7574,8 +7600,10 @@ function savePersistedSessions() {
   try {
     const obj = {};
     const now = Date.now();
+    const maxAgeMs = getSessionMaxAgeMs();
+    const idleTimeoutMs = getSessionIdleTimeoutMs();
     for (const [hashedToken, sess] of activeSessions.entries()) {
-      if (now - (sess.created || now) < SESSION_MAX_AGE_MS && now - (sess.lastActive || now) < SESSION_IDLE_TIMEOUT_MS) {
+      if (now - (sess.created || now) < maxAgeMs && now - (sess.lastActive || now) < idleTimeoutMs) {
         obj[hashedToken] = sess;
       }
     }
@@ -7593,39 +7621,89 @@ const TWO_FA_TRUST_SECRET = process.env.SESSION_SECRET || process.env.JWT_SECRET
 function parseCookies(req) {
   const list = {};
   const rc = req && req.headers && req.headers.cookie;
-  if (rc) {
+  if (rc && typeof rc === 'string') {
     rc.split(';').forEach(cookie => {
-      const parts = cookie.split('=');
-      const key = parts.shift().trim();
-      const val = decodeURIComponent(parts.join('='));
+      const idx = cookie.indexOf('=');
+      if (idx <= 0) return;
+      const rawKey = cookie.slice(0, idx).trim();
+      const rawVal = cookie.slice(idx + 1).trim();
+      if (!rawKey) return;
+      let key = rawKey;
+      let val = rawVal;
+      try { key = decodeURIComponent(rawKey); } catch (_) {}
+      try { val = decodeURIComponent(rawVal); } catch (_) {}
       if (key) list[key] = val;
     });
   }
   return list;
 }
 
-function sign2faTrustToken(source, userId) {
-  const exp = Date.now() + TWO_FA_TRUST_WINDOW_SEC * 1000;
-  const payload = `${source}:${Number(userId)}:${exp}`;
-  const sig = crypto.createHmac('sha256', TWO_FA_TRUST_SECRET).update(payload).digest('hex').slice(0, 32);
-  return `${payload}.${sig}`;
+function parseTrusted2faEntries(rawCookie) {
+  const now = Date.now();
+  const entries = [];
+  try {
+    if (!rawCookie || typeof rawCookie !== 'string') return entries;
+    if (rawCookie.startsWith('v2.')) {
+      const parts = rawCookie.split('.');
+      if (parts.length !== 3) return entries;
+      const [, b64, sig] = parts;
+      if (!b64 || !sig) return entries;
+      const expectedSig = crypto.createHmac('sha256', TWO_FA_TRUST_SECRET).update('v2.' + b64).digest('hex').slice(0, 32);
+      if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+        return entries;
+      }
+      const decoded = Buffer.from(b64, 'base64url').toString('utf8');
+      for (const item of decoded.split(',')) {
+        const [src, uidStr, expStr] = item.split(':');
+        const uid = Number(uidStr);
+        const exp = Number(expStr);
+        if (src && Number.isFinite(uid) && Number.isFinite(exp) && now < exp) {
+          entries.push({ source: String(src), userId: uid, exp });
+        }
+      }
+      return entries;
+    }
+    if (rawCookie.includes('.')) {
+      const [payload, sig] = rawCookie.split('.');
+      if (!payload || !sig) return entries;
+      const expectedSig = crypto.createHmac('sha256', TWO_FA_TRUST_SECRET).update(payload).digest('hex').slice(0, 32);
+      if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+        return entries;
+      }
+      const [src, uidStr, expStr] = payload.split(':');
+      const uid = Number(uidStr);
+      const exp = Number(expStr);
+      if (src && Number.isFinite(uid) && Number.isFinite(exp) && now < exp) {
+        entries.push({ source: String(src), userId: uid, exp });
+      }
+    }
+  } catch (_) {}
+  return entries;
+}
+
+function sign2faTrustToken(source, userId, req = null) {
+  const now = Date.now();
+  const exp = now + TWO_FA_TRUST_WINDOW_SEC * 1000;
+  const srcStr = String(source);
+  const uidNum = Number(userId);
+  const existing = req ? parseTrusted2faEntries(parseCookies(req)['humex_2fa_trust']) : [];
+  const filtered = existing.filter(e => !(e.source === srcStr && e.userId === uidNum) && e.exp > now);
+  filtered.push({ source: srcStr, userId: uidNum, exp });
+  const capped = filtered.slice(-12);
+  const serialized = capped.map(e => `${e.source}:${e.userId}:${e.exp}`).join(',');
+  const b64 = Buffer.from(serialized, 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', TWO_FA_TRUST_SECRET).update('v2.' + b64).digest('hex').slice(0, 32);
+  return `v2.${b64}.${sig}`;
 }
 
 function verify2faTrustCookie(req, source, userId) {
   try {
     const cookies = parseCookies(req);
     const raw = cookies['humex_2fa_trust'];
-    if (!raw || !raw.includes('.')) return false;
-    const [payload, sig] = raw.split('.');
-    if (!payload || !sig) return false;
-    const expectedSig = crypto.createHmac('sha256', TWO_FA_TRUST_SECRET).update(payload).digest('hex').slice(0, 32);
-    if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
-      return false;
-    }
-    const [src, uid, expStr] = payload.split(':');
-    const exp = Number(expStr);
-    if (src !== String(source) || Number(uid) !== Number(userId)) return false;
-    return Number.isFinite(exp) && Date.now() < exp;
+    if (!raw) return false;
+    const entries = parseTrusted2faEntries(raw);
+    const now = Date.now();
+    return entries.some(e => e.source === String(source) && e.userId === Number(userId) && now < e.exp);
   } catch (_) {
     return false;
   }
@@ -7648,7 +7726,9 @@ function getSessionUser(req, opts = {}) {
   if (hashedToken && activeSessions.has(hashedToken)) {
     const session = activeSessions.get(hashedToken);
     const now = Date.now();
-    if (now - (session.created || now) > SESSION_MAX_AGE_MS || now - (session.lastActive || now) > SESSION_IDLE_TIMEOUT_MS) {
+    const maxAgeMs = getSessionMaxAgeMs();
+    const idleTimeoutMs = getSessionIdleTimeoutMs();
+    if (now - (session.created || now) > maxAgeMs || now - (session.lastActive || now) > idleTimeoutMs) {
       activeSessions.delete(hashedToken);
       savePersistedSessions();
       return null;
@@ -7722,17 +7802,30 @@ function requireApiRole(allowedRoles) {
 
 // ── Role Page Routes with Strict Server-Side Isolation (/ints/ namespace) ───────────
 app.get('/ints/login', (req, res) => {
-  // If navigating directly to login, always deliver the login screen freshly
-  const isHttps = isRequestHttps(req);
-  const sec = isHttps ? '; Secure; Partitioned' : '';
-  const sameSite = isHttps ? 'None' : 'Lax';
-  res.setHeader('Set-Cookie', [
-    `humex_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-    `humex_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-    `alpha_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-    `alpha_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-    `session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`
-  ]);
+  const forceLogout = String(req.query.logout || '') === '1';
+  if (!forceLogout) {
+    const existingUser = getSessionUser(req, { touch: false });
+    if (existingUser) {
+      const userRole = (existingUser.role || '').toLowerCase();
+      return res.redirect(ROLE_HOME_URL[userRole] || '/ints/owner/SMSDashboard');
+    }
+  } else {
+    const token = getSessionToken(req);
+    if (token) {
+      activeSessions.delete(hashSessionToken(token));
+      savePersistedSessions();
+    }
+    const isHttps = isRequestHttps(req);
+    const sec = isHttps ? '; Secure; Partitioned' : '';
+    const sameSite = isHttps ? 'None' : 'Lax';
+    res.setHeader('Set-Cookie', [
+      `humex_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
+      `humex_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
+      `alpha_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
+      `alpha_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
+      `session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`
+    ]);
+  }
   sendInjectedHtml(res, path.join(STATIC_DIR, 'login.html'), req);
 });
 
@@ -7745,9 +7838,18 @@ app.get(['/health', '/ping'], (req, res) => {
   });
 });
 
-// Any direct access to /login or / redirects immediately to /ints/login
+// Any direct access to /login or / redirects to Dashboard if already logged in, else /ints/login
 app.get('/login', (req, res) => {
-  res.redirect('/ints/login');
+  const forceLogout = String(req.query.logout || '') === '1';
+  if (!forceLogout) {
+    const user = getSessionUser(req, { touch: false });
+    if (user) {
+      const role = (user.role || '').toLowerCase();
+      return res.redirect(ROLE_HOME_URL[role] || '/ints/owner/SMSDashboard');
+    }
+    return res.redirect('/ints/login');
+  }
+  res.redirect('/ints/login?logout=1');
 });
 
 app.get('/', (req, res) => {
@@ -8293,15 +8395,17 @@ app.post('/api/auth/login', (req, res) => {
     const sec = isHttps ? '; Secure; Partitioned' : '';
     const sameSite = isHttps ? 'None' : 'Lax';
 
+    const maxAgeSec = Math.round(getSessionMaxAgeMs() / 1000);
     // Set secure HTTP session cookies with HttpOnly protection (iframe friendly)
     const cookiesToSet = [
-      `humex_session_token=${sessionToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=86400${sec}`,
-      `humex_session_role=${role}; Path=/; SameSite=${sameSite}; Max-Age=86400${sec}`,
-      `session_token=${sessionToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=86400${sec}`
+      `humex_session_token=${sessionToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAgeSec}${sec}`,
+      `humex_session_role=${role}; Path=/; SameSite=${sameSite}; Max-Age=${maxAgeSec}${sec}`,
+      `session_token=${sessionToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAgeSec}${sec}`
     ];
     if (issue2faTrustCookie) {
-      const trustToken = sign2faTrustToken(source, user.id);
-      cookiesToSet.push(`humex_2fa_trust=${trustToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${TWO_FA_TRUST_WINDOW_SEC}${sec}`);
+      const trustToken = sign2faTrustToken(source, user.id, req);
+      const trustExpires = new Date(Date.now() + TWO_FA_TRUST_WINDOW_SEC * 1000).toUTCString();
+      cookiesToSet.push(`humex_2fa_trust=${trustToken}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${TWO_FA_TRUST_WINDOW_SEC}; Expires=${trustExpires}${sec}`);
     }
     res.setHeader('Set-Cookie', cookiesToSet);
 
@@ -15715,6 +15819,8 @@ function registerPaginatedCrud(routePath, tableName) {
       slice = slice.map(item => {
         if (!item) return item;
         const copy = { ...item };
+        const rawSt = String(copy.status || '').trim().toLowerCase();
+        copy.status = rawSt || 'active';
         if (!copy.chat_id && chatIdById.has(Number(copy.id))) copy.chat_id = chatIdById.get(Number(copy.id));
         if (!copy.agent_username && copy.agent_id) copy.agent_username = agMap.get(Number(copy.agent_id)) || `agent_${copy.agent_id}`;
         return isOwner ? safeClientForOwner(copy) : safeUser(copy);
@@ -15803,6 +15909,7 @@ function registerPaginatedCrud(routePath, tableName) {
         const agId = Number(safe.id);
         return {
           ...safe,
+          status: String(safe.status || '').trim().toLowerCase() || 'active',
           clients_count: clientCountByAg.get(agId) || 0,
           numbers_assigned: numCountByAg.get(agId) || 0,
           today_otp: todayOtpByAg.get(agId) || 0
@@ -15919,6 +16026,7 @@ function registerPaginatedCrud(routePath, tableName) {
     if (tableName === 'agents') {
       item.role = 'Agent';
       item.balance = 0;
+      item.status = String(item.status || '').trim().toLowerCase() || 'active';
       item.whitenoise_access = Boolean(req.body && req.body.whitenoise_access);
       item.app_links_access = Boolean(req.body && req.body.app_links_access);
       item.method_vault_access = Boolean(req.body && req.body.method_vault_access);
@@ -15935,6 +16043,7 @@ function registerPaginatedCrud(routePath, tableName) {
       }
       item.role = 'Client';
       item.balance = 0;
+      item.status = String(item.status || '').trim().toLowerCase() || 'active';
       item.agent_id = sessionUser.id;
       item.agent_username = sessionUser.username;
       item.whitenoise_access = agentHasWn ? Boolean(req.body && req.body.whitenoise_access) : false;
@@ -24276,6 +24385,7 @@ app.get('/api/settings', (req, res) => {
       global_min_payout_pkr: minPayoutPkr,
       payterms: masterPayterms,
       monthly_cycle: monthlyCycle,
+      session_timeout: (Number.isFinite(Number(settings.session_timeout)) && Number(settings.session_timeout) >= 5) ? Math.round(Number(settings.session_timeout)) : 60,
       live_access_agents_enabled: Boolean(settings.live_access_agents_enabled),
       live_access_clients_enabled: Boolean(settings.live_access_clients_enabled)
     };
@@ -24294,6 +24404,20 @@ app.post('/api/settings', (req, res) => {
     return res.status(403).json({ error: 'Forbidden. Owner only.' });
   }
   const settings = readDb('settings') || {};
+  if (req.body.session_timeout !== undefined) {
+    const stMin = Number(req.body.session_timeout);
+    if (!Number.isFinite(stMin) || stMin < 5 || stMin > 43200) {
+      return res.status(400).json({ error: 'session_timeout must be between 5 and 43200 minutes.' });
+    }
+    req.body.session_timeout = Math.round(stMin);
+  }
+  if (req.body.max_sessions !== undefined) {
+    const ms = Number(req.body.max_sessions);
+    if (!Number.isFinite(ms) || ms < 1 || ms > 100) {
+      return res.status(400).json({ error: 'max_sessions must be between 1 and 100.' });
+    }
+    req.body.max_sessions = Math.round(ms);
+  }
   if (req.body.usd_to_pkr_rate !== undefined) {
     const fx = Number(req.body.usd_to_pkr_rate);
     if (!Number.isFinite(fx) || fx <= 0 || fx > 100000) {
@@ -28028,14 +28152,16 @@ const wsConnPerIp = new Map();
 const wsLivenessSweep = setInterval(() => {
   try {
     const now = Date.now();
+    const maxAgeMs = getSessionMaxAgeMs();
+    const idleTimeoutMs = getSessionIdleTimeoutMs();
     let pruned = false;
     wss.clients.forEach((sock) => {
       if (sock.readyState !== 1) return;
       if (sock._sessionHash) {
         const sess = activeSessions.get(sock._sessionHash);
         const expired = !sess
-          || (now - (sess.created || now) > SESSION_MAX_AGE_MS)
-          || (now - (sess.lastActive || now) > SESSION_IDLE_TIMEOUT_MS);
+          || (now - (sess.created || now) > maxAgeMs)
+          || (now - (sess.lastActive || now) > idleTimeoutMs);
         if (expired) {
           if (sess) {
             activeSessions.delete(sock._sessionHash);

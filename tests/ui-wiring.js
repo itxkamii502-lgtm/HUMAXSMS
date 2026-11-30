@@ -1987,6 +1987,38 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     !clientCdrSlice.includes('s.provider') &&
     serverJsSrc.includes('delete item.provider;')
   );
+
+  // 23. Auth Session Timeout Alignment, 2FA Multi-Account Trust, Stale Login Tab Redirect & Client Active Status
+  const authGuardJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-auth-guard.js'), 'utf8');
+  const agentEngineJs = fs.readFileSync(path.resolve('humex-sms/static/js/agent-engine.js'), 'utf8');
+  const clientEngineJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-engine.js'), 'utf8');
+  assertCheck('Auth 23a: Server dynamically applies settings.session_timeout and frontend syncs idle timer across tabs without hardcoded 10m timeout',
+    serverJsSrc.includes('function getSessionIdleTimeoutMs()') &&
+    serverJsSrc.includes('function getSessionMaxAgeMs()') &&
+    authGuardJs.includes('humex_last_activity_at') &&
+    authGuardJs.includes('getSessionTimeoutMs') &&
+    !ownerEngineJs.includes('IDLE_LIMIT_MS = 10 * 60 * 1000') &&
+    !agentEngineJs.includes('IDLE_LIMIT_MS = 10 * 60 * 1000') &&
+    !clientEngineJs.includes('IDLE_LIMIT_MS = 10 * 60 * 1000')
+  );
+  assertCheck('Auth 23b: Resilient parseCookies and multi-account v2 humex_2fa_trust cookie with Expires header',
+    serverJsSrc.includes('function parseTrusted2faEntries(') &&
+    serverJsSrc.includes('try { val = decodeURIComponent(rawVal); }') &&
+    serverJsSrc.includes('v2.${b64}.${sig}') &&
+    serverJsSrc.includes('Expires=${trustExpires}')
+  );
+  assertCheck('Auth 23c: /ints/login redirects authenticated browser tabs back to dashboard unless ?logout=1, and login.html checks /api/auth/me?peek=1',
+    serverJsSrc.includes("const forceLogout = String(req.query.logout || '') === '1';") &&
+    serverJsSrc.includes('return res.redirect(ROLE_HOME_URL[userRole]') &&
+    loginHtmlSrc.includes('redirectIfAlreadyAuthenticated') &&
+    loginHtmlSrc.includes('/api/auth/me?peek=1') &&
+    authGuardJs.includes('/ints/login?logout=1')
+  );
+  assertCheck('Auth 23d: POST /api/clients defaults status to active and Agent My Clients treats non-deactivated clients as Active',
+    serverJsSrc.includes("item.status = String(item.status || '').trim().toLowerCase() || 'active';") &&
+    speedAgentPagesJs.includes("['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt)") &&
+    speedAgentPagesJs.includes("status: 'active'")
+  );
 })();
 
 if (failed) {

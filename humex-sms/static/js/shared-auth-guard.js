@@ -161,25 +161,54 @@
       localStorage.setItem('active_session_user', userJson);
       localStorage.setItem('admin_user', userJson);
       localStorage.setItem('active_session_id', Date.now().toString());
+      localStorage.setItem('humex_last_activity_at', Date.now().toString());
       localStorage.removeItem('session_token');
     } catch (e) {
       console.error('Error saving session:', e);
     }
   }
 
-  // Clear session globally across this browser
-  function clearSession() {
+  function getSessionTimeoutMs() {
+    try {
+      let s = window.__BRAND_SETTINGS__;
+      if (!s || s.session_timeout === undefined) {
+        const raw = localStorage.getItem('app_brand_settings');
+        if (raw) s = JSON.parse(raw);
+      }
+      const mins = Number(s && s.session_timeout);
+      if (Number.isFinite(mins) && mins >= 5) {
+        return Math.min(30 * 24 * 60, Math.round(mins)) * 60 * 1000;
+      }
+    } catch (_) {}
+    return 60 * 60 * 1000; // 60 minutes default
+  }
+
+  let _lastTouchWriteAt = 0;
+  function touchActivity(force) {
+    const now = Date.now();
+    if (!force && (now - _lastTouchWriteAt) < 5000) return;
+    _lastTouchWriteAt = now;
+    try { localStorage.setItem('humex_last_activity_at', String(now)); } catch (_) {}
+  }
+
+  function clearClientStorageOnly() {
     const keys = [
       'admin_logged_in', 'admin_user', 'active_session_active', 'active_session_role',
       'active_session_user', 'active_session_id', 'session_token', 'session_role',
-      'admin_current_page', 'agent_current_page', 'client_current_page'
+      'admin_current_page', 'agent_current_page', 'client_current_page',
+      'humex_last_activity_at'
     ];
     keys.forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
       try { sessionStorage.removeItem(k); } catch (e) {}
     });
-    try { localStorage.setItem('auth_logout_timestamp', Date.now().toString()); } catch (e) {}
     try { sessionStorage.clear(); } catch (e) {}
+  }
+
+  // Clear session globally across this browser
+  function clearSession() {
+    clearClientStorageOnly();
+    try { localStorage.setItem('auth_logout_timestamp', Date.now().toString()); } catch (e) {}
     try {
       fetch('/api/auth/logout', {
         method: 'POST',
@@ -189,16 +218,17 @@
     } catch (e) {}
     try {
       if (window.top && window.top !== window) {
-        window.top.location.replace('/ints/login');
+        window.top.location.replace('/ints/login?logout=1');
         return;
       }
     } catch (e) {}
-    window.location.replace('/ints/login');
+    window.location.replace('/ints/login?logout=1');
   }
 
   let _sessionWatcherBound = false;
   let _verifyInFlight = false;
   let _hiddenSince = 0;
+  let _idleCheckTimer = null;
 
   function verifySessionAlive() {
     if (_verifyInFlight || window.__AUTH_BLOCKED__) return Promise.resolve(true);
@@ -225,24 +255,64 @@
     });
   }
 
+  function scheduleIdleCheck() {
+    if (_idleCheckTimer) clearTimeout(_idleCheckTimer);
+    const timeoutMs = getSessionTimeoutMs();
+    let lastAct = Date.now();
+    try {
+      const stored = Number(localStorage.getItem('humex_last_activity_at') || 0);
+      if (Number.isFinite(stored) && stored > 0) lastAct = stored;
+      else touchActivity(true);
+    } catch (_) {}
+    const remaining = Math.max(5000, timeoutMs - (Date.now() - lastAct));
+    _idleCheckTimer = setTimeout(function () {
+      let freshAct = lastAct;
+      try {
+        const s = Number(localStorage.getItem('humex_last_activity_at') || 0);
+        if (Number.isFinite(s) && s > 0) freshAct = s;
+      } catch (_) {}
+      const latestTimeout = getSessionTimeoutMs();
+      if ((Date.now() - freshAct) >= latestTimeout) {
+        window.__AUTH_BLOCKED__ = true;
+        clearSession();
+        return;
+      }
+      scheduleIdleCheck();
+    }, Math.min(remaining, 60000));
+  }
+
   function bindSessionExpiryWatcher() {
     if (_sessionWatcherBound) return;
     _sessionWatcherBound = true;
+
+    touchActivity(true);
+    ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(function (evt) {
+      document.addEventListener(evt, function () { touchActivity(false); }, { passive: true });
+    });
+    window.addEventListener('storage', function (e) {
+      if (e.key === 'humex_last_activity_at') {
+        scheduleIdleCheck();
+      }
+    });
+    scheduleIdleCheck();
 
     // Check immediately if tab was hidden for >30s and user returns to it
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
         _hiddenSince = Date.now();
-      } else if (_hiddenSince && (Date.now() - _hiddenSince) > 30000) {
-        _hiddenSince = 0;
-        verifySessionAlive();
+      } else {
+        scheduleIdleCheck();
+        if (_hiddenSince && (Date.now() - _hiddenSince) > 30000) {
+          _hiddenSince = 0;
+          verifySessionAlive();
+        }
       }
     });
 
-    // Periodic non-touching peek every 5 minutes so untouched open panels auto-logout on expiry
+    // Periodic non-touching peek every 60s so untouched open panels auto-logout promptly when session_timeout expires
     setInterval(function () {
       verifySessionAlive();
-    }, 5 * 60 * 1000);
+    }, 60 * 1000);
   }
 
   let _pageshowGuardBound = false;
@@ -307,7 +377,7 @@
   function initCrossTabWatcher(allowedRoles) {
     window.addEventListener('storage', function (e) {
       if (e.key === 'auth_logout_timestamp') {
-        window.location.replace('/ints/login');
+        window.location.replace('/ints/login?logout=1');
       }
     });
   }
@@ -318,6 +388,10 @@
     getActiveUser: getActiveUser,
     isLoggedIn: isLoggedIn,
     getRoleRedirect: getRoleRedirect,
+    getSessionTimeoutMs: getSessionTimeoutMs,
+    touchActivity: touchActivity,
+    syncSessionTimeout: scheduleIdleCheck,
+    clearClientStorageOnly: clearClientStorageOnly,
     syncSession: syncSession,
     setSession: setSession,
     clearSession: clearSession,

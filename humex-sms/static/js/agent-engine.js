@@ -464,35 +464,12 @@ function loadPage(page) {
   }
 }
 
-// ── Auto-logout after 10 minutes of inactivity ──────────────────────
-let _idleTimer = null;
-const IDLE_LIMIT_MS = 10 * 60 * 1000;
+// ── Browser-wide Session Timeout Sync (Managed by HumexAuth) ──────
 function resetIdleTimer() {
-  if (_idleTimer) clearTimeout(_idleTimer);
-  _idleTimer = setTimeout(autoLogoutIdle, IDLE_LIMIT_MS);
-}
-function autoLogoutIdle() {
-  if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
-    window.HumexAuth.clearSession();
-    return;
+  if (window.HumexAuth && typeof window.HumexAuth.touchActivity === 'function') {
+    window.HumexAuth.touchActivity(false);
   }
-  try {
-    sessionStorage.removeItem('admin_logged_in');
-    sessionStorage.removeItem('admin_user');
-    sessionStorage.removeItem('agent_current_page');
-  } catch (e) {}
-  try {
-    if (window.top && window.top !== window) {
-      window.top.location.replace('/ints/login');
-      return;
-    }
-  } catch (e) {}
-  window.location.replace('/ints/login');
 }
-['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(evt => {
-  document.addEventListener(evt, resetIdleTimer, { passive: true });
-});
-resetIdleTimer();
 
 // ── Init ──────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {

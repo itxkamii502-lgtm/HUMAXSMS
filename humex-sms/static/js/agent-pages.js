@@ -1647,14 +1647,15 @@ async function pgMyClients() {
   if (countBadge) countBadge.textContent = `${list.length} Client(s)`;
 
   const rows = list.map(x => {
-    const isAct = x.status === 'active';
+    const rawSt = String(x.status || 'active').trim().toLowerCase();
+    const isAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt);
     const hasWnBadge = x.whitenoise_access ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
     const hasAppLinksBadge = x.app_links_access ? ` <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;">APPS</span>` : '';
     const actionHtml = `
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyViewClientDetails(${x.id})" title="View Details" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;"><i class="fas fa-eye"></i></button>
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyEditClientModal(${x.id})" title="Edit Client" style="color:#059669;border-color:#a7f3d0;background:#ecfdf5;"><i class="fas fa-pen"></i></button>
-        <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyToggleClientStatus(${x.id},'${x.status || 'active'}')" title="${isAct ? 'Deactivate Client' : 'Activate Client'}" style="color:${isAct ? '#d97706' : '#16a34a'};border-color:${isAct ? '#fde68a' : '#bbf7d0'};background:${isAct ? '#fffbeb' : '#f0fdf4'};">
+        <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyToggleClientStatus(${x.id},'${isAct ? 'active' : rawSt}')" title="${isAct ? 'Deactivate Client' : 'Activate Client'}" style="color:${isAct ? '#d97706' : '#16a34a'};border-color:${isAct ? '#fde68a' : '#bbf7d0'};background:${isAct ? '#fffbeb' : '#f0fdf4'};">
           <i class="fas fa-${isAct ? 'pause' : 'play'}"></i>
         </button>
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyDeleteClient(${x.id})" title="Delete Client" style="color:#dc2626;border-color:#fecaca;background:#fef2f2;">
@@ -1764,12 +1765,15 @@ window.zyFilterExistingClientsModal = function(q) {
     box.innerHTML = `<div class="zy-acct-search-empty">No existing client matches "${zyEsc(q)}" — username is available.</div>`;
     return;
   }
-  box.innerHTML = matches.map(c => `
+  box.innerHTML = matches.map(c => {
+    const cAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(String(c.status || 'active').trim().toLowerCase());
+    return `
     <div class="zy-acct-search-row">
       <span class="zy-col-username"><strong>${zyEsc(c.username || '')}</strong>${c.chat_id ? ` <span class="monospace" style="font-size:11px;color:#2563eb;">[ID: ${zyEsc(c.chat_id)}]</span>` : ''}${c.full_name ? ` <span class="text-muted">(${zyEsc(c.full_name)})</span>` : ''}</span>
-      <span class="badge ${c.status === 'active' ? 'badge-green' : 'badge-red'}" style="font-size:10px;">${c.status === 'active' ? 'Active' : 'Inactive'}</span>
+      <span class="badge ${cAct ? 'badge-green' : 'badge-red'}" style="font-size:10px;">${cAct ? 'Active' : 'Inactive'}</span>
     </div>
-  `).join('');
+  `;
+  }).join('');
 };
 
 async function zySaveClient() {
@@ -1787,6 +1791,7 @@ async function zySaveClient() {
     skype_id: document.getElementById('nc-skype').value.trim(),
     contact_no: document.getElementById('nc-phone').value.trim(),
     full_name: document.getElementById('nc-name').value.trim(),
+    status: 'active',
     agent_id: AGENT_ID
   };
   if (chatIdVal) p.chat_id = chatIdVal;
@@ -1826,7 +1831,8 @@ window.zyDeleteClient = async function(id) {
   if (!ok) return;
 
   try {
-    if (c && c.status === 'active') {
+    const cSt = String((c && c.status) || 'active').trim().toLowerCase();
+    if (c && !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(cSt)) {
       const deact = await apiFetch(`/api/clients/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: 'deactivated' })

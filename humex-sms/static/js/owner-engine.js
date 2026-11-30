@@ -5478,12 +5478,12 @@ async function renderAdminAgents(page = 1, search = '') {
             `<span class="monospace fw-600">${Number(a.numbers_assigned || 0).toLocaleString()}</span>`,
             `<span class="badge badge-green">${Number(a.today_otp || 0).toLocaleString()}</span>`,
             (a.commission_rate || 0) + '%',
-            statusBadge(a.status),
+            statusBadge(a.status || 'active'),
             `<div style="display:inline-flex;gap:4px;align-items:center;">
               <button class="btn btn-outline btn-sm" onclick="openViewUserModal(${Number(a.id)},'agent')" title="View Agent Details"><i class="fas fa-eye"></i></button>
               <button class="btn btn-outline btn-sm" onclick="openEditAgentModal(${Number(a.id)})" title="Edit Agent"><i class="fas fa-pen"></i></button>
               <button class="btn btn-outline btn-sm" onclick="openResetPasswordModal(${Number(a.id)},'${escapeHtml(a.username)}','agents',${Boolean(a.two_fa)})" title="${a.two_fa ? 'Reset Password (Requires Agent 2FA OTP)' : 'Reset Password'}"><i class="fas fa-key"></i></button>
-              <button class="btn btn-${a.status === 'active' ? 'warning' : 'success'} btn-sm" onclick="toggleAgentAdmin(${Number(a.id)},'${escapeHtml(a.status)}')" title="${a.status === 'active' ? 'Suspend' : 'Activate'}"><i class="fas fa-${a.status === 'active' ? 'pause' : 'play'}"></i></button>
+              <button class="btn btn-${(a.status || 'active') === 'active' ? 'warning' : 'success'} btn-sm" onclick="toggleAgentAdmin(${Number(a.id)},'${escapeHtml(a.status || 'active')}')" title="${(a.status || 'active') === 'active' ? 'Suspend' : 'Activate'}"><i class="fas fa-${(a.status || 'active') === 'active' ? 'pause' : 'play'}"></i></button>
             </div>`
           ]),
           { id: 'tbl-agents', title: 'Agents List', toolbar: true }
@@ -5847,14 +5847,14 @@ async function renderUsers(page = 1, search = '', role = '') {
               isPrivateClient ? '<span class="text-muted"><i class="fas fa-lock" style="margin-right:4px;"></i>Private</span>' : (u.email || '—'),
               isPrivateClient ? '<span class="badge" style="background:#f1f5f9;color:#475569;"><i class="fas fa-lock" style="margin-right:4px;"></i>Agent PKR</span>' : `<span class="text-success fw-600">$${u.balance || 0}</span>`,
               u.numbers || 0,
-              statusBadge(u.status),
+              statusBadge(u.status || 'active'),
               fmtShort(u.created),
               `<div style="display:inline-flex;gap:4px;align-items:center;">
                 <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;" onclick="openViewUserModal(${u.id},'${(u.role || 'user').toLowerCase()}')" title="View Account Details" data-apx-tooltip="View Details"><i class="fas fa-eye"></i></button>
                 <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#d97706;border-color:#fde68a;background:#fffbeb;" onclick="openEditUserModal(${u.id})" title="Edit Account" data-apx-tooltip="Edit Account"><i class="fas fa-pen"></i></button>
                 <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#6366f1;border-color:#c7d2fe;background:#eef2ff;" onclick="openResetPasswordModal(${u.id},'${u.username}','users')" title="Reset Password" data-apx-tooltip="Reset Password"><i class="fas fa-key"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini ${u.status === 'active' ? 'apx-btn-warning' : 'apx-btn-success'}" onclick="toggleUser(${u.id},'${u.status}')" title="${u.status === 'active' ? 'Suspend' : 'Activate'}" data-apx-tooltip="${u.status === 'active' ? 'Suspend' : 'Activate'}">
-                  <i class="fas fa-${u.status === 'active' ? 'pause' : 'play'}"></i>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini ${(u.status || 'active') === 'active' ? 'apx-btn-warning' : 'apx-btn-success'}" onclick="toggleUser(${u.id},'${u.status || 'active'}')" title="${(u.status || 'active') === 'active' ? 'Suspend' : 'Activate'}" data-apx-tooltip="${(u.status || 'active') === 'active' ? 'Suspend' : 'Activate'}">
+                  <i class="fas fa-${(u.status || 'active') === 'active' ? 'pause' : 'play'}"></i>
                 </button>
               </div>`
             ];
@@ -6070,7 +6070,7 @@ async function openEditUserModal(id) {
           </div>
           <div style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0;">
             <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;color:#1e293b;">
-              <input type="checkbox" id="edit-active" ${user.status === 'active' ? 'checked' : ''} style="width:16px;height:16px;accent-color:#10b981;">
+              <input type="checkbox" id="edit-active" ${(user.status || 'active') === 'active' ? 'checked' : ''} style="width:16px;height:16px;accent-color:#10b981;">
               <span style="font-weight:600;">Active Account Status</span>
             </label>
           </div>
@@ -9133,6 +9133,15 @@ async function saveSecuritySettings() {
     const result = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
 
     if (result && (result.success || result.session_timeout !== undefined)) {
+      try {
+        if (window.__BRAND_SETTINGS__) window.__BRAND_SETTINGS__.session_timeout = payload.session_timeout;
+        const cached = JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
+        cached.session_timeout = payload.session_timeout;
+        localStorage.setItem('app_brand_settings', JSON.stringify(cached));
+        if (window.HumexAuth && typeof window.HumexAuth.syncSessionTimeout === 'function') {
+          window.HumexAuth.syncSessionTimeout();
+        }
+      } catch (_) {}
       toast('Security settings saved', 'success');
     } else {
       toast(result?.error || 'Failed to save settings', 'error');
@@ -9616,33 +9625,13 @@ async function renderNumberTransfersLog(page = 1) {
   }
 }
 
-// ─── Auto-logout after 10 minutes of inactivity ─────────────────────
-let _idleTimer = null;
-const IDLE_LIMIT_MS = 10 * 60 * 1000;
+// ─── Browser-wide Session Timeout Sync (Managed by HumexAuth) ───────
+// Idle timeout follows Security Settings (session_timeout) across all open tabs.
 function resetIdleTimer() {
-  if (_idleTimer) clearTimeout(_idleTimer);
-  _idleTimer = setTimeout(autoLogoutIdle, IDLE_LIMIT_MS);
-}
-function autoLogoutIdle() {
-  if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
-    window.HumexAuth.clearSession();
-    return;
+  if (window.HumexAuth && typeof window.HumexAuth.touchActivity === 'function') {
+    window.HumexAuth.touchActivity(false);
   }
-  try {
-    sessionStorage.clear();
-  } catch (e) {}
-  try {
-    if (window.top && window.top !== window) {
-      window.top.location.replace('/ints/login');
-      return;
-    }
-  } catch (e) {}
-  window.location.replace('/ints/login');
 }
-['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(evt => {
-  document.addEventListener(evt, resetIdleTimer, { passive: true });
-});
-resetIdleTimer();
 
 // ══════════════════════════════════════════════════════════════════
 //  SMART MULTI-COUNTRY / MULTI-RANGE EXCEL NUMBER SHEET IMPORTER

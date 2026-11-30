@@ -397,6 +397,30 @@ try {
   } catch (_) {}
 })();
 
+const _wasExplicitLogout = new URLSearchParams(window.location.search || '').get('logout') === '1';
+
+async function redirectIfAlreadyAuthenticated() {
+  if (_wasExplicitLogout) return;
+  try {
+    const res = await fetch('/api/auth/me?peek=1', { credentials: 'include', cache: 'no-store' });
+    if (res && res.ok) {
+      const me = await res.json().catch(() => null);
+      if (me && me.active && me.role) {
+        const target = window.HumexAuth
+          ? window.HumexAuth.getRoleRedirect(me.role)
+          : (String(me.role).toLowerCase() === 'agent'
+              ? '/ints/agent/SMSDashboard'
+              : (String(me.role).toLowerCase() === 'client' ? '/ints/client/SMSDashboard' : '/ints/owner/SMSDashboard'));
+        window.location.replace(target);
+        return;
+      }
+    }
+    if (res && res.status === 401 && window.HumexAuth && typeof window.HumexAuth.clearClientStorageOnly === 'function') {
+      window.HumexAuth.clearClientStorageOnly();
+    }
+  } catch (_) {}
+}
+
 (function cleanLoginLandingState() {
   try {
     ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
@@ -408,13 +432,17 @@ try {
     }
   } catch (_) {}
 })();
-window.addEventListener('pageshow', () => {
+redirectIfAlreadyAuthenticated();
+window.addEventListener('pageshow', (e) => {
   try {
     ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
       sessionStorage.removeItem(k);
       localStorage.removeItem(k);
     });
   } catch (_) {}
+  if (!_wasExplicitLogout || (e && e.persisted)) {
+    redirectIfAlreadyAuthenticated();
+  }
 });
 
 const loginForm = document.getElementById('loginForm');

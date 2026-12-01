@@ -8859,6 +8859,10 @@ app.get('/api/auth/me', (req, res) => {
     role: sessionUser.role,
     chat_id: clientChatId || dbUser.chat_id || '',
     agent_id: sessionUser.agent_id || null,
+    payment_method: dbUser.payment_method || '',
+    wallet: dbUser.wallet || dbUser.iban || dbUser.account_number || '',
+    saved_payment_method: dbUser.payment_method || '',
+    saved_wallet: dbUser.wallet || dbUser.iban || dbUser.account_number || '',
     alloc_mode: sessionUser.alloc_mode || null,
     alloc_daily_limit: sessionUser.alloc_daily_limit ?? null,
     alloc_total_limit: sessionUser.alloc_total_limit ?? null,
@@ -13929,7 +13933,9 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     holdSummary,
     userPayouts,
     weekly_wallet,
-    monthly_wallet
+    monthly_wallet,
+    saved_payment_method: String(userRec?.payment_method || '').trim(),
+    saved_wallet: String(userRec?.wallet || userRec?.iban || userRec?.account_number || '').trim()
   };
 }
 
@@ -14017,6 +14023,8 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
       main_balance_pkr: round2(ww.balance_pkr),
       weekly_wallet: ww,
       monthly_wallet: disabledMonthlyWallet,
+      saved_payment_method: w.saved_payment_method || '',
+      saved_wallet: w.saved_wallet || '',
       payterm_schedules: { Weekly: PAYTERM_DEFINITIONS.Weekly },
       hold_summary: scopedHoldSummary,
       monthly_cycle: null,
@@ -14063,6 +14071,8 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
     main_balance_pkr: round2(w.dbBalancePkr),
     weekly_wallet: w.weekly_wallet,
     monthly_wallet: w.monthly_wallet,
+    saved_payment_method: w.saved_payment_method || '',
+    saved_wallet: w.saved_wallet || '',
     payterm_schedules: dynamicPaytermSchedules,
     hold_summary: w.holdSummary,
     monthly_cycle: mcLive,
@@ -16375,8 +16385,33 @@ function registerPaginatedCrud(routePath, tableName) {
     writeDb(tableName, data);
     logAudit(sessionUser.username || 'Owner', `Create ${tableName}`, `Created item #${item.id}`, tableName);
 
-    // Live real-time notifications for new payout / payment requests
+    // Live real-time notifications for new payout / payment requests & auto-save user's account details
     if (tableName === 'payout_requests') {
+      if (!isOwner) {
+        const cleanWallet = String(item.wallet || item.account || item.address || '').trim().slice(0, 200);
+        const cleanMethod = String(item.method || item.mode || item.payment_method || '').trim().slice(0, 80);
+        if (cleanWallet || cleanMethod) {
+          const targetTbl = isClient ? 'clients' : (isAgent ? 'agents' : null);
+          if (targetTbl) {
+            const uRows = readDb(targetTbl) || [];
+            const unameLow = String(sessionUser.username || '').trim().toLowerCase();
+            const uIdx = uRows.findIndex(u => u && (Number(u.id) === Number(sessionUser.id) || (unameLow && String(u.username || '').trim().toLowerCase() === unameLow)));
+            if (uIdx !== -1) {
+              if (cleanMethod) uRows[uIdx].payment_method = cleanMethod;
+              if (cleanWallet) {
+                uRows[uIdx].wallet = cleanWallet;
+                if (cleanMethod.toLowerCase().includes('bank') || cleanMethod.toLowerCase().includes('iban')) {
+                  uRows[uIdx].iban = cleanWallet;
+                }
+              }
+              writeDb(targetTbl, uRows);
+            }
+          }
+          item.saved_payment_method = cleanMethod;
+          item.saved_wallet = cleanWallet;
+        }
+      }
+
       const reqCur = String(item.currency || 'USD').toUpperCase();
       const dispAmt = reqCur === 'PKR' ? `Rs. ${cleanMoneyStr(Number(item.amount || 0), 2)} PKR` : `$${cleanMoneyStr(Number(item.amount || 0), 2)}`;
       const methodLabel = item.method || item.payment_method || item.bank_name || 'Direct Transfer';
@@ -16409,8 +16444,6 @@ function registerPaginatedCrud(routePath, tableName) {
           metadata: { payout_id: item.id, payout_type: item.payout_type, agent_id: sessionUser.id, amount: item.amount, currency: reqCur }
         });
       }
-      periodStatsCache.clear();
-    } else if (tableName === 'payout_requests') {
       periodStatsCache.clear();
     }
 

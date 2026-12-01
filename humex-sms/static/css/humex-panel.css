@@ -22269,6 +22269,106 @@ body.dark-mode .zy-mv-bg-act-btn,
   }
 }
 
+/* ── 1-Click Account / Wallet Copy Button & Saved Account Hint ── */
+.zy-wallet-copy-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.zy-copy-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.zy-copy-mini-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.zy-copy-mini-btn.is-copied {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #059669;
+}
+.zy-saved-acc-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.zy-saved-acc-hint button {
+  background: #ffffff;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.zy-saved-acc-hint button:hover {
+  background: #d1fae5;
+}
+body.dark .zy-copy-mini-btn,
+body.dark-mode .zy-copy-mini-btn,
+[data-theme="dark"] .zy-copy-mini-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+body.dark .zy-copy-mini-btn:hover,
+body.dark-mode .zy-copy-mini-btn:hover,
+[data-theme="dark"] .zy-copy-mini-btn:hover {
+  background: #1e3a5f;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+body.dark .zy-copy-mini-btn.is-copied,
+body.dark-mode .zy-copy-mini-btn.is-copied,
+[data-theme="dark"] .zy-copy-mini-btn.is-copied {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #34d399;
+}
+body.dark .zy-saved-acc-hint,
+body.dark-mode .zy-saved-acc-hint,
+[data-theme="dark"] .zy-saved-acc-hint {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+body.dark .zy-saved-acc-hint button,
+body.dark-mode .zy-saved-acc-hint button,
+[data-theme="dark"] .zy-saved-acc-hint button {
+  background: #0f172a;
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+
 
 
 

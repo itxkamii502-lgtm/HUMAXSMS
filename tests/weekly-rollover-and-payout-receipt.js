@@ -30,12 +30,12 @@ async function main() {
     },
     agents: [
       { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, client_weekly_pkr_target: 1500 },
-      { id: 2, username: 'agent_direct', password: 'agentpass2', role: 'Agent', status: 'active', balance: 20 }
+      { id: 2, username: 'agent_direct', password: 'agentpass2', role: 'Agent', status: 'active', balance: 25, whitenoise_access: true }
     ],
     clients: [
       { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 10, balance_pkr: 2800 },
       { id: 2, username: 'client_two', password: 'clientpass2', role: 'Client', agent_id: 1, status: 'active', balance: 3.2143, balance_pkr: 900 },
-      { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 1, balance_pkr: 280 }
+      { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 12.5, balance_pkr: 3500, whitenoise_access: true }
     ],
     sms_log: [
       // client_one earned Rs. 2,800 (>= 1,500) in previous week
@@ -73,6 +73,43 @@ async function main() {
         agent_amount: 1,
         owner_amount: 0.5,
         company_rate: 4.7143
+      },
+      // agent_direct earned $20 in previous week (Weekly)
+      {
+        id: 3,
+        timestamp: `${prevMon}T12:00:00.000Z`,
+        date: prevMon,
+        number: '233500000006',
+        cli: 'TestApp',
+        client_id: 3,
+        client_username: 'client_three',
+        agent_id: 2,
+        agent_username: 'agent_direct',
+        payterm: 'Weekly',
+        client_amount: 0,
+        client_amount_pkr: 0,
+        agent_amount: 20,
+        owner_amount: 1,
+        company_rate: 21
+      },
+      // client_three earned Rs. 3,500 in a matured Monthly {W} cycle (> 45 days ago)
+      {
+        id: 4,
+        timestamp: new Date(Date.now() - 45 * 86400000).toISOString(),
+        date: new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10),
+        number: '233500000007',
+        cli: 'TestAppW',
+        client_id: 3,
+        client_username: 'client_three',
+        agent_id: 2,
+        agent_username: 'agent_direct',
+        payterm: 'Monthly',
+        is_whitenoise: true,
+        client_amount: 12.5,
+        client_amount_pkr: 3500,
+        agent_amount: 2,
+        owner_amount: 1,
+        company_rate: 15.5
       }
     ],
     payout_requests: [
@@ -230,6 +267,58 @@ async function main() {
 
     const agentUnseen = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: agentAuth.cookie });
     check('agent_one receives unseen cleared receipt #102 with brand HUMAX SMS', agentUnseen.status === 200 && agentUnseen.data?.receipts?.some(r => Number(r.payout_id) === 102 && r.txid === 'TRON-HASH-5511' && r.brand_name === 'HUMAX SMS'), JSON.stringify(agentUnseen.data));
+
+    // 6. Auto-save & edit/overwrite of payout payment_method + wallet for Client and Agent
+    const c3PreMe = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
+    check('client_three initially has empty saved_wallet', c3PreMe.status === 200 && !c3PreMe.data?.saved_wallet);
+
+    const c3Req1 = await srv.api('POST', '/api/payout-requests', {
+      cookie: c3Auth.cookie,
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', wallet: '03009876543', role: 'Client', client_id: 3 }
+    });
+    check('client_three 1st payout saves JazzCash account & returns saved fields', (c3Req1.status === 200 || c3Req1.status === 201) && c3Req1.data?.saved_payment_method === 'JazzCash' && c3Req1.data?.saved_wallet === '03009876543', JSON.stringify(c3Req1.data));
+
+    const c3Me1 = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
+    const c3Pay1 = await srv.api('GET', '/api/payments', { cookie: c3Auth.cookie });
+    check('client_three /api/auth/me returns auto-saved JazzCash account', c3Me1.status === 200 && c3Me1.data?.saved_payment_method === 'JazzCash' && c3Me1.data?.saved_wallet === '03009876543', JSON.stringify(c3Me1.data));
+    check('client_three /api/payments returns auto-saved JazzCash account', c3Pay1.status === 200 && c3Pay1.data?.saved_payment_method === 'JazzCash' && c3Pay1.data?.saved_wallet === '03009876543', JSON.stringify(c3Pay1.data));
+
+    const c3Req2 = await srv.api('POST', '/api/payout-requests', {
+      cookie: c3Auth.cookie,
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'Bank Transfer (IBAN)', wallet: 'PK36SCBL0000001123456702', role: 'Client', client_id: 3 }
+    });
+    check('client_three 2nd payout overwrites saved account with Bank IBAN', (c3Req2.status === 200 || c3Req2.status === 201) && c3Req2.data?.saved_payment_method === 'Bank Transfer (IBAN)' && c3Req2.data?.saved_wallet === 'PK36SCBL0000001123456702', JSON.stringify(c3Req2.data));
+
+    const c3Me2 = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
+    check('client_three /api/auth/me reflects edited IBAN & iban field', c3Me2.status === 200 && c3Me2.data?.saved_wallet === 'PK36SCBL0000001123456702' && c3Me2.data?.saved_payment_method === 'Bank Transfer (IBAN)', JSON.stringify(c3Me2.data));
+
+    // Agent auto-save & edit check
+    const ag2Auth = await srv.login('agent_direct', 'agentpass2');
+    check('agent_direct logged in', ag2Auth.ok);
+    const ag2Req1 = await srv.api('POST', '/api/payout-requests', {
+      cookie: ag2Auth.cookie,
+      body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'USDT TRC20', wallet: 'TAgentSavedWallet999', role: 'Agent', agent_id: 2 }
+    });
+    check('agent_direct 1st payout saves USDT TRC20 wallet', (ag2Req1.status === 200 || ag2Req1.status === 201) && ag2Req1.data?.saved_payment_method === 'USDT TRC20' && ag2Req1.data?.saved_wallet === 'TAgentSavedWallet999', JSON.stringify(ag2Req1.data));
+
+    const ag2Me1 = await srv.api('GET', '/api/auth/me', { cookie: ag2Auth.cookie });
+    check('agent_direct /api/auth/me returns auto-saved USDT TRC20 wallet', ag2Me1.status === 200 && ag2Me1.data?.saved_wallet === 'TAgentSavedWallet999' && ag2Me1.data?.saved_payment_method === 'USDT TRC20');
+
+    const ag2Req2 = await srv.api('POST', '/api/payout-requests', {
+      cookie: ag2Auth.cookie,
+      body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'Payoneer', wallet: 'agent-payoneer@example.com', role: 'Agent', agent_id: 2 }
+    });
+    check('agent_direct 2nd payout overwrites saved account with Payoneer', (ag2Req2.status === 200 || ag2Req2.status === 201) && ag2Req2.data?.saved_payment_method === 'Payoneer' && ag2Req2.data?.saved_wallet === 'agent-payoneer@example.com');
+
+    // Static UI assertions for 1-click Copy buttons & saved-account prefill
+    const ownerJs = fs.readFileSync(path.resolve('humex-sms/static/js/owner-engine.js'), 'utf8');
+    const agentJs = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
+    const clientJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
+    const brandJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-brand-theme.js'), 'utf8');
+    check('shared-brand-theme.js defines zyCopyAccountBtn', brandJs.includes('window.zyCopyAccountBtn'));
+    check('owner-engine.js renders 1-click copy buttons with data-copy', ownerJs.includes('zyCopyAccountBtn(this)') && ownerJs.includes('data-copy='));
+    check('agent-pages.js renders 1-click copy buttons & auto-fills saved wallet', agentJs.includes('zyCopyAccountBtn(this)') && agentJs.includes('savedWalletRaw'));
+    check('client-pages.js auto-fills saved_payment_method & saved_wallet cleanly', clientJs.includes('saved_payment_method') && clientJs.includes('zy-saved-acc-hint'));
 
     try { wsC1.close(); wsC3.close(); } catch (_) {}
   } finally {

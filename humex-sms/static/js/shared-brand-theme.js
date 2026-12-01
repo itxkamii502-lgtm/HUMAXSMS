@@ -1839,4 +1839,49 @@
     window.ZyPayoutReceiptModal = { enqueue, checkUnseenOnBoot };
     setTimeout(checkUnseenOnBoot, 750);
   })();
+
+  window.zyCopyAccountBtn = async function (btnEl) {
+    if (!btnEl) return;
+    const val = String(btnEl.getAttribute('data-copy') || '').trim();
+    if (!val || val === '—') return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val);
+        copied = true;
+      }
+    } catch (_) {}
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, val.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    if (!copied) {
+      if (typeof window.toast === 'function') window.toast('Unable to copy account number', 'error');
+      return;
+    }
+    if (!btnEl.dataset.origHtml) {
+      btnEl.dataset.origHtml = btnEl.innerHTML;
+    }
+    btnEl.classList.add('is-copied');
+    btnEl.innerHTML = '<i class="fas fa-check"></i> Copied';
+    if (btnEl._zyCopyTimer) clearTimeout(btnEl._zyCopyTimer);
+    btnEl._zyCopyTimer = setTimeout(() => {
+      btnEl.classList.remove('is-copied');
+      if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
+    }, 1600);
+    if (typeof window.toast === 'function') {
+      window.toast('Account number copied!', 'success');
+    }
+  };
 })();

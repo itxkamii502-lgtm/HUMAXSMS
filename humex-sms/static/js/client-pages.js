@@ -1640,7 +1640,9 @@ async function pgClientPaymentRequests() {
     monthlyHeldPkr,
     minPayoutPkr,
     m305Clear,
-    mcLabel
+    mcLabel,
+    savedMethod: String(payInfo?.saved_payment_method || payInfo?.payment_method || CLIENT_USER?.saved_payment_method || CLIENT_USER?.payment_method || '').trim(),
+    savedWallet: String(payInfo?.saved_wallet || payInfo?.wallet || CLIENT_USER?.saved_wallet || CLIENT_USER?.wallet || CLIENT_USER?.iban || CLIENT_USER?.account_number || '').trim()
   };
 
   const weeklyTargetSub = weeklyReqWindowOpen
@@ -1803,7 +1805,23 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
     } catch (e) { console.warn('Client settings fetch error:', e); }
   }
 
-  const savedDetails = (window.CLIENT_USER && (CLIENT_USER.iban || CLIENT_USER.wallet || CLIENT_USER.account_number)) || '';
+  const stSaved = window._zyClientWithdrawState || {};
+  let sessionSaved = {};
+  try { sessionSaved = JSON.parse(sessionStorage.getItem('admin_user') || '{}'); } catch (_) {}
+  const savedMethodRaw = String(
+    stSaved.savedMethod ||
+    (window.CLIENT_USER && (CLIENT_USER.saved_payment_method || CLIENT_USER.payment_method)) ||
+    sessionSaved.saved_payment_method || sessionSaved.payment_method || ''
+  ).trim();
+  const savedDetails = String(
+    stSaved.savedWallet ||
+    (window.CLIENT_USER && (CLIENT_USER.saved_wallet || CLIENT_USER.wallet || CLIENT_USER.iban || CLIENT_USER.account_number)) ||
+    sessionSaved.saved_wallet || sessionSaved.wallet || sessionSaved.iban || sessionSaved.account_number || ''
+  ).trim();
+  const baseMethods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay'];
+  const matchedMethod = baseMethods.find(m => m.toLowerCase() === savedMethodRaw.toLowerCase())
+    || (savedMethodRaw ? savedMethodRaw : 'Bank Transfer (IBAN)');
+  const methodOptions = baseMethods.includes(matchedMethod) ? baseMethods : [matchedMethod, ...baseMethods];
   const defaultAmt = Number(currentBalPkr || 0).toFixed(2);
   const lockWeeklyCombined = !isMonthly;
 
@@ -1825,15 +1843,17 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
     <div class="form-group" style="margin-bottom:12px;">
       <label class="zy-lbl" style="font-weight:600;">Payment Method *</label>
       <select id="cpr-method" class="zy-input" style="width:100%;height:38px;" onchange="zyUpdateClientMethodHint()">
-        <option value="Bank Transfer (IBAN)" selected>Bank Transfer (IBAN)</option>
-        <option value="JazzCash">JazzCash</option>
-        <option value="Easypaisa">Easypaisa</option>
-        <option value="SadaPay / NayaPay">SadaPay / NayaPay</option>
+        ${methodOptions.map(m => `<option value="${zyEsc(m)}" ${m === matchedMethod ? 'selected' : ''}>${zyEsc(m)}</option>`).join('')}
       </select>
     </div>
     <div class="form-group" style="margin-bottom:12px;">
       <label class="zy-lbl" style="font-weight:600;">Account / Wallet Details *</label>
       <input type="text" id="cpr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedDetails)}" placeholder="Bank Name, Account Title &amp; 24-digit IBAN (PK...)">
+      ${savedDetails ? `
+        <div class="zy-saved-acc-hint">
+          <span><i class="fas fa-circle-check"></i> Saved account loaded — click <b>Withdraw</b> or edit above to change.</span>
+          <button type="button" onclick="var i=document.getElementById('cpr-wallet');if(i){i.value='';i.focus();}">Change / Clear</button>
+        </div>` : ''}
     </div>
     <div class="form-group" style="margin-bottom:8px;">
       <label class="zy-lbl" style="font-weight:600;">Notes (Optional)</label>
@@ -1843,6 +1863,7 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
     <button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
     <button class="sp-btn-primary" id="btn-submit-cpr" onclick="zySubmitClientPayout(${minPayoutPkr}, ${currentBalPkr}, '${typeKey}')"><i class="fas fa-paper-plane"></i> Withdraw</button>
   `);
+  if (typeof window.zyUpdateClientMethodHint === 'function') window.zyUpdateClientMethodHint();
 };
 
 window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payoutType = 'weekly') {
@@ -1876,8 +1897,27 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
       })
     });
     if (res && (res.id || res.success)) {
+      try {
+        const nextMethod = res.saved_payment_method || method;
+        const nextWallet = res.saved_wallet || wallet;
+        if (window._zyClientWithdrawState) {
+          window._zyClientWithdrawState.savedMethod = nextMethod;
+          window._zyClientWithdrawState.savedWallet = nextWallet;
+        }
+        if (typeof CLIENT_USER !== 'undefined' && CLIENT_USER) {
+          CLIENT_USER.payment_method = nextMethod;
+          CLIENT_USER.saved_payment_method = nextMethod;
+          CLIENT_USER.wallet = nextWallet;
+          CLIENT_USER.saved_wallet = nextWallet;
+          if (String(nextMethod).toLowerCase().includes('bank') || String(nextMethod).toLowerCase().includes('iban')) {
+            CLIENT_USER.iban = nextWallet;
+          }
+          window.CLIENT_USER = CLIENT_USER;
+          sessionStorage.setItem('admin_user', JSON.stringify(CLIENT_USER));
+        }
+      } catch (_) {}
       closeModal();
-      toast(`${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} PKR payout request submitted to your Agent`, 'success');
+      toast(`${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} PKR payout request submitted & account saved`, 'success');
       const curPg = String(document.body?.dataset?.zyPage || '').toLowerCase();
       if (curPg === 'dashboard' && typeof window.pgDashboard === 'function') {
         window.pgDashboard();

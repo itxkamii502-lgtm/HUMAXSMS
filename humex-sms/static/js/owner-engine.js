@@ -4857,12 +4857,16 @@ async function renderPayoutRequests(activeTab = 'all') {
               const cycleBadge = isMonthlyReq
                 ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W} (Whitenoise)</span>`
                 : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`;
+              const walletRaw = String(r.wallet || r.account || '').trim();
+              const walletCellHtml = walletRaw && walletRaw !== '—'
+                ? `<div class="zy-wallet-copy-cell"><span class="monospace text-muted" style="font-size:11.5px;">${escapeHtml(walletRaw)}</span><button type="button" class="zy-copy-mini-btn" data-copy="${escapeHtml(walletRaw)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / Wallet"><i class="far fa-copy"></i> Copy</button></div>`
+                : `<span class="monospace text-muted" style="font-size:11px;">—</span>`;
               return [
                 `<div class="zy-col-username"><strong>${escapeHtml(r.user || r.username || '—')}</strong><div style="font-size:11px;color:var(--sp-text-muted);">${escapeHtml(r.role || 'Agent')}</div></div>`,
                 cycleBadge,
                 `<strong style="color:#10b981;font-size:15px;">$${zyFmtMoney((Number(r.amount) || 0), 2)}</strong>`,
                 `<span class="badge badge-blue">${escapeHtml(r.method || 'Transfer')}</span>`,
-                `<span class="monospace text-muted" style="font-size:11px;">${escapeHtml(r.wallet || r.account || '—')}</span>`,
+                walletCellHtml,
                 statusBadge(isPaid ? 'paid' : 'pending'),
                 fmtShort(r.timestamp),
                 !isPaid ? `
@@ -5156,7 +5160,11 @@ function approvePayout(id) {
   const amtTxt = cur === 'PKR' ? `Rs. ${zyFmtMoney(Number(rec.amount || 0), 2)} PKR` : `$${zyFmtMoney(Number(rec.amount || 0), 2)}`;
   const uName = escapeHtml(rec.user || rec.username || 'Agent');
   const methodTxt = escapeHtml(rec.method || 'Direct Transfer');
-  const walletTxt = escapeHtml(rec.wallet || rec.account || '—');
+  const rawWallet = String(rec.wallet || rec.account || '').trim();
+  const walletTxt = escapeHtml(rawWallet || '—');
+  const modalCopyBtn = rawWallet && rawWallet !== '—'
+    ? ` <button type="button" class="zy-copy-mini-btn" data-copy="${escapeHtml(rawWallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / Wallet"><i class="far fa-copy"></i> Copy</button>`
+    : '';
 
   openModal('Confirm Payout & Send Receipt', `
     <div style="background:var(--sp-bg-subtle,#f8fafc);border:1px solid var(--sp-border,#e2e8f0);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
@@ -5164,9 +5172,9 @@ function approvePayout(id) {
         <span style="color:var(--sp-text-muted,#64748b);">Recipient:</span>
         <strong>${uName}</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
         <span style="color:var(--sp-text-muted,#64748b);">Method / Wallet:</span>
-        <span style="text-align:right;">${methodTxt} · <code style="font-size:11.5px;">${walletTxt}</code></span>
+        <span class="zy-wallet-copy-cell" style="text-align:right;"><span>${methodTxt} · <code style="font-size:11.5px;">${walletTxt}</code></span>${modalCopyBtn}</span>
       </div>
       <div style="display:flex;justify-content:space-between;">
         <span style="color:var(--sp-text-muted,#64748b);">Payout Amount:</span>

@@ -326,6 +326,10 @@ renderDashboard = async function () {
     ]);
     const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
     if (!stats && !daily && !ranges && !agents) {
+      if (c) {
+        c.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="text-align:center;padding:30px;">
+          Dashboard could not load. <button class="zy-gear" onclick="renderDashboard()">Retry</button></div></div>`;
+      }
       return;
     }
     const s = stats || {};

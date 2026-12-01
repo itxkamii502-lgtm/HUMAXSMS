@@ -7,8 +7,11 @@
 <link rel="icon" type="image/png" href="/static/img/humex-sms-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"></noscript>
 <script>
 (function(){
   try {
@@ -386,16 +389,18 @@ try {
   if (instant && Object.keys(instant).length) applyBrandUI(instant);
 } catch (e) {}
 
-// 2. Sync brand settings silently in background
-(async function loadSettings() {
-  try {
-    const res = await fetch('/api/settings', { cache: 'no-store' });
-    if (res.ok) {
-      const s = await res.json();
-      if (s) applyBrandUI(s);
-    }
-  } catch (_) {}
-})();
+// 2. Sync brand settings only if not already server-injected
+if (!window.__BRAND_SETTINGS__) {
+  (async function loadSettings() {
+    try {
+      const res = await fetch('/api/settings', { cache: 'no-store' });
+      if (res.ok) {
+        const s = await res.json();
+        if (s) applyBrandUI(s);
+      }
+    } catch (_) {}
+  })();
+}
 
 const _wasExplicitLogout = new URLSearchParams(window.location.search || '').get('logout') === '1';
 

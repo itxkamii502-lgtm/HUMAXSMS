@@ -272,9 +272,9 @@ window.zyRefreshWhitenoiseNav = function(me) {
   }
 };
 if (typeof apiFetch === 'function') {
-  apiFetch('/api/auth/me', { silent: true })
+  window._zyClientBootMePromise = apiFetch('/api/auth/me', { silent: true })
     .then(me => {
-      if (!me) return;
+      if (!me) return null;
       if (me.id != null) {
         CLIENT_ID = me.id;
         CLIENT_USER = Object.assign({}, CLIENT_USER || {}, me);
@@ -284,8 +284,9 @@ if (typeof apiFetch === 'function') {
       if (window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
         window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
       }
+      return me;
     })
-    .catch(() => {});
+    .catch(() => null);
 }
 
 const _zyPrevLoad = loadPage;
@@ -312,13 +313,16 @@ pgDashboard = async function () {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
   }
   try {
+    const bootMePromise = window._zyClientBootMePromise;
+    window._zyClientBootMePromise = null;
     if (!CLIENT_ID) {
-      const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+      const me = await (bootMePromise || apiFetch('/api/auth/me', { silent: true }).catch(() => null));
       if (me && me.id != null) {
         CLIENT_ID = me.id;
         CLIENT_USER = Object.assign({}, CLIENT_USER || {}, me);
       }
     }
+    const mePromise = bootMePromise || Promise.resolve(CLIENT_USER && CLIENT_USER.id ? CLIENT_USER : null);
     const [numbersRes, blockedRes, daily, periodStats, rateCardRes, appLinksRes, earnRes, meRes] = await Promise.all([
       apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&limit=1` : '/api/numbers?limit=1', { silent: true }).catch(() => ({ total: 0, data: [] })),
       apiFetch('/api/numbers/blocked', { silent: true }).catch(() => ({ count: 0, data: [] })),
@@ -327,7 +331,7 @@ pgDashboard = async function () {
       apiFetch('/api/client/rate-card', { silent: true }).catch(() => ({ ranges: [] })),
       apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] })),
       CLIENT_ID ? apiFetch(`/api/client/${CLIENT_ID}/earnings`, { silent: true }).catch(() => null) : Promise.resolve(null),
-      apiFetch('/api/auth/me', { silent: true }).catch(() => null)
+      mePromise
     ]);
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);

@@ -228,9 +228,9 @@ window.zyRefreshWhitenoiseNav = function(me) {
   }
 };
 if (typeof apiFetch === 'function') {
-  apiFetch('/api/auth/me', { silent: true })
+  window._zyAgentBootMePromise = apiFetch('/api/auth/me', { silent: true })
     .then(me => {
-      if (!me) return;
+      if (!me) return null;
       if (me.id != null) {
         AGENT_ID = me.id;
         AGENT_USER = Object.assign({}, AGENT_USER || {}, me);
@@ -246,8 +246,9 @@ if (typeof apiFetch === 'function') {
       if (window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
         window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
       }
+      return me;
     })
-    .catch(() => {});
+    .catch(() => null);
 }
 
 const _zyPrevLoad = loadPage;
@@ -267,6 +268,8 @@ pgDashboard = async function () {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
   }
   try {
+    const mePromise = window._zyAgentBootMePromise || apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+    window._zyAgentBootMePromise = null;
     const [clients, daily, periodStats, numbersRes, rangesRes, appLinksRes, earnRes, clientRatesRes, meRes] = await Promise.all([
       apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=200`).catch(() => ({ data: [] })),
       apiFetch(`/api/sms/daily-stats?agent_id=${AGENT_ID}`),
@@ -276,7 +279,7 @@ pgDashboard = async function () {
       apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] })),
       apiFetch(`/api/agent/${AGENT_ID}/earnings`).catch(() => null),
       apiFetch('/api/agent/client-rates', { silent: true }).catch(() => null),
-      apiFetch('/api/auth/me', { silent: true }).catch(() => null)
+      mePromise
     ]);
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);

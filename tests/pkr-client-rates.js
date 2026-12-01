@@ -185,7 +185,7 @@ async function run() {
       (cl1CsvExport.data.includes('MY PAYOUT (PKR)') || cl1CsvExport.data.includes('My Payout (PKR)')));
 
     // 7. Client submits PKR payout request & Agent approves it (Owner privacy enforced!)
-    const clPayoutReq = await cl1('POST', '/api/payout-requests', { amount: 2.5, currency: 'PKR', method: 'JazzCash', wallet: '03001234567' });
+    const clPayoutReq = await cl1('POST', '/api/payout-requests', { amount: 2.5, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', wallet: '03001234567' });
     check('7a Client submits 2.50 PKR payout request',
       clPayoutReq.status === 200 && clPayoutReq.data.currency === 'PKR' && clPayoutReq.data.status === 'pending');
 
@@ -227,9 +227,9 @@ async function run() {
     // 7e. Weekly Client PKR Target 'block' enforcement on Client payout requests
     await ow('POST', '/api/settings', { min_payout_pkr: 0.5 });
     const blockCapRes = await ag1('PUT', '/api/agent/pkr-target', { weekly_pkr_target: 3.0, weekly_pkr_enforce_mode: 'block' });
-    const overCapReq = await cl1('POST', '/api/payout-requests', { amount: 1.0, currency: 'PKR', method: 'JazzCash', wallet: '03001234567' });
+    const overCapReq = await cl1('POST', '/api/payout-requests', { amount: 1.0, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', wallet: '03001234567' });
     const raisedCapRes = await ag1('PUT', '/api/agent/pkr-target', { weekly_pkr_target: 5000, weekly_pkr_enforce_mode: 'block' });
-    const withinCapReq = await cl1('POST', '/api/payout-requests', { amount: 1.0, currency: 'PKR', method: 'JazzCash', wallet: '03001234567' });
+    const withinCapReq = await cl1('POST', '/api/payout-requests', { amount: 1.0, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', wallet: '03001234567' });
     check('7e Weekly Client PKR Target block mode rejects over-cap Client payout (400) and allows within-cap payout (200)',
       blockCapRes.status === 200 &&
       overCapReq.status === 400 &&
@@ -244,7 +244,7 @@ async function run() {
     const cl1AfterOverride = await cl1('GET', '/api/settings');
     const cl1MinEndpoint = await cl1('GET', '/api/settings/min-payout');
     const cl3StillDefault = await cl3('GET', '/api/settings');
-    const cl1LowPayout = await cl1('POST', '/api/payout-requests', { amount: 100, currency: 'PKR', method: 'JazzCash', wallet: '03001234567' });
+    const cl1LowPayout = await cl1('POST', '/api/payout-requests', { amount: 100, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', wallet: '03001234567' });
     check('7f Agent custom client_min_payout_pkr (500) overrides global 2800 for own Client only & enforces on payout',
       cl1BeforeOverride.data?.min_payout_pkr === 2800 &&
       ag1SetMin.status === 200 && ag1SetMin.data?.client_min_payout_pkr === 500 &&

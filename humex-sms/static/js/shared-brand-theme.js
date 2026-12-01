@@ -1120,7 +1120,7 @@
 
       function isLoginPage() {
         const p = String(window.location.pathname || '').toLowerCase();
-        return p === '/login' || p.endsWith('/login.html') || p === '/';
+        return p === '/login' || p === '/ints/login' || p.endsWith('/login.html') || p === '/';
       }
 
       function notifyStatus(isUp, wasReconnect) {
@@ -1762,6 +1762,11 @@
               <span class="zy-pr-lbl">Amount</span>
               <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
             </div>
+            ${rec.account_owner ? `
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">Account Owner</span>
+              <strong class="zy-pr-val">${escHtmlSafe(rec.account_owner)}</strong>
+            </div>` : ''}
             <div class="zy-pr-row">
               <span class="zy-pr-lbl">Method</span>
               <span class="zy-pr-val">${escHtmlSafe(methodTxt)}${walletTxt !== '—' ? ` · <span class="zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>` : ''}</span>

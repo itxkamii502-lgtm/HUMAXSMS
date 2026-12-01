@@ -476,8 +476,8 @@
     }
   });
 
-  /* Open the deep-linked page or normalize initial URL on load */
-  window.addEventListener('load', () => {
+  /* Open the deep-linked page or normalize initial URL right after DOM is ready */
+  function _zySyncInitialRoute() {
     setTimeout(() => {
       const page = pageFromUrl();
       if (first && page && typeof window.loadPage === 'function') {
@@ -504,6 +504,11 @@
           document.title = formatTitle(page);
         } catch (e) {}
       }
-    }, 350);
-  });
+    }, 0);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _zySyncInitialRoute);
+  } else {
+    _zySyncInitialRoute();
+  }
 })();

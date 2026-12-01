@@ -4241,6 +4241,11 @@ window.zyRenderUnifiedDashboard = function (cfg) {
       }
       return;
     }
+    const roleLow = String(cfg.roleLabel || '').toLowerCase();
+    if (roleLow !== 'owner' && window._zyAuthMeLoaded && !window.ZY_LIVE_ACCESS_ENABLED) {
+      host.innerHTML = `<div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>Live Access feed is currently disabled.</div>`;
+      return;
+    }
     try {
       const res = await apiFetch('/api/live-access?limit=8', { silent: true }).catch(() => null);
       if (!document.getElementById(liveAccessHostId)) return;

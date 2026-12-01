@@ -20,7 +20,7 @@ const TINY_PNG = Buffer.from(
 );
 
 async function main() {
-  const { prevMon } = getCurrentAndPrevMondayYmd();
+  const { curMon, prevMon } = getCurrentAndPrevMondayYmd();
   const dir = makeFixture({
     settings: {
       site_name: 'HUMAX SMS',
@@ -128,7 +128,7 @@ async function main() {
         method: 'JazzCash',
         wallet: '03001234567',
         status: 'pending',
-        timestamp: `${prevMon}T12:00:00.000Z`
+        timestamp: `${curMon}T08:00:00.000Z`
       },
       {
         id: 102,
@@ -268,57 +268,157 @@ async function main() {
     const agentUnseen = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: agentAuth.cookie });
     check('agent_one receives unseen cleared receipt #102 with brand HUMAX SMS', agentUnseen.status === 200 && agentUnseen.data?.receipts?.some(r => Number(r.payout_id) === 102 && r.txid === 'TRON-HASH-5511' && r.brand_name === 'HUMAX SMS'), JSON.stringify(agentUnseen.data));
 
-    // 6. Auto-save & edit/overwrite of payout payment_method + wallet for Client and Agent
+    // 6. Strict Account Owner Name + Account Number validation & auto-save/edit for Client and Agent
     const c3PreMe = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
-    check('client_three initially has empty saved_wallet', c3PreMe.status === 200 && !c3PreMe.data?.saved_wallet);
+    check('client_three initially has empty saved_wallet & saved_account_owner', c3PreMe.status === 200 && !c3PreMe.data?.saved_wallet && !c3PreMe.data?.saved_account_owner);
 
-    const c3Req1 = await srv.api('POST', '/api/payout-requests', {
+    // Negative check 1: Missing account_owner must be rejected with 400
+    const c3BadMissingOwner = await srv.api('POST', '/api/payout-requests', {
       cookie: c3Auth.cookie,
       body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', wallet: '03009876543', role: 'Client', client_id: 3 }
     });
-    check('client_three 1st payout saves JazzCash account & returns saved fields', (c3Req1.status === 200 || c3Req1.status === 201) && c3Req1.data?.saved_payment_method === 'JazzCash' && c3Req1.data?.saved_wallet === '03009876543', JSON.stringify(c3Req1.data));
+    check('Rejects payout request missing Account Owner Name (400)', c3BadMissingOwner.status === 400, JSON.stringify(c3BadMissingOwner.data));
+
+    // Negative check 2: Name-only string in Account Number / Wallet field must be rejected with 400
+    const c3BadNameOnlyWallet = await srv.api('POST', '/api/payout-requests', {
+      cookie: c3Auth.cookie,
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', account_owner: 'Kamran Ali', wallet: 'Kamran Ali Only', role: 'Client', client_id: 3 }
+    });
+    check('Rejects payout request with name-only string instead of Account Number (400)', c3BadNameOnlyWallet.status === 400, JSON.stringify(c3BadNameOnlyWallet.data));
+
+    // Negative check 3: Wallet identical to account_owner must be rejected with 400
+    const c3BadSameAsOwner = await srv.api('POST', '/api/payout-requests', {
+      cookie: c3Auth.cookie,
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'Bank Transfer (IBAN)', account_owner: 'Kamran Ali', wallet: 'Kamran Ali', role: 'Client', client_id: 3 }
+    });
+    check('Rejects payout request when Account Number equals Account Owner Name (400)', c3BadSameAsOwner.status === 400, JSON.stringify(c3BadSameAsOwner.data));
+
+    const c3Req1 = await srv.api('POST', '/api/payout-requests', {
+      cookie: c3Auth.cookie,
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', account_owner: 'Kamran Ali', wallet: '03009876543', role: 'Client', client_id: 3 }
+    });
+    check('client_three 1st payout saves JazzCash account_owner + wallet & returns saved fields', (c3Req1.status === 200 || c3Req1.status === 201) && c3Req1.data?.saved_payment_method === 'JazzCash' && c3Req1.data?.saved_account_owner === 'Kamran Ali' && c3Req1.data?.saved_wallet === '03009876543', JSON.stringify(c3Req1.data));
 
     const c3Me1 = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
     const c3Pay1 = await srv.api('GET', '/api/payments', { cookie: c3Auth.cookie });
-    check('client_three /api/auth/me returns auto-saved JazzCash account', c3Me1.status === 200 && c3Me1.data?.saved_payment_method === 'JazzCash' && c3Me1.data?.saved_wallet === '03009876543', JSON.stringify(c3Me1.data));
-    check('client_three /api/payments returns auto-saved JazzCash account', c3Pay1.status === 200 && c3Pay1.data?.saved_payment_method === 'JazzCash' && c3Pay1.data?.saved_wallet === '03009876543', JSON.stringify(c3Pay1.data));
+    check('client_three /api/auth/me returns auto-saved JazzCash account & owner', c3Me1.status === 200 && c3Me1.data?.saved_payment_method === 'JazzCash' && c3Me1.data?.saved_account_owner === 'Kamran Ali' && c3Me1.data?.saved_wallet === '03009876543', JSON.stringify(c3Me1.data));
+    check('client_three /api/payments returns auto-saved JazzCash account & owner', c3Pay1.status === 200 && c3Pay1.data?.saved_payment_method === 'JazzCash' && c3Pay1.data?.saved_account_owner === 'Kamran Ali' && c3Pay1.data?.saved_wallet === '03009876543', JSON.stringify(c3Pay1.data));
 
     const c3Req2 = await srv.api('POST', '/api/payout-requests', {
       cookie: c3Auth.cookie,
-      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'Bank Transfer (IBAN)', wallet: 'PK36SCBL0000001123456702', role: 'Client', client_id: 3 }
+      body: { amount: 1600, currency: 'PKR', payout_type: 'monthly', method: 'Bank Transfer (IBAN)', account_owner: 'Kamran Ali Khan', wallet: 'PK36SCBL0000001123456702', role: 'Client', client_id: 3 }
     });
-    check('client_three 2nd payout overwrites saved account with Bank IBAN', (c3Req2.status === 200 || c3Req2.status === 201) && c3Req2.data?.saved_payment_method === 'Bank Transfer (IBAN)' && c3Req2.data?.saved_wallet === 'PK36SCBL0000001123456702', JSON.stringify(c3Req2.data));
+    check('client_three 2nd payout overwrites saved account & owner with Bank IBAN', (c3Req2.status === 200 || c3Req2.status === 201) && c3Req2.data?.saved_payment_method === 'Bank Transfer (IBAN)' && c3Req2.data?.saved_account_owner === 'Kamran Ali Khan' && c3Req2.data?.saved_wallet === 'PK36SCBL0000001123456702', JSON.stringify(c3Req2.data));
 
     const c3Me2 = await srv.api('GET', '/api/auth/me', { cookie: c3Auth.cookie });
-    check('client_three /api/auth/me reflects edited IBAN & iban field', c3Me2.status === 200 && c3Me2.data?.saved_wallet === 'PK36SCBL0000001123456702' && c3Me2.data?.saved_payment_method === 'Bank Transfer (IBAN)', JSON.stringify(c3Me2.data));
+    check('client_three /api/auth/me reflects edited IBAN & account_owner', c3Me2.status === 200 && c3Me2.data?.saved_account_owner === 'Kamran Ali Khan' && c3Me2.data?.saved_wallet === 'PK36SCBL0000001123456702' && c3Me2.data?.saved_payment_method === 'Bank Transfer (IBAN)', JSON.stringify(c3Me2.data));
 
-    // Agent auto-save & edit check
+    // Agent auto-save & edit check (+ strict account_owner negative check)
     const ag2Auth = await srv.login('agent_direct', 'agentpass2');
     check('agent_direct logged in', ag2Auth.ok);
-    const ag2Req1 = await srv.api('POST', '/api/payout-requests', {
+    const ag2Bad = await srv.api('POST', '/api/payout-requests', {
       cookie: ag2Auth.cookie,
       body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'USDT TRC20', wallet: 'TAgentSavedWallet999', role: 'Agent', agent_id: 2 }
     });
-    check('agent_direct 1st payout saves USDT TRC20 wallet', (ag2Req1.status === 200 || ag2Req1.status === 201) && ag2Req1.data?.saved_payment_method === 'USDT TRC20' && ag2Req1.data?.saved_wallet === 'TAgentSavedWallet999', JSON.stringify(ag2Req1.data));
+    check('Agent payout request without account_owner rejected (400)', ag2Bad.status === 400);
+
+    const ag2Req1 = await srv.api('POST', '/api/payout-requests', {
+      cookie: ag2Auth.cookie,
+      body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'USDT TRC20', account_owner: 'Agent Direct', wallet: 'TAgentSavedWallet999', role: 'Agent', agent_id: 2 }
+    });
+    check('agent_direct 1st payout saves USDT TRC20 wallet & owner', (ag2Req1.status === 200 || ag2Req1.status === 201) && ag2Req1.data?.saved_payment_method === 'USDT TRC20' && ag2Req1.data?.saved_account_owner === 'Agent Direct' && ag2Req1.data?.saved_wallet === 'TAgentSavedWallet999', JSON.stringify(ag2Req1.data));
 
     const ag2Me1 = await srv.api('GET', '/api/auth/me', { cookie: ag2Auth.cookie });
-    check('agent_direct /api/auth/me returns auto-saved USDT TRC20 wallet', ag2Me1.status === 200 && ag2Me1.data?.saved_wallet === 'TAgentSavedWallet999' && ag2Me1.data?.saved_payment_method === 'USDT TRC20');
+    check('agent_direct /api/auth/me returns auto-saved USDT TRC20 wallet & owner', ag2Me1.status === 200 && ag2Me1.data?.saved_account_owner === 'Agent Direct' && ag2Me1.data?.saved_wallet === 'TAgentSavedWallet999' && ag2Me1.data?.saved_payment_method === 'USDT TRC20');
 
     const ag2Req2 = await srv.api('POST', '/api/payout-requests', {
       cookie: ag2Auth.cookie,
-      body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'Payoneer', wallet: 'agent-payoneer@example.com', role: 'Agent', agent_id: 2 }
+      body: { amount: 8, currency: 'USD', payout_type: 'weekly', method: 'Payoneer', account_owner: 'Agent Direct Updated', wallet: 'agent-payoneer@example.com', role: 'Agent', agent_id: 2 }
     });
-    check('agent_direct 2nd payout overwrites saved account with Payoneer', (ag2Req2.status === 200 || ag2Req2.status === 201) && ag2Req2.data?.saved_payment_method === 'Payoneer' && ag2Req2.data?.saved_wallet === 'agent-payoneer@example.com');
+    check('agent_direct 2nd payout overwrites saved account & owner with Payoneer', (ag2Req2.status === 200 || ag2Req2.status === 201) && ag2Req2.data?.saved_payment_method === 'Payoneer' && ag2Req2.data?.saved_account_owner === 'Agent Direct Updated' && ag2Req2.data?.saved_wallet === 'agent-payoneer@example.com');
 
-    // Static UI assertions for 1-click Copy buttons & saved-account prefill
+    // 7. Archive Week vs Current Live Week Payment Tracker Settlement (prevMon settled must NOT leak curMon unpaid balance or show Pay again)
+    const smsLogPath = path.join(dir, 'sms_log.json');
+    const smsArr = JSON.parse(fs.readFileSync(smsLogPath, 'utf-8'));
+    smsArr.push({
+      id: 99,
+      timestamp: `${curMon}T10:00:00.000Z`,
+      date: curMon,
+      number: '233500000005',
+      cli: 'TestApp',
+      client_id: 1,
+      client_username: 'client_one',
+      agent_id: 1,
+      agent_username: 'agent_one',
+      payterm: 'Weekly',
+      client_amount: 6.4286,
+      client_amount_pkr: 1800,
+      agent_amount: 2,
+      owner_amount: 1,
+      company_rate: 9.4286
+    });
+    fs.writeFileSync(smsLogPath, JSON.stringify(smsArr));
+    const clientsPath = path.join(dir, 'clients.json');
+    const clsArr = JSON.parse(fs.readFileSync(clientsPath, 'utf-8'));
+    const c1Idx = clsArr.findIndex(c => Number(c.id) === 1);
+    if (c1Idx !== -1) {
+      clsArr[c1Idx].balance_pkr = Number(clsArr[c1Idx].balance_pkr || 0) + 1800;
+      clsArr[c1Idx].balance = Number(clsArr[c1Idx].balance || 0) + 6.4286;
+      fs.writeFileSync(clientsPath, JSON.stringify(clsArr));
+    }
+
+    // Check archive week prevMon BEFORE settling remaining Rs. 1,800 from prevMon (request #101 already paid 1,000 for prevMon, curMon has 1,800 live!)
+    const trPrevBefore = await srv.api('GET', `/api/agent/client-payment-tracker?week_start=${prevMon}`, { cookie: agentAuth.cookie });
+    const c1PrevBefore = (trPrevBefore.data?.reached_clients || []).find(r => Number(r.client_id) === 1);
+    check(
+      'Archive week prevMon unpaid payable excludes current live week earnings (1800, not 3600)',
+      trPrevBefore.status === 200 && c1PrevBefore &&
+      Number(c1PrevBefore.week_paid_pkr) === 1000 &&
+      Number(c1PrevBefore.week_remaining_unpaid_pkr) === 1800 &&
+      Number(c1PrevBefore.weekly_unpaid_payable_pkr) === 1800,
+      JSON.stringify(c1PrevBefore)
+    );
+
+    // Attempt overpaying prevMon using curMon earnings -> must be capped/rejected (409)
+    const overPayPrev = await srv.api('POST', '/api/agent/client-payment-tracker/pay', {
+      cookie: agentAuth.cookie,
+      body: { client_id: 1, week_start: prevMon, amount_pkr: 2500, method: 'JazzCash', wallet: '03001234567' }
+    });
+    check('Archive week tracker rejects overpayment exceeding that week unpaid balance (409)', overPayPrev.status === 409, JSON.stringify(overPayPrev.data));
+
+    // Pay exact remaining Rs. 1,800 for prevMon
+    const payPrevOk = await srv.api('POST', '/api/agent/client-payment-tracker/pay', {
+      cookie: agentAuth.cookie,
+      body: { client_id: 1, week_start: prevMon, amount_pkr: 1800, method: 'JazzCash', wallet: '03001234567', txid: 'JC-ARCHIVE-2' }
+    });
+    check('Agent settles remaining archive week prevMon balance (1800)', payPrevOk.status === 200 && payPrevOk.data?.success === true, JSON.stringify(payPrevOk.data));
+
+    const [trPrevAfter, trCurAfter] = await Promise.all([
+      srv.api('GET', `/api/agent/client-payment-tracker?week_start=${prevMon}`, { cookie: agentAuth.cookie }),
+      srv.api('GET', `/api/agent/client-payment-tracker?week_start=${curMon}`, { cookie: agentAuth.cookie })
+    ]);
+    const c1PrevAfter = (trPrevAfter.data?.reached_clients || []).find(r => Number(r.client_id) === 1);
+    const c1CurAfter = (trCurAfter.data?.reached_clients || []).find(r => Number(r.client_id) === 1);
+    check(
+      'Once archive prevMon is Paid, its status becomes "paid" with 0 unpaid & zero leak from live week',
+      c1PrevAfter && c1PrevAfter.status === 'paid' && Number(c1PrevAfter.week_remaining_unpaid_pkr) === 0 && Number(c1PrevAfter.weekly_unpaid_payable_pkr) === 0,
+      JSON.stringify(c1PrevAfter)
+    );
+    check(
+      'Current live week curMon continues tracking client_one live earnings (1800 unpaid) cleanly',
+      c1CurAfter && c1CurAfter.status !== 'paid' && Number(c1CurAfter.this_week_only_pkr) === 1800 && Number(c1CurAfter.week_remaining_unpaid_pkr) === 1800,
+      JSON.stringify(c1CurAfter)
+    );
+
+    // Static UI assertions for 1-click Copy buttons, Account Owner field, strict validator & archive hide-settled behavior
     const ownerJs = fs.readFileSync(path.resolve('humex-sms/static/js/owner-engine.js'), 'utf8');
     const agentJs = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
     const clientJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
     const brandJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-brand-theme.js'), 'utf8');
-    check('shared-brand-theme.js defines zyCopyAccountBtn', brandJs.includes('window.zyCopyAccountBtn'));
-    check('owner-engine.js renders 1-click copy buttons with data-copy', ownerJs.includes('zyCopyAccountBtn(this)') && ownerJs.includes('data-copy='));
-    check('agent-pages.js renders 1-click copy buttons & auto-fills saved wallet', agentJs.includes('zyCopyAccountBtn(this)') && agentJs.includes('savedWalletRaw'));
-    check('client-pages.js auto-fills saved_payment_method & saved_wallet cleanly', clientJs.includes('saved_payment_method') && clientJs.includes('zy-saved-acc-hint'));
+    check('shared-brand-theme.js defines zyCopyAccountBtn & displays account_owner', brandJs.includes('window.zyCopyAccountBtn') && brandJs.includes('account_owner'));
+    check('owner-engine.js renders 1-click copy buttons & Account Owner column', ownerJs.includes('zyCopyAccountBtn(this)') && ownerJs.includes('data-copy=') && ownerJs.includes('account_owner'));
+    check('agent-pages.js hides paid archive rows by default, prevents re-pay on paid rows, & enforces Account Owner', agentJs.includes('isArchiveVisible') && agentJs.includes("r.status === 'paid'") && agentJs.includes('apr-owner-name') && agentJs.includes('zyCopyAccountBtn(this)'));
+    check('client-pages.js enforces Account Owner Name (#cpr-owner-name) + strict validator & auto-fills savedAccountOwner', clientJs.includes('cpr-owner-name') && clientJs.includes('zyValidateClientPayoutAccount') && clientJs.includes('savedAccountOwner'));
 
     try { wsC1.close(); wsC3.close(); } catch (_) {}
   } finally {

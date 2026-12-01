@@ -1642,6 +1642,7 @@ async function pgClientPaymentRequests() {
     m305Clear,
     mcLabel,
     savedMethod: String(payInfo?.saved_payment_method || payInfo?.payment_method || CLIENT_USER?.saved_payment_method || CLIENT_USER?.payment_method || '').trim(),
+    savedAccountOwner: String(payInfo?.saved_account_owner || payInfo?.account_owner || CLIENT_USER?.saved_account_owner || CLIENT_USER?.account_owner || '').trim(),
     savedWallet: String(payInfo?.saved_wallet || payInfo?.wallet || CLIENT_USER?.saved_wallet || CLIENT_USER?.wallet || CLIENT_USER?.iban || CLIENT_USER?.account_number || '').trim()
   };
 
@@ -1776,14 +1777,51 @@ window.zyClientOpenWithdrawPicker = function() {
   `, `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };
 
+window.zyValidateClientPayoutAccount = function(method, ownerName, wallet) {
+  const m = String(method || '').trim();
+  const mLow = m.toLowerCase();
+  const owner = String(ownerName || '').trim();
+  const w = String(wallet || '').trim();
+  if (!owner || owner.length < 2 || !/[A-Za-z\u0600-\u06FF]{2,}/.test(owner) || /^(n\/?a|na|none|null|test|owner|user|---|\.+)$/i.test(owner)) {
+    return 'Account Owner Name is required (enter the full account holder name above).';
+  }
+  if (!w || w.length < 5) {
+    return 'Account Number / IBAN is required.';
+  }
+  if (w.toLowerCase() === owner.toLowerCase()) {
+    return 'Account Number cannot be the same as Account Owner Name. Enter the actual number or IBAN.';
+  }
+  const digits = w.replace(/\D/g, '');
+  const compact = w.replace(/[\s-]+/g, '');
+  if (/\s/.test(w) && digits.length === 0) {
+    return 'Please enter a valid Account Number or IBAN — do not enter only a name.';
+  }
+  if (mLow.includes('jazzcash') || mLow.includes('easypaisa') || mLow.includes('sadapay') || mLow.includes('nayapay')) {
+    if (digits.length < 10 || digits.length > 15 || /[A-Za-z]{3,}/.test(w)) {
+      return `Enter a valid ${m} mobile account number (11 digits, e.g. 03001234567 — digits only, no name).`;
+    }
+  } else if (mLow.includes('bank') || mLow.includes('iban')) {
+    const isIban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/i.test(compact);
+    if (!isIban && digits.length < 8) {
+      return 'Enter a valid Bank Account Number or 24-character IBAN (PK... — at least 8 digits required).';
+    }
+  } else if (digits.length < 6) {
+    return 'Enter a valid Account Number / IBAN (name-only entries cannot be submitted).';
+  }
+  return '';
+};
+
 window.zyUpdateClientMethodHint = function() {
   const m = document.getElementById('cpr-method')?.value || '';
   const wInp = document.getElementById('cpr-wallet');
+  const wLbl = document.getElementById('cpr-wallet-lbl');
   if (!wInp) return;
   if (m.includes('Bank')) {
-    wInp.placeholder = 'Bank Name, Account Title & 24-digit IBAN (PK...)';
+    if (wLbl) wLbl.textContent = 'Bank Account Number / 24-digit IBAN *';
+    wInp.placeholder = 'PK36SCBL0000001123456702 or Bank Account Number';
   } else {
-    wInp.placeholder = `${m} Mobile Number (03XX-XXXXXXX) & Account Title`;
+    if (wLbl) wLbl.textContent = `${m} Account / Mobile Number *`;
+    wInp.placeholder = '03001234567 (11-digit account number required)';
   }
 };
 
@@ -1812,6 +1850,11 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
     stSaved.savedMethod ||
     (window.CLIENT_USER && (CLIENT_USER.saved_payment_method || CLIENT_USER.payment_method)) ||
     sessionSaved.saved_payment_method || sessionSaved.payment_method || ''
+  ).trim();
+  const savedOwnerRaw = String(
+    stSaved.savedAccountOwner ||
+    (window.CLIENT_USER && (CLIENT_USER.saved_account_owner || CLIENT_USER.account_owner || CLIENT_USER.account_title)) ||
+    sessionSaved.saved_account_owner || sessionSaved.account_owner || ''
   ).trim();
   const savedDetails = String(
     stSaved.savedWallet ||
@@ -1847,12 +1890,16 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
       </select>
     </div>
     <div class="form-group" style="margin-bottom:12px;">
-      <label class="zy-lbl" style="font-weight:600;">Account / Wallet Details *</label>
-      <input type="text" id="cpr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedDetails)}" placeholder="Bank Name, Account Title &amp; 24-digit IBAN (PK...)">
-      ${savedDetails ? `
+      <label class="zy-lbl" style="font-weight:600;">Account Owner Name * <span style="font-size:11px;font-weight:500;color:#64748b;">(Account Holder / Title)</span></label>
+      <input type="text" id="cpr-owner-name" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedOwnerRaw)}" placeholder="Exact Account Owner / Holder Full Name" required>
+    </div>
+    <div class="form-group" style="margin-bottom:12px;">
+      <label class="zy-lbl" id="cpr-wallet-lbl" style="font-weight:600;">Account Number / IBAN *</label>
+      <input type="text" id="cpr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedDetails)}" placeholder="03001234567 or Bank IBAN (PK...)" required>
+      ${(savedDetails || savedOwnerRaw) ? `
         <div class="zy-saved-acc-hint">
           <span><i class="fas fa-circle-check"></i> Saved account loaded — click <b>Withdraw</b> or edit above to change.</span>
-          <button type="button" onclick="var i=document.getElementById('cpr-wallet');if(i){i.value='';i.focus();}">Change / Clear</button>
+          <button type="button" onclick="var o=document.getElementById('cpr-owner-name'),w=document.getElementById('cpr-wallet');if(w)w.value='';if(o){o.value='';o.focus();}">Change / Clear</button>
         </div>` : ''}
     </div>
     <div class="form-group" style="margin-bottom:8px;">
@@ -1871,13 +1918,15 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
   const typeKey = isMonthly ? 'monthly' : 'weekly';
   const amt = parseFloat(document.getElementById('cpr-amount')?.value);
   const method = document.getElementById('cpr-method')?.value;
-  const wallet = document.getElementById('cpr-wallet')?.value.trim();
+  const account_owner = document.getElementById('cpr-owner-name')?.value.trim() || '';
+  const wallet = document.getElementById('cpr-wallet')?.value.trim() || '';
   const notes = document.getElementById('cpr-notes')?.value.trim();
 
   if (isNaN(amt) || amt <= 0) { toast('Please enter a valid PKR payout amount', 'error'); return; }
   if (amt < minPayoutPkr) { toast(`Payment low. Minimum payout is Rs. ${zyFmtMoney(minPayoutPkr, 2)} PKR`, 'error'); return; }
   if (amt > currentBalPkr) { toast(`Amount cannot exceed available ${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} balance of Rs. ${zyFmtMoney(currentBalPkr, 2)} PKR`, 'error'); return; }
-  if (!wallet) { toast('Please provide your IBAN / JazzCash / Easypaisa account details', 'error'); return; }
+  const accErr = window.zyValidateClientPayoutAccount(method, account_owner, wallet);
+  if (accErr) { toast(accErr, 'error'); return; }
 
   const btn = document.getElementById('btn-submit-cpr');
   if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
@@ -1890,6 +1939,7 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
         currency: 'PKR',
         payout_type: typeKey,
         method,
+        account_owner,
         wallet,
         notes,
         role: 'Client',
@@ -1899,14 +1949,18 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
     if (res && (res.id || res.success)) {
       try {
         const nextMethod = res.saved_payment_method || method;
+        const nextOwner = res.saved_account_owner || account_owner;
         const nextWallet = res.saved_wallet || wallet;
         if (window._zyClientWithdrawState) {
           window._zyClientWithdrawState.savedMethod = nextMethod;
+          window._zyClientWithdrawState.savedAccountOwner = nextOwner;
           window._zyClientWithdrawState.savedWallet = nextWallet;
         }
         if (typeof CLIENT_USER !== 'undefined' && CLIENT_USER) {
           CLIENT_USER.payment_method = nextMethod;
           CLIENT_USER.saved_payment_method = nextMethod;
+          CLIENT_USER.account_owner = nextOwner;
+          CLIENT_USER.saved_account_owner = nextOwner;
           CLIENT_USER.wallet = nextWallet;
           CLIENT_USER.saved_wallet = nextWallet;
           if (String(nextMethod).toLowerCase().includes('bank') || String(nextMethod).toLowerCase().includes('iban')) {
@@ -1957,6 +2011,11 @@ async function pgClientPaymentRequestsLoad() {
     const proofBtn = r.proof_url
       ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:6px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>`
       : '';
+    const accOwner = String(r.account_owner || r.account_title || '').trim();
+    const accWallet = String(r.wallet || r.address || '—').trim();
+    const accHtml = accOwner
+      ? `<div><strong>${zyEsc(accOwner)}</strong></div><div class="monospace" style="font-size:11.5px;color:#475569;">${zyEsc(accWallet)}</div>`
+      : `<span class="monospace">${zyEsc(accWallet)}</span>`;
 
     return [
       (ts || '').replace('T', ' ').slice(0, 19),
@@ -1964,7 +2023,7 @@ async function pgClientPaymentRequestsLoad() {
       zyEsc(r.method || r.mode || 'Bank Transfer (IBAN)'),
       `<span class="zy-cl-rc-rate">Rs. ${zyFmtMoney(amtPkr, 2)}</span>`,
       { v: r.status || 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
-      zyEsc(r.wallet || r.address || '—'),
+      { v: `${accOwner} ${accWallet}`.trim(), h: accHtml },
       isPaid ? `Rs. ${zyFmtMoney(paidPkr, 2)}` : '—',
       { v: String(r.txid || r.transaction_id || ''), h: `${txText}${proofBtn}` },
       zyEsc(r.notes || r.remarks || '—'),
@@ -1972,7 +2031,7 @@ async function pgClientPaymentRequestsLoad() {
     ];
   });
   body.innerHTML = zyDT2('dt-cpr', {
-    cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account / Wallet', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On'],
+    cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On'],
     rows,
     sort: 0,
     dir: -1

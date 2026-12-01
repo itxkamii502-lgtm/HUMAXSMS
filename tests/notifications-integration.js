@@ -174,7 +174,7 @@ try {
   // 5. Agent submits USD Payout Request -> Owner gets live WS notification; Owner marks paid -> both get live status
   const agPayoutRes = await srv.api('POST', '/api/payout-requests', {
     cookie: ag.cookie,
-    body: { amount: 20, currency: 'USD', method: 'USDT TRC20', account_details: 'T-TEST-WALLET' }
+    body: { amount: 20, currency: 'USD', method: 'USDT TRC20', account_owner: 'Agent One', account_details: 'TTestWallet1234567890' }
   });
   const agPayoutId = agPayoutRes.data?.request?.id || agPayoutRes.data?.id;
   check('Agent submits USD Payout Request (200/201)', (agPayoutRes.status === 200 || agPayoutRes.status === 201) && !!agPayoutId);
@@ -202,7 +202,7 @@ try {
 
   const clPayoutRes = await srv.api('POST', '/api/payout-requests', {
     cookie: cl.cookie,
-    body: { amount: 3000, currency: 'PKR', method: 'JazzCash', account_details: '03001234567' }
+    body: { amount: 3000, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', account_details: '03001234567' }
   });
   check('Client submits PKR Payment Request (200/201)', clPayoutRes.status === 200 || clPayoutRes.status === 201, JSON.stringify(clPayoutRes.data));
   const agClPayNotif = await waitForEvent(agWs.events, n => n.type === 'payout' && n.recipient_role === 'agent' && n.status === 'pending');

@@ -96,10 +96,10 @@ try {
   const agSelfPay = await srv.api('PATCH', '/api/payout-requests/401', { cookie: ag1Login.cookie, body: { status: 'paid' } });
   check('Security: agent cannot self-approve own payout (403)', agSelfPay.status === 403);
 
-  const paidForge = await srv.api('POST', '/api/payout-requests', { cookie: ag1Login.cookie, body: { amount: 15, method: 'USDT', wallet: 'TXYZ', status: 'paid' } });
+  const paidForge = await srv.api('POST', '/api/payout-requests', { cookie: ag1Login.cookie, body: { amount: 15, method: 'USDT', account_owner: 'Agent One', wallet: 'TTestWalletXYZ1234567890', status: 'paid' } });
   check('Security: POST /api/payout-requests forces status pending', paidForge.status === 200 && paidForge.data?.status === 'pending');
 
-  const overdraw = await srv.api('POST', '/api/payout-requests', { cookie: ag1Login.cookie, body: { amount: 9999, method: 'USDT', wallet: 'TXYZ' } });
+  const overdraw = await srv.api('POST', '/api/payout-requests', { cookie: ag1Login.cookie, body: { amount: 9999, method: 'USDT', account_owner: 'Agent One', wallet: 'TTestWalletXYZ1234567890' } });
   check('Security: payout above balance fails safely (400)', overdraw.status === 400);
 
   const ownerApprove = await srv.api('PATCH', `/api/payout-requests/${paidForge.data.id}`, { cookie: ownerLogin.cookie, body: { status: 'paid' } });

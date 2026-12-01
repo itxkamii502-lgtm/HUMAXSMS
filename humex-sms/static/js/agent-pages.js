@@ -3428,12 +3428,13 @@ window.zyAgentRequestPayoutModal = async function(currentBal = 0, passedMin = nu
   } catch (e) { console.warn('Payout modal settings fetch error:', e); }
 
   const savedMethodRaw = String(meData?.saved_payment_method || meData?.payment_method || AGENT_USER?.saved_payment_method || AGENT_USER?.payment_method || '').trim();
+  const savedOwnerRaw = String(meData?.saved_account_owner || meData?.account_owner || AGENT_USER?.saved_account_owner || AGENT_USER?.account_owner || '').trim();
   const savedWalletRaw = String(meData?.saved_wallet || meData?.wallet || meData?.iban || AGENT_USER?.saved_wallet || AGENT_USER?.wallet || AGENT_USER?.iban || '').trim();
   const baseMethods = ['USDT TRC20', 'Bank Transfer', 'Payoneer', 'PayPal'];
   const matchedMethod = baseMethods.find(m => m.toLowerCase() === savedMethodRaw.toLowerCase())
     || (savedMethodRaw ? savedMethodRaw : 'USDT TRC20');
   const methodOptions = baseMethods.includes(matchedMethod) ? baseMethods : [matchedMethod, ...baseMethods];
-  const bankOptions = bankAccounts.map(b => `<option value="${zyEsc(b.bank_name)} - ${zyEsc(b.account_no)}">${zyEsc(b.bank_name)} (${zyEsc(b.currency || 'USD')} - ${zyEsc(b.account_no)})</option>`).join('');
+  const bankOptions = bankAccounts.map(b => `<option value="${zyEsc(b.account_no)}" data-bank-title="${zyEsc(b.account_title || b.bank_name || '')}">${zyEsc(b.bank_name)} (${zyEsc(b.currency || 'USD')} - ${zyEsc(b.account_no)})</option>`).join('');
 
   zyModal(typeTitle, `
     <div style="background:${isMonthly ? '#f5f3ff' : '#f8fafc'};border:1px solid ${isMonthly ? '#c7d2fe' : '#e2e8f0'};border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
@@ -3466,26 +3467,30 @@ window.zyAgentRequestPayoutModal = async function(currentBal = 0, passedMin = nu
     </div>
     <div class="form-group" style="margin-bottom:12px;">
       <label class="zy-lbl" style="font-weight:600;">Payment Method *</label>
-      <select id="apr-method" class="zy-input" style="width:100%;height:38px;">
+      <select id="apr-method" class="zy-input" style="width:100%;height:38px;" onchange="zyUpdateAgentMethodHint()">
         ${methodOptions.map(m => `<option value="${zyEsc(m)}" ${m === matchedMethod ? 'selected' : ''}>${zyEsc(m === 'USDT TRC20' ? 'USDT (TRC-20)' : (m === 'Bank Transfer' ? 'Bank Wire Transfer' : m))}</option>`).join('')}
       </select>
     </div>
     ${bankOptions ? `
       <div class="form-group" style="margin-bottom:12px;">
         <label class="zy-lbl" style="font-weight:600;">Saved Bank Account</label>
-        <select id="apr-quick-bank" class="zy-input" style="width:100%;height:36px;" onchange="if(this.value)document.getElementById('apr-wallet').value=this.value;">
+        <select id="apr-quick-bank" class="zy-input" style="width:100%;height:36px;" onchange="if(this.value){document.getElementById('apr-wallet').value=this.value;var opt=this.options[this.selectedIndex];var ttl=opt?.getAttribute('data-bank-title');var oEl=document.getElementById('apr-owner-name');if(ttl&&oEl&&!oEl.value)oEl.value=ttl;}">
           <option value="">— Select Saved Bank Account —</option>
           ${bankOptions}
         </select>
       </div>
     ` : ''}
     <div class="form-group" style="margin-bottom:12px;">
-      <label class="zy-lbl" style="font-weight:600;">Wallet Address / IBAN / Account Details *</label>
-      <input type="text" id="apr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedWalletRaw)}" placeholder="TRC20 Wallet Address or Account/IBAN">
-      ${savedWalletRaw ? `
+      <label class="zy-lbl" style="font-weight:600;">Account Owner Name * <span style="font-size:11px;font-weight:500;color:#64748b;">(Account Holder / Wallet Title)</span></label>
+      <input type="text" id="apr-owner-name" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedOwnerRaw)}" placeholder="Exact Account Owner Full Name" required>
+    </div>
+    <div class="form-group" style="margin-bottom:12px;">
+      <label class="zy-lbl" id="apr-wallet-lbl" style="font-weight:600;">Account Number / Wallet Address / IBAN *</label>
+      <input type="text" id="apr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedWalletRaw)}" placeholder="TRC20 Wallet Address or Account Number / IBAN" required>
+      ${(savedWalletRaw || savedOwnerRaw) ? `
         <div class="zy-saved-acc-hint">
           <span><i class="fas fa-circle-check"></i> Saved account loaded — submit directly or edit to update.</span>
-          <button type="button" onclick="var i=document.getElementById('apr-wallet');if(i){i.value='';i.focus();}">Change / Clear</button>
+          <button type="button" onclick="var o=document.getElementById('apr-owner-name'),w=document.getElementById('apr-wallet');if(w)w.value='';if(o){o.value='';o.focus();}">Change / Clear</button>
         </div>` : ''}
     </div>
     <div class="form-group" style="margin-bottom:8px;">
@@ -3496,6 +3501,69 @@ window.zyAgentRequestPayoutModal = async function(currentBal = 0, passedMin = nu
     <button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
     <button class="sp-btn-primary" id="btn-submit-apr" onclick="zySubmitAgentPayout(${minPayout}, ${currentBal}, '${typeKey}')"><i class="fas fa-paper-plane"></i> Submit ${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} Payout</button>
   `);
+  if (typeof window.zyUpdateAgentMethodHint === 'function') window.zyUpdateAgentMethodHint();
+};
+
+window.zyUpdateAgentMethodHint = function() {
+  const m = String(document.getElementById('apr-method')?.value || '').toLowerCase();
+  const wInp = document.getElementById('apr-wallet');
+  const wLbl = document.getElementById('apr-wallet-lbl');
+  if (!wInp) return;
+  if (m.includes('trc20') || m.includes('usdt')) {
+    if (wLbl) wLbl.textContent = 'USDT (TRC-20) Wallet Address *';
+    wInp.placeholder = 'T... (34-char TRC-20 wallet address required)';
+  } else if (m.includes('bank')) {
+    if (wLbl) wLbl.textContent = 'Bank Account Number / IBAN *';
+    wInp.placeholder = 'IBAN (PK...) or Bank Account Number (digits required)';
+  } else if (m.includes('payoneer') || m.includes('paypal')) {
+    if (wLbl) wLbl.textContent = 'Registered Email / Account ID *';
+    wInp.placeholder = 'you@example.com or Account ID';
+  } else {
+    if (wLbl) wLbl.textContent = 'Account Number / Wallet Address *';
+    wInp.placeholder = 'Account Number, IBAN, or Wallet Address';
+  }
+};
+
+window.zyValidateAgentPayoutAccount = function(method, ownerName, wallet) {
+  const m = String(method || '').trim();
+  const mLow = m.toLowerCase();
+  const owner = String(ownerName || '').trim();
+  const w = String(wallet || '').trim();
+  if (!owner || owner.length < 2 || !/[A-Za-z\u0600-\u06FF]{2,}/.test(owner) || /^(n\/?a|na|none|null|test|owner|user|---|\.+)$/i.test(owner)) {
+    return 'Account Owner Name is required (enter the full account holder name above).';
+  }
+  if (!w || w.length < 5) {
+    return 'Account Number / Wallet Address / IBAN is required.';
+  }
+  if (w.toLowerCase() === owner.toLowerCase()) {
+    return 'Account Number / Wallet cannot be the same as Account Owner Name.';
+  }
+  const digits = w.replace(/\D/g, '');
+  const compact = w.replace(/[\s-]+/g, '');
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(w);
+  if (/\s/.test(w) && digits.length === 0) {
+    return 'Valid Wallet Address or Account Number is required — do not enter only a name.';
+  }
+  if (mLow.includes('trc20') || mLow.includes('usdt')) {
+    const isTrc20 = /^T[1-9A-HJ-NP-Za-km-z]{16,40}$/.test(compact);
+    const isNumericId = /^\d{7,20}$/.test(compact);
+    const isCryptoStr = compact.length >= 12 && /\d/.test(compact) && !/\s/.test(w);
+    if (!isTrc20 && !isNumericId && !isCryptoStr) {
+      return 'Enter a valid USDT TRC-20 wallet address (starting with T...) or Binance Pay ID.';
+    }
+  } else if (mLow.includes('bank') || mLow.includes('iban')) {
+    const isIban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/i.test(compact);
+    if (!isIban && digits.length < 8) {
+      return 'Enter a valid Bank Account Number or IBAN (at least 8 digits required).';
+    }
+  } else if (mLow.includes('payoneer') || mLow.includes('paypal')) {
+    if (!isEmail && digits.length < 6) {
+      return `Enter a valid ${m} email address or numeric account ID.`;
+    }
+  } else if (!isEmail && digits.length < 6 && !/^T[1-9A-HJ-NP-Za-km-z]{16,40}$/.test(compact)) {
+    return 'Enter a valid Account Number, IBAN, or Wallet Address.';
+  }
+  return '';
 };
 
 window.zySubmitAgentPayout = async function(minPayout, currentBal, payoutType = 'weekly') {
@@ -3504,13 +3572,15 @@ window.zySubmitAgentPayout = async function(minPayout, currentBal, payoutType = 
   const amt = parseFloat(document.getElementById('apr-amount')?.value);
   const cur = document.getElementById('apr-cur')?.value || 'USD';
   const method = document.getElementById('apr-method')?.value;
-  const wallet = document.getElementById('apr-wallet')?.value.trim();
+  const account_owner = document.getElementById('apr-owner-name')?.value.trim() || '';
+  const wallet = document.getElementById('apr-wallet')?.value.trim() || '';
   const notes = document.getElementById('apr-notes')?.value.trim();
 
   if (isNaN(amt) || amt <= 0) { toast('Please enter a valid payout amount', 'error'); return; }
   if (amt < minPayout) { toast(`Payment low. Minimum payout is $${zyFmtMoney(minPayout, 2)}`, 'error'); return; }
   if (amt > currentBal) { toast(`Amount cannot exceed available ${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} balance of $${zyFmtMoney(currentBal, 2)}`, 'error'); return; }
-  if (!wallet) { toast('Please specify your wallet address or account details', 'error'); return; }
+  const accErr = window.zyValidateAgentPayoutAccount(method, account_owner, wallet);
+  if (accErr) { toast(accErr, 'error'); return; }
 
   const btn = document.getElementById('btn-submit-apr');
   if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
@@ -3523,6 +3593,7 @@ window.zySubmitAgentPayout = async function(minPayout, currentBal, payoutType = 
         currency: cur,
         payout_type: typeKey,
         method,
+        account_owner,
         wallet,
         notes,
         role: 'Agent',
@@ -3534,6 +3605,8 @@ window.zySubmitAgentPayout = async function(minPayout, currentBal, payoutType = 
         if (typeof AGENT_USER !== 'undefined' && AGENT_USER) {
           AGENT_USER.payment_method = method;
           AGENT_USER.saved_payment_method = res.saved_payment_method || method;
+          AGENT_USER.account_owner = res.saved_account_owner || account_owner;
+          AGENT_USER.saved_account_owner = res.saved_account_owner || account_owner;
           AGENT_USER.wallet = wallet;
           AGENT_USER.saved_wallet = res.saved_wallet || wallet;
           window.AGENT_USER = AGENT_USER;
@@ -3581,13 +3654,18 @@ async function pgPaymentRequestsLoad() {
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`;
     const fmtUsd = v => `$${zyFmtMoney(Number(v || 0), 2)}`;
+    const accOwner = String(r.account_owner || r.account_title || '').trim();
+    const accWallet = String(r.wallet || r.address || '—').trim();
+    const accCell = accOwner
+      ? `<div><strong>${zyEsc(accOwner)}</strong></div><div class="monospace" style="font-size:11.5px;color:#475569;">${zyEsc(accWallet)}</div>`
+      : zyEsc(accWallet);
     return [
       (ts || '').replace('T', ' ').slice(0, 19),
       { v: isMonthlyReq ? 'Monthly {W}' : 'Weekly (API)', h: cycleHtml },
       zyEsc(r.method || r.mode || 'USDT TRC20'),
       { v: Number(r.amount || 0), h: `<span class="zy-crs-num" style="font-weight:700;">${fmtUsd(r.amount)}</span>` },
       { v: r.status || 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
-      zyEsc(r.wallet || r.address || '—'),
+      { v: `${accOwner} ${accWallet}`.trim(), h: accCell },
       isPaid ? `<span class="zy-crs-num">${fmtUsd(r.paid_amount || r.amount)}</span>` : '—',
       {
         v: String(r.txid || r.transaction_id || ''),
@@ -3599,7 +3677,7 @@ async function pgPaymentRequestsLoad() {
   });
 
   body.innerHTML = zyDT2('dt-payreq', {
-    cols: ['Date', 'Cycle', 'Mode', 'Amount', 'Status', 'Address', 'Paid', 'Transaction', 'Remarks', 'Updated On'],
+    cols: ['Date', 'Cycle', 'Mode', 'Amount', 'Status', 'Account Owner & Address', 'Paid', 'Transaction', 'Remarks', 'Updated On'],
     rows,
     sort: 0,
     dir: -1
@@ -3804,9 +3882,13 @@ window.zyAgtRenderClientPayoutTable = function() {
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`;
 
+    const ownerRaw = String(r.account_owner || r.account_title || '').trim();
     const walletRaw = String(r.wallet || r.address || '').trim();
-    const walletCellHtml = walletRaw && walletRaw !== '—'
-      ? `<div class="zy-wallet-copy-cell"><span class="monospace" style="font-size:11.5px;">${zyEsc(walletRaw)}</span><button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(walletRaw)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / IBAN / Wallet"><i class="far fa-copy"></i> Copy</button></div>`
+    const walletCellHtml = (ownerRaw || (walletRaw && walletRaw !== '—'))
+      ? `<div style="display:flex;flex-direction:column;gap:3px;">
+           ${ownerRaw ? `<div class="zy-wallet-copy-cell"><strong style="font-size:12px;">${zyEsc(ownerRaw)}</strong><button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(ownerRaw)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner Name"><i class="far fa-copy"></i> Copy</button></div>` : ''}
+           ${walletRaw && walletRaw !== '—' ? `<div class="zy-wallet-copy-cell"><span class="monospace" style="font-size:11.5px;">${zyEsc(walletRaw)}</span><button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(walletRaw)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / IBAN / Wallet"><i class="far fa-copy"></i> Copy</button></div>` : ''}
+         </div>`
       : `<span class="monospace" style="font-size:11.5px;">—</span>`;
 
     return [
@@ -3815,7 +3897,7 @@ window.zyAgtRenderClientPayoutTable = function() {
       `<span class="badge badge-blue">${zyEsc(r.method || r.mode || 'Bank Transfer (IBAN)')}</span>`,
       { v: rawAmt, h: `<span class="zy-crs-num" style="font-weight:700;color:#059669;">${fmtPkr(rawAmt)}</span>` },
       { v: isPaid ? 'Paid' : 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
-      { v: walletRaw, h: walletCellHtml },
+      { v: `${ownerRaw} ${walletRaw}`.trim(), h: walletCellHtml },
       isPaid ? `<span class="zy-crs-num">${fmtPkr(rawPaidAmt)}</span>` : '—',
       {
         v: String(r.txid || r.transaction_id || ''),
@@ -3838,7 +3920,7 @@ window.zyAgtRenderClientPayoutTable = function() {
   });
 
   body.innerHTML = zyDT2('dt-client-payreq', {
-    cols: ['Client', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account / IBAN / Wallet', 'Paid (PKR)', 'Transaction', 'Requested At', 'Actions'],
+    cols: ['Client', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & IBAN / Number', 'Paid (PKR)', 'Transaction', 'Requested At', 'Actions'],
     rows,
     sort: 8,
     dir: -1
@@ -3851,7 +3933,8 @@ window.zyAgtPrintClientPayoutReceipt = function(id) {
   if (!r) return;
   const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
   const amt = Number(r.amount_pkr != null ? r.amount_pkr : (r.amount || 0));
-  const html = `<html><head><title>PKR Receipt #${Number(r.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client PKR Payout Receipt</h2><p>Receipt #PKR-${Number(r.id)} · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account / Wallet</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username || r.user || '—')}</td><td>${zyEsc(r.method || '—')}</td><td>${zyEsc(r.wallet || '—')}</td><td>${zyEsc(r.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(amt, 2)} PKR</h3></body></html>`;
+  const accOwner = String(r.account_owner || r.account_title || '').trim();
+  const html = `<html><head><title>PKR Receipt #${Number(r.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client PKR Payout Receipt</h2><p>Receipt #PKR-${Number(r.id)} · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account Owner &amp; Number</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username || r.user || '—')}</td><td>${zyEsc(r.method || '—')}</td><td>${accOwner ? `<strong>${zyEsc(accOwner)}</strong><br>` : ''}<span style="font-family:monospace;">${zyEsc(r.wallet || '—')}</span></td><td>${zyEsc(r.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(amt, 2)} PKR</h3></body></html>`;
   if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
 };
 
@@ -3863,8 +3946,12 @@ window.zyAgtManageClientPayout = function(id) {
   const amtTxt = `Rs. ${rawAmt.toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
   const clientName = zyEsc(rec.username || rec.user || 'Client');
   const methodTxt = zyEsc(rec.method || rec.mode || 'Bank Transfer (IBAN)');
+  const rawOwner = String(rec.account_owner || rec.account_title || '').trim();
   const rawWallet = String(rec.wallet || rec.address || '').trim();
   const walletTxt = zyEsc(rawWallet || '—');
+  const ownerCopyBtn = rawOwner
+    ? ` <button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(rawOwner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner Name"><i class="far fa-copy"></i> Copy</button>`
+    : '';
   const modalCopyBtn = rawWallet && rawWallet !== '—'
     ? ` <button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(rawWallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / IBAN / Wallet"><i class="far fa-copy"></i> Copy</button>`
     : '';
@@ -3875,8 +3962,13 @@ window.zyAgtManageClientPayout = function(id) {
         <span style="color:var(--sp-text-muted,#64748b);">Client:</span>
         <strong>${clientName}</strong>
       </div>
+      ${rawOwner ? `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-        <span style="color:var(--sp-text-muted,#64748b);">Method / Wallet:</span>
+        <span style="color:var(--sp-text-muted,#64748b);">Account Owner:</span>
+        <span class="zy-wallet-copy-cell" style="text-align:right;"><strong>${zyEsc(rawOwner)}</strong>${ownerCopyBtn}</span>
+      </div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <span style="color:var(--sp-text-muted,#64748b);">Method / Number:</span>
         <span class="zy-wallet-copy-cell" style="text-align:right;"><span>${methodTxt} · <code style="font-size:11px;">${walletTxt}</code></span>${modalCopyBtn}</span>
       </div>
       <div style="display:flex;justify-content:space-between;">
@@ -3962,6 +4054,7 @@ window._zyCptState = {
   data: null,
   search: '',
   hideZero: false,
+  showPaidArchive: false,
   autoLive: true,
   timer: null,
   loading: false
@@ -4061,16 +4154,30 @@ function zyCptRender(preserveFocus = false) {
   const searchQ = String(window._zyCptState.search || '').trim().toLowerCase();
   const hideZero = Boolean(window._zyCptState.hideZero);
 
+  const isArchiveWeek = !d.is_current_week;
+  const showPaidArchive = Boolean(window._zyCptState.showPaidArchive);
   const matchSearch = r => !searchQ || String(r.username || '').toLowerCase().includes(searchQ) || String(r.full_name || '').toLowerCase().includes(searchQ);
   const reachedAll = Array.isArray(d.reached_clients) ? d.reached_clients : [];
   const trackingAll = Array.isArray(d.tracking_clients) ? d.tracking_clients : [];
 
-  const reached = reachedAll.filter(matchSearch);
-  const tracking = trackingAll.filter(r => matchSearch(r) && (!hideZero || Number(r.week_total_pkr || 0) > 0 || Number(r.weekly_unpaid_payable_pkr || 0) > 0));
+  const isArchiveVisible = r => {
+    if (!isArchiveWeek || showPaidArchive) return true;
+    if (r.status === 'paid') return false;
+    const hasPending = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
+    if (Number(r.week_total_pkr || 0) <= 0.01 && Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
+    return true;
+  };
+  const hiddenArchiveCnt = isArchiveWeek
+    ? [...reachedAll, ...trackingAll].filter(r => !isArchiveVisible(r) && Number(r.week_total_pkr || 0) > 0.01).length
+    : 0;
+
+  const reached = reachedAll.filter(r => matchSearch(r) && isArchiveVisible(r));
+  const tracking = trackingAll.filter(r => matchSearch(r) && isArchiveVisible(r) && (!hideZero || Number(r.week_total_pkr || 0) > 0 || Number(r.week_remaining_unpaid_pkr || 0) > 0));
 
   const sumR = d.summary?.reached || {};
   const sumT = d.summary?.tracking || {};
   const sumO = d.summary?.overall || {};
+  const visibleReachedUnpaid = Math.round(reached.reduce((acc, r) => acc + Number(r.week_remaining_unpaid_pkr || 0), 0) * 100) / 100;
 
   const weekOptions = (d.available_weeks || []).map(w =>
     `<option value="${zyEsc(w.week_start)}" ${w.week_start === d.week_start ? 'selected' : ''}>${zyEsc(w.label)}</option>`
@@ -4096,7 +4203,9 @@ function zyCptRender(preserveFocus = false) {
     const pct = Math.min(100, Math.max(0, Number(r.progress_pct || 0)));
     const hasPendingReq = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
     const firstPending = hasPendingReq ? r.pending_requests[0] : null;
-    const canPayDirect = Number(r.weekly_unpaid_payable_pkr || 0) > 0.01;
+    const payableAmt = isArchiveWeek ? Number(r.week_remaining_unpaid_pkr || 0) : Number(r.weekly_unpaid_payable_pkr || 0);
+    const canPayDirect = r.status !== 'paid' && payableAmt > 0.01;
+    const canSettlePending = hasPendingReq && r.status !== 'paid';
 
     let statusHtml = '';
     if (isTopBox) {
@@ -4115,7 +4224,7 @@ function zyCptRender(preserveFocus = false) {
       } else {
         statusHtml = `
           <span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Ready to Pay</span>
-          <div class="zy-cpt-sub-note">Unpaid API: <strong>${zyCptFmtPkr(r.weekly_unpaid_payable_pkr)}</strong></div>`;
+          <div class="zy-cpt-sub-note">Unpaid API: <strong>${zyCptFmtPkr(payableAmt)}</strong></div>`;
       }
     } else {
       statusHtml = `
@@ -4131,10 +4240,10 @@ function zyCptRender(preserveFocus = false) {
 
     let actionHtml = '';
     if (isTopBox) {
-      if (canPayDirect || hasPendingReq) {
+      if (canPayDirect || canSettlePending) {
         actionHtml = `
           <button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)})">
-            <i class="fas fa-money-bill-wave"></i> ${hasPendingReq ? 'Settle / Pay' : 'Pay Now'}
+            <i class="fas fa-money-bill-wave"></i> ${canSettlePending ? 'Settle / Pay' : 'Pay Now'}
           </button>`;
       } else if (r.latest_paid_receipt) {
         actionHtml = `
@@ -4145,9 +4254,9 @@ function zyCptRender(preserveFocus = false) {
         actionHtml = `<span class="zy-cpt-settled-txt"><i class="fas fa-check"></i> Settled</span>`;
       }
     } else {
-      if (canPayDirect || hasPendingReq) {
+      if (canPayDirect || canSettlePending) {
         actionHtml = `
-          <button type="button" class="btn btn-outline btn-xs zy-cpt-pay-soft" onclick="zyCptOpenPayModal(${Number(r.client_id)})" title="Settle available Weekly API balance (${zyCptFmtPkr(r.weekly_unpaid_payable_pkr)})">
+          <button type="button" class="btn btn-outline btn-xs zy-cpt-pay-soft" onclick="zyCptOpenPayModal(${Number(r.client_id)})" title="Settle available Weekly API balance (${zyCptFmtPkr(payableAmt)})">
             <i class="fas fa-wallet"></i> Pay
           </button>`;
       } else if (r.latest_paid_receipt) {
@@ -4274,6 +4383,10 @@ function zyCptRender(preserveFocus = false) {
           <i class="fas fa-magnifying-glass"></i>
           <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
         </div>
+        ${isArchiveWeek ? `
+          <button type="button" class="btn ${showPaidArchive ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="zyCptTogglePaidArchive()" title="Toggle settled/paid archive rows">
+            <i class="fas fa-history"></i> ${showPaidArchive ? 'Hide Settled' : `Show Settled${hiddenArchiveCnt > 0 ? ` (${hiddenArchiveCnt})` : ''}`}
+          </button>` : ''}
         <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
           <i class="fas fa-money-bill-transfer"></i> Requests Queue
         </button>
@@ -4284,18 +4397,18 @@ function zyCptRender(preserveFocus = false) {
     <div class="zy-cpt-kpi-grid">
       <div class="zy-cpt-kpi is-green">
         <div class="zy-cpt-kpi-lbl">Target Reached (Top Box)</div>
-        <div class="zy-cpt-kpi-val">${Number(sumR.count || 0)} <span class="zy-cpt-kpi-unit">Members</span></div>
+        <div class="zy-cpt-kpi-val">${reached.length} <span class="zy-cpt-kpi-unit">Members</span></div>
         <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumR.week_total_pkr)} · ${Number(sumR.week_sms_count || 0).toLocaleString()} SMS</div>
       </div>
       <div class="zy-cpt-kpi is-blue">
         <div class="zy-cpt-kpi-lbl">Tracking Below Target</div>
-        <div class="zy-cpt-kpi-val">${Number(sumT.count || 0)} <span class="zy-cpt-kpi-unit">Members</span></div>
+        <div class="zy-cpt-kpi-val">${tracking.length} <span class="zy-cpt-kpi-unit">Members</span></div>
         <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumT.week_total_pkr)} · ${Number(sumT.week_sms_count || 0).toLocaleString()} SMS</div>
       </div>
       <div class="zy-cpt-kpi is-amber">
         <div class="zy-cpt-kpi-lbl">Top Box Unpaid Ready</div>
-        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(sumR.week_remaining_unpaid_pkr)}</div>
-        <div class="zy-cpt-kpi-sub">Total API Unpaid: ${zyCptFmtPkr(sumR.total_unpaid_payable_pkr)}</div>
+        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.week_remaining_unpaid_pkr)}</div>
+        <div class="zy-cpt-kpi-sub">Total API Unpaid: ${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.total_unpaid_payable_pkr)}</div>
       </div>
       <div class="zy-cpt-kpi is-teal">
         <div class="zy-cpt-kpi-lbl">Settled for This Week</div>
@@ -4314,12 +4427,12 @@ function zyCptRender(preserveFocus = false) {
               Target Reached (${target > 0 ? '≥ ' + zyCptFmtPkr(target) : 'Active'}) — Ready for Payout
               <span class="zy-cpt-count-badge is-green">${reached.length}</span>
             </div>
-            <div class="zy-cpt-box-sub">Auto-promoted members · Live Mon–Sun API counting stays active until Sunday · Pay directly even without a client request</div>
+            <div class="zy-cpt-box-sub">${isArchiveWeek && !showPaidArchive ? 'Unpaid archive records · Marked-paid lines are automatically cleared into history' : 'Auto-promoted members · Live Mon–Sun API counting stays active until Sunday · Pay directly even without a client request'}</div>
           </div>
         </div>
         <div class="zy-cpt-box-totals">
           <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(sumR.week_total_pkr)}</strong></div>
-          <div class="zy-cpt-box-stat"><span>Unpaid Ready</span><strong style="color:#059669;">${zyCptFmtPkr(sumR.week_remaining_unpaid_pkr)}</strong></div>
+          <div class="zy-cpt-box-stat"><span>Unpaid Ready</span><strong style="color:#059669;">${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.week_remaining_unpaid_pkr)}</strong></div>
         </div>
       </div>
       <div class="zy-cpt-box-body">
@@ -4433,6 +4546,11 @@ window.zyCptToggleHideZero = function(checked) {
   zyCptRender(false);
 };
 
+window.zyCptTogglePaidArchive = function() {
+  window._zyCptState.showPaidArchive = !window._zyCptState.showPaidArchive;
+  zyCptRender(false);
+};
+
 window.zyCptOnSearch = function(val) {
   window._zyCptState.search = String(val || '');
   zyCptRender(true);
@@ -4479,14 +4597,17 @@ window.zyCptOpenPayModal = function(clientId) {
   const r = window._zyCptFindClient(clientId);
   if (!d || !r) return;
 
+  const isArchiveWeek = !d.is_current_week;
   const pendingReqs = Array.isArray(r.pending_requests) ? r.pending_requests : [];
   const firstPending = pendingReqs[0] || null;
-  const maxDirect = Number(r.weekly_unpaid_payable_pkr || 0);
   const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
+  const maxDirect = isArchiveWeek ? weekUnpaid : Number(r.weekly_unpaid_payable_pkr || 0);
   const defaultAmt = weekUnpaid > 0.01 ? weekUnpaid : maxDirect;
 
   const methods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay', 'Cash / Direct'];
   const savedMethod = methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)';
+  const pendingOwner = String(firstPending?.account_owner || r.saved_account_owner || '').trim();
+  const pendingWallet = String(firstPending?.wallet || '').trim();
 
   const pendingBlock = firstPending ? `
     <div class="zy-cpt-modal-pending">
@@ -4494,8 +4615,9 @@ window.zyCptOpenPayModal = function(clientId) {
         <i class="fas fa-clock"></i> Client already submitted Pending Request #${Number(firstPending.id)} (${zyCptFmtPkr(firstPending.amount_pkr)})
       </div>
       <div style="font-size:12px;color:#78350f;margin-bottom:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>Method: <strong>${zyEsc(firstPending.method)}</strong>${firstPending.wallet ? ` · Account: <span class="monospace">${zyEsc(firstPending.wallet)}</span>` : ''}</span>
-        ${firstPending.wallet ? `<button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(String(firstPending.wallet).trim())}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / Wallet"><i class="far fa-copy"></i> Copy</button>` : ''}
+        <span>Method: <strong>${zyEsc(firstPending.method)}</strong>${pendingOwner ? ` · Owner: <strong>${zyEsc(pendingOwner)}</strong>` : ''}${pendingWallet ? ` · Account: <span class="monospace">${zyEsc(pendingWallet)}</span>` : ''}</span>
+        ${pendingOwner ? `<button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(pendingOwner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner"><i class="far fa-copy"></i> Copy Owner</button>` : ''}
+        ${pendingWallet ? `<button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(pendingWallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / Wallet"><i class="far fa-copy"></i> Copy</button>` : ''}
       </div>
       <label class="zy-cpt-radio-opt">
         <input type="radio" name="cpt-pay-mode" value="settle_request" checked onchange="zyCptTogglePayMode()">
@@ -4522,7 +4644,7 @@ window.zyCptOpenPayModal = function(clientId) {
         <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>Unpaid API Balance</span>
+        <span>${isArchiveWeek ? 'Week Unpaid' : 'Unpaid API Balance'}</span>
         <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect)}</strong>
       </div>
     </div>
@@ -4542,9 +4664,20 @@ window.zyCptOpenPayModal = function(clientId) {
           ${methods.map(m => `<option value="${zyEsc(m)}" ${m === savedMethod ? 'selected' : ''}>${zyEsc(m)}</option>`).join('')}
         </select>
       </div>
+      ${r.saved_account_owner ? `
+      <div class="form-group" style="margin-bottom:8px;">
+        <label class="zy-lbl" style="font-weight:600;">Saved Account Owner</label>
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;">
+          <strong style="flex:1;">${zyEsc(r.saved_account_owner)}</strong>
+          <button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(r.saved_account_owner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>
+        </div>
+      </div>` : ''}
       <div class="form-group" style="margin-bottom:10px;">
-        <label class="zy-lbl" style="font-weight:600;">Client Account / IBAN / Wallet</label>
-        <input type="text" id="cpt-pay-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(r.saved_wallet || '')}" placeholder="JazzCash / Easypaisa / Bank Account / IBAN">
+        <label class="zy-lbl" style="font-weight:600;">Client Account / IBAN / Number</label>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input type="text" id="cpt-pay-wallet" class="zy-input" style="flex:1;height:38px;" value="${zyEsc(r.saved_wallet || '')}" placeholder="JazzCash / Easypaisa / Bank Account / IBAN">
+          ${r.saved_wallet ? `<button type="button" class="zy-copy-mini-btn" style="height:36px;" data-copy="${zyEsc(r.saved_wallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>` : ''}
+        </div>
       </div>
     </div>
     <div class="form-group" style="margin-bottom:10px;">

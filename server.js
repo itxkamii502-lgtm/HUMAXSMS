@@ -422,6 +422,9 @@ function writeDb(name, data) {
       try { fs.writeFileSync(SMS_JOURNAL, ''); } catch (e) { /* ignore */ }
       const t = debounceTimers.get('sms_log'); if (t) { clearTimeout(t); debounceTimers.delete('sms_log'); }
     }
+    if (name === 'sms_log' || name === 'numbers' || name === 'users' || name === 'whitenoise_daily_stats' || name === 'registration_requests' || name === 'payout_requests' || name === 'blocked_ips') {
+      dashboardStatsCache.clear();
+    }
     if (name === 'numbers' && Array.isArray(data) && !SUPPRESS_OWNERSHIP_LEDGER_HOOK) {
       try { syncNumberOwnershipLedgerOnWrite(data); } catch (e) { console.error('[OWNERSHIP_LEDGER] hook error:', e.message); }
     }
@@ -626,6 +629,9 @@ function smsIndexHas(log, dedupeKey, smsId, { number = '', message = '', rawTime
   return false;
 }
 const periodStatsCache = new Map();
+const dashboardStatsCache = new Map();
+const htmlTemplateCache = new Map();
+let liveAccessSortedCache = { ref: null, len: -1, headTs: '', tailTs: '', list: [] };
 function appendSmsLog(entry, log) {
   smsIndexSync(log);
   log.unshift(entry);
@@ -634,6 +640,7 @@ function appendSmsLog(entry, log) {
   smsIdx.len = log.length;
   smsIndexAddRow(entry);
   periodStatsCache.clear();
+  dashboardStatsCache.clear();
   try { fs.appendFileSync(SMS_JOURNAL, JSON.stringify(entry) + '\n'); } catch (e) { console.error('SMS journal error:', e.message); }
   debouncedWriteDb('sms_log');
 }
@@ -7396,9 +7403,24 @@ function escHtml(v) {
     .replace(/'/g, '&#39;');
 }
 
+function readHtmlTemplateCached(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    const cached = htmlTemplateCache.get(filePath);
+    if (cached && cached.mtime === stat.mtimeMs) {
+      return cached.content;
+    }
+    const content = fs.readFileSync(filePath, 'utf-8');
+    htmlTemplateCache.set(filePath, { mtime: stat.mtimeMs, content });
+    return content;
+  } catch (e) {
+    return fs.readFileSync(filePath, 'utf-8');
+  }
+}
+
 function sendInjectedHtml(res, filePath, req = null) {
   try {
-    let content = fs.readFileSync(filePath, 'utf-8');
+    let content = readHtmlTemplateCached(filePath);
     const settings = readDb('settings') || {};
     const themeCatalog = getThemeCatalog(settings);
     const defaultThemeKey = (settings.default_theme_key && themeCatalog.some(t => t.key === settings.default_theme_key))
@@ -8924,8 +8946,10 @@ app.get('/api/auth/me', (req, res) => {
     chat_id: clientChatId || dbUser.chat_id || '',
     agent_id: sessionUser.agent_id || null,
     payment_method: dbUser.payment_method || '',
+    account_owner: dbUser.account_owner || dbUser.account_title || '',
     wallet: dbUser.wallet || dbUser.iban || dbUser.account_number || '',
     saved_payment_method: dbUser.payment_method || '',
+    saved_account_owner: dbUser.account_owner || dbUser.account_title || '',
     saved_wallet: dbUser.wallet || dbUser.iban || dbUser.account_number || '',
     alloc_mode: sessionUser.alloc_mode || null,
     alloc_daily_limit: sessionUser.alloc_daily_limit ?? null,
@@ -9020,6 +9044,12 @@ function getScopedSmsList(req, fromDate = null) {
 
 // ── Dashboard Stats ───────────────────────────────────────────
 app.get('/api/dashboard/stats', (req, res) => {
+  const nowMs = Date.now();
+  const cachedDash = dashboardStatsCache.get('owner_dash');
+  if (cachedDash && cachedDash.expiresAt > nowMs && req.query.fresh !== '1') {
+    return res.json(cachedDash.data);
+  }
+
   const numbers = readDb('numbers') || [];
   const sms = readDb('sms_log') || [];
   const wnStats = readDb('whitenoise_daily_stats') || [];
@@ -9029,6 +9059,23 @@ app.get('/api/dashboard/stats', (req, res) => {
   const blocked = readDb('blocked_ips') || [];
 
   const { todaySet, yesterdaySet, weekStartStr, monthStartStr, yearStartStr } = getDateRangeBuckets();
+
+  const hourKeys = [];
+  const hourIndex = new Map();
+  for (let i = 23; i >= 0; i--) {
+    const hk = new Date(nowMs - i * 3600000).toISOString().slice(0, 13);
+    hourIndex.set(hk, hourKeys.length);
+    hourKeys.push(hk);
+  }
+  const trafficData = new Array(24).fill(0);
+
+  const dayIndex = new Map();
+  for (let i = 29; i >= 0; i--) {
+    const dk = new Date(nowMs - i * 86400000).toISOString().slice(0, 10);
+    dayIndex.set(dk, 29 - i);
+  }
+  const profitBuckets = new Array(30).fill(0);
+  const appCounts = {};
 
   let apiTodayCount = 0;
   let apiYesterdayCount = 0;
@@ -9043,24 +9090,37 @@ app.get('/api/dashboard/stats', (req, res) => {
   let wnYearCount = 0;
   let wnTotalSms = 0;
   let revenueToday = 0;
+  let deliveredSmsCount = 0;
 
   for (const s of sms) {
+    if (!s) continue;
     const isWnRow = Boolean(
-      s && (
-        s.is_whitenoise ||
-        String(s.source || '').toLowerCase() === 'whitenoise' ||
-        String(s.provider || '').toLowerCase().includes('whitenoise') ||
-        String(s.payout_schedule || '').toLowerCase() === 'monthly30_5'
-      )
+      s.is_whitenoise ||
+      String(s.source || '').toLowerCase() === 'whitenoise' ||
+      String(s.provider || '').toLowerCase().includes('whitenoise') ||
+      String(s.payout_schedule || '').toLowerCase() === 'monthly30_5'
     );
     if (isWnRow) wnTotalSms++;
     else apiTotalSms++;
+    if (s.status === 'delivered') deliveredSmsCount++;
+
+    const app = s.app || 'WhatsApp';
+    appCounts[app] = (appCounts[app] || 0) + 1;
+
+    const hIdx = hourIndex.get(String(s.timestamp || '').slice(0, 13));
+    if (hIdx !== undefined) trafficData[hIdx]++;
+
     const dStr = extractDateStr(s);
     if (!dStr) continue;
+
+    const rowProfit = Number(s.profit || s.carrier_revenue) || 0;
+    const pIdx = dayIndex.get(dStr);
+    if (pIdx !== undefined) profitBuckets[pIdx] += rowProfit;
+
     if (todaySet.has(dStr)) {
       if (isWnRow) wnTodayCount++;
       else apiTodayCount++;
-      revenueToday += (Number(s.profit || s.carrier_revenue) || 0);
+      revenueToday += rowProfit;
     } else if (yesterdaySet.has(dStr)) {
       if (isWnRow) wnYesterdayCount++;
       else apiYesterdayCount++;
@@ -9079,15 +9139,23 @@ app.get('/api/dashboard/stats', (req, res) => {
     }
   }
 
+  let wnDeliveredAll = 0;
   for (const st of wnStats) {
+    if (!st) continue;
     const c = Math.max(0, Math.round(Number(st.sms_count) || 0));
+    wnDeliveredAll += c;
     const dStr = String(st.date_ymd || '').slice(0, 10);
+    const stProfit = Number(st.owner_profit_usd || st.owner_revenue_usd) || 0;
+    if (dStr) {
+      const pIdx = dayIndex.get(dStr);
+      if (pIdx !== undefined) profitBuckets[pIdx] += stProfit;
+    }
     if (!c) continue;
     wnTotalSms += c;
     if (dStr) {
       if (todaySet.has(dStr)) {
         wnTodayCount += c;
-        revenueToday += (Number(st.owner_profit_usd || st.owner_revenue_usd) || 0);
+        revenueToday += stProfit;
       } else if (yesterdaySet.has(dStr)) {
         wnYesterdayCount += c;
       }
@@ -9103,52 +9171,34 @@ app.get('/api/dashboard/stats', (req, res) => {
   const monthCount = apiMonthCount + wnMonthCount;
   const yearCount = apiYearCount + wnYearCount;
 
-  const delivered = sms.filter(s => s.status === 'delivered');
   const totalAllSms = apiTotalSms + wnTotalSms;
-  const deliveredAll = delivered.length + wnStats.reduce((sum, st) => sum + Math.max(0, Math.round(Number(st.sms_count) || 0)), 0);
+  const deliveredAll = deliveredSmsCount + wnDeliveredAll;
   const success_rate = totalAllSms ? Math.round((deliveredAll / totalAllSms) * 1000) / 10 : 0;
+  const profitData = profitBuckets.map(v => Math.round(v * 100) / 100);
 
-  const trafficData = [];
-  for (let i = 23; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 3600000);
-    const hourKey = d.toISOString().slice(0, 13);
-    trafficData.push(sms.filter(s => (s.timestamp || '').slice(0, 13) === hourKey).length);
+  let activeCount = 0;
+  let unallocatedCount = 0;
+  let allocatedCount = 0;
+  let allocatedAgentsCount = 0;
+  let allocatedClientsCount = 0;
+  for (const n of numbers) {
+    if (!n) continue;
+    if (n.status === 'active') activeCount++;
+    if (!n.agent_id && !n.client_id) unallocatedCount++;
+    else allocatedCount++;
+    if (n.agent_id && !n.client_id) allocatedAgentsCount++;
+    if (n.client_id) allocatedClientsCount++;
   }
 
-  const profitData = [];
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000);
-    const dayKey = d.toISOString().slice(0, 10);
-    const daySum = sms
-      .filter(s => extractDateStr(s) === dayKey)
-      .reduce((acc, s) => acc + (Number(s.profit || s.carrier_revenue) || 0), 0) +
-      wnStats
-        .filter(st => String(st.date_ymd || '').slice(0, 10) === dayKey)
-        .reduce((acc, st) => acc + (Number(st.owner_profit_usd || st.owner_revenue_usd) || 0), 0);
-    profitData.push(Math.round(daySum * 100) / 100);
-  }
-
-  const appCounts = {};
-  sms.forEach(s => {
-    const app = s.app || 'WhatsApp';
-    appCounts[app] = (appCounts[app] || 0) + 1;
-  });
-
-  // Reconciled Number Counts (3-Tier: Owner -> Agent -> Client)
-  const unallocated = numbers.filter(n => !n.agent_id && !n.client_id);
-  const allocated = numbers.filter(n => n.agent_id || n.client_id);
-  const allocated_to_agents = numbers.filter(n => n.agent_id && !n.client_id);
-  const allocated_to_clients = numbers.filter(n => n.client_id);
-
-  res.json({
+  const result = {
     total_numbers: numbers.length,
-    active_numbers: numbers.filter(n => n.status === 'active').length,
-    unallocated_numbers: unallocated.length,
-    unallocated: unallocated.length,
-    allocated_numbers: allocated.length,
-    allocated: allocated.length,
-    allocated_to_agents: allocated_to_agents.length,
-    allocated_to_clients: allocated_to_clients.length,
+    active_numbers: activeCount,
+    unallocated_numbers: unallocatedCount,
+    unallocated: unallocatedCount,
+    allocated_numbers: allocatedCount,
+    allocated: allocatedCount,
+    allocated_to_agents: allocatedAgentsCount,
+    allocated_to_clients: allocatedClientsCount,
     total_sms: totalAllSms,
     sms_today: todayCount,
     total_sms_today: todayCount,
@@ -9180,13 +9230,31 @@ app.get('/api/dashboard/stats', (req, res) => {
     app_distribution: appCounts,
     pending_requests: reg_req.filter(x => x.status === 'pending').length + pay_req.filter(x => x.status === 'pending').length,
     blocked_ips_count: blocked.length
-  });
+  };
+  dashboardStatsCache.set('owner_dash', { expiresAt: nowMs + 15000, data: result });
+  res.json(result);
 });
 
 // ── Daily Stats Endpoint (/api/sms/daily-stats) ───────────────
 app.get('/api/sms/daily-stats', (req, res) => {
+  const sUser = req.sessionUser || getSessionUser(req) || {};
+  const sRole = String(sUser.role || '').toLowerCase();
+  const dailyKey = `daily:${sUser.id || 0}:${sRole}:${req.query.agent_id || ''}:${req.query.client_id || ''}`;
+  const nowMs = Date.now();
+  const cached = dashboardStatsCache.get(dailyKey);
+  if (cached && cached.expiresAt > nowMs && req.query.fresh !== '1') {
+    return res.json(cached.data);
+  }
+
   const sms = getScopedSmsList(req);
   const { todaySet, yesterdaySet, weekStartStr, monthStartStr, yearStartStr } = getDateRangeBuckets();
+
+  const weekIdxMap = new Map();
+  for (let i = 6; i >= 0; i--) {
+    const dk = new Date(nowMs - i * 86400000).toISOString().slice(0, 10);
+    weekIdxMap.set(dk, 6 - i);
+  }
+  const weeklyTraffic = new Array(7).fill(0);
 
   let todayCount = 0;
   let yesterdayCount = 0;
@@ -9197,6 +9265,8 @@ app.get('/api/sms/daily-stats', (req, res) => {
   for (const s of sms) {
     const dStr = extractDateStr(s);
     if (!dStr) continue;
+    const wIdx = weekIdxMap.get(dStr);
+    if (wIdx !== undefined) weeklyTraffic[wIdx]++;
     if (todaySet.has(dStr)) todayCount++;
     else if (yesterdaySet.has(dStr)) yesterdayCount++;
 
@@ -9205,15 +9275,7 @@ app.get('/api/sms/daily-stats', (req, res) => {
     if (dStr >= yearStartStr) yearCount++;
   }
 
-  const weeklyTraffic = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400000);
-    const dateStr = d.toISOString().slice(0, 10);
-    const count = sms.filter(s => extractDateStr(s) === dateStr).length;
-    weeklyTraffic.push(count);
-  }
-
-  res.json({
+  const result = {
     today: todayCount,
     yesterday: yesterdayCount,
     this_week: weekCount,
@@ -9222,7 +9284,9 @@ app.get('/api/sms/daily-stats', (req, res) => {
     year: yearCount,
     all_time: sms.length,
     weekly_traffic: weeklyTraffic
-  });
+  };
+  dashboardStatsCache.set(dailyKey, { expiresAt: nowMs + 15000, data: result });
+  res.json(result);
 });
 
 // ── Period Stats Endpoint (/api/sms/period-stats) ─────────────
@@ -10396,7 +10460,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       week_total_pkr: 0,
       week_total_usd: 0,
       week_sms_count: 0,
-      last_sms_at: null
+      last_sms_at: null,
+      later_weeks_map: new Map()
     });
   }
 
@@ -10429,9 +10494,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
 
     const rawTs = String(s.timestamp || s.date || '').replace('T', ' ');
     const tsYmd = normalizeYmd(rawTs.slice(0, 10));
-    if (!tsYmd || tsYmd < weekStartYmd || tsYmd > weekEndYmd) continue;
-    const dIdx = dayIndexByYmd.get(tsYmd);
-    if (dIdx === undefined) continue;
+    if (!tsYmd) continue;
 
     const amtUsd = Number(s.client_amount) || 0;
     const amtPkr = s.client_amount_pkr != null
@@ -10440,6 +10503,18 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
 
     const bucket = weeklyMap.get(Number(cl.id));
     if (!bucket) continue;
+
+    if (tsYmd > weekEndYmd) {
+      const laterMon = getUtcWeekMondayYmd(tsYmd);
+      if (laterMon) {
+        bucket.later_weeks_map.set(laterMon, (bucket.later_weeks_map.get(laterMon) || 0) + amtPkr);
+      }
+      continue;
+    }
+    if (tsYmd < weekStartYmd) continue;
+    const dIdx = dayIndexByYmd.get(tsYmd);
+    if (dIdx === undefined) continue;
+
     bucket.day_pkr[dIdx] += amtPkr;
     bucket.day_sms[dIdx] += 1;
     bucket.week_total_pkr += amtPkr;
@@ -10497,18 +10572,40 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
         id: Number(p.id),
         amount_pkr: round2(payoutPkrVal(p)),
         method: String(p.method || p.mode || 'Bank Transfer (IBAN)'),
+        account_owner: String(p.account_owner || p.account_title || ''),
         wallet: String(p.wallet || p.address || ''),
         created: String(p.timestamp || p.created || '')
       }));
 
-    const paidThisWeekPayouts = clientWeeklyPayouts.filter(p => {
+    const paidWeeklyPayouts = clientWeeklyPayouts.filter(p => {
       const st = String(p.status || '').toLowerCase();
-      if (st !== 'paid' && st !== 'completed') return false;
+      return st === 'paid' || st === 'completed';
+    });
+
+    const paidThisWeekPayouts = paidWeeklyPayouts.filter(p => {
       if (p.tracked_week_start) {
         return String(p.tracked_week_start) === weekStartYmd;
       }
       return false;
     });
+
+    const settledByPriorCombined = !isCurrentWeek && paidWeeklyPayouts.some(p =>
+      Boolean(p.settled_prior_weeks) && String(p.tracked_week_start || '') >= weekStartYmd
+    );
+
+    let laterUnpaidPkr = 0;
+    if (!isCurrentWeek && bucket.later_weeks_map && bucket.later_weeks_map.size > 0) {
+      for (const [laterMon, laterEarned] of bucket.later_weeks_map.entries()) {
+        const laterPaid = paidWeeklyPayouts
+          .filter(p => String(p.tracked_week_start || '') === laterMon)
+          .reduce((sum, p) => sum + payoutPkrVal(p), 0);
+        laterUnpaidPkr += Math.max(0, round2(laterEarned - laterPaid));
+      }
+      laterUnpaidPkr = round2(laterUnpaidPkr);
+    }
+    const upToThisWeekUnpaidPkr = !isCurrentWeek
+      ? Math.max(0, round2(weeklyUnpaidPayablePkr - laterUnpaidPkr))
+      : weeklyUnpaidPayablePkr;
 
     const weekPaidPkr = round2(paidThisWeekPayouts.reduce((sum, p) => sum + payoutPkrVal(p), 0));
     const latestWeekPaid = paidThisWeekPayouts[0] || null;
@@ -10516,6 +10613,9 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
 
     const savedMethod = String(
       latestAnyPayout?.method || latestAnyPayout?.mode || cl.payment_method || 'Bank Transfer (IBAN)'
+    ).trim();
+    const savedAccountOwner = String(
+      latestAnyPayout?.account_owner || latestAnyPayout?.account_title || cl.account_owner || cl.account_title || ''
     ).trim();
     const savedWallet = String(
       latestAnyPayout?.wallet || latestAnyPayout?.address || cl.wallet || cl.iban || ''
@@ -10539,22 +10639,37 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       ? Math.round((effectiveWeekTotalPkr / targetPkr) * 1000) / 10
       : (effectiveWeekTotalPkr > 0 ? 100 : 0);
 
-    // Remaining unpaid amount attributable to this active/combined tracked cycle
-    const weekRemainingUnpaidPkr = Math.max(0, round2(Math.min(
-      Math.max(0, effectiveWeekTotalPkr - weekPaidPkr),
-      weeklyUnpaidPayablePkr
-    )));
+    // Remaining unpaid amount attributable strictly to this viewed cycle (archive weeks exclude later live-week earnings!)
+    const unpaidCapForWeek = isCurrentWeek ? weeklyUnpaidPayablePkr : upToThisWeekUnpaidPkr;
+    const weekRemainingUnpaidPkr = (!isCurrentWeek && settledByPriorCombined && upToThisWeekUnpaidPkr <= 0.01)
+      ? 0
+      : Math.max(0, round2(Math.min(
+          Math.max(0, effectiveWeekTotalPkr - weekPaidPkr),
+          unpaidCapForWeek
+        )));
 
     // Status classification
     let status = 'tracking';
-    if (effectiveWeekTotalPkr > 0 && ((weekPaidPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && carriedOverPkr <= 0.01) || (weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && weekPaidPkr >= effectiveWeekTotalPkr - 0.01))) {
-      status = 'paid';
-    } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
-      status = 'partial';
-    } else if (pendingRequests.length > 0) {
-      status = 'pending_request';
-    } else if (targetReached) {
-      status = weeklyUnpaidPayablePkr > 0.01 ? 'ready' : 'paid';
+    if (!isCurrentWeek) {
+      if (effectiveWeekTotalPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && (weekPaidPkr > 0 || settledByPriorCombined || (weeklyPendingPkr <= 0.01 && upToThisWeekUnpaidPkr <= 0.01))) {
+        status = 'paid';
+      } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
+        status = 'partial';
+      } else if (pendingRequests.length > 0) {
+        status = 'pending_request';
+      } else if (targetReached) {
+        status = weekRemainingUnpaidPkr > 0.01 ? 'ready' : 'paid';
+      }
+    } else {
+      if (effectiveWeekTotalPkr > 0 && ((weekPaidPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && carriedOverPkr <= 0.01) || (weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && weekPaidPkr >= effectiveWeekTotalPkr - 0.01))) {
+        status = 'paid';
+      } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
+        status = 'partial';
+      } else if (pendingRequests.length > 0) {
+        status = 'pending_request';
+      } else if (targetReached) {
+        status = weeklyUnpaidPayablePkr > 0.01 ? 'ready' : 'paid';
+      }
     }
 
     rows.push({
@@ -10579,7 +10694,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       over_target_pkr: overTargetPkr,
       week_paid_pkr: weekPaidPkr,
       week_remaining_unpaid_pkr: weekRemainingUnpaidPkr,
-      weekly_unpaid_payable_pkr: weeklyUnpaidPayablePkr,
+      weekly_unpaid_payable_pkr: isCurrentWeek ? weeklyUnpaidPayablePkr : weekRemainingUnpaidPkr,
       weekly_matured_available_pkr: weeklyMaturedAvailablePkr,
       weekly_pending_pkr: weeklyPendingPkr,
       pending_requests: pendingRequests,
@@ -10587,11 +10702,13 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
         id: Number(latestWeekPaid.id),
         amount_pkr: round2(payoutPkrVal(latestWeekPaid)),
         method: String(latestWeekPaid.method || 'Direct Transfer'),
+        account_owner: String(latestWeekPaid.account_owner || latestWeekPaid.account_title || ''),
         wallet: String(latestWeekPaid.wallet || ''),
         txid: String(latestWeekPaid.txid || latestWeekPaid.transaction_id || ''),
         paid_at: String(latestWeekPaid.paid_at || latestWeekPaid.timestamp || '')
       } : null,
       saved_method: savedMethod,
+      saved_account_owner: savedAccountOwner,
       saved_wallet: savedWallet,
       status
     });
@@ -10802,7 +10919,10 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
 
     const reqMonYmd = getUtcWeekMondayYmd(existingReq.timestamp || existingReq.created || nowIso);
     const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
-    const priorWeekEndYmd = addDaysYmd(priorWeekStartYmd, 6);
+    const trackedStartYmd = (rawWeekStart && weekStartYmd < reqMonYmd && weekStartYmd >= priorWeekStartYmd)
+      ? weekStartYmd
+      : priorWeekStartYmd;
+    const trackedEndYmd = addDaysYmd(trackedStartYmd, 6);
     payouts[pIdx] = {
       ...existingReq,
       status: 'paid',
@@ -10813,8 +10933,8 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       txid: txid || existingReq.txid || '',
       notes: notes || existingReq.notes || '',
       settled_prior_weeks: true,
-      tracked_week_start: priorWeekStartYmd,
-      tracked_week_end: priorWeekEndYmd
+      tracked_week_start: trackedStartYmd,
+      tracked_week_end: trackedEndYmd
     };
     writeDb('payout_requests', payouts);
     periodStatsCache.clear();
@@ -10882,16 +11002,28 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   const ww = split.weekly_wallet || {};
   const currentBal = Number(clients[cIdx].balance || 0);
   const currentBalPkr = clients[cIdx].balance_pkr != null ? Number(clients[cIdx].balance_pkr) : round2(currentBal * fx);
-  const maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(
+  const curLiveWeekMon = getUtcWeekMondayYmd(new Date());
+  let maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(
     currentBalPkr,
     Math.max(0, Number(ww.balance_pkr || 0) - Number(ww.pending_pkr || 0))
   )));
+
+  if (weekStartYmd < curLiveWeekMon) {
+    const trackerSnap = computeAgentClientPaymentTracker(agentId, weekStartYmd);
+    const trackerRow = [...(trackerSnap?.reached_clients || []), ...(trackerSnap?.tracking_clients || [])]
+      .find(x => Number(x.client_id) === clientId);
+    if (trackerRow) {
+      maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(maxWeeklyApiPayablePkr, Number(trackerRow.week_remaining_unpaid_pkr || 0))));
+    }
+  }
 
   if (maxWeeklyApiPayablePkr <= 0.01) {
     return res.status(409).json({
       error: Number(ww.pending_pkr || 0) > 0
         ? `No extra unpaid Weekly (API) balance available — Rs. ${cleanMoneyStr(ww.pending_pkr, 2)} PKR is already reserved in a pending request. Settle the pending request instead.`
-        : 'Client has Rs. 0 unpaid Weekly (API) balance available to pay.'
+        : (weekStartYmd < curLiveWeekMon
+            ? `Week ${weekStartYmd} to ${weekEndYmd} is already settled (Rs. 0 unpaid remaining for that week).`
+            : 'Client has Rs. 0 unpaid Weekly (API) balance available to pay.')
     });
   }
 
@@ -10932,7 +11064,8 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     fx_usd_to_pkr: fx,
     method,
     mode: method,
-    wallet: wallet || 'Direct Agent Payout',
+    account_owner: String(clientRec.account_owner || clientRec.account_title || '').trim(),
+    wallet: wallet || String(clientRec.wallet || clientRec.iban || 'Direct Agent Payout').trim(),
     txid: txid || '',
     notes: notes || `Direct Weekly (API) Settlement (${weekStartYmd} to ${weekEndYmd})`,
     status: 'paid',
@@ -13658,6 +13791,65 @@ app.get('/api/finance/reconciliation', requireAuth, (req, res) => {
   });
 });
 
+// ── Strict Payout Account Validator (Account Owner Name + Account Number/Wallet) ──
+function validatePayoutAccountSubmission({ method, account_owner, wallet }) {
+  const m = String(method || '').trim();
+  const mLow = m.toLowerCase();
+  const owner = String(account_owner || '').trim();
+  const w = String(wallet || '').trim();
+
+  if (!owner || owner.length < 2) {
+    return { ok: false, error: 'Account Owner Name is required (enter the full account holder name at the top).' };
+  }
+  if (!/[A-Za-z\u0600-\u06FF]{2,}/.test(owner) || /^(n\/?a|na|none|null|test|owner|user|---|\.+)$/i.test(owner)) {
+    return { ok: false, error: 'Please enter a valid Account Owner Name (alphabetic account holder name required).' };
+  }
+
+  if (!w || w.length < 5) {
+    return { ok: false, error: 'Valid Account Number / IBAN / Wallet Address is required.' };
+  }
+  if (w.toLowerCase() === owner.toLowerCase()) {
+    return { ok: false, error: 'Account Number / Wallet cannot be the same as Account Owner Name. Enter the actual number or IBAN.' };
+  }
+
+  const digits = w.replace(/\D/g, '');
+  const compact = w.replace(/[\s-]+/g, '');
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(w);
+  const hasSpacesAndNoDigits = /\s/.test(w) && digits.length === 0;
+  if (hasSpacesAndNoDigits) {
+    return { ok: false, error: 'Account Number / Wallet is required — do not enter only a name without an account number.' };
+  }
+
+  if (mLow.includes('jazzcash') || mLow.includes('easypaisa') || mLow.includes('sadapay') || mLow.includes('nayapay') || mLow.includes('upaisa')) {
+    if (digits.length < 10 || digits.length > 15 || /[A-Za-z]{3,}/.test(w)) {
+      return { ok: false, error: `Enter a valid ${m || 'Mobile Wallet'} account number (10–15 digits, e.g. 03001234567 — do not enter only a name).` };
+    }
+  } else if (mLow.includes('bank') || mLow.includes('iban') || mLow.includes('wire')) {
+    const alnumUpper = compact.toUpperCase();
+    const isIban = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(alnumUpper);
+    if (!isIban && digits.length < 8) {
+      return { ok: false, error: 'Enter a valid Bank Account Number or 24-character IBAN (PK... — at least 8 digits required).' };
+    }
+  } else if (mLow.includes('trc20') || mLow.includes('usdt') || mLow.includes('crypto') || mLow.includes('binance')) {
+    const isTrc20 = /^T[1-9A-HJ-NP-Za-km-z]{16,40}$/.test(compact);
+    const isNumericId = /^\d{7,20}$/.test(compact);
+    const isCryptoStr = compact.length >= 12 && /\d/.test(compact) && !/\s/.test(w);
+    if (!isTrc20 && !isNumericId && !isCryptoStr) {
+      return { ok: false, error: 'Enter a valid USDT TRC-20 wallet address (starting with T...) or Binance Pay ID.' };
+    }
+  } else if (mLow.includes('payoneer') || mLow.includes('paypal') || mLow.includes('wise') || mLow.includes('skrill')) {
+    if (!isEmail && digits.length < 6) {
+      return { ok: false, error: `Enter a valid ${m} email address or numeric account ID.` };
+    }
+  } else {
+    if (!isEmail && digits.length < 6 && !/^T[1-9A-HJ-NP-Za-km-z]{16,40}$/.test(compact)) {
+      return { ok: false, error: 'Enter a valid Account Number, IBAN, Wallet Address, or Email (name-only entries are not allowed).' };
+    }
+  }
+
+  return { ok: true, account_owner: owner.slice(0, 120), wallet: w.slice(0, 200) };
+}
+
 // ── Separated Weekly (API) vs Monthly ({W} / Whitenoise) Wallet Calculator ──
 function getPayoutRequestType(p) {
   if (!p) return 'weekly';
@@ -14003,6 +14195,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     weekly_wallet,
     monthly_wallet,
     saved_payment_method: String(userRec?.payment_method || '').trim(),
+    saved_account_owner: String(userRec?.account_owner || userRec?.account_title || '').trim(),
     saved_wallet: String(userRec?.wallet || userRec?.iban || userRec?.account_number || '').trim()
   };
 }
@@ -14092,6 +14285,7 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
       weekly_wallet: ww,
       monthly_wallet: disabledMonthlyWallet,
       saved_payment_method: w.saved_payment_method || '',
+      saved_account_owner: w.saved_account_owner || '',
       saved_wallet: w.saved_wallet || '',
       payterm_schedules: { Weekly: PAYTERM_DEFINITIONS.Weekly },
       hold_summary: scopedHoldSummary,
@@ -14140,6 +14334,7 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
     weekly_wallet: w.weekly_wallet,
     monthly_wallet: w.monthly_wallet,
     saved_payment_method: w.saved_payment_method || '',
+    saved_account_owner: w.saved_account_owner || '',
     saved_wallet: w.saved_wallet || '',
     payterm_schedules: dynamicPaytermSchedules,
     hold_summary: w.holdSummary,
@@ -16343,6 +16538,32 @@ function registerPaginatedCrud(routePath, tableName) {
         if (c?.agent_id) item.agent_id = c.agent_id;
       }
 
+      // Strictly validate Account Owner Name + Account Number / Wallet for all Client & Agent payout requests
+      const reqMethodRaw = String(item.method || item.mode || item.payment_method || '').trim().slice(0, 80);
+      const reqOwnerRaw = String(item.account_owner || item.account_name || item.account_title || item.owner_name || '').trim().slice(0, 120);
+      const reqWalletRaw = String(item.wallet || item.account || item.address || item.account_details || item.iban || item.account_number || '').trim().slice(0, 200);
+
+      if (!isOwner) {
+        if (payoutType === 'monthly' && !hasWhitenoiseAccess(sessionUser)) {
+          const mLabelTmp = 'Monthly (30/5) {W}';
+          return res.status(403).json({ error: `${mLabelTmp} payout is not enabled for your account.` });
+        }
+        const accCheck = validatePayoutAccountSubmission({
+          method: reqMethodRaw,
+          account_owner: reqOwnerRaw,
+          wallet: reqWalletRaw
+        });
+        if (!accCheck.ok) {
+          return res.status(400).json({ error: accCheck.error });
+        }
+        item.account_owner = accCheck.account_owner;
+        item.wallet = accCheck.wallet;
+        if (reqMethodRaw) item.method = reqMethodRaw;
+      } else {
+        if (reqOwnerRaw) item.account_owner = reqOwnerRaw;
+        if (reqWalletRaw) item.wallet = reqWalletRaw;
+      }
+
       // Strictly separated Weekly (API) vs Monthly (30/5 {W}) balance validation
       if (!isOwner) {
         const splitWallets = computeUserSplitWallets(sessionUser, data);
@@ -16466,9 +16687,10 @@ function registerPaginatedCrud(routePath, tableName) {
     // Live real-time notifications for new payout / payment requests & auto-save user's account details
     if (tableName === 'payout_requests') {
       if (!isOwner) {
-        const cleanWallet = String(item.wallet || item.account || item.address || '').trim().slice(0, 200);
+        const cleanOwner = String(item.account_owner || item.account_name || item.account_title || '').trim().slice(0, 120);
+        const cleanWallet = String(item.wallet || item.account || item.address || item.account_details || '').trim().slice(0, 200);
         const cleanMethod = String(item.method || item.mode || item.payment_method || '').trim().slice(0, 80);
-        if (cleanWallet || cleanMethod) {
+        if (cleanOwner || cleanWallet || cleanMethod) {
           const targetTbl = isClient ? 'clients' : (isAgent ? 'agents' : null);
           if (targetTbl) {
             const uRows = readDb(targetTbl) || [];
@@ -16476,6 +16698,7 @@ function registerPaginatedCrud(routePath, tableName) {
             const uIdx = uRows.findIndex(u => u && (Number(u.id) === Number(sessionUser.id) || (unameLow && String(u.username || '').trim().toLowerCase() === unameLow)));
             if (uIdx !== -1) {
               if (cleanMethod) uRows[uIdx].payment_method = cleanMethod;
+              if (cleanOwner) uRows[uIdx].account_owner = cleanOwner;
               if (cleanWallet) {
                 uRows[uIdx].wallet = cleanWallet;
                 if (cleanMethod.toLowerCase().includes('bank') || cleanMethod.toLowerCase().includes('iban')) {
@@ -16486,6 +16709,7 @@ function registerPaginatedCrud(routePath, tableName) {
             }
           }
           item.saved_payment_method = cleanMethod;
+          item.saved_account_owner = cleanOwner;
           item.saved_wallet = cleanWallet;
         }
       }
@@ -16917,6 +17141,13 @@ function registerPaginatedCrud(routePath, tableName) {
         updates.paid_by_role = sessionUser.role;
         updates.receipt_seen = false;
         updates.receipt_created_at = paidNowIso;
+        if (targetRole === 'client' && getPayoutRequestType(existing) === 'weekly' && !existing.tracked_week_start && !updates.tracked_week_start) {
+          const reqMonYmd = getUtcWeekMondayYmd(existing.timestamp || existing.created || paidNowIso);
+          const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
+          updates.settled_prior_weeks = true;
+          updates.tracked_week_start = priorWeekStartYmd;
+          updates.tracked_week_end = addDaysYmd(priorWeekStartYmd, 6);
+        }
         if (updates.txid !== undefined) {
           updates.txid = String(updates.txid || '').trim().slice(0, 120);
         }
@@ -16968,6 +17199,7 @@ function registerPaginatedCrud(routePath, tableName) {
           currency: existingCur,
           amount_display: displayAmt,
           method: String(existing.method || existing.mode || 'Direct Transfer'),
+          account_owner: String(existing.account_owner || existing.account_title || ''),
           wallet: String(existing.wallet || existing.account || existing.address || ''),
           txid: finalTxid || 'Settled',
           proof_url: finalProofUrl,
@@ -23930,7 +24162,18 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   const needCount = offset + limit + 1;
 
   const matched = [];
-  const sorted = [...smsAll].sort((a, b) => String(b?.timestamp || '').localeCompare(String(a?.timestamp || '')));
+  const headTs = String(smsAll[0]?.timestamp || '');
+  const tailTs = String(smsAll[smsAll.length - 1]?.timestamp || '');
+  if (
+    liveAccessSortedCache.ref !== smsAll ||
+    liveAccessSortedCache.len !== smsAll.length ||
+    liveAccessSortedCache.headTs !== headTs ||
+    liveAccessSortedCache.tailTs !== tailTs
+  ) {
+    const sorted = [...smsAll].sort((a, b) => String(b?.timestamp || '').localeCompare(String(a?.timestamp || '')));
+    liveAccessSortedCache = { ref: smsAll, len: smsAll.length, headTs, tailTs, list: sorted };
+  }
+  const sorted = liveAccessSortedCache.list;
   for (const raw of sorted) {
     if (!raw || raw.record_type === 'excel_stat') continue;
     if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;

@@ -1354,7 +1354,19 @@
               if (typeof window.loadPage === 'function') window.loadPage('dashboard');
             } else if (curPage === 'dashboard' && typeof window.pgDashboard === 'function') {
               window.pgDashboard();
+            } else if ([
+              'payout-requests', 'my-balance', 'payment-requests', 'my-clients',
+              'my-numbers', 'my-sms-numbers', 'sms-overview', 'sms-ranges',
+              'client-rate-set', 'bulk-add', 'detailed-sms', 'my-sms'
+            ].includes(curPage) && typeof window.loadPage === 'function') {
+              window.loadPage(curPage);
             }
+          }
+        }
+        if (payload.type === 'payout_cleared') {
+          const rec = payload.receipt || payload.data || payload;
+          if (rec && window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.enqueue === 'function') {
+            window.ZyPayoutReceiptModal.enqueue(rec);
           }
         }
         if (payload.type === 'app_links_access_updated') {
@@ -1530,4 +1542,301 @@
     fonts: FONT_DEFS,
     reload: fetchLiveSettings
   };
+
+  /* ═══════════════════════════════════════════════════════════════
+     PAYOUT PROOF PICKER, LIGHTBOX & LIVE CELEBRATION RECEIPT MODAL
+     ═══════════════════════════════════════════════════════════════ */
+  function escHtmlSafe(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeImgSrc(url) {
+    const raw = String(url || '').trim();
+    if (/^\/api\/payout-requests\/\d+\/proof-image(\?v=\d+)?$/.test(raw)) return raw;
+    if (/^\/uploads\/[a-zA-Z0-9_./-]+$/.test(raw)) return raw;
+    return '';
+  }
+
+  window.zyPreviewPayoutProof = function (url, title) {
+    const clean = safeImgSrc(url);
+    if (!clean) return;
+    let lb = document.getElementById('zy-proof-lightbox');
+    if (lb) lb.remove();
+    lb = document.createElement('div');
+    lb.id = 'zy-proof-lightbox';
+    lb.className = 'zy-pr-lightbox';
+    lb.innerHTML = `
+      <div class="zy-pr-lb-card" role="dialog" aria-modal="true">
+        <div class="zy-pr-lb-head">
+          <span><i class="fas fa-receipt"></i> ${escHtmlSafe(title || 'Payment Proof')}</span>
+          <button type="button" class="zy-pr-lb-close" aria-label="Close proof preview">&times;</button>
+        </div>
+        <div class="zy-pr-lb-body">
+          <img src="${escHtmlSafe(clean)}" alt="Payment Proof">
+        </div>
+      </div>
+    `;
+    const closeLb = () => { if (lb && lb.parentNode) lb.parentNode.removeChild(lb); };
+    lb.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
+    lb.querySelector('.zy-pr-lb-close')?.addEventListener('click', closeLb);
+    document.body.appendChild(lb);
+  };
+
+  window.zyInitPayoutProofPicker = function (containerId) {
+    const root = document.getElementById(containerId);
+    if (!root) return null;
+    let selectedFile = null;
+    let previewObjectUrl = '';
+
+    root.innerHTML = `
+      <div class="zy-proof-picker">
+        <input type="file" class="zy-proof-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <div class="zy-proof-dropzone" tabindex="0">
+          <i class="fas fa-cloud-arrow-up"></i>
+          <div class="zy-proof-dz-text">
+            <strong>Click, drag &amp; drop, or Ctrl+V paste</strong>
+            <span>Optional payment screenshot (JPG, PNG, WebP · max 5 MB)</span>
+          </div>
+        </div>
+        <div class="zy-proof-preview-wrap" style="display:none;">
+          <img class="zy-proof-preview-img" src="" alt="Proof preview">
+          <div class="zy-proof-preview-meta">
+            <span class="zy-proof-file-name"></span>
+            <button type="button" class="btn btn-outline btn-xs zy-proof-remove-btn"><i class="fas fa-trash"></i> Remove</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const fileInput = root.querySelector('.zy-proof-file-input');
+    const dz = root.querySelector('.zy-proof-dropzone');
+    const prevWrap = root.querySelector('.zy-proof-preview-wrap');
+    const prevImg = root.querySelector('.zy-proof-preview-img');
+    const fileNameEl = root.querySelector('.zy-proof-file-name');
+    const rmBtn = root.querySelector('.zy-proof-remove-btn');
+
+    function clearFile() {
+      selectedFile = null;
+      if (previewObjectUrl) {
+        try { URL.revokeObjectURL(previewObjectUrl); } catch (_) {}
+        previewObjectUrl = '';
+      }
+      if (fileInput) fileInput.value = '';
+      if (prevImg) prevImg.src = '';
+      if (prevWrap) prevWrap.style.display = 'none';
+      if (dz) dz.style.display = 'flex';
+    }
+
+    function applyFile(f) {
+      if (!f) return;
+      if (!/^image\/(jpeg|png|webp|gif)$/i.test(f.type || '')) {
+        if (typeof window.toast === 'function') window.toast('Only JPG, PNG, WebP, or GIF screenshots allowed.', 'error');
+        return;
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        if (typeof window.toast === 'function') window.toast('Proof image exceeds 5 MB limit.', 'error');
+        return;
+      }
+      clearFile();
+      selectedFile = f;
+      previewObjectUrl = URL.createObjectURL(f);
+      if (prevImg) prevImg.src = previewObjectUrl;
+      if (fileNameEl) fileNameEl.textContent = `${f.name || 'screenshot.png'} (${Math.max(1, Math.round(f.size / 1024))} KB)`;
+      if (dz) dz.style.display = 'none';
+      if (prevWrap) prevWrap.style.display = 'flex';
+    }
+
+    dz?.addEventListener('click', () => fileInput?.click());
+    dz?.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-dragover'); });
+    dz?.addEventListener('dragleave', () => dz.classList.remove('is-dragover'));
+    dz?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dz.classList.remove('is-dragover');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) applyFile(f);
+    });
+    dz?.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items || [];
+      for (const it of items) {
+        if (it.kind === 'file' && it.type.startsWith('image/')) {
+          const f = it.getAsFile();
+          if (f) { applyFile(f); break; }
+        }
+      }
+    });
+    fileInput?.addEventListener('change', () => {
+      if (fileInput.files?.[0]) applyFile(fileInput.files[0]);
+    });
+    rmBtn?.addEventListener('click', clearFile);
+
+    return {
+      getFile: () => selectedFile,
+      clear: clearFile
+    };
+  };
+
+  window.zyUploadPayoutProofFile = async function (payoutId, file) {
+    if (!file) return '';
+    const fd = new FormData();
+    fd.append('proof', file);
+    const res = await fetch(`/api/payout-requests/${Number(payoutId)}/proof`, {
+      method: 'POST',
+      credentials: 'include',
+      body: fd
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to upload payment proof');
+    }
+    return data.proof_url || '';
+  };
+
+  (function initGlobalPayoutReceiptModal() {
+    if (isLoginPage()) return;
+    const shownIds = new Set();
+    const queue = [];
+    let activeId = null;
+
+    function maskWalletText(w) {
+      const s = String(w || '').trim();
+      if (!s) return '—';
+      if (s.length <= 16) return s;
+      return s.slice(0, 12) + '…' + s.slice(-6);
+    }
+
+    async function markSeenOnServer(id) {
+      if (!id) return;
+      try {
+        await fetch(`/api/payout-requests/${Number(id)}/receipt-seen`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+      } catch (_) {}
+    }
+
+    function showNext() {
+      if (activeId !== null || !queue.length) return;
+      const rec = queue.shift();
+      const pid = Number(rec.payout_id || rec.id || 0);
+      if (!pid) { showNext(); return; }
+      activeId = pid;
+
+      const existing = document.getElementById('zy-payout-receipt-overlay');
+      if (existing) existing.remove();
+
+      const siteName = rec.brand_name || (_currentSettings && _currentSettings.site_name) || 'HUMAX SMS';
+      const uname = rec.recipient_username || 'User';
+      const amtDisp = rec.amount_display || (String(rec.currency || '').toUpperCase() === 'PKR'
+        ? `Rs. ${Number(rec.amount_pkr ?? rec.amount ?? 0).toLocaleString()} PKR`
+        : `$${Number(rec.amount || 0).toFixed(2)}`);
+      const methodTxt = rec.method || 'Direct Transfer';
+      const walletTxt = maskWalletText(rec.wallet);
+      const txTxt = (rec.txid && rec.txid !== '—') ? rec.txid : 'Settled';
+      const proofSrc = safeImgSrc(rec.proof_url);
+
+      const overlay = document.createElement('div');
+      overlay.id = 'zy-payout-receipt-overlay';
+      overlay.className = 'zy-pr-overlay';
+      overlay.innerHTML = `
+        <div class="zy-pr-card" role="dialog" aria-modal="true" aria-labelledby="zy-pr-title">
+          <div class="zy-pr-glow" aria-hidden="true"></div>
+          <div class="zy-pr-top-row">
+            <span class="zy-pr-brand-pill">${escHtmlSafe(siteName)}</span>
+            <button type="button" class="zy-pr-x-btn" aria-label="Close">&times;</button>
+          </div>
+          <div class="zy-pr-icon-wrap">
+            <div class="zy-pr-icon-ring"><i class="fas fa-check"></i></div>
+          </div>
+          <h3 class="zy-pr-title" id="zy-pr-title">Payout Sent Successfully</h3>
+          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payout has been successfully sent.</p>
+
+          <div class="zy-pr-details">
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">Amount</span>
+              <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
+            </div>
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">Method</span>
+              <span class="zy-pr-val">${escHtmlSafe(methodTxt)}${walletTxt !== '—' ? ` · <span class="zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>` : ''}</span>
+            </div>
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">Transaction</span>
+              <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txTxt)}</span>
+            </div>
+            ${proofSrc ? `
+              <div class="zy-pr-proof-box">
+                <div class="zy-pr-proof-head">
+                  <span><i class="fas fa-image"></i> Payment Proof</span>
+                  <button type="button" class="zy-pr-zoom-btn">View Full</button>
+                </div>
+                <img class="zy-pr-proof-thumb" src="${escHtmlSafe(proofSrc)}" alt="Payment Proof Receipt">
+              </div>
+            ` : ''}
+          </div>
+
+          <button type="button" class="zy-pr-close-btn">Close</button>
+        </div>
+      `;
+
+      const closeHandler = () => {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        markSeenOnServer(pid);
+        activeId = null;
+        showNext();
+      };
+
+      overlay.querySelector('.zy-pr-close-btn')?.addEventListener('click', closeHandler);
+      overlay.querySelector('.zy-pr-x-btn')?.addEventListener('click', closeHandler);
+      if (proofSrc) {
+        const openZoom = () => window.zyPreviewPayoutProof(proofSrc, `Payout #${pid} — Payment Proof`);
+        overlay.querySelector('.zy-pr-zoom-btn')?.addEventListener('click', openZoom);
+        overlay.querySelector('.zy-pr-proof-thumb')?.addEventListener('click', openZoom);
+      }
+
+      document.body.appendChild(overlay);
+    }
+
+    function enqueue(rec) {
+      if (!rec || typeof rec !== 'object') return;
+      const pid = Number(rec.payout_id || rec.id || 0);
+      if (!pid || shownIds.has(pid)) return;
+      // Only display to matching role/user when on client or agent panel
+      const p = String(window.location.pathname || '').toLowerCase();
+      const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+      const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+      const rRole = String(rec.recipient_role || '').toLowerCase();
+      if (rRole === 'client' && !isClientPanel) return;
+      if (rRole === 'agent' && !isAgentPanel) return;
+      shownIds.add(pid);
+      queue.push(rec);
+      showNext();
+    }
+
+    async function checkUnseenOnBoot() {
+      if (window.__AUTH_BLOCKED__) return;
+      const p = String(window.location.pathname || '').toLowerCase();
+      if (!p.includes('/client') && !p.includes('/agent') &&
+          typeof window.CLIENT_ID === 'undefined' && typeof window.AGENT_ID === 'undefined') {
+        return;
+      }
+      try {
+        const res = await fetch('/api/payout-requests/unseen-receipts', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (data && Array.isArray(data.receipts)) {
+          data.receipts.forEach(enqueue);
+        }
+      } catch (_) {}
+    }
+
+    window.ZyPayoutReceiptModal = { enqueue, checkUnseenOnBoot };
+    setTimeout(checkUnseenOnBoot, 750);
+  })();
 })();

@@ -2039,6 +2039,15 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     !clientPaymentsSlice.includes('Completed 30-Day Whitenoise Cycles') &&
     clientPaymentsSlice.includes('zyClientRequestPayoutModal')
   );
+  assertCheck('Whitenoise 24b: Client & Agent Monthly payment cards, withdraw pickers, and Agent dashboard snapshot strictly honor whitenoise_access',
+    clientPaymentsSlice.includes('hasWnAccess') &&
+    clientPaymentsSlice.includes('monthlyTargetCardHtml') &&
+    clientPagesJsSrc.includes('monthlyWithdrawCard') &&
+    agentPagesJsSrc.includes("typeof payInfo.whitenoise_access === 'boolean'") &&
+    !agentPagesJsSrc.includes('Number(mw.earned_usd || 0) > 0') &&
+    speedAgentJs.includes("agentHasWn\n            ? { label: 'Monthly {W} (30d)'") &&
+    brandThemeJs.includes("'payout-requests', 'my-balance', 'payment-requests'")
+  );
 })();
 
 if (failed) {

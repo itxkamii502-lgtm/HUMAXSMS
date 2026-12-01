@@ -4059,27 +4059,24 @@ window.zyRenderUnifiedDashboard = function (cfg) {
     const wtPct = Math.max(0, Math.min(100, Number(wt.percent || 0)));
     const wtDispPct = wt.displayPercent != null ? Math.max(0, Number(wt.displayPercent || 0)) : wtPct;
     const wtReached = Boolean(wt.reached);
-    const wtPage = wt.page ? String(wt.page) : '';
-    const wtHref = wtPage ? ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(wtPage) : '#') : '#';
-    const wtNavAttr = wtPage
-      ? `onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(wtPage)}') : (event.preventDefault(), loadPage('${zyEsc(wtPage)}'), false)"`
-      : '';
-    const wtTagStart = wtPage
-      ? `<a class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''} is-clickable" href="${zyEsc(wtHref)}" ${wtNavAttr}>`
-      : `<div class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''}">`;
-    const wtTagEnd = wtPage ? `</a>` : `</div>`;
     const wtChips = Array.isArray(wt.metaItems) ? wt.metaItems.filter(Boolean) : [];
+    const strip = wt.pendingStrip && typeof wt.pendingStrip === 'object' ? wt.pendingStrip : null;
+    const stripActionHtml = strip && strip.action && strip.action.label
+      ? `<button type="button" class="zy-ud-wt-withdraw-btn" ${strip.action.onclick ? `onclick="${strip.action.onclick}"` : ''}>
+           <i class="fas fa-arrow-up-right-from-square"></i> ${zyEsc(strip.action.label)}
+         </button>`
+      : '';
     weeklyTargetHtml = `
-      <!-- Weekly Target Column (Mon–Sun UTC) -->
-      ${wtTagStart}
+      <!-- Weekly Target Column (Mon–Sun UTC, Non-Clickable) -->
+      <div class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''}">
         <div class="zy-ud-wt-top">
           <div class="zy-ud-wt-title-wrap">
             <span class="zy-ud-wt-ic${wtReached ? ' is-reached' : ''}">
               <i class="fas ${zyEsc(wt.icon || (wtReached ? 'fa-trophy' : 'fa-bullseye'))}"></i>
             </span>
             <div style="min-width:0;">
-              <div class="zy-ud-wt-title">${zyEsc(wt.title || 'Weekly Target (Mon–Sun UTC)')}</div>
-              <div class="zy-ud-wt-range zy-ud-num">${zyEsc(wt.rangeLabel || 'Monday → Sunday UTC')}</div>
+              <div class="zy-ud-wt-title">${zyEsc(wt.title || 'Weekly Target')}</div>
+              <div class="zy-ud-wt-range zy-ud-num">${zyEsc(wt.rangeLabel || 'Mon–Sun')}</div>
             </div>
           </div>
           <span class="zy-ud-wt-badge zy-ud-num ${wtReached ? 'is-reached' : (wt.badgeTone === 'amber' ? 'is-amber' : '')}">
@@ -4102,27 +4099,18 @@ window.zyRenderUnifiedDashboard = function (cfg) {
           </div>
           <span class="zy-ud-wt-pct zy-ud-num">${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%</span>
         </div>
-        ${wt.attachedBox && Array.isArray(wt.attachedBox.rows) && wt.attachedBox.rows.length ? `
-          <div class="zy-ud-wt-attached">
-            <div class="zy-ud-wt-att-head">
-              <span>${zyEsc(wt.attachedBox.heading || 'Mon–Sun Weekly Breakdown & Pending Unpaid')}</span>
-              ${wt.attachedBox.rightLabel ? `<span class="zy-ud-num" style="color:#d97706;">${zyEsc(wt.attachedBox.rightLabel)}</span>` : ''}
+        ${strip ? `
+          <div class="zy-ud-wt-pending-strip${strip.tone === 'ready' ? ' is-ready' : (strip.tone === 'amber' ? ' is-amber' : '')}">
+            <div class="zy-ud-wt-ps-left">
+              <span class="zy-ud-wt-ps-dot"></span>
+              <span class="zy-ud-wt-ps-lbl">${zyEsc(strip.label || 'Pending Payment')}</span>
+              <strong class="zy-ud-wt-ps-amt zy-ud-num">${zyEsc(strip.amountText || '')}</strong>
+              ${strip.tagText ? `<span class="zy-ud-wt-att-tag ${strip.tone === 'ready' ? 'is-ready' : (strip.tone === 'amber' ? 'is-amber' : '')}">${zyEsc(strip.tagText)}</span>` : ''}
             </div>
-            <div class="zy-ud-wt-att-list">
-              ${wt.attachedBox.rows.map(rw => `
-                <div class="zy-ud-wt-att-row${rw.isPending ? ' is-pending' : ''}">
-                  <div class="zy-ud-wt-att-left">
-                    <span class="zy-ud-num" style="font-weight:700;">${zyEsc(rw.range)}</span>
-                    <span style="opacity:0.75;">(${Number(rw.sms || 0).toLocaleString()} SMS)</span>
-                    <span class="zy-ud-wt-att-tag ${rw.tone === 'ready' ? 'is-ready' : (rw.tone === 'amber' ? 'is-amber' : '')}">${zyEsc(rw.label)}</span>
-                  </div>
-                  <div class="zy-ud-wt-att-amt zy-ud-num">${zyEsc(rw.amountText)}</div>
-                </div>
-              `).join('')}
-            </div>
+            ${stripActionHtml ? `<div class="zy-ud-wt-ps-right">${stripActionHtml}</div>` : ''}
           </div>
         ` : ''}
-      ${wtTagEnd}
+      </div>
     `;
   }
 

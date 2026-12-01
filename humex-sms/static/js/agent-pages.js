@@ -1649,7 +1649,8 @@ async function pgMyClients() {
   const rows = list.map(x => {
     const rawSt = String(x.status || 'active').trim().toLowerCase();
     const isAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt);
-    const hasWnBadge = x.whitenoise_access ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
+    const effClientWn = Boolean(window.ZY_WHITENOISE_ACCESS && (x.effective_whitenoise_access !== undefined ? x.effective_whitenoise_access : x.whitenoise_access));
+    const hasWnBadge = effClientWn ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
     const hasAppLinksBadge = x.app_links_access ? ` <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;">APPS</span>` : '';
     const actionHtml = `
       <div style="display:inline-flex;align-items:center;gap:5px;">
@@ -1977,7 +1978,9 @@ window.zyViewClientDetails = function(id) {
     line('PKR Wallet (JazzCash / Easypaisa)', u.wallet || '—') +
     line('Status', u.status || 'active') +
     line('Assigned Numbers', u.numbers_assigned || 0) +
-    line('Monthly Route (CDR 2)', u.whitenoise_access ? 'Enabled (CDR 2 · Monthly 30/5 {W})' : 'Disabled') +
+    line('Monthly Route (CDR 2)', (window.ZY_WHITENOISE_ACCESS && (u.effective_whitenoise_access !== undefined ? u.effective_whitenoise_access : u.whitenoise_access))
+      ? 'Enabled (CDR 2 · Monthly 30/5 {W})'
+      : (u.whitenoise_access && !window.ZY_WHITENOISE_ACCESS ? 'Paused (Owner Disabled Agent Access · Saved)' : 'Disabled')) +
     `</div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };
@@ -3025,6 +3028,12 @@ async function pgPaymentRequests() {
       apiFetch('/api/payments', { silent: true }).catch(() => null)
     ]);
     payInfo = pRes;
+    const hasWnLive = Boolean(
+      payInfo && typeof payInfo.whitenoise_access === 'boolean'
+        ? payInfo.whitenoise_access
+        : window.ZY_WHITENOISE_ACCESS
+    );
+    window.ZY_WHITENOISE_ACCESS = hasWnLive;
     balUsd = Number(earn?.main_balance ?? earn?.balance ?? 0);
     thisWeekUsd = Number(earn?.this_week ?? 0);
     if (earn?.week_range) weekRangeStr = earn.week_range;
@@ -3037,10 +3046,10 @@ async function pgPaymentRequests() {
       holdNoticeHtml = `
         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:#1e293b;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <span><i class="fas fa-hourglass-half" style="color:#d97706;margin-right:6px;"></i> <b>Payout Hold Status:</b> Cleared <b>$${zyFmtMoney(Number(hs.cleared_usd || 0), 4)}</b> · On Hold <b>$${zyFmtMoney(Number(hs.held_usd || 0), 4)}</b>${hs.next_release_date ? ` · Next release: <b>${zyEsc(hs.next_release_date)}</b>` : ''}</span>
-          <span style="font-size:11px;color:#475569;font-weight:600;">Weekly (7/3) API · ${zyEsc(dynTag)}</span>
+          <span style="font-size:11px;color:#475569;font-weight:600;">Weekly (7/3) API${hasWnLive ? ` · ${zyEsc(dynTag)}` : ''}</span>
         </div>`;
     }
-    if (payInfo && (payInfo.whitenoise_access || window.ZY_WHITENOISE_ACCESS) && payInfo.monthly30_5) {
+    if (payInfo && hasWnLive && payInfo.monthly30_5) {
       const wn = payInfo.monthly30_5;
       const mc = payInfo.monthly_cycle || {};
       const holdDays = Number.isFinite(Number(wn.hold_days ?? mc.hold_days)) ? Number(wn.hold_days ?? mc.hold_days) : 5;
@@ -3104,20 +3113,24 @@ async function pgPaymentRequests() {
     }
   } catch (e) { console.warn('Payment requests earnings fetch error:', e); }
 
+  const showMonthlyCard = Boolean(
+    payInfo && typeof payInfo.whitenoise_access === 'boolean'
+      ? payInfo.whitenoise_access
+      : window.ZY_WHITENOISE_ACCESS
+  );
   const ww = payInfo?.weekly_wallet || null;
-  const mw = payInfo?.monthly_wallet || null;
+  const mw = showMonthlyCard ? (payInfo?.monthly_wallet || null) : null;
   const weeklyAvailUsd = ww ? Number(ww.available_usd || 0) : balUsd;
   const weeklyPendingUsd = ww ? Number(ww.pending_usd || 0) : 0;
   const weeklyThisWeekLockedUsd = ww && ww.this_week_usd != null ? Number(ww.this_week_usd || 0) : thisWeekUsd;
   const weeklyNextMonday = ww?.next_monday_date || 'Next Monday';
-  const monthlyAvailUsd = mw ? Number(mw.available_usd || 0) : 0;
-  const monthlyHeldUsd = mw ? Number(mw.held_usd || 0) : 0;
-  const monthlyPendingUsd = mw ? Number(mw.pending_usd || 0) : 0;
+  const monthlyAvailUsd = (showMonthlyCard && mw) ? Number(mw.available_usd || 0) : 0;
+  const monthlyHeldUsd = (showMonthlyCard && mw) ? Number(mw.held_usd || 0) : 0;
+  const monthlyPendingUsd = (showMonthlyCard && mw) ? Number(mw.pending_usd || 0) : 0;
   const monthlyClearDate = mw?.clear_date || payInfo?.monthly30_5?.clear_date || payInfo?.monthly_cycle?.clear_date || 'End of cycle';
   const monthlyHoldDays = Number.isFinite(Number(mw?.hold_days ?? payInfo?.monthly_cycle?.hold_days)) ? Number(mw?.hold_days ?? payInfo?.monthly_cycle?.hold_days) : 5;
   const monthlyCycleDays = Number.isFinite(Number(mw?.cycle_days ?? payInfo?.monthly_cycle?.cycle_days)) ? Number(mw?.cycle_days ?? payInfo?.monthly_cycle?.cycle_days) : 30;
   const monthlyBadgeUpper = `MONTHLY (${monthlyCycleDays}/${monthlyHoldDays}) {W}`;
-  const showMonthlyCard = Boolean(payInfo?.whitenoise_access || window.ZY_WHITENOISE_ACCESS || (mw && (Number(mw.earned_usd || 0) > 0 || monthlyAvailUsd > 0 || monthlyHeldUsd > 0)));
 
   const monthlyCardHtml = showMonthlyCard ? `
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #c7d2fe;background:#ffffff;box-shadow:0 1px 3px rgba(79,70,229,0.06);display:flex;flex-direction:column;justify-content:space-between;min-height:132px;">
@@ -3162,7 +3175,7 @@ async function pgPaymentRequests() {
     <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div>
         <div class="page-title"><i class="fas fa-wallet" style="color:#2563eb;"></i> My Payment Requests</div>
-        <div class="page-subtitle">Submit separate Weekly (API) and Monthly {W} USD payout requests to Owner and track settlements.</div>
+        <div class="page-subtitle">${showMonthlyCard ? 'Submit separate Weekly (API) and Monthly {W} USD payout requests to Owner and track settlements.' : 'Submit Weekly (API) USD payout requests to Owner and track settlements.'}</div>
       </div>
     </div>
 
@@ -3218,6 +3231,10 @@ async function pgPaymentRequests() {
 
 window.zyAgentRequestPayoutModal = async function(currentBal = 0, passedMin = null, payoutType = 'weekly') {
   const isMonthly = String(payoutType || 'weekly').toLowerCase() === 'monthly';
+  if (isMonthly && !window.ZY_WHITENOISE_ACCESS) {
+    toast('Monthly (30/5) {W} route access is currently disabled.', 'error');
+    return;
+  }
   const typeKey = isMonthly ? 'monthly' : 'weekly';
   const typeTitle = isMonthly ? 'Request Monthly {W} Payout' : 'Request Weekly (API) Payout';
   const typeBadge = isMonthly
@@ -3379,7 +3396,10 @@ async function pgPaymentRequestsLoad() {
       { v: r.status || 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
       zyEsc(r.wallet || r.address || '—'),
       isPaid ? `<span class="zy-crs-num">${fmtUsd(r.paid_amount || r.amount)}</span>` : '—',
-      zyEsc(r.txid || r.transaction_id || '—'),
+      {
+        v: String(r.txid || r.transaction_id || ''),
+        h: `${zyEsc(r.txid || r.transaction_id || '—')}${r.proof_url ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:5px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}`
+      },
       zyEsc(r.notes || r.remarks || '—'),
       r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—'))
     ];
@@ -3599,7 +3619,10 @@ window.zyAgtRenderClientPayoutTable = function() {
       { v: isPaid ? 'Paid' : 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
       `<span class="monospace" style="font-size:11.5px;">${zyEsc(r.wallet || r.address || '—')}</span>`,
       isPaid ? `<span class="zy-crs-num">${fmtPkr(rawPaidAmt)}</span>` : '—',
-      zyEsc(r.txid || r.transaction_id || '—'),
+      {
+        v: String(r.txid || r.transaction_id || ''),
+        h: `${zyEsc(r.txid || r.transaction_id || '—')}${r.proof_url ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:5px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}`
+      },
       (ts || '').replace('T', ' ').slice(0, 19),
       {
         v: '',
@@ -3608,7 +3631,10 @@ window.zyAgtRenderClientPayoutTable = function() {
                <button type="button" class="btn btn-success btn-xs" onclick="zyAgtManageClientPayout(${Number(r.id)}, 'paid')"><i class="fas fa-check"></i> Pay</button>
                <button type="button" class="btn btn-warning btn-xs" onclick="zyAgtMarkClientPayoutPending(${Number(r.id)})" title="Keep Pending &amp; notify client"><i class="fas fa-clock"></i> Pending</button>
              </div>`
-          : `<button type="button" class="btn btn-outline btn-xs" onclick="zyAgtPrintClientPayoutReceipt(${Number(r.id)})"><i class="fas fa-file-invoice"></i> Receipt</button>`
+          : `<div style="display:inline-flex;gap:4px;justify-content:center;align-items:center;">
+               ${r.proof_url ? `<button type="button" class="btn btn-outline btn-xs" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Client Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}
+               <button type="button" class="btn btn-outline btn-xs" onclick="zyAgtPrintClientPayoutReceipt(${Number(r.id)})"><i class="fas fa-file-invoice"></i> Receipt</button>
+             </div>`
       }
     ];
   });
@@ -3631,18 +3657,48 @@ window.zyAgtPrintClientPayoutReceipt = function(id) {
   if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
 };
 
+let _zyAgtProofPicker = null;
+
 window.zyAgtManageClientPayout = function(id) {
+  const rec = (window._zyAgtClientPayoutsCache || []).find(x => Number(x.id) === Number(id)) || { id };
+  const rawAmt = Number(rec.amount_pkr != null ? rec.amount_pkr : (rec.amount || 0));
+  const amtTxt = `Rs. ${rawAmt.toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
+  const clientName = zyEsc(rec.username || rec.user || 'Client');
+  const methodTxt = zyEsc(rec.method || rec.mode || 'Bank Transfer (IBAN)');
+  const walletTxt = zyEsc(rec.wallet || rec.address || '—');
+
   zyModal('Confirm Client PKR Payout', `
+    <div style="background:var(--sp-bg-subtle,#f8fafc);border:1px solid var(--sp-border,#e2e8f0);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:var(--sp-text-muted,#64748b);">Client:</span>
+        <strong>${clientName}</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:var(--sp-text-muted,#64748b);">Method / Wallet:</span>
+        <span style="text-align:right;">${methodTxt} · <code style="font-size:11px;">${walletTxt}</code></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;">
+        <span style="color:var(--sp-text-muted,#64748b);">Amount:</span>
+        <strong style="color:#059669;font-size:14.5px;">${amtTxt}</strong>
+      </div>
+    </div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="zy-lbl" style="font-weight:600;">Transaction Reference / Slip ID (Optional)</label>
       <input type="text" id="agt-pay-txid" class="zy-input" style="width:100%;height:36px;" placeholder="JazzCash / SadaPay / Bank Trx ID">
     </div>
+    <div class="form-group" style="margin-bottom:6px;">
+      <label class="zy-lbl" style="font-weight:600;">Payment Proof Screenshot (Optional)</label>
+      <div id="agt-pay-proof-picker"></div>
+    </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
     <button type="button" class="btn btn-success btn-sm" id="btn-confirm-cli-pay" onclick="zyAgtSubmitClientPayoutAction(${Number(id)}, 'paid')">
-      <i class="fas fa-check"></i> Mark Paid
+      <i class="fas fa-check"></i> Confirm &amp; Mark Paid
     </button>
   `);
+  _zyAgtProofPicker = typeof window.zyInitPayoutProofPicker === 'function'
+    ? window.zyInitPayoutProofPicker('agt-pay-proof-picker')
+    : null;
 };
 
 window.zyAgtMarkClientPayoutPending = async function(id) {
@@ -3667,22 +3723,34 @@ window.zyAgtSubmitClientPayoutAction = async function(id, status) {
   const btn = document.getElementById('btn-confirm-cli-pay');
   if (btn) { btn.disabled = true; btn.textContent = 'Processing…'; }
   try {
-    const payload = { status: 'paid', txid: refVal || undefined };
+    let proof_url = '';
+    const proofFile = _zyAgtProofPicker && typeof _zyAgtProofPicker.getFile === 'function'
+      ? _zyAgtProofPicker.getFile()
+      : null;
+    if (proofFile && typeof window.zyUploadPayoutProofFile === 'function') {
+      proof_url = await window.zyUploadPayoutProofFile(id, proofFile);
+    }
+    const payload = {
+      status: 'paid',
+      ...(refVal ? { txid: refVal } : {}),
+      ...(proof_url ? { proof_url } : {})
+    };
     const res = await apiFetch(`/api/payout-requests/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload)
     });
     if (res && !res.error) {
+      _zyAgtProofPicker = null;
       closeModal();
-      toast('Client payout marked Paid', 'success');
+      toast('Client payout marked Paid & receipt sent!', 'success');
       pgClientPaymentRequests(window._zyAgtCprTab || 'all');
     } else {
       toast(res?.error || 'Failed to update payout request', 'error');
-      if (btn) { btn.disabled = false; btn.textContent = 'Mark Paid'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Mark Paid'; }
     }
   } catch (err) {
     toast(err.message || 'Failed to update payout request', 'error');
-    if (btn) { btn.disabled = false; btn.textContent = 'Mark Paid'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Mark Paid'; }
   }
 };
 
@@ -4504,7 +4572,7 @@ async function pgBulkAdd() {
                 <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Client Payterm *</label>
                 <select id="ba-payterm" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;">
                   <option value="Weekly" selected>Weekly (7/3) — 3 Day Hold</option>
-                  <option value="Monthly">Monthly (30/5) {W} — 5 Day Hold</option>
+                  ${window.ZY_WHITENOISE_ACCESS ? '<option value="Monthly">Monthly (30/5) {W} — 5 Day Hold</option>' : ''}
                 </select>
               </div>
             </div>

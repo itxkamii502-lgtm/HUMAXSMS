@@ -1,0 +1,246 @@
+import WebSocket from 'ws';
+import { check, makeFixture, startServer, summary, fs, path, sleep } from './lib.js';
+
+function getCurrentAndPrevMondayYmd() {
+  const now = new Date();
+  const utcDay = now.getUTCDay();
+  const offset = (utcDay + 6) % 7;
+  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset));
+  const prevMon = new Date(mon.getTime() - 7 * 86400000);
+  return {
+    curMon: mon.toISOString().slice(0, 10),
+    prevMon: prevMon.toISOString().slice(0, 10)
+  };
+}
+
+// 1x1 PNG buffer
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+async function main() {
+  const { prevMon } = getCurrentAndPrevMondayYmd();
+  const dir = makeFixture({
+    settings: {
+      site_name: 'HUMAX SMS',
+      usd_to_pkr_rate: 280,
+      min_payout: 5,
+      min_payout_pkr: 1500
+    },
+    agents: [
+      { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, client_weekly_pkr_target: 1500 },
+      { id: 2, username: 'agent_direct', password: 'agentpass2', role: 'Agent', status: 'active', balance: 20 }
+    ],
+    clients: [
+      { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 10, balance_pkr: 2800 },
+      { id: 2, username: 'client_two', password: 'clientpass2', role: 'Client', agent_id: 1, status: 'active', balance: 3.2143, balance_pkr: 900 },
+      { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 1, balance_pkr: 280 }
+    ],
+    sms_log: [
+      // client_one earned Rs. 2,800 (>= 1,500) in previous week
+      {
+        id: 1,
+        timestamp: `${prevMon}T10:00:00.000Z`,
+        date: prevMon,
+        number: '233500000005',
+        cli: 'TestApp',
+        client_id: 1,
+        client_username: 'client_one',
+        agent_id: 1,
+        agent_username: 'agent_one',
+        payterm: 'Weekly',
+        client_amount: 10,
+        client_amount_pkr: 2800,
+        agent_amount: 2,
+        owner_amount: 1,
+        company_rate: 13
+      },
+      // client_two earned Rs. 900 (< 1,500) in previous week
+      {
+        id: 2,
+        timestamp: `${prevMon}T11:00:00.000Z`,
+        date: prevMon,
+        number: '233500000005',
+        cli: 'TestApp',
+        client_id: 2,
+        client_username: 'client_two',
+        agent_id: 1,
+        agent_username: 'agent_one',
+        payterm: 'Weekly',
+        client_amount: 3.2143,
+        client_amount_pkr: 900,
+        agent_amount: 1,
+        owner_amount: 0.5,
+        company_rate: 4.7143
+      }
+    ],
+    payout_requests: [
+      {
+        id: 101,
+        user_id: 1,
+        client_id: 1,
+        agent_id: 1,
+        username: 'client_one',
+        user: 'client_one',
+        role: 'Client',
+        payout_type: 'weekly',
+        currency: 'PKR',
+        amount: 1400,
+        amount_pkr: 1400,
+        method: 'JazzCash',
+        wallet: '03001234567',
+        status: 'pending',
+        timestamp: `${prevMon}T12:00:00.000Z`
+      },
+      {
+        id: 102,
+        user_id: 1,
+        agent_id: 1,
+        username: 'agent_one',
+        user: 'agent_one',
+        role: 'Agent',
+        payout_type: 'weekly',
+        currency: 'USD',
+        amount: 25,
+        method: 'USDT TRC20',
+        wallet: 'TTestWalletXYZ1234567890',
+        status: 'pending',
+        timestamp: `${prevMon}T12:05:00.000Z`
+      }
+    ]
+  });
+
+  // Reset balances so split wallet reflects Rs. 2,800 free on client_one and Rs. 900 free on client_two
+  // Wait: pending request #101 is 1400 so prevWeeksFreePkr would be 2800 - 1400 = 1400. Let's inspect with a separate zero-pending client or test both!
+  // Let's keep #101 as 1000 so client_one has prevWeeksFreePkr = 1800 >= 1500!
+  const prPath = path.join(dir, 'payout_requests.json');
+  const prArr = JSON.parse(fs.readFileSync(prPath, 'utf-8'));
+  prArr[0].amount = 1000;
+  prArr[0].amount_pkr = 1000;
+  fs.writeFileSync(prPath, JSON.stringify(prArr));
+
+  const srv = await startServer(dir, 3917);
+  try {
+    const ownerAuth = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const agentAuth = await srv.login('agent_one', 'agentpass1');
+    const c1Auth = await srv.login('client_one', 'clientpass1');
+    const c2Auth = await srv.login('client_two', 'clientpass2');
+    const c3Auth = await srv.login('client_three', 'clientpass3');
+
+    check('Owner, Agent, Clients logged in', ownerAuth.ok && agentAuth.ok && c1Auth.ok && c2Auth.ok && c3Auth.ok);
+
+    // 1. Check period-stats for completed prior week client (client_one: 1800 >= 1500)
+    const ps1 = await srv.api('GET', '/api/sms/period-stats', { cookie: c1Auth.cookie });
+    const wt1 = ps1.data?.weekly_target || {};
+    check('Completed prior week stays OUT of current week earned_pkr (fresh start at 0)', ps1.status === 200 && Number(wt1.earned_pkr) === 0, JSON.stringify(wt1));
+    check('Completed prior week has carried_over_pkr === 0', Number(wt1.carried_over_pkr) === 0, JSON.stringify(wt1));
+    check('Completed prior week shows in completed_pending_pkr (1800)', Number(wt1.completed_pending_pkr) === 1800, JSON.stringify(wt1));
+
+    // 2. Check period-stats for incomplete prior week client (client_two: 900 < 1500)
+    const ps2 = await srv.api('GET', '/api/sms/period-stats', { cookie: c2Auth.cookie });
+    const wt2 = ps2.data?.weekly_target || {};
+    check('Incomplete prior week carries forward into earned_pkr (900)', ps2.status === 200 && Number(wt2.carried_over_pkr) === 900 && Number(wt2.earned_pkr) === 900, JSON.stringify(wt2));
+    check('Incomplete prior week has completed_pending_pkr === 0', Number(wt2.completed_pending_pkr) === 0, JSON.stringify(wt2));
+
+    // 3. Proof upload security checks
+    const fakeForm = new FormData();
+    fakeForm.append('proof', new Blob(['not-an-image'], { type: 'text/plain' }), 'evil.txt');
+    const badFileRes = await fetch(`${srv.base}/api/payout-requests/101/proof`, {
+      method: 'POST',
+      headers: { Cookie: agentAuth.cookie },
+      body: fakeForm
+    });
+    check('Rejects non-image upload with 400', badFileRes.status === 400, `status=${badFileRes.status}`);
+
+    const c1UploadForm = new FormData();
+    c1UploadForm.append('proof', new Blob([TINY_PNG], { type: 'image/png' }), 'proof.png');
+    const c1UploadRes = await fetch(`${srv.base}/api/payout-requests/101/proof`, {
+      method: 'POST',
+      headers: { Cookie: c1Auth.cookie },
+      body: c1UploadForm
+    });
+    check('Client cannot upload payout proof (403)', c1UploadRes.status === 403, `status=${c1UploadRes.status}`);
+
+    // 4. Valid Agent upload + WS payout_cleared listener on client_one & client_three
+    const wsC1Events = [];
+    const wsC3Events = [];
+    const wsC1 = new WebSocket(`ws://127.0.0.1:3917/ws`, { headers: { Cookie: c1Auth.cookie } });
+    const wsC3 = new WebSocket(`ws://127.0.0.1:3917/ws`, { headers: { Cookie: c3Auth.cookie } });
+    await Promise.all([
+      new Promise(r => wsC1.on('open', r)),
+      new Promise(r => wsC3.on('open', r))
+    ]);
+    wsC1.on('message', m => { try { wsC1Events.push(JSON.parse(String(m))); } catch (_) {} });
+    wsC3.on('message', m => { try { wsC3Events.push(JSON.parse(String(m))); } catch (_) {} });
+
+    const goodForm = new FormData();
+    goodForm.append('proof', new Blob([TINY_PNG], { type: 'image/png' }), 'slip.png');
+    const upRes = await fetch(`${srv.base}/api/payout-requests/101/proof`, {
+      method: 'POST',
+      headers: { Cookie: agentAuth.cookie },
+      body: goodForm
+    });
+    const upJson = await upRes.json();
+    check('Agent uploads PNG proof for client payout #101', upRes.status === 200 && upJson.success && String(upJson.proof_url || '').includes('/api/payout-requests/101/proof-image'), JSON.stringify(upJson));
+
+    // Agent marks #101 paid with txid & proof_url
+    const payRes = await srv.api('PATCH', '/api/payout-requests/101', {
+      cookie: agentAuth.cookie,
+      body: { status: 'paid', txid: 'JC-998877', proof_url: upJson.proof_url }
+    });
+    check('Agent marks client payout #101 as paid', payRes.status === 200 && payRes.data?.status === 'paid' && payRes.data?.txid === 'JC-998877', JSON.stringify(payRes.data));
+
+    await sleep(300);
+    const c1Cleared = wsC1Events.find(e => e.type === 'payout_cleared');
+    const c3Cleared = wsC3Events.find(e => e.type === 'payout_cleared');
+    check('client_one receives live WS payout_cleared with proof_url and txid', Boolean(c1Cleared && c1Cleared.receipt?.txid === 'JC-998877' && c1Cleared.receipt?.proof_url === upJson.proof_url), JSON.stringify(c1Cleared));
+    check('Unrelated client_three does NOT receive client_one payout_cleared WS event', !c3Cleared);
+
+    // Proof image access control
+    const imgC1 = await fetch(`${srv.base}${upJson.proof_url}`, { headers: { Cookie: c1Auth.cookie } });
+    const imgC3 = await fetch(`${srv.base}${upJson.proof_url}`, { headers: { Cookie: c3Auth.cookie } });
+    check('Recipient client_one can view proof image (200)', imgC1.status === 200 && (imgC1.headers.get('content-type') || '').includes('image/png'));
+    check('Unrelated client_three blocked from proof image (403)', imgC3.status === 403);
+
+    // Unseen receipt queue & receipt-seen acknowledgement
+    const unseen1 = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c1Auth.cookie });
+    check('client_one sees unseen cleared receipt #101', unseen1.status === 200 && unseen1.data?.receipts?.some(r => Number(r.payout_id) === 101));
+
+    const seenRes = await srv.api('POST', '/api/payout-requests/101/receipt-seen', { cookie: c1Auth.cookie, body: {} });
+    check('client_one marks receipt #101 seen', seenRes.status === 200 && seenRes.data?.success);
+
+    const unseenAfter = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c1Auth.cookie });
+    check('Unseen receipts list no longer contains #101 after closing', unseenAfter.status === 200 && !unseenAfter.data?.receipts?.some(r => Number(r.payout_id) === 101));
+
+    // 5. Owner marks Agent payout #102 paid with proof image
+    const ownerForm = new FormData();
+    ownerForm.append('proof', new Blob([TINY_PNG], { type: 'image/png' }), 'usdt-proof.png');
+    const ownerUpRes = await fetch(`${srv.base}/api/payout-requests/102/proof`, {
+      method: 'POST',
+      headers: { Cookie: ownerAuth.cookie },
+      body: ownerForm
+    });
+    const ownerUpJson = await ownerUpRes.json();
+    const ownerPayRes = await srv.api('PATCH', '/api/payout-requests/102', {
+      cookie: ownerAuth.cookie,
+      body: { status: 'paid', txid: 'TRON-HASH-5511', proof_url: ownerUpJson.proof_url }
+    });
+    check('Owner approves Agent payout #102 with TxID and proof', ownerPayRes.status === 200 && ownerPayRes.data?.status === 'paid');
+
+    const agentUnseen = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: agentAuth.cookie });
+    check('agent_one receives unseen cleared receipt #102 with brand HUMAX SMS', agentUnseen.status === 200 && agentUnseen.data?.receipts?.some(r => Number(r.payout_id) === 102 && r.txid === 'TRON-HASH-5511' && r.brand_name === 'HUMAX SMS'), JSON.stringify(agentUnseen.data));
+
+    try { wsC1.close(); wsC3.close(); } catch (_) {}
+  } finally {
+    await srv.stop();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  if (!summary('Weekly Rollover & Live Payout Receipt Tests')) process.exit(1);
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

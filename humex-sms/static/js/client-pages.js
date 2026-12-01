@@ -464,7 +464,7 @@ async function pgMyNumbers() {
             <select id="num-route-type" class="zy-filter-input zy-cl-num-input" aria-label="Route Type" onchange="zyClientNumFilter()">
               <option value="">All Routes</option>
               <option value="weekly">Weekly (7/3) Routes</option>
-              <option value="monthly">Monthly {W} (30/5) Routes</option>
+              ${window.ZY_WHITENOISE_ACCESS ? '<option value="monthly">Monthly {W} (30/5) Routes</option>' : ''}
             </select>
           </div>
           <button type="button" class="zy-btn-blue-solid zy-cl-num-filter-btn" onclick="zyClientNumFilter()">
@@ -1589,8 +1589,15 @@ async function pgClientPaymentRequests() {
     mainBalPkr = availBalPkr;
   }
 
+  const hasWnAccess = Boolean(
+    payInfo && typeof payInfo.whitenoise_access === 'boolean'
+      ? payInfo.whitenoise_access
+      : window.ZY_WHITENOISE_ACCESS
+  );
+  window.ZY_WHITENOISE_ACCESS = hasWnAccess;
+
   const ww = payInfo?.weekly_wallet || null;
-  const mw = payInfo?.monthly_wallet || null;
+  const mw = hasWnAccess ? (payInfo?.monthly_wallet || null) : null;
   const weeklyAvailPkr = ww ? Number(ww.available_pkr || 0) : availBalPkr;
   const weeklyPendingPkr = ww ? Number(ww.pending_pkr || 0) : pendingHoldPkr;
   const weeklyThisWeekLockedPkr = ww && ww.this_week_pkr != null ? Number(ww.this_week_pkr || 0) : thisWeekPkr;
@@ -1603,13 +1610,13 @@ async function pgClientPaymentRequests() {
   const weeklyPrevUnpaidPkr = Number(ww?.prev_weeks_unpaid_pkr || 0);
   const weeklyCanRequestNow = weeklyReqWindowOpen && weeklyAvailPkr > 0 && (weeklyTargetPkr <= 0 || weeklyPrevUnpaidPkr + 1e-6 >= weeklyTargetPkr);
 
-  const monthlyAvailPkr = mw ? Number(mw.available_pkr || 0) : 0;
-  const monthlyHeldPkr = mw ? Number(mw.held_pkr || 0) : 0;
-  const monthlyPendingPkr = mw ? Number(mw.pending_pkr || 0) : 0;
-  const monthlyCanRequestNow = monthlyAvailPkr > 0;
+  const monthlyAvailPkr = (hasWnAccess && mw) ? Number(mw.available_pkr || 0) : 0;
+  const monthlyHeldPkr = (hasWnAccess && mw) ? Number(mw.held_pkr || 0) : 0;
+  const monthlyPendingPkr = (hasWnAccess && mw) ? Number(mw.pending_pkr || 0) : 0;
+  const monthlyCanRequestNow = hasWnAccess && monthlyAvailPkr > 0;
 
-  const m305 = payInfo && payInfo.monthly30_5 ? payInfo.monthly30_5 : null;
-  const mc = (payInfo && payInfo.monthly_cycle) ? payInfo.monthly_cycle : {};
+  const m305 = hasWnAccess && payInfo && payInfo.monthly30_5 ? payInfo.monthly30_5 : null;
+  const mc = (hasWnAccess && payInfo && payInfo.monthly_cycle) ? payInfo.monthly_cycle : {};
   const holdDays = Number.isFinite(Number(m305?.hold_days ?? mc.hold_days)) ? Number(m305?.hold_days ?? mc.hold_days) : 5;
   const cycleDays = Number.isFinite(Number(m305?.cycle_days ?? mc.cycle_days)) ? Number(m305?.cycle_days ?? mc.cycle_days) : 30;
   const mcLabel = holdDays === 5 ? 'Monthly (30/5) {W}' : `Monthly (${cycleDays}/${holdDays}) {W}`;
@@ -1620,6 +1627,7 @@ async function pgClientPaymentRequests() {
   const totalWithdrawablePkr = Math.round(((weeklyCanRequestNow ? weeklyAvailPkr : 0) + (monthlyCanRequestNow ? monthlyAvailPkr : 0)) * 100) / 100;
 
   window._zyClientWithdrawState = {
+    hasWnAccess,
     weeklyCanRequestNow,
     weeklyAvailPkr,
     weeklyTargetPkr,
@@ -1652,6 +1660,13 @@ async function pgClientPaymentRequests() {
   const monthlySub = monthlyCanRequestNow
     ? 'Ready to withdraw'
     : (monthlyHeldPkr > 0 ? `Held (${holdDays}d) · ${zyEsc(m305Clear)}` : mcLabel);
+
+  const monthlyTargetCardHtml = hasWnAccess ? `
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
+        <div class="stat-label">Monthly Target</div>
+        <div class="stat-value" style="color:${monthlyCanRequestNow ? '#059669' : '#4f46e5'};">Rs. <span id="cpr-monthly-bal-val">${monthlyDisplayPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>
+        <div class="stat-change">${monthlySub}</div>
+      </div>` : '';
 
   const withdrawBtnLabel = totalWithdrawablePkr > 0
     ? `Withdraw · Rs. ${zyFmtMoney(totalWithdrawablePkr, 2)}`
@@ -1693,11 +1708,7 @@ async function pgClientPaymentRequests() {
         <div class="stat-change">${pendingSub}</div>
       </div>
 
-      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
-        <div class="stat-label">Monthly Target</div>
-        <div class="stat-value" style="color:${monthlyCanRequestNow ? '#059669' : '#4f46e5'};">Rs. <span id="cpr-monthly-bal-val">${monthlyDisplayPkr.toLocaleString('en-US', { maximumFractionDigits: 2 })}</span></div>
-        <div class="stat-change">${monthlySub}</div>
-      </div>
+      ${monthlyTargetCardHtml}
     </div>
 
     <div class="zy-panel">
@@ -1712,11 +1723,12 @@ async function pgClientPaymentRequests() {
 
 window.zyClientOpenWithdrawPicker = function() {
   const st = window._zyClientWithdrawState || {};
-  if (st.weeklyCanRequestNow && !st.monthlyCanRequestNow) {
+  const canWn = Boolean(st.hasWnAccess);
+  if (st.weeklyCanRequestNow && (!canWn || !st.monthlyCanRequestNow)) {
     zyClientRequestPayoutModal(st.weeklyAvailPkr, st.weeklyTargetPkr, 'weekly');
     return;
   }
-  if (st.monthlyCanRequestNow && !st.weeklyCanRequestNow) {
+  if (canWn && st.monthlyCanRequestNow && !st.weeklyCanRequestNow) {
     zyClientRequestPayoutModal(st.monthlyAvailPkr, st.minPayoutPkr, 'monthly');
     return;
   }
@@ -1735,6 +1747,17 @@ window.zyClientOpenWithdrawPicker = function() {
         ? `Held Rs. ${zyFmtMoney(st.monthlyHeldPkr, 2)} · Unlocks ${zyEsc(st.m305Clear || '')}`
         : 'No matured balance');
 
+  const monthlyWithdrawCard = canWn ? `
+      <div class="sp-card" style="padding:12px 14px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13px;font-weight:700;color:var(--sp-text-primary,#0f172a);">${zyEsc(st.mcLabel || 'Monthly (30/5) {W}')}</div>
+          <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-top:2px;">${mStatusTxt}</div>
+        </div>
+        ${st.monthlyCanRequestNow
+          ? `<button type="button" class="sp-btn-primary" style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;background:#4f46e5;border:none;color:#fff;cursor:pointer;" onclick="closeModal();zyClientRequestPayoutModal(${st.monthlyAvailPkr}, ${st.minPayoutPkr}, 'monthly')">Withdraw</button>`
+          : `<button type="button" disabled style="height:32px;padding:0 14px;font-size:12px;font-weight:600;border-radius:6px;background:#e2e8f0;border:none;color:#64748b;cursor:not-allowed;">Locked</button>`}
+      </div>` : '';
+
   zyModal('Withdraw (PKR)', `
     <div style="display:flex;flex-direction:column;gap:10px;">
       <div class="sp-card" style="padding:12px 14px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
@@ -1746,15 +1769,7 @@ window.zyClientOpenWithdrawPicker = function() {
           ? `<button type="button" class="sp-btn-primary" style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;background:#059669;border:none;color:#fff;cursor:pointer;" onclick="closeModal();zyClientRequestPayoutModal(${st.weeklyAvailPkr}, ${st.weeklyTargetPkr}, 'weekly')">Withdraw</button>`
           : `<button type="button" disabled style="height:32px;padding:0 14px;font-size:12px;font-weight:600;border-radius:6px;background:#e2e8f0;border:none;color:#64748b;cursor:not-allowed;">Locked</button>`}
       </div>
-      <div class="sp-card" style="padding:12px 14px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:13px;font-weight:700;color:var(--sp-text-primary,#0f172a);">${zyEsc(st.mcLabel || 'Monthly (30/5) {W}')}</div>
-          <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-top:2px;">${mStatusTxt}</div>
-        </div>
-        ${st.monthlyCanRequestNow
-          ? `<button type="button" class="sp-btn-primary" style="height:32px;padding:0 14px;font-size:12px;font-weight:700;border-radius:6px;background:#4f46e5;border:none;color:#fff;cursor:pointer;" onclick="closeModal();zyClientRequestPayoutModal(${st.monthlyAvailPkr}, ${st.minPayoutPkr}, 'monthly')">Withdraw</button>`
-          : `<button type="button" disabled style="height:32px;padding:0 14px;font-size:12px;font-weight:600;border-radius:6px;background:#e2e8f0;border:none;color:#64748b;cursor:not-allowed;">Locked</button>`}
-      </div>
+      ${monthlyWithdrawCard}
     </div>
   `, `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };
@@ -1772,6 +1787,10 @@ window.zyUpdateClientMethodHint = function() {
 
 window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinPkr = null, payoutType = 'weekly') {
   const isMonthly = String(payoutType || 'weekly').toLowerCase() === 'monthly';
+  if (isMonthly && !window.ZY_WHITENOISE_ACCESS) {
+    toast('Monthly (30/5) {W} route access is currently disabled.', 'error');
+    return;
+  }
   const typeKey = isMonthly ? 'monthly' : 'weekly';
   const modalTitle = isMonthly ? 'Withdraw Monthly {W} (PKR)' : 'Withdraw Weekly (PKR)';
 
@@ -1859,14 +1878,19 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
     if (res && (res.id || res.success)) {
       closeModal();
       toast(`${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} PKR payout request submitted to your Agent`, 'success');
-      pgClientPaymentRequests();
+      const curPg = String(document.body?.dataset?.zyPage || '').toLowerCase();
+      if (curPg === 'dashboard' && typeof window.pgDashboard === 'function') {
+        window.pgDashboard();
+      } else {
+        pgClientPaymentRequests();
+      }
     } else {
       toast(res?.error || 'Failed to submit payout request', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit PKR Request'; }
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Withdraw'; }
     }
   } catch (err) {
     toast(err.message || 'Error submitting payout request', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit PKR Request'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Withdraw'; }
   }
 };
 
@@ -1889,6 +1913,10 @@ async function pgClientPaymentRequestsLoad() {
     const isPkr = String(r.currency || '').toUpperCase() === 'PKR';
     const amtPkr = isPkr ? Number(r.amount || 0) : (Number(r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
     const paidPkr = isPkr ? Number(r.paid_amount || r.amount || 0) : (Number(r.paid_amount || r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
+    const txText = zyEsc(r.txid || r.transaction_id || '—');
+    const proofBtn = r.proof_url
+      ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:6px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>`
+      : '';
 
     return [
       (ts || '').replace('T', ' ').slice(0, 19),
@@ -1898,7 +1926,7 @@ async function pgClientPaymentRequestsLoad() {
       { v: r.status || 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
       zyEsc(r.wallet || r.address || '—'),
       isPaid ? `Rs. ${zyFmtMoney(paidPkr, 2)}` : '—',
-      zyEsc(r.txid || r.transaction_id || '—'),
+      { v: String(r.txid || r.transaction_id || ''), h: `${txText}${proofBtn}` },
       zyEsc(r.notes || r.remarks || '—'),
       r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—'))
     ];

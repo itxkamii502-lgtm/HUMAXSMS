@@ -332,7 +332,9 @@ pgDashboard = async function () {
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);
     }
-    const clientHasWn = Boolean((meRes && meRes.whitenoise_access) || window.ZY_WHITENOISE_ACCESS || (window.CLIENT_USER && CLIENT_USER.whitenoise_access));
+    const clientHasWn = (meRes && typeof meRes.whitenoise_access === 'boolean')
+      ? meRes.whitenoise_access
+      : Boolean(window.ZY_WHITENOISE_ACCESS);
     const blockedCount = Number(
       (blockedRes && blockedRes.count != null)
         ? blockedRes.count
@@ -410,11 +412,11 @@ pgDashboard = async function () {
     const wtEnd = wtRaw.week_end || p.week_end || '';
     const wtEarned = Number(wtRaw.earned_pkr != null ? wtRaw.earned_pkr : (p.profit_week_pkr || 0));
     const wtThisWeekOnly = Number(wtRaw.this_week_only_pkr != null ? wtRaw.this_week_only_pkr : (p.profit_week_pkr || 0));
-    const wtPendingUnpaid = Number(wtRaw.pending_unpaid_pkr != null ? wtRaw.pending_unpaid_pkr : (wtRaw.carried_over_pkr || 0));
     const wtCarried = Number(wtRaw.carried_over_pkr || 0);
-    const wtCombinedWeeks = Number(wtRaw.combined_weeks_count || (wtCarried > 0.01 ? 2 : 1));
-    const wtPrevReady = Number(wtRaw.prev_weeks_ready_pkr || 0);
-    const wtReqWindowOpen = Boolean(wtRaw.request_window_open);
+    const wtCompletedPending = Number(wtRaw.completed_pending_pkr != null ? wtRaw.completed_pending_pkr : 0);
+    const wtPendingReqPkr = Number(wtRaw.pending_request_pkr || 0);
+    const wtCanWithdrawPending = Boolean(wtRaw.can_withdraw_pending);
+    const wtNextWinStart = wtRaw.next_window_start || 'Monday';
     const wtTarget = Number(wtRaw.target_pkr != null ? wtRaw.target_pkr : 1500);
     const wtRemaining = Number(wtRaw.remaining_pkr != null ? wtRaw.remaining_pkr : Math.max(0, wtTarget - wtEarned));
     const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : (wtTarget > 0 ? Math.min(100, (wtEarned / wtTarget) * 100) : 0));
@@ -423,7 +425,6 @@ pgDashboard = async function () {
     const wtReached = Boolean(wtRaw.reached != null ? wtRaw.reached : (wtTarget > 0 ? wtEarned >= wtTarget : wtEarned > 0));
     const wtStatus = String(wtRaw.status || (wtReached ? 'reached' : 'tracking'));
     const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
-    const wtBreakdown = Array.isArray(wtRaw.week_breakdown) ? wtRaw.week_breakdown : [];
 
     let wtBadgeText = `${wtRawPct.toFixed(1)}%`;
     let wtStatusNote = '';
@@ -435,78 +436,64 @@ pgDashboard = async function () {
       wtBadgeText = 'Partial';
       wtStatusNote = `Paid ${fmtPkr(wtRaw.week_paid_pkr || 0)}`;
       wtBadgeTone = 'amber';
-    } else if (wtStatus === 'pending') {
-      wtBadgeText = 'Pending';
-      wtStatusNote = 'Payout requested';
-      wtBadgeTone = 'amber';
-    } else if (wtReqWindowOpen && wtPrevReady > 0 && (wtTarget <= 0 || wtPrevReady >= wtTarget)) {
-      wtBadgeText = 'Ready to Request';
-      wtStatusNote = `Ready: ${fmtPkr(wtPrevReady)}`;
-      wtBadgeTone = 'amber';
-    } else if (wtCarried > 0) {
-      if (wtReached) {
-        wtBadgeText = wtOver > 0 ? `${wtCombinedWeeks} Wks · +${fmtPkr(wtOver)}` : `${wtCombinedWeeks} Wks · Done`;
-      } else {
-        wtBadgeText = `${wtCombinedWeeks} Wks · ${wtRawPct.toFixed(1)}%`;
-        wtBadgeTone = 'amber';
-      }
     } else if (wtReached) {
-      wtBadgeText = wtOver > 0 ? `+${fmtPkr(wtOver)}` : 'Target Done';
+      wtBadgeText = 'Target Hit';
     }
 
-    const wtMeta = [
-      `This Week: ${fmtPkr(wtThisWeekOnly)} (${wtWeekSms.toLocaleString()} SMS)`
-    ];
-    if (wtPendingUnpaid > 0.01) {
-      wtMeta.push(`Pending: +${fmtPkr(wtPendingUnpaid)}`);
+    if (wtCarried > 0.01 && !wtStatusNote) {
+      wtStatusNote = `Carry-Over ${fmtPkr(wtCarried)} + This Week ${fmtPkr(wtThisWeekOnly)}`;
     }
+
+    const wtMeta = [`${wtWeekSms.toLocaleString()} SMS`];
     if (wtTarget > 0 && !wtReached && wtStatus !== 'paid') {
       wtMeta.push(`Left: ${fmtPkr(wtRemaining)}`);
     } else if (wtReached && wtOver > 0.01 && wtStatus !== 'paid') {
-      wtMeta.push(`Extra: +${fmtPkr(wtOver)}`);
+      wtMeta.push(`+${fmtPkr(wtOver)} over target`);
     }
 
-    const attachedRows = wtBreakdown
-      .filter(rw => rw && (rw.is_current_week || Number(rw.unpaid_pkr || 0) > 0.01))
-      .slice(0, 5)
-      .map(rw => {
-        const isCur = Boolean(rw.is_current_week);
-        const amt = isCur ? Number(rw.earned_pkr || 0) : Number(rw.unpaid_pkr || 0);
-        const st = String(rw.status || '');
-        const tone = st === 'window_open_ready' || (isCur && rw.target_met)
-          ? 'ready'
-          : (!isCur ? 'amber' : '');
-        const shortLabel = isCur
-          ? (rw.target_met ? 'Target Hit' : 'This Week')
-          : (st === 'window_open_ready' ? 'Ready' : 'Pending');
-        return {
-          range: rw.week_start === 'Prior' ? 'Prior Balance' : `${rw.week_start} → ${rw.week_end}`,
-          sms: Number(rw.sms_count || 0),
-          label: shortLabel,
-          amountText: fmtPkr(amt),
-          isPending: !isCur && st !== 'window_open_ready',
-          tone
-        };
-      });
+    let pendingStrip = null;
+    if (wtCompletedPending > 0.01) {
+      pendingStrip = {
+        label: 'Pending Payment (Previous Week)',
+        amountText: fmtPkr(wtCompletedPending),
+        tone: wtCanWithdrawPending ? 'ready' : 'amber',
+        tagText: wtCanWithdrawPending ? 'Ready' : `Opens ${wtNextWinStart}`,
+        action: wtCanWithdrawPending ? {
+          label: 'Withdraw',
+          onclick: `window.zyDashboardWithdrawPending(${wtCompletedPending}, ${wtTarget})`
+        } : null
+      };
+    } else if (wtPendingReqPkr > 0.01) {
+      pendingStrip = {
+        label: 'Withdraw Requested',
+        amountText: fmtPkr(wtPendingReqPkr),
+        tone: 'amber',
+        tagText: 'Awaiting Payment',
+        action: null
+      };
+    }
+
+    window.zyDashboardWithdrawPending = function(amountPkr, targetPkr) {
+      if (typeof window.zyClientRequestPayoutModal === 'function') {
+        window.zyClientRequestPayoutModal(amountPkr, targetPkr, 'weekly');
+      } else if (typeof window.loadPage === 'function') {
+        window.loadPage('payout-requests');
+      }
+    };
 
     const clientWeeklyTarget = {
-      title: wtPendingUnpaid > 0.01 ? `Weekly Target (${wtCombinedWeeks} Wks)` : 'Weekly Target',
+      title: 'Weekly Target',
       rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd}` : 'Mon–Sun',
-      primaryValue: fmtPkr(wtPendingUnpaid > 0.01 && wtCarried <= 0.01 ? (wtThisWeekOnly + wtPendingUnpaid) : wtEarned),
+      primaryValue: fmtPkr(wtEarned),
       targetLabel: wtTarget > 0 ? `/ ${fmtPkr(wtTarget)}` : 'Mon–Sun',
       statusNote: wtStatusNote,
       badgeText: wtBadgeText,
       badgeTone: wtBadgeTone,
       percent: wtPct,
       displayPercent: wtRawPct,
-      reached: wtReached || wtStatus === 'paid' || (wtReqWindowOpen && wtPrevReady >= wtTarget),
+      reached: wtReached || wtStatus === 'paid',
       metaItems: wtMeta,
-      attachedBox: (wtPendingUnpaid > 0.01 || attachedRows.length > 1) ? {
-        heading: 'Weekly Breakdown',
-        rightLabel: wtPendingUnpaid > 0.01 ? `Pending: ${fmtPkr(wtPendingUnpaid)}` : '',
-        rows: attachedRows
-      } : null,
-      page: 'payout-requests'
+      pendingStrip
     };
 
     if (typeof window.zyRenderUnifiedDashboard === 'function') {

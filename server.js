@@ -231,6 +231,20 @@ function broadcastWs(data, targetFilter = null) {
         return;
       }
 
+      if (data.type === 'payout_cleared') {
+        const rec = data.receipt || data.data || data;
+        const targetRole = String(data.recipient_role || rec.recipient_role || '').toLowerCase();
+        const targetId = (data.recipient_id ?? rec.recipient_id) != null ? Number(data.recipient_id ?? rec.recipient_id) : null;
+        const targetUsername = String(data.recipient_username || rec.recipient_username || '').trim().toLowerCase();
+        if (!targetRole || uRole !== targetRole) return;
+        const matchesId = targetId != null && !Number.isNaN(targetId) && Number(u.id) === targetId;
+        const matchesUser = targetUsername && String(u.username || '').trim().toLowerCase() === targetUsername;
+        if (matchesId || matchesUser) {
+          client.send(msg);
+        }
+        return;
+      }
+
       // Safe non-sensitive events
       if (['heartbeat', 'connected', 'brand_theme_updated'].includes(data.type)) {
         client.send(msg);
@@ -8090,6 +8104,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/numbers\/(sms-ranges|rate-card)(\/.*)?$/, roles: ['owner'] },
   { m: WRITE_METHODS, p: /^\/number-transfers(\/|$)/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/notifications$/, roles: ['owner'] },
+  { m: new Set(['POST']), p: /^\/payout-requests\/\d+\/proof$/, roles: ['owner', 'agent'] },
   { m: new Set(['PATCH', 'DELETE']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['POST']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
@@ -8923,6 +8938,11 @@ function getScopedSmsList(req, fromDate = null) {
   } else {
     list = [];
   }
+  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    const wnRangesMap = buildRangesLookupMap();
+    const wnTags = getWhitenoiseProviderTags();
+    list = list.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
+  }
   return list;
 }
 
@@ -9140,10 +9160,12 @@ app.get('/api/sms/period-stats', (req, res) => {
 
   const sessionUser = req.sessionUser || getSessionUser(req) || {};
   const sRole = (sessionUser.role || '').toLowerCase();
+  const isOwnerRole = sRole === 'owner' || sRole === 'admin';
+  const wnAllowedNow = isOwnerRole || hasWhitenoiseAccess(sessionUser);
   const userId = sessionUser.id != null ? String(sessionUser.id) : '0';
   const qAgt = req.query.agent_id || '';
   const qCli = req.query.client_id || '';
-  const cacheKey = `${userId}:${sRole}:${qAgt}:${qCli}`;
+  const cacheKey = `${userId}:${sRole}:${qAgt}:${qCli}:${wnAllowedNow ? 'wn1' : 'wn0'}`;
 
   const nowMs = Date.now();
   const cached = periodStatsCache.get(cacheKey);
@@ -9197,10 +9219,12 @@ app.get('/api/sms/period-stats', (req, res) => {
   const yearStartStr = `${now.getUTCFullYear()}-01-01`;
 
   const smsList = getScopedSmsList(req, yearStartStr);
-  const wnVirtualList = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
-    agent_id: qAgt || undefined,
-    client_id: qCli || undefined
-  });
+  const wnVirtualList = wnAllowedNow
+    ? getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
+        agent_id: qAgt || undefined,
+        client_id: qCli || undefined
+      })
+    : [];
 
   let apiTodayCount = 0;
   let apiYesterdayCount = 0;
@@ -9386,10 +9410,11 @@ app.get('/api/sms/period-stats', (req, res) => {
     const combinedWeeksCnt = Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1));
     const requestWindowOpen = ww.request_window_open !== undefined ? Boolean(ww.request_window_open) : true;
     const prevWeeksUnpaidPkr = round2(Number(ww.prev_weeks_unpaid_pkr || 0));
-    const prevWeeksReadyPkr = (requestWindowOpen && (targetPkr <= 0 || prevWeeksUnpaidPkr + 1e-6 >= targetPkr))
+    const completedPendingPkr = round2(Number(ww.completed_pending_pkr != null ? ww.completed_pending_pkr : ((targetPkr <= 0 || prevWeeksUnpaidPkr + 1e-6 >= targetPkr) ? prevWeeksUnpaidPkr : 0)));
+    const prevWeeksReadyPkr = (requestWindowOpen && completedPendingPkr > 0 && (targetPkr <= 0 || completedPendingPkr + 1e-6 >= targetPkr))
       ? round2(Number(ww.available_pkr || 0))
       : 0;
-    // When 2-day Mon-Tue window expired or prior week was below target, unpaid prior weeks attach directly into this week's combined count!
+    // Active week bar ONLY includes current week + incomplete (< target) carry-over. Completed prior weeks stay in separate Pending Payment!
     const earnedPkr = round2(Number(ww.combined_week_pkr != null ? ww.combined_week_pkr : (thisWeekOnlyPkr + carriedOverPkr)));
     const reached = targetPkr > 0 ? (earnedPkr + 1e-6 >= targetPkr) : (earnedPkr > 0);
     const remainingPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - earnedPkr)) : 0;
@@ -9413,12 +9438,11 @@ app.get('/api/sms/period-stats', (req, res) => {
       .filter(p => ['paid', 'completed'].includes(String(p.status || '').toLowerCase()) && String(p.tracked_week_start || '') === weekStartStr)
       .reduce((acc, p) => acc + payoutPkrVal(p), 0));
     const pendingReqCount = clientWeeklyPayouts.filter(p => ['pending', 'approved'].includes(String(p.status || '').toLowerCase())).length;
+    const pendingReqPkr = round2(Number(ww.pending_pkr || 0));
 
     let wtStatus = 'tracking';
     if (earnedPkr > 0 && paidWeekPkr >= earnedPkr - 0.01 && carriedOverPkr <= 0.01) wtStatus = 'paid';
     else if (paidWeekPkr > 0) wtStatus = 'partial';
-    else if (pendingReqCount > 0) wtStatus = 'pending';
-    else if (prevWeeksReadyPkr > 0 && requestWindowOpen) wtStatus = 'window_open';
     else if (carriedOverPkr > 0.01) wtStatus = 'rolled_over';
     else if (reached) wtStatus = 'reached';
 
@@ -9441,6 +9465,9 @@ app.get('/api/sms/period-stats', (req, res) => {
       carried_weeks_count: carriedWeeksCnt,
       combined_weeks_count: combinedWeeksCnt,
       prev_weeks_ready_pkr: prevWeeksReadyPkr,
+      completed_pending_pkr: completedPendingPkr,
+      pending_request_pkr: pendingReqPkr,
+      can_withdraw_pending: Boolean(requestWindowOpen && prevWeeksReadyPkr > 0),
       earned_usd: round4(apiWeekUsd),
       remaining_pkr: remainingPkr,
       over_pkr: overPkr,
@@ -13749,6 +13776,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   let clientTargetPkr = 0;
   let requestWindowOpen = true;
   let carriedOverPkr = 0;
+  let completedPendingPkr = 0;
+  let completedPendingUsd = 0;
   let carriedWeeksCount = 0;
   let combinedWeekPkr = thisWeekWeeklyPkr;
   let combinedWeeksCount = 1;
@@ -13759,20 +13788,22 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     clientTargetPkr = getAgentClientWeeklyTargetInfo(clAgentId).target_pkr;
     requestWindowOpen = (dayOffsetNow === 0 || dayOffsetNow === 1); // Strictly 2 days per week (Mon & Tue UTC)
 
-    if (requestWindowOpen) {
-      if (clientTargetPkr > 0 && prevWeeksFreePkr + 1e-6 < clientTargetPkr) {
-        // Prior completed week(s) still below fixed target -> cannot request yet; rolls into active week to keep adding
-        weeklyAvailableUsd = 0;
-        weeklyAvailablePkr = 0;
-        carriedOverPkr = prevWeeksFreePkr;
-      } else {
-        carriedOverPkr = 0;
-      }
-    } else {
-      // Wed–Sun: 2-day request window has closed -> unrequested balance attaches to current week for combined counting
+    if (clientTargetPkr > 0 && prevWeeksFreePkr + 1e-6 < clientTargetPkr) {
+      // Prior completed week(s) still below fixed target -> carry forward into current week until target is met
       weeklyAvailableUsd = 0;
       weeklyAvailablePkr = 0;
       carriedOverPkr = prevWeeksFreePkr;
+      completedPendingPkr = 0;
+      completedPendingUsd = 0;
+    } else {
+      // Prior week(s) completed the target (>= target_pkr): keep isolated in Pending Payment, NEVER merge back into Monday's fresh progress bar!
+      carriedOverPkr = 0;
+      completedPendingPkr = prevWeeksFreePkr;
+      completedPendingUsd = prevWeeksFreeUsd;
+      if (!requestWindowOpen) {
+        weeklyAvailableUsd = 0;
+        weeklyAvailablePkr = 0;
+      }
     }
 
     combinedWeekPkr = round2(thisWeekWeeklyPkr + carriedOverPkr);
@@ -13834,6 +13865,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     next_window_end: nextWindowEndYmd,
     prev_weeks_unpaid_pkr: prevWeeksFreePkr,
     pending_unpaid_pkr: prevWeeksFreePkr,
+    completed_pending_pkr: completedPendingPkr,
+    completed_pending_usd: completedPendingUsd,
     carried_over_pkr: carriedOverPkr,
     carried_weeks_count: carriedWeeksCount,
     combined_week_pkr: combinedWeekPkr,
@@ -13904,9 +13937,98 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
 app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], requireAuth, (req, res) => {
   const sessionUser = req.sessionUser;
   const sRole = (sessionUser.role || '').toLowerCase();
+  const isOwner = sRole === 'owner' || sRole === 'admin';
   const userId = Number(sessionUser.id);
 
+  // Compute full internal wallet separation first so frozen Monthly {W} ledger NEVER leaks into Weekly
   const w = computeUserSplitWallets(sessionUser);
+  const wnAllowed = isOwner || hasWhitenoiseAccess(sessionUser);
+
+  if (!wnAllowed) {
+    const ww = w.weekly_wallet;
+    const wkTerm = w.holdSummary?.by_payterm?.Weekly || { ...PAYTERM_DEFINITIONS.Weekly, sms_count: 0, cleared_usd: 0, held_usd: 0, cleared_pkr: 0, held_pkr: 0, next_release_at: null };
+    const scopedHoldSummary = {
+      cleared_usd: round4(Number(wkTerm.cleared_usd) || 0),
+      held_usd: round4(Number(wkTerm.held_usd) || 0),
+      cleared_pkr: round2(Number(wkTerm.cleared_pkr) || 0),
+      held_pkr: round2(Number(wkTerm.held_pkr) || 0),
+      whitenoise_usd: 0,
+      whitenoise_held_usd: 0,
+      whitenoise_cleared_usd: 0,
+      whitenoise_pkr: 0,
+      whitenoise_held_pkr: 0,
+      whitenoise_cleared_pkr: 0,
+      whitenoise_sms_count: 0,
+      monthly_cycle: null,
+      monthly_cycles: [],
+      completed_cycles: [],
+      next_release_date: ww.next_monday_date || null,
+      by_payterm: { Weekly: wkTerm }
+    };
+    const disabledMonthlyWallet = {
+      payout_type: 'monthly',
+      enabled: false,
+      schedule: '',
+      hold_days: 0,
+      cycle_days: 0,
+      days_remaining: 0,
+      sms_count: 0,
+      earned_usd: 0,
+      earned_pkr: 0,
+      cleared_usd: 0,
+      held_usd: 0,
+      cleared_pkr: 0,
+      held_pkr: 0,
+      paid_usd: 0,
+      paid_pkr: 0,
+      pending_usd: 0,
+      pending_pkr: 0,
+      balance_usd: 0,
+      balance_pkr: 0,
+      available_usd: 0,
+      available_pkr: 0,
+      is_matured: false,
+      cycle_start: '',
+      cycle_end: '',
+      clear_date: '',
+      monthly_cycles: [],
+      completed_cycles: []
+    };
+    const nonWnPayouts = (w.userPayouts || []).filter(p => getPayoutRequestType(p) !== 'monthly');
+    return res.json({
+      success: true,
+      role: sessionUser.role,
+      username: sessionUser.username,
+      user_id: userId,
+      preferred_currency: sRole === 'client' ? 'PKR' : 'USD',
+      usd_to_pkr_rate: w.fxRate,
+      total_earned: round4(ww.earned_usd),
+      total_paid: round4(ww.paid_usd),
+      pending_hold: round4(ww.pending_usd),
+      available_balance: round4(ww.available_usd),
+      balance: round4(ww.balance_usd),
+      main_balance: round4(ww.balance_usd),
+      ledger_balance: round4(ww.balance_usd),
+      total_earned_pkr: round2(ww.earned_pkr),
+      total_paid_pkr: round2(ww.paid_pkr),
+      pending_hold_pkr: round2(ww.pending_pkr),
+      available_balance_pkr: round2(ww.available_pkr),
+      balance_pkr: round2(ww.balance_pkr),
+      main_balance_pkr: round2(ww.balance_pkr),
+      weekly_wallet: ww,
+      monthly_wallet: disabledMonthlyWallet,
+      payterm_schedules: { Weekly: PAYTERM_DEFINITIONS.Weekly },
+      hold_summary: scopedHoldSummary,
+      monthly_cycle: null,
+      monthly_cycles: [],
+      completed_cycles: [],
+      monthly30_5: null,
+      whitenoise_access: false,
+      ...(sRole === 'agent' ? { weekly_target: getAgentClientWeeklyPkrStats(userId) } : {}),
+      payouts: nonWnPayouts
+    });
+  }
+
   const mcLive = w.holdSummary.monthly_cycle || getMonthlyCycleConfig();
   const dynamicPaytermSchedules = {
     ...PAYTERM_DEFINITIONS,
@@ -13947,7 +14069,7 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
     monthly_cycles: w.holdSummary.monthly_cycles || [],
     completed_cycles: w.holdSummary.completed_cycles || [],
     monthly30_5: getMonthly30_5ScheduleInfo(w.holdSummary),
-    whitenoise_access: hasWhitenoiseAccess(sessionUser),
+    whitenoise_access: true,
     ...(sRole === 'agent' ? { weekly_target: getAgentClientWeeklyPkrStats(userId) } : {}),
     payouts: w.userPayouts
   });
@@ -15620,6 +15742,14 @@ function registerPaginatedCrud(routePath, tableName) {
           return u === myU || Number(p.client_id) === Number(sessionUser.id) || Number(p.user_id) === Number(sessionUser.id);
         });
       }
+      if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+        data = data.filter(p => {
+          if (!p) return false;
+          const pt = String(p.payout_type || '').trim().toLowerCase();
+          const sc = String(p.schedule || p.payterm || '').trim().toLowerCase();
+          return pt !== 'monthly' && !sc.includes('monthly');
+        });
+      }
     } else if (tableName === 'bank_accounts') {
       if (isAgent) {
         data = data.filter(b => Number(b.agent_id) === Number(sessionUser.id));
@@ -15823,7 +15953,10 @@ function registerPaginatedCrud(routePath, tableName) {
         copy.status = rawSt || 'active';
         if (!copy.chat_id && chatIdById.has(Number(copy.id))) copy.chat_id = chatIdById.get(Number(copy.id));
         if (!copy.agent_username && copy.agent_id) copy.agent_username = agMap.get(Number(copy.agent_id)) || `agent_${copy.agent_id}`;
-        return isOwner ? safeClientForOwner(copy) : safeUser(copy);
+        if (isOwner) return safeClientForOwner(copy);
+        const safeCl = safeUser(copy);
+        safeCl.effective_whitenoise_access = hasWhitenoiseAccess({ ...copy, role: 'Client' });
+        return safeCl;
       });
     } else if (tableName === 'payout_requests') {
       slice = slice.map(item => {
@@ -16135,7 +16268,7 @@ function registerPaginatedCrud(routePath, tableName) {
         if (payoutType === 'monthly') {
           const mw = splitWallets.monthly_wallet;
           const mLabel = mw.schedule || 'Monthly (30/5) {W}';
-          const canUseMonthly = hasWhitenoiseAccess(sessionUser) || mw.earned_usd > 0 || mw.earned_pkr > 0;
+          const canUseMonthly = isOwner || hasWhitenoiseAccess(sessionUser);
           if (!canUseMonthly) {
             return res.status(403).json({ error: `${mLabel} payout is not enabled for your account.` });
           }
@@ -16616,6 +16749,7 @@ function registerPaginatedCrud(routePath, tableName) {
       }
     }
 
+    let pendingReceiptBroadcast = null;
     if (tableName === 'payout_requests' && (updates.status === 'paid' || updates.status === 'completed')) {
       const prevStatus = existing ? existing.status : null;
       if (prevStatus !== 'paid' && prevStatus !== 'completed') {
@@ -16656,17 +16790,30 @@ function registerPaginatedCrud(routePath, tableName) {
             return res.status(409).json({ error: 'Target user not found for payout deduction' });
           }
         }
-        updates.paid_at = new Date().toISOString();
+        const paidNowIso = new Date().toISOString();
+        updates.paid_at = paidNowIso;
         updates.paid_by_username = sessionUser.username;
         updates.paid_by_role = sessionUser.role;
+        updates.receipt_seen = false;
+        updates.receipt_created_at = paidNowIso;
+        if (updates.txid !== undefined) {
+          updates.txid = String(updates.txid || '').trim().slice(0, 120);
+        }
+        const safeProofRe = new RegExp(`^\\/api\\/payout-requests\\/${Number(existing.id)}\\/proof-image(\\?v=\\d+)?$`);
+        if (updates.proof_url !== undefined) {
+          const rawProof = String(updates.proof_url || '').trim();
+          updates.proof_url = safeProofRe.test(rawProof) ? rawProof : (existing.proof_url || '');
+        }
+        const finalTxid = String(updates.txid !== undefined ? updates.txid : (existing.txid || existing.transaction_id || '')).trim();
+        const finalProofUrl = String(updates.proof_url || existing.proof_url || '').trim();
 
         // Automatically record into credit_notes
         try {
           const creditNotes = readDb('credit_notes') || [];
           creditNotes.unshift({
             id: nextId(creditNotes, 'credit_notes'),
-            date: new Date().toISOString(),
-            created: new Date().toISOString(),
+            date: paidNowIso,
+            created: paidNowIso,
             agent_id: existing.agent_id || (targetRole === 'agent' ? existing.user_id : null),
             client_id: existing.client_id || (targetRole === 'client' ? existing.user_id : null),
             user_id: existing.user_id || null,
@@ -16686,7 +16833,30 @@ function registerPaginatedCrud(routePath, tableName) {
           console.error('Failed to log credit note:', cnErr);
         }
 
-        const displayAmt = existingCur === 'PKR' ? `Rs. ${cleanMoneyStr(pkrAmt, 4)} PKR` : `$${cleanMoneyStr(amt, 2)}`;
+        const displayAmt = existingCur === 'PKR' ? `Rs. ${cleanMoneyStr(pkrAmt, 2)} PKR` : `$${cleanMoneyStr(amt, 2)}`;
+        const siteCfg = readDb('settings') || {};
+        const brandName = String(siteCfg.site_name || 'HUMAX SMS').trim() || 'HUMAX SMS';
+        const receiptObj = {
+          id: Number(existing.id),
+          payout_id: Number(existing.id),
+          recipient_role: targetRole,
+          recipient_id: existing.user_id || existing.client_id || existing.agent_id || null,
+          recipient_username: existing.username || existing.user || '',
+          amount: amt,
+          amount_pkr: pkrAmt,
+          currency: existingCur,
+          amount_display: displayAmt,
+          method: String(existing.method || existing.mode || 'Direct Transfer'),
+          wallet: String(existing.wallet || existing.account || existing.address || ''),
+          txid: finalTxid || 'Settled',
+          proof_url: finalProofUrl,
+          paid_at: paidNowIso,
+          paid_by_username: sessionUser.username,
+          brand_name: brandName,
+          brand_logo: String(siteCfg.logo_url || '')
+        };
+        pendingReceiptBroadcast = receiptObj;
+
         // Instant notification to requester
         sendInstantNotification({
           recipient_role: targetRole,
@@ -16700,7 +16870,13 @@ function registerPaginatedCrud(routePath, tableName) {
           status: 'paid',
           actor_role: sessionUser.role,
           actor_name: sessionUser.username,
-          metadata: { payout_id: existing.id, amount: amt, currency: existingCur }
+          metadata: {
+            payout_id: existing.id,
+            amount: amt,
+            currency: existingCur,
+            txid: finalTxid || '',
+            proof_url: finalProofUrl
+          }
         });
         if (targetRole === 'agent') {
           sendInstantNotification({
@@ -16742,6 +16918,15 @@ function registerPaginatedCrud(routePath, tableName) {
     writeDb(tableName, data);
     if (tableName === 'payout_requests') {
       periodStatsCache.clear();
+      if (pendingReceiptBroadcast) {
+        broadcastWs({
+          type: 'payout_cleared',
+          recipient_role: pendingReceiptBroadcast.recipient_role,
+          recipient_id: pendingReceiptBroadcast.recipient_id,
+          recipient_username: pendingReceiptBroadcast.recipient_username,
+          receipt: pendingReceiptBroadcast
+        });
+      }
     }
     if (tableName === 'agents') {
       const aid = Number(data[idx].id || id);
@@ -16749,12 +16934,14 @@ function registerPaginatedCrud(routePath, tableName) {
         broadcastMethodVaultAccessForAgent(aid, Boolean(data[idx].method_vault_access));
       }
       if ('whitenoise_access' in updates) {
+        periodStatsCache.clear();
         broadcastWhitenoiseAccessForAgent(aid, Boolean(data[idx].whitenoise_access));
       }
       if ('app_links_access' in updates) {
         broadcastAppLinksAccessForAgent(aid, Boolean(data[idx].app_links_access));
       }
     } else if (tableName === 'clients' && (('whitenoise_access' in updates) || ('app_links_access' in updates))) {
+      if ('whitenoise_access' in updates) periodStatsCache.clear();
       broadcastClientFeatureAccess(data[idx], {
         whitenoise: 'whitenoise_access' in updates,
         appLinks: 'app_links_access' in updates
@@ -19798,6 +19985,186 @@ app.delete('/api/announcements', requireApiRole(['owner', 'admin']), (req, res) 
 
 registerPaginatedCrud('firewall/events', 'firewall_events');
 registerPaginatedCrud('rate-limits', 'rate_limits');
+
+// ── Payout Proof Image Upload, Authenticated Proof View & Live Unseen Receipts ──
+const PAYOUT_PROOFS_DIR = path.join(DATA_DIR, 'payout_proofs');
+if (!fs.existsSync(PAYOUT_PROOFS_DIR)) {
+  try { fs.mkdirSync(PAYOUT_PROOFS_DIR, { recursive: true }); } catch (_) {}
+}
+const payoutProofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 }
+});
+
+function isPayoutRecipientMatch(sessionUser, payoutRec) {
+  if (!sessionUser || !payoutRec) return false;
+  const sRole = normRole(sessionUser.role);
+  const pRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
+  if (pRole && pRole !== sRole) return false;
+  const sId = Number(sessionUser.id);
+  const pIds = [payoutRec.user_id, payoutRec.client_id, payoutRec.agent_id]
+    .filter(v => v != null && v !== '')
+    .map(v => Number(v));
+  if (pIds.includes(sId)) return true;
+  const sUser = String(sessionUser.username || '').trim().toLowerCase();
+  const pUser = String(payoutRec.username || payoutRec.user || payoutRec.recipient_username || '').trim().toLowerCase();
+  return Boolean(sUser && pUser && sUser === pUser);
+}
+
+function canManagePayoutProof(sessionUser, payoutRec) {
+  if (!sessionUser || !payoutRec) return false;
+  const sRole = normRole(sessionUser.role);
+  if (sRole === 'owner') return true;
+  if (sRole === 'agent') {
+    const pRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
+    if (pRole !== 'client') return false;
+    if (Number(payoutRec.agent_id) === Number(sessionUser.id)) return true;
+    const cl = (readDb('clients') || []).find(c =>
+      Number(c.id) === Number(payoutRec.client_id || payoutRec.user_id) ||
+      (payoutRec.username && String(c.username || '').trim().toLowerCase() === String(payoutRec.username || '').trim().toLowerCase())
+    );
+    return Boolean(cl && Number(cl.agent_id) === Number(sessionUser.id));
+  }
+  return false;
+}
+
+function buildPayoutReceiptPayload(payoutRec) {
+  const fx = Number(payoutRec.fx_usd_to_pkr) || getUsdToPkrRate();
+  const cur = String(payoutRec.currency || 'USD').toUpperCase();
+  const amt = Number(payoutRec.amount || 0);
+  const pkrAmt = cur === 'PKR' ? round2(amt) : round2(amt * fx);
+  const displayAmt = cur === 'PKR' ? `Rs. ${cleanMoneyStr(pkrAmt, 2)} PKR` : `$${cleanMoneyStr(amt, 2)}`;
+  const siteCfg = readDb('settings') || {};
+  const brandName = String(siteCfg.site_name || 'HUMAX SMS').trim() || 'HUMAX SMS';
+  return {
+    id: Number(payoutRec.id),
+    payout_id: Number(payoutRec.id),
+    recipient_role: normRole(payoutRec.role || payoutRec.recipient_role || ''),
+    recipient_id: payoutRec.user_id || payoutRec.client_id || payoutRec.agent_id || null,
+    recipient_username: String(payoutRec.username || payoutRec.user || payoutRec.recipient_username || ''),
+    amount: amt,
+    amount_pkr: pkrAmt,
+    currency: cur,
+    amount_display: displayAmt,
+    method: String(payoutRec.method || payoutRec.mode || 'Direct Transfer'),
+    wallet: String(payoutRec.wallet || payoutRec.account || payoutRec.address || ''),
+    txid: String(payoutRec.txid || payoutRec.transaction_id || 'Settled').trim() || 'Settled',
+    proof_url: String(payoutRec.proof_url || ''),
+    paid_at: String(payoutRec.paid_at || payoutRec.timestamp || ''),
+    paid_by_username: String(payoutRec.paid_by_username || ''),
+    brand_name: brandName,
+    brand_logo: String(siteCfg.logo_url || '')
+  };
+}
+
+app.get('/api/payout-requests/unseen-receipts', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  const sRole = normRole(sessionUser.role);
+  if (sRole === 'owner') return res.json({ success: true, receipts: [] });
+  const payouts = readDb('payout_requests') || [];
+  const unseen = payouts
+    .filter(p => {
+      if (!p) return false;
+      const st = String(p.status || '').toLowerCase();
+      if (st !== 'paid' && st !== 'completed') return false;
+      if (p.receipt_seen !== false) return false;
+      return isPayoutRecipientMatch(sessionUser, p);
+    })
+    .slice(0, 10)
+    .map(buildPayoutReceiptPayload);
+  res.json({ success: true, receipts: unseen });
+});
+
+app.post('/api/payout-requests/:id/receipt-seen', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid payout ID' });
+  const payouts = readDb('payout_requests') || [];
+  const idx = payouts.findIndex(p => Number(p.id) === id);
+  if (idx === -1) return res.status(404).json({ error: 'Payout request not found' });
+  const rec = payouts[idx];
+  if (normRole(req.sessionUser.role) !== 'owner' && !isPayoutRecipientMatch(req.sessionUser, rec)) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  payouts[idx] = { ...rec, receipt_seen: true, receipt_seen_at: new Date().toISOString() };
+  writeDb('payout_requests', payouts);
+  res.json({ success: true });
+});
+
+app.post('/api/payout-requests/:id/proof', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid payout ID' });
+  const payouts = readDb('payout_requests') || [];
+  const idx = payouts.findIndex(p => Number(p.id) === id);
+  if (idx === -1) return res.status(404).json({ error: 'Payout request not found' });
+  const rec = payouts[idx];
+  if (!canManagePayoutProof(req.sessionUser, rec)) {
+    return res.status(403).json({ error: 'Only Owner or the managing Agent can attach proof for this payout.' });
+  }
+
+  payoutProofUpload.single('proof')(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      if (uploadErr.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ error: 'Proof image too large (max 5 MB).' });
+      }
+      return res.status(400).json({ error: uploadErr.message || 'Proof upload failed.' });
+    }
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: 'Please select a valid proof image file.' });
+    }
+    const detected = detectChatImageType(req.file.buffer);
+    if (!detected) {
+      return res.status(400).json({ error: 'Unsupported image format. Only JPG, PNG, WebP, or GIF allowed.' });
+    }
+    try {
+      await fs.promises.mkdir(PAYOUT_PROOFS_DIR, { recursive: true });
+      const fileName = `proof_${id}_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;
+      const absTarget = path.join(PAYOUT_PROOFS_DIR, fileName);
+      await fs.promises.writeFile(absTarget, req.file.buffer);
+
+      const latestPayouts = readDb('payout_requests') || [];
+      const latestIdx = latestPayouts.findIndex(p => Number(p.id) === id);
+      if (latestIdx === -1) {
+        try { await fs.promises.unlink(absTarget); } catch (_) {}
+        return res.status(404).json({ error: 'Payout request not found' });
+      }
+      const oldFile = latestPayouts[latestIdx].proof_filename ? path.basename(String(latestPayouts[latestIdx].proof_filename)) : '';
+      if (oldFile && oldFile !== fileName) {
+        try { await fs.promises.unlink(path.join(PAYOUT_PROOFS_DIR, oldFile)); } catch (_) {}
+      }
+      const proofUrl = `/api/payout-requests/${id}/proof-image?v=${Date.now()}`;
+      latestPayouts[latestIdx] = {
+        ...latestPayouts[latestIdx],
+        proof_filename: fileName,
+        proof_mime: detected.mime,
+        proof_url: proofUrl
+      };
+      writeDb('payout_requests', latestPayouts);
+      res.json({ success: true, proof_url: proofUrl, filename: fileName });
+    } catch (err) {
+      console.error('Payout proof upload error:', err);
+      res.status(500).json({ error: 'Failed to save payment proof image.' });
+    }
+  });
+});
+
+app.get('/api/payout-requests/:id/proof-image', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid payout ID' });
+  const payouts = readDb('payout_requests') || [];
+  const rec = payouts.find(p => Number(p.id) === id);
+  if (!rec || !rec.proof_filename) return res.status(404).json({ error: 'Payment proof not found' });
+  const allowed = canManagePayoutProof(req.sessionUser, rec) || isPayoutRecipientMatch(req.sessionUser, rec);
+  if (!allowed) return res.status(403).json({ error: 'Access denied' });
+  const safeName = path.basename(String(rec.proof_filename));
+  const absFile = path.join(PAYOUT_PROOFS_DIR, safeName);
+  if (!absFile.startsWith(PAYOUT_PROOFS_DIR + path.sep) || !fs.existsSync(absFile)) {
+    return res.status(404).json({ error: 'Payment proof file missing' });
+  }
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  if (rec.proof_mime) res.type(rec.proof_mime);
+  res.sendFile(absFile);
+});
+
 registerPaginatedCrud('payout-requests', 'payout_requests');
 registerPaginatedCrud('bank-accounts', 'bank_accounts');
 registerPaginatedCrud('number-transfers', 'number_transfers');
@@ -21812,9 +22179,15 @@ app.get('/api/agent/:agent_id/earnings', requireAuth, (req, res) => {
 
   const agents = readDb('agents') || [];
   const agent = agents.find(a => String(a.id) === aid);
+  const agentHasWn = hasWhitenoiseAccess(agent ? { ...agent, role: 'Agent' } : { role: 'Agent', id: Number(aid) });
 
   const sms = readDb('sms_log') || [];
-  const mySms = sms.filter(s => Number(s.agent_id) === Number(aid));
+  let mySms = sms.filter(s => Number(s.agent_id) === Number(aid));
+  if (!agentHasWn) {
+    const wnRangesMap = buildRangesLookupMap();
+    const wnTags = getWhitenoiseProviderTags();
+    mySms = mySms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
+  }
 
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
@@ -21856,11 +22229,16 @@ app.get('/api/agent/:agent_id/earnings', requireAuth, (req, res) => {
   const previousSettledEarnings = sumProfit(previousSettledSms);
 
   const allPayouts = readDb('payout_requests') || [];
-  const agentPayouts = allPayouts.filter(p => String(p.agent_id) === aid && p.status !== 'rejected');
-  const totalPayoutsDeducted = agentPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-  const agentBaseBal = Number(agent?.balance || 0);
-  const mainBalance = Math.max(0, Math.round((agentBaseBal + previousSettledEarnings - totalPayoutsDeducted) * 100) / 100);
+  let mainBalance;
+  if (!agentHasWn) {
+    const split = computeUserSplitWallets({ role: 'Agent', id: Number(aid), username: agent?.username || sessionUser.username }, allPayouts, now);
+    mainBalance = round2(split?.weekly_wallet?.balance_usd || 0);
+  } else {
+    const agentPayouts = allPayouts.filter(p => String(p.agent_id) === aid && p.status !== 'rejected');
+    const totalPayoutsDeducted = agentPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const agentBaseBal = Number(agent?.balance || 0);
+    mainBalance = Math.max(0, Math.round((agentBaseBal + previousSettledEarnings - totalPayoutsDeducted) * 100) / 100);
+  }
 
   const chartData = [];
   const history = [];
@@ -21965,10 +22343,16 @@ app.get('/api/client/:client_id/earnings', requireAuth, (req, res) => {
     return res.status(403).json({ error: 'Forbidden. You can only access your own client earnings.' });
   }
 
+  const clientHasWn = hasWhitenoiseAccess({ ...client, role: 'Client' });
   const sms = readDb('sms_log') || [];
-  const clientSms = sms.filter(s => {
+  let clientSms = sms.filter(s => {
     return String(s.client_id) === cid || String(s.client) === cid || (client && (s.client === client.username || s.user === client.username));
   });
+  if (!clientHasWn) {
+    const wnRangesMap = buildRangesLookupMap();
+    const wnTags = getWhitenoiseProviderTags();
+    clientSms = clientSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
+  }
 
   const fxRate = getUsdToPkrRate();
   const sumClientPayout = (records) => Math.round(records.reduce((acc, r) => acc + (Number(r.client_payout != null ? r.client_payout : (r.client_rate || r.payout || 0)) || 0), 0) * 100) / 100;
@@ -22003,30 +22387,39 @@ app.get('/api/client/:client_id/earnings', requireAuth, (req, res) => {
   const previousSettledEarningsPkr = sumClientPayoutPkr(previousSettledSms);
 
   const allPayouts = readDb('payout_requests') || [];
-  const clientPayouts = allPayouts.filter(p => String(p.client_id) === cid && p.status !== 'rejected');
-  const totalPayoutsDeducted = clientPayouts.reduce((sum, p) => {
-    if (String(p.currency || 'USD').toUpperCase() === 'PKR') {
-      return sum + (p.amount_usd != null ? Number(p.amount_usd) : (Number(p.amount) || 0) / (Number(p.fx_usd_to_pkr) || fxRate));
-    }
-    return sum + (Number(p.amount) || 0);
-  }, 0);
-  const totalPayoutsDeductedPkr = clientPayouts.reduce((sum, p) => {
-    if (String(p.currency || 'USD').toUpperCase() === 'PKR') return sum + (Number(p.amount) || 0);
-    return sum + ((Number(p.amount) || 0) * (Number(p.fx_usd_to_pkr) || fxRate));
-  }, 0);
-  const pendingPkr = allPayouts
-    .filter(p => String(p.client_id) === cid && (p.status === 'pending' || p.status === 'approved'))
-    .reduce((sum, p) => {
+  let mainBalance, mainBalancePkr, availableBalancePkr;
+  if (!clientHasWn) {
+    const split = computeUserSplitWallets({ role: 'Client', id: Number(cid), username: client.username, agent_id: client.agent_id }, allPayouts, now);
+    const ww = split?.weekly_wallet || {};
+    mainBalance = round2(ww.balance_usd || 0);
+    mainBalancePkr = round2(ww.balance_pkr || 0);
+    availableBalancePkr = round2(ww.available_pkr != null ? ww.available_pkr : Math.max(0, mainBalancePkr - Number(ww.pending_pkr || 0)));
+  } else {
+    const clientPayouts = allPayouts.filter(p => String(p.client_id) === cid && p.status !== 'rejected');
+    const totalPayoutsDeducted = clientPayouts.reduce((sum, p) => {
+      if (String(p.currency || 'USD').toUpperCase() === 'PKR') {
+        return sum + (p.amount_usd != null ? Number(p.amount_usd) : (Number(p.amount) || 0) / (Number(p.fx_usd_to_pkr) || fxRate));
+      }
+      return sum + (Number(p.amount) || 0);
+    }, 0);
+    const totalPayoutsDeductedPkr = clientPayouts.reduce((sum, p) => {
       if (String(p.currency || 'USD').toUpperCase() === 'PKR') return sum + (Number(p.amount) || 0);
       return sum + ((Number(p.amount) || 0) * (Number(p.fx_usd_to_pkr) || fxRate));
     }, 0);
+    const pendingPkr = allPayouts
+      .filter(p => String(p.client_id) === cid && (p.status === 'pending' || p.status === 'approved'))
+      .reduce((sum, p) => {
+        if (String(p.currency || 'USD').toUpperCase() === 'PKR') return sum + (Number(p.amount) || 0);
+        return sum + ((Number(p.amount) || 0) * (Number(p.fx_usd_to_pkr) || fxRate));
+      }, 0);
 
-  const clientBaseBal = Number(client?.balance || 0);
-  const mainBalance = Math.max(0, Math.round((clientBaseBal + previousSettledEarnings - totalPayoutsDeducted) * 100) / 100);
-  const mainBalancePkr = client?.balance_pkr != null
-    ? Math.max(0, round2(client.balance_pkr))
-    : Math.max(0, round2((clientBaseBal * fxRate) + previousSettledEarningsPkr - totalPayoutsDeductedPkr));
-  const availableBalancePkr = Math.max(0, round2(mainBalancePkr - pendingPkr));
+    const clientBaseBal = Number(client?.balance || 0);
+    mainBalance = Math.max(0, Math.round((clientBaseBal + previousSettledEarnings - totalPayoutsDeducted) * 100) / 100);
+    mainBalancePkr = client?.balance_pkr != null
+      ? Math.max(0, round2(client.balance_pkr))
+      : Math.max(0, round2((clientBaseBal * fxRate) + previousSettledEarningsPkr - totalPayoutsDeductedPkr));
+    availableBalancePkr = Math.max(0, round2(mainBalancePkr - pendingPkr));
+  }
 
   const todayStr = now.toISOString().slice(0, 10);
   const monthStartStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -28828,6 +29221,7 @@ function sendWsPayloadToSessionUser(roleLower, userId, payload) {
 }
 
 function broadcastWhitenoiseAccessForAgent(agentId, enabled) {
+  periodStatsCache.clear();
   const aid = Number(agentId);
   if (!Number.isInteger(aid) || aid <= 0) return;
   const flag = Boolean(enabled);
@@ -28888,6 +29282,7 @@ function broadcastClientFeatureAccess(clientRec, opts = {}) {
   const cid = Number(clientRec.id);
   const aid = clientRec.agent_id != null ? Number(clientRec.agent_id) : null;
   if (opts.whitenoise) {
+    periodStatsCache.clear();
     const effWn = hasWhitenoiseAccess({ role: 'Client', id: cid, agent_id: aid, whitenoise_access: clientRec.whitenoise_access });
     sendWsPayloadToSessionUser('client', cid, {
       type: 'whitenoise_access_updated',

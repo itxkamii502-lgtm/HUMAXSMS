@@ -379,7 +379,9 @@ pgDashboard = async function () {
         summaryRows: [
           { label: 'My Clients', value: clientList.length.toLocaleString(), icon: 'fa-users', page: 'my-clients' },
           { label: 'My Numbers', value: numberCount.toLocaleString(), icon: 'fa-mobile-screen', page: 'my-sms-numbers' },
-          { label: 'Monthly {W} (30d)', value: wnLast30Val.toLocaleString(), icon: 'fa-tower-cell', page: agentHasWn ? 'cdr2' : 'detailed-sms' },
+          agentHasWn
+            ? { label: 'Monthly {W} (30d)', value: wnLast30Val.toLocaleString(), icon: 'fa-tower-cell', page: 'cdr2' }
+            : { label: 'Yesterday SMS', value: yestSmsVal.toLocaleString(), icon: 'fa-chart-line', page: 'detailed-sms' },
           { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-comment-sms', page: 'detailed-sms' }
         ],
         latestRanges,

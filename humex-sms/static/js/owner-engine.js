@@ -4788,6 +4788,7 @@ async function renderPayoutRequests(activeTab = 'all') {
       apiFetch('/api/settings')
     ]);
     const rawData = result?.data || [];
+    window._zyOwnerPayoutsCache = rawData;
     const pendingList = rawData.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const paidList = rawData.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const pendingCount = pendingList.length;
@@ -4866,13 +4867,16 @@ async function renderPayoutRequests(activeTab = 'all') {
                 fmtShort(r.timestamp),
                 !isPaid ? `
                   <div style="display:inline-flex;gap:6px;justify-content:center;">
-                    <button class="sp-btn-primary" style="height:30px;padding:0 12px;font-size:12px;" onclick="approvePayout(${r.id})"><i class="fas fa-check"></i> Pay</button>
-                    <button class="btn btn-warning btn-sm" style="height:30px;padding:0 10px;font-size:12px;" onclick="markPayoutPending(${r.id})" title="Keep in Pending queue &amp; notify requester"><i class="fas fa-clock"></i> Pending</button>
+                    <button class="sp-btn-primary" style="height:30px;padding:0 12px;font-size:12px;" onclick="approvePayout(${Number(r.id)})"><i class="fas fa-check"></i> Pay</button>
+                    <button class="btn btn-warning btn-sm" style="height:30px;padding:0 10px;font-size:12px;" onclick="markPayoutPending(${Number(r.id)})" title="Keep in Pending queue &amp; notify requester"><i class="fas fa-clock"></i> Pending</button>
                   </div>
                 ` : `
-                  <button class="sp-btn-secondary" style="height:30px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick='downloadPayoutInvoice(${JSON.stringify(r)})'>
-                    <i class="fas fa-file-invoice"></i> Invoice
-                  </button>
+                  <div style="display:inline-flex;gap:6px;justify-content:center;align-items:center;">
+                    ${r.proof_url ? `<button type="button" class="sp-btn-secondary" style="height:30px;padding:0 10px;font-size:12px;display:inline-flex;align-items:center;gap:4px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${escapeHtml(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}
+                    <button class="sp-btn-secondary" style="height:30px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick="downloadPayoutInvoiceById(${Number(r.id)})">
+                      <i class="fas fa-file-invoice"></i> Invoice
+                    </button>
+                  </div>
                 `
               ];
             }),
@@ -4888,6 +4892,10 @@ async function renderPayoutRequests(activeTab = 'all') {
 }
 
 // ── PAYOUT INVOICE (PDF via print) ─────────────────────────────────
+function downloadPayoutInvoiceById(id) {
+  const rec = (window._zyOwnerPayoutsCache || []).find(x => Number(x.id) === Number(id));
+  if (rec) downloadPayoutInvoice(rec);
+}
 function downloadPayoutInvoice(r) {
   const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
   const prefix = siteName.replace(/[^A-Za-z0-9]/g, '').slice(0, 5).toUpperCase() || 'HUMAX';
@@ -5140,14 +5148,77 @@ async function submitMinPayout() {
   renderPayoutRequests();
 }
 
-async function approvePayout(id) {
+let _zyOwnerProofPicker = null;
+
+function approvePayout(id) {
+  const rec = (window._zyOwnerPayoutsCache || []).find(x => Number(x.id) === Number(id)) || { id };
+  const cur = String(rec.currency || 'USD').toUpperCase();
+  const amtTxt = cur === 'PKR' ? `Rs. ${zyFmtMoney(Number(rec.amount || 0), 2)} PKR` : `$${zyFmtMoney(Number(rec.amount || 0), 2)}`;
+  const uName = escapeHtml(rec.user || rec.username || 'Agent');
+  const methodTxt = escapeHtml(rec.method || 'Direct Transfer');
+  const walletTxt = escapeHtml(rec.wallet || rec.account || '—');
+
+  openModal('Confirm Payout & Send Receipt', `
+    <div style="background:var(--sp-bg-subtle,#f8fafc);border:1px solid var(--sp-border,#e2e8f0);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:var(--sp-text-muted,#64748b);">Recipient:</span>
+        <strong>${uName}</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:var(--sp-text-muted,#64748b);">Method / Wallet:</span>
+        <span style="text-align:right;">${methodTxt} · <code style="font-size:11.5px;">${walletTxt}</code></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;">
+        <span style="color:var(--sp-text-muted,#64748b);">Payout Amount:</span>
+        <strong style="color:#059669;font-size:15px;">${amtTxt}</strong>
+      </div>
+    </div>
+    <div class="form-group" style="margin-bottom:12px;">
+      <label class="form-label">Transaction ID / Slip Reference (Optional)</label>
+      <input type="text" id="owner-pay-txid" placeholder="e.g. TXN-849201 or Binance Hash">
+    </div>
+    <div class="form-group" style="margin-bottom:6px;">
+      <label class="form-label">Payment Proof Screenshot (Optional)</label>
+      <div id="owner-pay-proof-picker"></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-success" id="btn-owner-confirm-pay" onclick="submitApprovePayout(${Number(id)})"><i class="fas fa-check"></i> Confirm &amp; Mark Paid</button>
+    </div>
+  `);
+  _zyOwnerProofPicker = typeof window.zyInitPayoutProofPicker === 'function'
+    ? window.zyInitPayoutProofPicker('owner-pay-proof-picker')
+    : null;
+}
+
+async function submitApprovePayout(id) {
+  const txid = (document.getElementById('owner-pay-txid')?.value || '').trim();
+  const btn = document.getElementById('btn-owner-confirm-pay');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Processing...'; }
   try {
-    await apiFetch(`/api/payout-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'paid' }) });
-    toast('Payout marked as paid', 'success');
+    let proof_url = '';
+    const proofFile = _zyOwnerProofPicker && typeof _zyOwnerProofPicker.getFile === 'function'
+      ? _zyOwnerProofPicker.getFile()
+      : null;
+    if (proofFile && typeof window.zyUploadPayoutProofFile === 'function') {
+      proof_url = await window.zyUploadPayoutProofFile(id, proofFile);
+    }
+    await apiFetch(`/api/payout-requests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: 'paid',
+        ...(txid ? { txid } : {}),
+        ...(proof_url ? { proof_url } : {})
+      })
+    });
+    _zyOwnerProofPicker = null;
+    closeModal();
+    toast('Payout marked as paid & receipt sent!', 'success');
     renderPayoutRequests();
   } catch (err) {
     console.error('Approve payout error:', err);
-    toast('Failed to approve payout', 'error');
+    toast(err.message || 'Failed to approve payout', 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Confirm &amp; Mark Paid'; }
   }
 }
 

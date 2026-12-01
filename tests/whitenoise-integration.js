@@ -455,7 +455,7 @@ try {
   const clearYmd = new Date(Date.now() + 33 * 86400000).toISOString().slice(0, 10);
   const mcPost = await srv.api('POST', '/api/monthly-cycle', {
     cookie: own.cookie,
-    body: { start_date: startYmd, end_date: endYmd, clear_date: clearYmd }
+    body: { start_date: startYmd, end_date: endYmd, clear_date: clearYmd, auto_advance: false }
   });
   check('Owner configures Admin Monthly Cycle Window (POST /api/monthly-cycle)',
     mcPost.status === 200 &&
@@ -477,6 +477,114 @@ try {
     clPayAfterMc.data?.monthly_cycle?.clear_date === clearYmd &&
     clPayAfterMc.data?.monthly30_5?.clear_date === clearYmd &&
     Number(clPayAfterMc.data?.monthly30_5?.held_pkr || 0) > 0
+  );
+
+  // 12. Owner revokes Agent whitenoise_access while Agent & Client have live Whitenoise records/balances
+  //     and Client still has saved whitenoise_access: true -> Both immediately lose Monthly UI/API & payment cards,
+  //     DB records & Client's saved whitenoise_access flag stay preserved, and re-enabling Agent restores everything.
+  const preRevokeAgPay = await srv.api('GET', '/api/payments', { cookie: ag1Init.cookie });
+  const preRevokeClPay = await srv.api('GET', '/api/payments', { cookie: cl1.cookie });
+  const preRevokeAgHeldUsd = Number(preRevokeAgPay.data?.monthly30_5?.held_usd || preRevokeAgPay.data?.monthly_wallet?.held_usd || 0);
+  const preRevokeClHeldPkr = Number(preRevokeClPay.data?.monthly30_5?.held_pkr || preRevokeClPay.data?.monthly_wallet?.held_pkr || 0);
+  const preRevokeWnLogsCount = (ownLogsAfterMc.data?.data || []).length;
+
+  const revokeAgRes = await srv.api('PATCH', '/api/agents/1', {
+    cookie: own.cookie,
+    body: { whitenoise_access: false }
+  });
+  check('Owner revokes Agent whitenoise_access (PATCH /api/agents/1 -> false)',
+    revokeAgRes.status === 200 && revokeAgRes.data?.whitenoise_access === false
+  );
+
+  const [agMeOff, clMeOff, agPayOff, clPayOff, agCdr2Off, clCdr2Off, agPeriodOff, clPeriodOff, agEarnOff, clEarnOff, agMonthlyReqOff, clMonthlyReqOff] = await Promise.all([
+    srv.api('GET', '/api/auth/me', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/auth/me', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/payments', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/payments', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/cdr2/logs?limit=50', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/cdr2/logs?limit=50', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/sms/period-stats', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/sms/period-stats?client_id=1', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/agent/1/earnings', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/client/1/earnings', { cookie: cl1.cookie }),
+    srv.api('POST', '/api/payout-requests', { cookie: ag1Init.cookie, body: { amount: 1, payout_type: 'monthly', method: 'USDT', wallet: 'T123', role: 'Agent' } }),
+    srv.api('POST', '/api/payout-requests', { cookie: cl1.cookie, body: { amount: 100, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', wallet: '03001234567', role: 'Client' } })
+  ]);
+
+  check('Owner revoking Agent whitenoise_access disables both Agent & downline Client /api/auth/me + CDR2 + Monthly payouts (403)',
+    agMeOff.status === 200 && agMeOff.data?.whitenoise_access === false &&
+    clMeOff.status === 200 && clMeOff.data?.whitenoise_access === false &&
+    agCdr2Off.status === 403 && clCdr2Off.status === 403 &&
+    agMonthlyReqOff.status === 403 && clMonthlyReqOff.status === 403
+  );
+
+  check('Agent & Client /api/payments completely hide Monthly cards, cycles, hold counts & payterm schedules when disabled',
+    agPayOff.status === 200 && agPayOff.data?.whitenoise_access === false &&
+    agPayOff.data?.monthly30_5 === null && agPayOff.data?.monthly_cycle === null &&
+    Array.isArray(agPayOff.data?.monthly_cycles) && agPayOff.data.monthly_cycles.length === 0 &&
+    Number(agPayOff.data?.monthly_wallet?.held_usd || 0) === 0 &&
+    Number(agPayOff.data?.monthly_wallet?.available_usd || 0) === 0 &&
+    Number(agPayOff.data?.hold_summary?.whitenoise_sms_count || 0) === 0 &&
+    agPayOff.data?.payterm_schedules?.Monthly === undefined &&
+    clPayOff.status === 200 && clPayOff.data?.whitenoise_access === false &&
+    clPayOff.data?.monthly30_5 === null && clPayOff.data?.monthly_cycle === null &&
+    Array.isArray(clPayOff.data?.monthly_cycles) && clPayOff.data.monthly_cycles.length === 0 &&
+    Number(clPayOff.data?.monthly_wallet?.held_pkr || 0) === 0 &&
+    Number(clPayOff.data?.monthly_wallet?.available_pkr || 0) === 0 &&
+    Number(clPayOff.data?.hold_summary?.whitenoise_sms_count || 0) === 0 &&
+    clPayOff.data?.payterm_schedules?.Monthly === undefined
+  );
+
+  check('Period stats & earnings exclude Whitenoise SMS and frozen balances while revoked',
+    Number(agPeriodOff.data?.whitenoise_last_30_days || 0) === 0 &&
+    Number(clPeriodOff.data?.whitenoise_last_30_days || 0) === 0 &&
+    Number(agPeriodOff.data?.whitenoise_today || 0) === 0 &&
+    Number(clPeriodOff.data?.whitenoise_today || 0) === 0 &&
+    Number(agEarnOff.data?.main_balance || 0) === Math.round(Number(agPayOff.data?.weekly_wallet?.balance_usd || 0) * 100) / 100 &&
+    Number(clEarnOff.data?.main_balance_pkr || 0) === Math.round(Number(clPayOff.data?.weekly_wallet?.balance_pkr || 0) * 100) / 100 &&
+    Number(clEarnOff.data?.available_balance_pkr || 0) === Math.round(Number(clPayOff.data?.weekly_wallet?.available_pkr || 0) * 100) / 100,
+    JSON.stringify({
+      agWn30: agPeriodOff.data?.whitenoise_last_30_days,
+      clWn30: clPeriodOff.data?.whitenoise_last_30_days,
+      agMain: agEarnOff.data?.main_balance,
+      agWwBal: agPayOff.data?.weekly_wallet?.balance_usd,
+      clMainPkr: clEarnOff.data?.main_balance_pkr,
+      clWwBalPkr: clPayOff.data?.weekly_wallet?.balance_pkr,
+      clAvailPkr: clEarnOff.data?.available_balance_pkr,
+      clWwAvailPkr: clPayOff.data?.weekly_wallet?.available_pkr
+    })
+  );
+
+  const clientsDbDuringOff = readJson(dir, 'clients') || [];
+  const cl1DbDuringOff = clientsDbDuringOff.find(c => Number(c.id) === 1);
+  const smsDbDuringOff = readJson(dir, 'sms_log') || [];
+  const wnDbRowsDuringOff = smsDbDuringOff.filter(s => s && (s.is_whitenoise === true || s.whitenoise_sms_id != null));
+  check('DB preserves Client saved whitenoise_access flag and historical Whitenoise SMS records while revoked',
+    cl1DbDuringOff?.whitenoise_access === true &&
+    wnDbRowsDuringOff.length >= preRevokeWnLogsCount && preRevokeWnLogsCount > 0
+  );
+
+  // Re-enable Agent whitenoise_access -> Client automatically regains access + all preserved balances & logs
+  const restoreAgRes = await srv.api('PATCH', '/api/agents/1', {
+    cookie: own.cookie,
+    body: { whitenoise_access: true }
+  });
+  const [agMeOn, clMeOn, agPayOn, clPayOn, clCdr2On] = await Promise.all([
+    srv.api('GET', '/api/auth/me', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/auth/me', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/payments', { cookie: ag1Init.cookie }),
+    srv.api('GET', '/api/payments', { cookie: cl1.cookie }),
+    srv.api('GET', '/api/cdr2/logs?limit=50', { cookie: cl1.cookie })
+  ]);
+  check('Re-enabling Agent whitenoise_access automatically restores downline Client access & preserved Monthly balances/logs',
+    restoreAgRes.status === 200 && restoreAgRes.data?.whitenoise_access === true &&
+    agMeOn.data?.whitenoise_access === true &&
+    clMeOn.data?.whitenoise_access === true &&
+    agPayOn.data?.whitenoise_access === true &&
+    clPayOn.data?.whitenoise_access === true &&
+    Number(agPayOn.data?.monthly30_5?.held_usd || agPayOn.data?.monthly_wallet?.held_usd || 0) === preRevokeAgHeldUsd &&
+    Number(clPayOn.data?.monthly30_5?.held_pkr || clPayOn.data?.monthly_wallet?.held_pkr || 0) === preRevokeClHeldPkr &&
+    clCdr2On.status === 200 && (clCdr2On.data?.data || []).length > 0
   );
 } finally {
   await srv.stop();

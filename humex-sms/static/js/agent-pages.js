@@ -1617,6 +1617,7 @@ async function zySaveNews() {
 /* ═══ MY CLIENTS ════════════════════════════════════════════ */
 async function pgMyClients() {
   const c = document.getElementById('page-content');
+  window._zyRevealedClientPass = new Set();
   zyCrumb(['Users Master', 'Clients']);
   c.innerHTML = `
     <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
@@ -1626,7 +1627,10 @@ async function pgMyClients() {
         </div>
         <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">Create clients, manage their credentials, control active status, and allocate number pools.</div>
       </div>
-      <div class="page-actions" style="display:flex;gap:8px;">
+      <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="zy-clients-toggle-all-pass" class="zy-pass-header-btn" onclick="zyToggleAllClientPass(this)" title="Show or hide all client passwords">
+          <i class="fas fa-eye"></i> <span>Show All Passwords</span>
+        </button>
         <button class="btn btn-primary btn-sm" onclick="zyAddClientModal()"><i class="fas fa-user-plus"></i> Add Client</button>
       </div>
     </div>
@@ -1669,6 +1673,7 @@ async function pgMyClients() {
     const r = [
       `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasWnBadge}${hasAppLinksBadge}</span>`,
       { v: x.chat_id || '', h: chatIdHtml },
+      { v: '', h: zyBuildClientPassCellHtml(x) },
       zyEsc(x.full_name || '—'),
       zyEsc(x.email || '—'),
       zyEsc(x.phone || x.contact_no || '—'),
@@ -1682,10 +1687,157 @@ async function pgMyClients() {
   const host = document.getElementById('agt-clients-table-host');
   if (host) {
     host.innerHTML = zyDT2('dt-clients', {
-      cols: ['Username', 'Chat ID', 'Name', 'Email', 'Contact', 'Skype', 'Status', 'Actions'], rows, check: true });
+      cols: ['Username', 'Chat ID', 'Password', 'Name', 'Email', 'Contact', 'Skype', 'Status', 'Actions'],
+      sortKeys: ['username', 'chat_id', null, 'full_name', 'email', 'phone', 'skype_id', 'status', null],
+      rows,
+      check: true
+    });
     zy2Render('dt-clients');
+    zySyncShowAllPassBtn();
   }
 }
+
+function zyGetClientPasswordValue(id) {
+  const c = (ZY_CLIENTS || []).find(x => String(x.id) === String(id));
+  return c && typeof c.client_password === 'string' ? c.client_password : '';
+}
+
+function zyBuildClientPassCellHtml(client) {
+  if (!client) return '<span class="zy-client-pass-empty">—</span>';
+  const pass = typeof client.client_password === 'string' ? client.client_password : '';
+  if (!pass) {
+    return `<span class="zy-client-pass-empty" title="Password syncs automatically when client next logs in, changes password, or when updated via Edit"><i class="fas fa-lock"></i> Pending login sync</span>`;
+  }
+  const revealed = window._zyRevealedClientPass instanceof Set && window._zyRevealedClientPass.has(String(client.id));
+  return `
+    <div class="zy-client-pass-cell ${revealed ? 'is-revealed' : ''}" data-client-pass-wrap="${client.id}">
+      <span class="zy-client-pass-val monospace" data-client-pass-text="${client.id}" onclick="event.stopPropagation();zyToggleClientPass(${client.id})" title="${revealed ? 'Click to hide password' : 'Click to view password'}">${revealed ? zyEsc(pass) : '••••••••'}</span>
+      <button type="button" class="zy-pass-eye-btn" data-client-pass-eye="${client.id}" onclick="event.stopPropagation();zyToggleClientPass(${client.id})" title="${revealed ? 'Hide password' : 'Show password'}" aria-label="${revealed ? 'Hide password' : 'Show password'}">
+        <i class="fas ${revealed ? 'fa-eye-slash' : 'fa-eye'}"></i>
+      </button>
+      <button type="button" class="zy-copy-mini-btn zy-pass-copy-btn" onclick="event.stopPropagation();zyCopyClientPass(${client.id}, this)" title="Copy Password">
+        <i class="far fa-copy"></i>
+      </button>
+    </div>`;
+}
+
+function zySyncShowAllPassBtn() {
+  const btn = document.getElementById('zy-clients-toggle-all-pass');
+  if (!btn) return;
+  const withPass = (ZY_CLIENTS || []).filter(x => x && x.client_password);
+  const revealedSet = window._zyRevealedClientPass instanceof Set ? window._zyRevealedClientPass : new Set();
+  const allShown = withPass.length > 0 && withPass.every(x => revealedSet.has(String(x.id)));
+  btn.classList.toggle('is-active', allShown);
+  const ic = btn.querySelector('i');
+  const sp = btn.querySelector('span');
+  if (ic) ic.className = `fas ${allShown ? 'fa-eye-slash' : 'fa-eye'}`;
+  if (sp) sp.textContent = allShown ? 'Hide All Passwords' : 'Show All Passwords';
+}
+
+window.zyToggleClientPass = function(id) {
+  const pass = zyGetClientPasswordValue(id);
+  if (!pass) {
+    toast('Password is not synced yet. It updates automatically on client login, password change, or Edit.', 'info');
+    return;
+  }
+  if (!(window._zyRevealedClientPass instanceof Set)) window._zyRevealedClientPass = new Set();
+  const key = String(id);
+  const nextShown = !window._zyRevealedClientPass.has(key);
+  if (nextShown) window._zyRevealedClientPass.add(key);
+  else window._zyRevealedClientPass.delete(key);
+
+  const client = (ZY_CLIENTS || []).find(x => String(x.id) === key);
+  if (typeof ZYT2 !== 'undefined' && ZYT2['dt-clients'] && Array.isArray(ZYT2['dt-clients'].rows) && client) {
+    const row = ZYT2['dt-clients'].rows.find(r => String(r.__id) === key);
+    if (row && row[2]) row[2].h = zyBuildClientPassCellHtml(client);
+  }
+
+  document.querySelectorAll(`[data-client-pass-wrap="${key}"]`).forEach(wrap => {
+    wrap.classList.toggle('is-revealed', nextShown);
+    const txt = wrap.querySelector(`[data-client-pass-text="${key}"]`);
+    if (txt) {
+      txt.textContent = nextShown ? pass : '••••••••';
+      txt.title = nextShown ? 'Click to hide password' : 'Click to view password';
+    }
+    const eyeBtn = wrap.querySelector(`[data-client-pass-eye="${key}"]`);
+    if (eyeBtn) {
+      eyeBtn.title = nextShown ? 'Hide password' : 'Show password';
+      eyeBtn.setAttribute('aria-label', nextShown ? 'Hide password' : 'Show password');
+      const ic = eyeBtn.querySelector('i');
+      if (ic) ic.className = `fas ${nextShown ? 'fa-eye-slash' : 'fa-eye'}`;
+    }
+  });
+  zySyncShowAllPassBtn();
+};
+
+window.zyToggleAllClientPass = function() {
+  const withPass = (ZY_CLIENTS || []).filter(x => x && x.client_password);
+  if (!withPass.length) {
+    toast('No client passwords synced yet. They appear when clients are created, edited, or log in.', 'info');
+    return;
+  }
+  if (!(window._zyRevealedClientPass instanceof Set)) window._zyRevealedClientPass = new Set();
+  const allShown = withPass.every(x => window._zyRevealedClientPass.has(String(x.id)));
+  if (allShown) {
+    window._zyRevealedClientPass.clear();
+  } else {
+    withPass.forEach(x => window._zyRevealedClientPass.add(String(x.id)));
+  }
+  if (typeof ZYT2 !== 'undefined' && ZYT2['dt-clients'] && Array.isArray(ZYT2['dt-clients'].rows)) {
+    ZYT2['dt-clients'].rows.forEach(row => {
+      const c = (ZY_CLIENTS || []).find(x => String(x.id) === String(row.__id));
+      if (c && row[2]) row[2].h = zyBuildClientPassCellHtml(c);
+    });
+    zy2Render('dt-clients');
+  }
+  zySyncShowAllPassBtn();
+};
+
+window.zyCopyClientPass = async function(id, btnEl) {
+  const pass = zyGetClientPasswordValue(id);
+  if (!pass) {
+    toast('No password available to copy', 'info');
+    return;
+  }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(pass);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = pass;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (btnEl) {
+      const prev = btnEl.innerHTML;
+      btnEl.classList.add('is-copied');
+      btnEl.innerHTML = '<i class="fas fa-check"></i>';
+      setTimeout(() => {
+        btnEl.classList.remove('is-copied');
+        btnEl.innerHTML = prev;
+      }, 1500);
+    }
+    toast('Client password copied!', 'success');
+  } catch (e) {
+    toast('Could not copy password', 'error');
+  }
+};
+
+window.zyToggleInputPassVis = function(inputId, btnEl) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const nextType = inp.type === 'password' ? 'text' : 'password';
+  inp.type = nextType;
+  if (btnEl) {
+    const ic = btnEl.querySelector('i');
+    if (ic) ic.className = `fas ${nextType === 'text' ? 'fa-eye-slash' : 'fa-eye'}`;
+    btnEl.title = nextType === 'text' ? 'Hide password' : 'Show password';
+  }
+};
 
 window.zyGenRandomChatId = function(inputId) {
   const used = new Set((ZY_CLIENTS || []).map(c => String(c.chat_id || '').trim()).filter(Boolean));
@@ -1721,7 +1873,13 @@ function zyAddClientModal() {
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:8px;">
       <div><label class="zy-lbl">Username *</label><input class="zy-input" id="nc-user" placeholder="Minimum 6 Characters" autocomplete="off"></div>
-      <div><label class="zy-lbl">Password *</label><input class="zy-input" id="nc-pass" type="password" placeholder="Minimum 6 Characters" autocomplete="new-password"></div>
+      <div>
+        <label class="zy-lbl">Password *</label>
+        <div class="zy-pass-input-wrap">
+          <input class="zy-input" id="nc-pass" type="password" placeholder="Minimum 6 Characters" autocomplete="new-password">
+          <button type="button" class="zy-pass-eye-btn" onclick="zyToggleInputPassVis('nc-pass', this)" title="Show password"><i class="fas fa-eye"></i></button>
+        </div>
+      </div>
     </div>
     <div style="margin-bottom:8px;">
       <label class="zy-lbl">Group Chat ID (6–8 Digits — blank = Auto Generate)</label>
@@ -1905,7 +2063,10 @@ window.zyEditClientModal = async function(id) {
       <div><label class="zy-lbl">Contact No.</label><input class="zy-input" id="ec-phone" value="${zyEsc(c.phone || c.contact_no || '')}" placeholder="441768499506"></div>
     </div>
     <label class="zy-lbl">New Password (leave blank to keep current)</label>
-    <input class="zy-input" id="ec-pass" type="password" placeholder="New Password">
+    <div class="zy-pass-input-wrap">
+      <input class="zy-input" id="ec-pass" type="password" placeholder="New Password">
+      <button type="button" class="zy-pass-eye-btn" onclick="zyToggleInputPassVis('ec-pass', this)" title="Show password"><i class="fas fa-eye"></i></button>
+    </div>
     ${wnToggle}
     ${appLinksToggle}
     ${allocBlock}
@@ -1964,23 +2125,28 @@ window.zyViewClientDetails = function(id) {
   const fx = Number(window._zyAgentFxRate || 280);
   const balPkr = u.balance_pkr != null ? Number(u.balance_pkr) : (Number(u.balance || 0) * fx);
   const line = (k, v) => `<div style="font-weight:700;font-size:11.5px;color:#64748b;margin-top:8px;text-transform:uppercase;letter-spacing:0.3px;">${k}</div><div style="font-size:13px;color:var(--sp-text-primary,#0f172a);margin-bottom:4px;font-weight:500;">${zyEsc(String(v ?? '—'))}</div>`;
+  const passBlock = `<div>
+    <div style="font-weight:700;font-size:11.5px;color:#64748b;margin-top:8px;text-transform:uppercase;letter-spacing:0.3px;">Current Password</div>
+    <div style="margin-bottom:4px;">${zyBuildClientPassCellHtml(u)}</div>
+  </div>`;
   zyModal(`Client Details — ${zyEsc(u.username)}`,
     `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">` +
-    line('Username', u.username) +
-    line('Group Chat ID (6–8 Digits)', u.chat_id || 'Auto-assigned') +
-    line('Full Name', u.full_name) +
-    line('Email', u.email) +
-    line('Contact No.', u.phone || u.contact_no) +
-    line('Skype ID', u.skype_id) +
-    line('Balance (PKR)', `Rs. ${balPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR (≈ $${zyFmtMoney(Number(u.balance || 0), 2)})`) +
-    line('Bank Name', u.bank_name || '—') +
-    line('Account / IBAN', u.iban || u.account_number || '—') +
-    line('PKR Wallet (JazzCash / Easypaisa)', u.wallet || '—') +
-    line('Status', u.status || 'active') +
-    line('Assigned Numbers', u.numbers_assigned || 0) +
-    line('Monthly Route (CDR 2)', (window.ZY_WHITENOISE_ACCESS && (u.effective_whitenoise_access !== undefined ? u.effective_whitenoise_access : u.whitenoise_access))
+    `<div>${line('Username', u.username)}</div>` +
+    `<div>${line('Group Chat ID (6–8 Digits)', u.chat_id || 'Auto-assigned')}</div>` +
+    passBlock +
+    `<div>${line('Full Name', u.full_name)}</div>` +
+    `<div>${line('Email', u.email)}</div>` +
+    `<div>${line('Contact No.', u.phone || u.contact_no)}</div>` +
+    `<div>${line('Skype ID', u.skype_id)}</div>` +
+    `<div>${line('Balance (PKR)', `Rs. ${balPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR (≈ $${zyFmtMoney(Number(u.balance || 0), 2)})`)}</div>` +
+    `<div>${line('Bank Name', u.bank_name || '—')}</div>` +
+    `<div>${line('Account / IBAN', u.iban || u.account_number || '—')}</div>` +
+    `<div>${line('PKR Wallet (JazzCash / Easypaisa)', u.wallet || '—')}</div>` +
+    `<div>${line('Status', u.status || 'active')}</div>` +
+    `<div>${line('Assigned Numbers', u.numbers_assigned || 0)}</div>` +
+    `<div>${line('Monthly Route (CDR 2)', (window.ZY_WHITENOISE_ACCESS && (u.effective_whitenoise_access !== undefined ? u.effective_whitenoise_access : u.whitenoise_access))
       ? 'Enabled (CDR 2 · Monthly 30/5 {W})'
-      : (u.whitenoise_access && !window.ZY_WHITENOISE_ACCESS ? 'Paused (Owner Disabled Agent Access · Saved)' : 'Disabled')) +
+      : (u.whitenoise_access && !window.ZY_WHITENOISE_ACCESS ? 'Paused (Owner Disabled Agent Access · Saved)' : 'Disabled'))}</div>` +
     `</div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };

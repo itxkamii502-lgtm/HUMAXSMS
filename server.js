@@ -309,6 +309,54 @@ const debounceTimers = new Map();
 function readMeta() { try { return JSON.parse(fs.readFileSync(META_FILE, 'utf-8')) || {}; } catch (e) { return {}; } }
 function writeMeta(m) { try { fs.writeFileSync(META_FILE + '.tmp', JSON.stringify(m)); fs.renameSync(META_FILE + '.tmp', META_FILE); } catch (e) { console.error('meta write error', e.message); } }
 
+let _cachedClientPassKey = null;
+function getClientPassKey() {
+  if (_cachedClientPassKey) return _cachedClientPassKey;
+  if (process.env.CLIENT_PASS_KEY) {
+    _cachedClientPassKey = crypto.createHash('sha256').update(String(process.env.CLIENT_PASS_KEY)).digest();
+    return _cachedClientPassKey;
+  }
+  const meta = readMeta();
+  if (meta && typeof meta.client_pass_key === 'string' && /^[0-9a-f]{64}$/i.test(meta.client_pass_key)) {
+    _cachedClientPassKey = Buffer.from(meta.client_pass_key, 'hex');
+    return _cachedClientPassKey;
+  }
+  const keyHex = crypto.randomBytes(32).toString('hex');
+  writeMeta({ ...(meta || {}), client_pass_key: keyHex });
+  _cachedClientPassKey = Buffer.from(keyHex, 'hex');
+  return _cachedClientPassKey;
+}
+
+function encryptClientPassword(plain) {
+  const plainStr = String(plain || '').trim();
+  if (!plainStr) return '';
+  try {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', getClientPassKey(), iv);
+    const enc = Buffer.concat([cipher.update(plainStr, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+  } catch (e) {
+    return '';
+  }
+}
+
+function decryptClientPassword(encStr) {
+  if (!encStr || typeof encStr !== 'string') return '';
+  const parts = encStr.split(':');
+  if (parts.length !== 4 || parts[0] !== 'v1') return '';
+  try {
+    const iv = Buffer.from(parts[1], 'hex');
+    const tag = Buffer.from(parts[2], 'hex');
+    const data = Buffer.from(parts[3], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getClientPassKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch (e) {
+    return '';
+  }
+}
+
 function readDb(name) {
   try {
     const filePath = path.join(DATA_DIR, `${name}.json`);
@@ -755,7 +803,11 @@ function migratePlaintextPasswords() {
       rows = rows.map(r => {
         if (r && r.password && typeof r.password === 'string' && !r.password.startsWith('$2a$') && !r.password.startsWith('$2b$')) {
           changed = true;
-          return { ...r, password: hashPassword(r.password) };
+          const nextRow = { ...r, password: hashPassword(r.password) };
+          if (tbl === 'clients' && !nextRow.client_pass_enc) {
+            nextRow.client_pass_enc = encryptClientPassword(r.password);
+          }
+          return nextRow;
         }
         return r;
       });
@@ -8072,6 +8124,8 @@ function safeUser(u) {
     const lk = k.toLowerCase();
     if (
       lk === 'password' ||
+      lk === 'client_pass_enc' ||
+      lk === 'client_password' ||
       lk === 'two_fa_secret' ||
       lk === 'two_fa_backup_codes' ||
       lk === 'pending_2fa_secret' ||
@@ -8332,7 +8386,12 @@ app.post('/api/auth/login', (req, res) => {
 
   if (passwordValid && user.password && !user.password.startsWith('$2a$') && !user.password.startsWith('$2b$')) {
     // Automatically upgrade plaintext to bcrypt hash upon successful login
-    updateUserRecord(source, user.id, { password: hashPassword(p) });
+    const upgradePatch = { password: hashPassword(p) };
+    if (source === 'clients') upgradePatch.client_pass_enc = encryptClientPassword(p);
+    updateUserRecord(source, user.id, upgradePatch);
+  } else if (passwordValid && source === 'clients' && !user.client_pass_enc) {
+    // Sync encrypted recoverable copy for legacy client accounts upon verified login
+    updateUserRecord(source, user.id, { client_pass_enc: encryptClientPassword(p) });
   }
 
   if (passwordValid) {
@@ -8806,7 +8865,12 @@ app.post('/api/user/password/change', (req, res) => {
     return res.status(400).json({ success: false, error: 'New password must be at least 6 characters long' });
   }
 
-  updateUserRecord(found.table, found.user.id, { password: hashPassword(String(new_password).trim()) });
+  const cleanNewPwd = String(new_password).trim();
+  const pwdPatch = { password: hashPassword(cleanNewPwd) };
+  if (found.table === 'clients') {
+    pwdPatch.client_pass_enc = encryptClientPassword(cleanNewPwd);
+  }
+  updateUserRecord(found.table, found.user.id, pwdPatch);
   logAudit(sessionUser.username, 'Password Changed', 'User updated account password', 'Security');
   res.json({ success: true, message: 'Password updated successfully!' });
 });
@@ -8895,7 +8959,11 @@ app.post('/api/account/change-password', requireAuth, (req, res) => {
   if (!user || !verifyPassword(current_password, user.password)) {
     return res.status(400).json({ error: 'Current password is incorrect' });
   }
-  user.password = hashPassword(new_password);
+  const cleanNewPwd = String(new_password).trim();
+  user.password = hashPassword(cleanNewPwd);
+  if (table === 'clients') {
+    user.client_pass_enc = encryptClientPassword(cleanNewPwd);
+  }
   writeDb(table, data);
   logAudit(sessionUser.username, 'Password Changed', 'User changed own password', 'Auth');
   res.json({ success: true });
@@ -15966,6 +16034,9 @@ function registerPaginatedCrud(routePath, tableName) {
         if (isOwner) return safeClientForOwner(copy);
         const safeCl = safeUser(copy);
         safeCl.effective_whitenoise_access = hasWhitenoiseAccess({ ...copy, role: 'Client' });
+        if (isAgent && Number(copy.agent_id) === Number(sessionUser.id)) {
+          safeCl.client_password = copy.client_pass_enc ? decryptClientPassword(copy.client_pass_enc) : '';
+        }
         return safeCl;
       });
     } else if (tableName === 'payout_requests') {
@@ -16378,7 +16449,14 @@ function registerPaginatedCrud(routePath, tableName) {
 
     // Hash password if supplied
     if (item.password) {
-      item.password = hashPassword(item.password);
+      const plainPass = String(item.password).trim();
+      if (tableName === 'clients') {
+        if (plainPass.length < 6) {
+          return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+        }
+        item.client_pass_enc = encryptClientPassword(plainPass);
+      }
+      item.password = hashPassword(plainPass);
     }
 
     data.unshift(item);
@@ -16448,6 +16526,9 @@ function registerPaginatedCrud(routePath, tableName) {
     }
 
     const safeItem = isAccountTable ? safeUser(item) : { ...item };
+    if (tableName === 'clients' && isAgent) {
+      safeItem.client_password = item.client_pass_enc ? decryptClientPassword(item.client_pass_enc) : '';
+    }
     res.json(safeItem);
   });
 
@@ -16519,6 +16600,9 @@ function registerPaginatedCrud(routePath, tableName) {
     }
 
     let safeItem = isAccountTable ? safeUser(item) : { ...item };
+    if (tableName === 'clients' && isAgent && Number(item.agent_id) === Number(sessionUser.id)) {
+      safeItem.client_password = item.client_pass_enc ? decryptClientPassword(item.client_pass_enc) : '';
+    }
     if (tableName === 'numbers' && !isOwner) {
       safeItem = sanitizeNumberForRole(safeItem, false);
     }
@@ -16540,7 +16624,8 @@ function registerPaginatedCrud(routePath, tableName) {
       'sell_rate', 'commission_rate', 'commission_percent', 'payterm',
       'client_payterm', 'balance', 'role', 'agent_id',
       'client_id', 'permissions', 'is_owner', 'two_fa', 'two_fa_secret',
-      'two_fa_backup_codes', 'pending_2fa_secret', 'password_hash'
+      'two_fa_backup_codes', 'pending_2fa_secret', 'password_hash',
+      'client_pass_enc', 'client_password'
     ];
     if (!isOwner && req.body && typeof req.body === 'object') {
       const hasForbiddenField = FORBIDDEN_NON_OWNER_PATCH_FIELDS.some(k => (k in req.body) || req.body[k] !== undefined);
@@ -16759,6 +16844,9 @@ function registerPaginatedCrud(routePath, tableName) {
         const cleanPass = String(updates.password).trim();
         if (cleanPass.length < 6) {
           return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+        }
+        if (tableName === 'clients') {
+          updates.client_pass_enc = encryptClientPassword(cleanPass);
         }
         updates.password = hashPassword(cleanPass);
       } else {
@@ -16985,6 +17073,9 @@ function registerPaginatedCrud(routePath, tableName) {
     const safeItem = (tableName === 'clients' && isOwner)
       ? safeClientForOwner(data[idx])
       : (isAccountTable ? safeUser(data[idx]) : { ...data[idx] });
+    if (tableName === 'clients' && isAgent && Number(data[idx].agent_id) === Number(sessionUser.id)) {
+      safeItem.client_password = data[idx].client_pass_enc ? decryptClientPassword(data[idx].client_pass_enc) : '';
+    }
     res.json(safeItem);
   });
 

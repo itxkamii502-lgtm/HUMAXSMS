@@ -22368,6 +22368,164 @@ body.dark-mode .zy-saved-acc-hint button,
   color: #34d399;
 }
 
+/* ── Agent Downline Clients Password Column & Eye Toggle ──────────── */
+.zy-pass-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.zy-pass-header-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.zy-pass-header-btn.is-active {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+.zy-client-pass-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  max-width: 100%;
+}
+.zy-client-pass-cell.is-revealed {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.zy-client-pass-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  user-select: all;
+  letter-spacing: 0.04em;
+  padding: 1px 3px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.zy-client-pass-cell.is-revealed .zy-client-pass-val {
+  color: #1e3a8a;
+  letter-spacing: 0.02em;
+}
+.zy-client-pass-val:hover {
+  color: #2563eb;
+}
+.zy-pass-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.zy-pass-eye-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #2563eb;
+}
+.zy-pass-copy-btn {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+.zy-client-pass-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-style: italic;
+}
+.zy-pass-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.zy-pass-input-wrap .zy-input {
+  padding-right: 36px;
+}
+.zy-pass-input-wrap .zy-pass-eye-btn {
+  position: absolute;
+  right: 6px;
+}
+body.dark .zy-pass-header-btn,
+body.dark-mode .zy-pass-header-btn,
+[data-theme="dark"] .zy-pass-header-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+body.dark .zy-pass-header-btn:hover,
+body.dark .zy-pass-header-btn.is-active,
+body.dark-mode .zy-pass-header-btn:hover,
+body.dark-mode .zy-pass-header-btn.is-active,
+[data-theme="dark"] .zy-pass-header-btn:hover,
+[data-theme="dark"] .zy-pass-header-btn.is-active {
+  background: #1e3a5f;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+body.dark .zy-client-pass-cell,
+body.dark-mode .zy-client-pass-cell,
+[data-theme="dark"] .zy-client-pass-cell {
+  background: #0f172a;
+  border-color: #334155;
+}
+body.dark .zy-client-pass-cell.is-revealed,
+body.dark-mode .zy-client-pass-cell.is-revealed,
+[data-theme="dark"] .zy-client-pass-cell.is-revealed {
+  background: #172554;
+  border-color: #3b82f6;
+}
+body.dark .zy-client-pass-val,
+body.dark-mode .zy-client-pass-val,
+[data-theme="dark"] .zy-client-pass-val {
+  color: #e2e8f0;
+}
+body.dark .zy-client-pass-cell.is-revealed .zy-client-pass-val,
+body.dark-mode .zy-client-pass-cell.is-revealed .zy-client-pass-val,
+[data-theme="dark"] .zy-client-pass-cell.is-revealed .zy-client-pass-val {
+  color: #93c5fd;
+}
+body.dark .zy-pass-eye-btn,
+body.dark-mode .zy-pass-eye-btn,
+[data-theme="dark"] .zy-pass-eye-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+body.dark .zy-pass-eye-btn:hover,
+body.dark-mode .zy-pass-eye-btn:hover,
+[data-theme="dark"] .zy-pass-eye-btn:hover {
+  background: #1e3a5f;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+
 
 
 

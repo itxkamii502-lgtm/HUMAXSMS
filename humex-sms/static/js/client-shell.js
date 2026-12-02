@@ -278,7 +278,12 @@ if (typeof apiFetch === 'function') {
       if (me.id != null) {
         CLIENT_ID = me.id;
         CLIENT_USER = Object.assign({}, CLIENT_USER || {}, me);
+        window.CLIENT_ID = CLIENT_ID;
+        window.CLIENT_USER = CLIENT_USER;
         try { sessionStorage.setItem('admin_user', JSON.stringify(CLIENT_USER)); } catch (_) {}
+      }
+      if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+        window.ZyPayoutReceiptModal.checkUnseenOnBoot();
       }
       window.zyRefreshWhitenoiseNav(me);
       if (window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
@@ -320,6 +325,8 @@ pgDashboard = async function () {
       if (me && me.id != null) {
         CLIENT_ID = me.id;
         CLIENT_USER = Object.assign({}, CLIENT_USER || {}, me);
+        window.CLIENT_ID = CLIENT_ID;
+        window.CLIENT_USER = CLIENT_USER;
       }
     }
     const mePromise = bootMePromise || Promise.resolve(CLIENT_USER && CLIENT_USER.id ? CLIENT_USER : null);

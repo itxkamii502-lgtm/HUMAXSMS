@@ -7594,20 +7594,53 @@ body.dark .zy-ud-wt-pending-strip.is-amber {
   cursor: zoom-in;
   display: block;
 }
+.zy-pr-thanks {
+  font-size: 12.5px;
+  color: var(--sp-text-muted, #64748b);
+  margin: -4px 0 14px;
+  font-style: italic;
+}
+.zy-pr-thanks strong {
+  color: var(--sp-text-primary, #0f172a);
+  font-style: normal;
+}
+.zy-pr-actions {
+  display: flex;
+  gap: 8px;
+}
 .zy-pr-close-btn {
-  width: 100%;
+  flex: 1;
   height: 40px;
   border-radius: 10px;
   border: none;
   background: #10b981;
   color: #ffffff;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   transition: background 0.15s ease;
 }
 .zy-pr-close-btn:hover {
   background: #059669;
+}
+.zy-pr-dismiss-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-subtle, #f8fafc);
+  color: var(--sp-text-primary, #334155);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.zy-pr-dismiss-btn:hover {
+  background: #e2e8f0;
 }
 .zy-pr-lightbox {
   position: fixed;
@@ -7682,6 +7715,16 @@ body.dark .zy-pr-amt {
 body.dark .zy-pr-brand-pill {
   background: rgba(16, 185, 129, 0.16);
   color: #34d399;
+}
+[data-theme="dark"] .zy-pr-dismiss-btn,
+body.dark .zy-pr-dismiss-btn {
+  background: #1b2b48;
+  border-color: #2c4168;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .zy-pr-dismiss-btn:hover,
+body.dark .zy-pr-dismiss-btn:hover {
+  background: #24375a;
 }
 [data-theme="dark"] .zy-proof-dropzone,
 body.dark .zy-proof-dropzone,

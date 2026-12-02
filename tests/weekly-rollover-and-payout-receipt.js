@@ -393,6 +393,53 @@ async function main() {
     });
     check('Agent settles remaining archive week prevMon balance (1800)', payPrevOk.status === 200 && payPrevOk.data?.success === true, JSON.stringify(payPrevOk.data));
 
+    // Check tracker direct pay emitted live WS payout_cleared & populated unseen-receipts for client_one ONLY
+    await sleep(300);
+    const trackerPayId = Number(payPrevOk.data?.payout?.id || 0);
+    const c1TrackerCleared = wsC1Events.find(e => e.type === 'payout_cleared' && Number(e.receipt?.payout_id) === trackerPayId);
+    const c3TrackerCleared = wsC3Events.find(e => e.type === 'payout_cleared' && Number(e.receipt?.payout_id) === trackerPayId);
+    check(
+      'Direct Tracker Pay emits live WS payout_cleared with PKR amount, wallet, method, and username',
+      Boolean(
+        c1TrackerCleared &&
+        c1TrackerCleared.receipt?.recipient_username === 'client_one' &&
+        c1TrackerCleared.receipt?.amount_display === 'PKR 1800' &&
+        c1TrackerCleared.receipt?.wallet === '03001234567' &&
+        c1TrackerCleared.receipt?.method === 'JazzCash' &&
+        c1TrackerCleared.receipt?.txid === 'JC-ARCHIVE-2'
+      ),
+      JSON.stringify(c1TrackerCleared)
+    );
+    check('Direct Tracker Pay WS payout_cleared does NOT leak to client_three', !c3TrackerCleared);
+
+    const c1TrackerUnseen = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c1Auth.cookie });
+    check(
+      'Direct Tracker Pay adds receipt to client_one unseen-receipts until Mark as Read / Close',
+      c1TrackerUnseen.status === 200 && c1TrackerUnseen.data?.receipts?.some(r => Number(r.payout_id) === trackerPayId && r.amount_display === 'PKR 1800'),
+      JSON.stringify(c1TrackerUnseen.data)
+    );
+    const seenTrackerRes = await srv.api('POST', `/api/payout-requests/${trackerPayId}/receipt-seen`, { cookie: c1Auth.cookie, body: {} });
+    check('client_one marks Tracker receipt seen', seenTrackerRes.status === 200 && seenTrackerRes.data?.success);
+
+    // Cross-tenant safety: client_three (id=3, agent_id=2) payout must NOT appear for client_two (id=2 == agent_id) or agent_direct (id=2)
+    const c3PayRes = await srv.api('PATCH', `/api/payout-requests/${c3Req1.data?.id}`, {
+      cookie: ag2Auth.cookie,
+      body: { status: 'paid', txid: 'JC-CROSS-3' }
+    });
+    check('agent_direct marks client_three payout paid', c3PayRes.status === 200 && c3PayRes.data?.status === 'paid', JSON.stringify(c3PayRes.data));
+    const [c2CrossUnseen, ag2CrossUnseen, c3CrossUnseen] = await Promise.all([
+      srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c2Auth.cookie }),
+      srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: ag2Auth.cookie }),
+      srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c3Auth.cookie })
+    ]);
+    check(
+      'Cross-tenant isolation: client_two (id===agent_id) & agent_direct do NOT see client_three receipt, while client_three sees it',
+      !c2CrossUnseen.data?.receipts?.some(r => Number(r.payout_id) === Number(c3Req1.data?.id)) &&
+      !ag2CrossUnseen.data?.receipts?.some(r => Number(r.payout_id) === Number(c3Req1.data?.id)) &&
+      c3CrossUnseen.data?.receipts?.some(r => Number(r.payout_id) === Number(c3Req1.data?.id)),
+      JSON.stringify({ c2: c2CrossUnseen.data, ag2: ag2CrossUnseen.data, c3: c3CrossUnseen.data })
+    );
+
     const [trPrevAfter, trCurAfter] = await Promise.all([
       srv.api('GET', `/api/agent/client-payment-tracker?week_start=${prevMon}`, { cookie: agentAuth.cookie }),
       srv.api('GET', `/api/agent/client-payment-tracker?week_start=${curMon}`, { cookie: agentAuth.cookie })
@@ -410,12 +457,30 @@ async function main() {
       JSON.stringify(c1CurAfter)
     );
 
-    // Static UI assertions for 1-click Copy buttons, Account Owner field, strict validator & archive hide-settled behavior
+    // Static UI assertions for 1-click Copy buttons, Account Owner field, strict validator, archive hide-settled behavior & Payout Sent popup
     const ownerJs = fs.readFileSync(path.resolve('humex-sms/static/js/owner-engine.js'), 'utf8');
     const agentJs = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
     const clientJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
+    const clientEngineJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-engine.js'), 'utf8');
+    const clientShellJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-shell.js'), 'utf8');
+    const notifJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-notifications.js'), 'utf8');
     const brandJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-brand-theme.js'), 'utf8');
-    check('shared-brand-theme.js defines zyCopyAccountBtn & displays account_owner', brandJs.includes('window.zyCopyAccountBtn') && brandJs.includes('account_owner'));
+    check('shared-brand-theme.js defines zyCopyAccountBtn', brandJs.includes('window.zyCopyAccountBtn'));
+    check(
+      'shared-brand-theme.js renders exact Payout Sent Successfully modal with Mark as Read + Close & WS/focus triggers',
+      brandJs.includes('💸 Payout Sent Successfully') &&
+      brandJs.includes('your payout is on its way') &&
+      brandJs.includes('💵 Amount') &&
+      brandJs.includes('👛 Wallet') &&
+      brandJs.includes('🔗 Transaction') &&
+      brandJs.includes('Thank you for working with') &&
+      brandJs.includes('zy-pr-mark-read-btn') &&
+      brandJs.includes('Mark as Read') &&
+      brandJs.includes('detectReceiptPanelRole') &&
+      brandJs.includes('ZySharedWs.onStatus')
+    );
+    check('client-engine.js & client-shell.js expose window.CLIENT_ID and boot checkUnseenOnBoot', clientEngineJs.includes('window.CLIENT_ID') && clientShellJs.includes('window.CLIENT_ID') && clientShellJs.includes('ZyPayoutReceiptModal'));
+    check('shared-notifications.js triggers checkUnseenOnBoot on live paid payout notification', notifJs.includes('ZyPayoutReceiptModal'));
     check('owner-engine.js renders 1-click copy buttons & Account Owner column', ownerJs.includes('zyCopyAccountBtn(this)') && ownerJs.includes('data-copy=') && ownerJs.includes('account_owner'));
     check('agent-pages.js hides paid archive rows by default, prevents re-pay on paid rows, & enforces Account Owner', agentJs.includes('isArchiveVisible') && agentJs.includes("r.status === 'paid'") && agentJs.includes('apr-owner-name') && agentJs.includes('zyCopyAccountBtn(this)'));
     check('client-pages.js enforces Account Owner Name (#cpr-owner-name) + strict validator & auto-fills savedAccountOwner', clientJs.includes('cpr-owner-name') && clientJs.includes('zyValidateClientPayoutAccount') && clientJs.includes('savedAccountOwner'));

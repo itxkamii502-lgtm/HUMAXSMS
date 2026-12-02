@@ -10934,10 +10934,22 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       notes: notes || existingReq.notes || '',
       settled_prior_weeks: true,
       tracked_week_start: trackedStartYmd,
-      tracked_week_end: trackedEndYmd
+      tracked_week_end: trackedEndYmd,
+      receipt_seen: false,
+      receipt_created_at: nowIso
     };
     writeDb('payout_requests', payouts);
     periodStatsCache.clear();
+    try {
+      const trackerReceipt = buildPayoutReceiptPayload(payouts[pIdx]);
+      broadcastWs({
+        type: 'payout_cleared',
+        recipient_role: trackerReceipt.recipient_role,
+        recipient_id: trackerReceipt.recipient_id,
+        recipient_username: trackerReceipt.recipient_username,
+        receipt: trackerReceipt
+      });
+    } catch (_) {}
 
     try {
       const creditNotes = readDb('credit_notes') || [];
@@ -11073,12 +11085,24 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     created: nowIso,
     paid_at: nowIso,
     paid_by_username: sessionUser.username,
-    paid_by_role: 'Agent'
+    paid_by_role: 'Agent',
+    receipt_seen: false,
+    receipt_created_at: nowIso
   };
 
   payouts.unshift(newPayout);
   writeDb('payout_requests', payouts);
   periodStatsCache.clear();
+  try {
+    const trackerReceipt = buildPayoutReceiptPayload(newPayout);
+    broadcastWs({
+      type: 'payout_cleared',
+      recipient_role: trackerReceipt.recipient_role,
+      recipient_id: trackerReceipt.recipient_id,
+      recipient_username: trackerReceipt.recipient_username,
+      receipt: trackerReceipt
+    });
+  } catch (_) {}
 
   try {
     const creditNotes = readDb('credit_notes') || [];
@@ -14449,10 +14473,24 @@ app.post('/api/payments', requireAuth, (req, res) => {
     paid_by_role: sessionUser.role,
     status: 'completed',
     created: new Date().toISOString(),
-    paid_at: new Date().toISOString()
+    paid_at: new Date().toISOString(),
+    receipt_seen: ['client', 'agent'].includes(String(finalRole || '').toLowerCase()) ? false : true,
+    receipt_created_at: new Date().toISOString()
   };
   payouts.unshift(rec);
   writeDb('payout_requests', payouts);
+  if (rec.receipt_seen === false) {
+    try {
+      const recReceipt = buildPayoutReceiptPayload(rec);
+      broadcastWs({
+        type: 'payout_cleared',
+        recipient_role: recReceipt.recipient_role,
+        recipient_id: recReceipt.recipient_id,
+        recipient_username: recReceipt.recipient_username,
+        receipt: recReceipt
+      });
+    } catch (_) {}
+  }
 
   // Synchronize balance reduction on recipient
   const tbl = finalRole.toLowerCase() === 'agent' ? 'agents' : (finalRole.toLowerCase() === 'client' ? 'clients' : 'users');
@@ -17185,31 +17223,17 @@ function registerPaginatedCrud(routePath, tableName) {
           console.error('Failed to log credit note:', cnErr);
         }
 
-        const displayAmt = existingCur === 'PKR' ? `Rs. ${cleanMoneyStr(pkrAmt, 2)} PKR` : `$${cleanMoneyStr(amt, 2)}`;
-        const siteCfg = readDb('settings') || {};
-        const brandName = String(siteCfg.site_name || 'HUMAX SMS').trim() || 'HUMAX SMS';
-        const receiptObj = {
-          id: Number(existing.id),
-          payout_id: Number(existing.id),
-          recipient_role: targetRole,
-          recipient_id: existing.user_id || existing.client_id || existing.agent_id || null,
-          recipient_username: existing.username || existing.user || '',
-          amount: amt,
-          amount_pkr: pkrAmt,
-          currency: existingCur,
-          amount_display: displayAmt,
-          method: String(existing.method || existing.mode || 'Direct Transfer'),
-          account_owner: String(existing.account_owner || existing.account_title || ''),
-          wallet: String(existing.wallet || existing.account || existing.address || ''),
+        const receiptObj = buildPayoutReceiptPayload({
+          ...existing,
+          ...updates,
           txid: finalTxid || 'Settled',
           proof_url: finalProofUrl,
           paid_at: paidNowIso,
-          paid_by_username: sessionUser.username,
-          brand_name: brandName,
-          brand_logo: String(siteCfg.logo_url || '')
-        };
+          paid_by_username: sessionUser.username
+        });
         pendingReceiptBroadcast = receiptObj;
 
+        const displayAmt = receiptObj.amount_display;
         // Instant notification to requester
         sendInstantNotification({
           recipient_role: targetRole,
@@ -20358,7 +20382,10 @@ function isPayoutRecipientMatch(sessionUser, payoutRec) {
   const pRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
   if (pRole && pRole !== sRole) return false;
   const sId = Number(sessionUser.id);
-  const pIds = [payoutRec.user_id, payoutRec.client_id, payoutRec.agent_id]
+  const roleIds = sRole === 'client'
+    ? [payoutRec.client_id, payoutRec.user_id]
+    : (sRole === 'agent' ? [payoutRec.agent_id, payoutRec.user_id] : [payoutRec.user_id]);
+  const pIds = roleIds
     .filter(v => v != null && v !== '')
     .map(v => Number(v));
   if (pIds.includes(sId)) return true;
@@ -20388,22 +20415,27 @@ function buildPayoutReceiptPayload(payoutRec) {
   const fx = Number(payoutRec.fx_usd_to_pkr) || getUsdToPkrRate();
   const cur = String(payoutRec.currency || 'USD').toUpperCase();
   const amt = Number(payoutRec.amount || 0);
-  const pkrAmt = cur === 'PKR' ? round2(amt) : round2(amt * fx);
-  const displayAmt = cur === 'PKR' ? `Rs. ${cleanMoneyStr(pkrAmt, 2)} PKR` : `$${cleanMoneyStr(amt, 2)}`;
+  const pkrAmt = cur === 'PKR' ? round2(payoutRec.paid_amount_pkr != null ? payoutRec.paid_amount_pkr : amt) : round2(amt * fx);
+  const displayAmt = cur === 'PKR' ? `PKR ${cleanMoneyStr(pkrAmt, 2)}` : `$${cleanMoneyStr(amt, 2)}`;
   const siteCfg = readDb('settings') || {};
   const brandName = String(siteCfg.site_name || 'HUMAX SMS').trim() || 'HUMAX SMS';
+  const recRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
+  const recipientId = recRole === 'client'
+    ? (payoutRec.client_id || payoutRec.user_id || null)
+    : (recRole === 'agent' ? (payoutRec.agent_id || payoutRec.user_id || null) : (payoutRec.user_id || null));
   return {
     id: Number(payoutRec.id),
     payout_id: Number(payoutRec.id),
-    recipient_role: normRole(payoutRec.role || payoutRec.recipient_role || ''),
-    recipient_id: payoutRec.user_id || payoutRec.client_id || payoutRec.agent_id || null,
-    recipient_username: String(payoutRec.username || payoutRec.user || payoutRec.recipient_username || ''),
+    recipient_role: recRole,
+    recipient_id: recipientId,
+    recipient_username: String(payoutRec.username || payoutRec.user || payoutRec.recipient_username || '').trim(),
     amount: amt,
     amount_pkr: pkrAmt,
     currency: cur,
     amount_display: displayAmt,
-    method: String(payoutRec.method || payoutRec.mode || 'Direct Transfer'),
-    wallet: String(payoutRec.wallet || payoutRec.account || payoutRec.address || ''),
+    method: String(payoutRec.method || payoutRec.mode || 'Direct Transfer').trim(),
+    account_owner: String(payoutRec.account_owner || payoutRec.account_title || '').trim(),
+    wallet: String(payoutRec.wallet || payoutRec.account || payoutRec.address || '').trim(),
     txid: String(payoutRec.txid || payoutRec.transaction_id || 'Settled').trim() || 'Settled',
     proof_url: String(payoutRec.proof_url || ''),
     paid_at: String(payoutRec.paid_at || payoutRec.timestamp || ''),

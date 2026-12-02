@@ -1035,6 +1035,12 @@
       renderPageListOnly();
     }
 
+    if (String(enriched.type || '').toLowerCase() === 'payout' && String(enriched.status || '').toLowerCase() === 'paid') {
+      if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+        setTimeout(() => window.ZyPayoutReceiptModal.checkUnseenOnBoot(), 150);
+      }
+    }
+
     const cat = enriched.category;
     const catAllowed = !state.prefs.categories || state.prefs.categories[cat] !== false;
     if (catAllowed) {

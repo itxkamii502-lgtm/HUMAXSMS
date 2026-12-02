@@ -1701,12 +1701,42 @@
     const shownIds = new Set();
     const queue = [];
     let activeId = null;
+    let checkingUnseen = false;
 
-    function maskWalletText(w) {
+    function detectReceiptPanelRole() {
+      const p = String(window.location.pathname || '').toLowerCase();
+      if (p.includes('/ints/agent') || p.endsWith('agent.html') || p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID)) {
+        return 'agent';
+      }
+      if (p.includes('/ints/client') || p.endsWith('client.html') || p.includes('/client') || (typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID)) {
+        return 'client';
+      }
+      try {
+        const sess = JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || '{}');
+        const sr = String(sess.role || '').trim().toLowerCase();
+        if (sr === 'client' || sr === 'agent' || sr === 'owner') return sr;
+      } catch (_) {}
+      if (p === '/' || p.includes('/ints/admin') || p.includes('/ints/owner') || p.endsWith('index.html')) {
+        return 'owner';
+      }
+      return '';
+    }
+
+    function formatWalletDisplay(w) {
       const s = String(w || '').trim();
       if (!s) return '—';
-      if (s.length <= 16) return s;
-      return s.slice(0, 12) + '…' + s.slice(-6);
+      if (s.length <= 28) return s;
+      return s.slice(0, 10) + '…' + s.slice(-8);
+    }
+
+    function formatPayoutAmtDisplay(rec) {
+      const cur = String(rec.currency || 'PKR').toUpperCase();
+      if (cur === 'PKR') {
+        const val = Number(rec.amount_pkr ?? rec.amount ?? 0);
+        return `PKR ${val.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+      }
+      const usd = Number(rec.amount || 0);
+      return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur === 'USD' ? 'USDT' : cur}`;
     }
 
     async function markSeenOnServer(id) {
@@ -1723,6 +1753,10 @@
 
     function showNext() {
       if (activeId !== null || !queue.length) return;
+      if (!document.body) {
+        setTimeout(showNext, 120);
+        return;
+      }
       const rec = queue.shift();
       const pid = Number(rec.payout_id || rec.id || 0);
       if (!pid) { showNext(); return; }
@@ -1733,12 +1767,13 @@
 
       const siteName = rec.brand_name || (_currentSettings && _currentSettings.site_name) || 'HUMAX SMS';
       const uname = rec.recipient_username || 'User';
-      const amtDisp = rec.amount_display || (String(rec.currency || '').toUpperCase() === 'PKR'
-        ? `Rs. ${Number(rec.amount_pkr ?? rec.amount ?? 0).toLocaleString()} PKR`
-        : `$${Number(rec.amount || 0).toFixed(2)}`);
-      const methodTxt = rec.method || 'Direct Transfer';
-      const walletTxt = maskWalletText(rec.wallet);
-      const txTxt = (rec.txid && rec.txid !== '—') ? rec.txid : 'Settled';
+      const amtDisp = formatPayoutAmtDisplay(rec);
+      const walletTxt = formatWalletDisplay(rec.wallet);
+      const methodTxt = String(rec.method || 'Direct Transfer').trim() || 'Direct Transfer';
+      const rawTx = String(rec.txid || '').trim();
+      const txDisplay = (rawTx && rawTx.toLowerCase() !== 'settled' && rawTx !== '—')
+        ? `${methodTxt} · ${rawTx}`
+        : methodTxt;
       const proofSrc = safeImgSrc(rec.proof_url);
 
       const overlay = document.createElement('div');
@@ -1749,31 +1784,26 @@
           <div class="zy-pr-glow" aria-hidden="true"></div>
           <div class="zy-pr-top-row">
             <span class="zy-pr-brand-pill">${escHtmlSafe(siteName)}</span>
-            <button type="button" class="zy-pr-x-btn" aria-label="Close">&times;</button>
+            <button type="button" class="zy-pr-x-btn" aria-label="Close" title="Close">&times;</button>
           </div>
           <div class="zy-pr-icon-wrap">
             <div class="zy-pr-icon-ring"><i class="fas fa-check"></i></div>
           </div>
-          <h3 class="zy-pr-title" id="zy-pr-title">Payout Sent Successfully</h3>
-          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payout has been successfully sent.</p>
+          <h3 class="zy-pr-title" id="zy-pr-title">💸 Payout Sent Successfully</h3>
+          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payout is on its way! 🎉</p>
 
           <div class="zy-pr-details">
             <div class="zy-pr-row">
-              <span class="zy-pr-lbl">Amount</span>
+              <span class="zy-pr-lbl">💵 Amount</span>
               <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
             </div>
-            ${rec.account_owner ? `
             <div class="zy-pr-row">
-              <span class="zy-pr-lbl">Account Owner</span>
-              <strong class="zy-pr-val">${escHtmlSafe(rec.account_owner)}</strong>
-            </div>` : ''}
-            <div class="zy-pr-row">
-              <span class="zy-pr-lbl">Method</span>
-              <span class="zy-pr-val">${escHtmlSafe(methodTxt)}${walletTxt !== '—' ? ` · <span class="zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>` : ''}</span>
+              <span class="zy-pr-lbl">👛 Wallet</span>
+              <span class="zy-pr-val zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>
             </div>
             <div class="zy-pr-row">
-              <span class="zy-pr-lbl">Transaction</span>
-              <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txTxt)}</span>
+              <span class="zy-pr-lbl">🔗 Transaction</span>
+              <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txDisplay)}</span>
             </div>
             ${proofSrc ? `
               <div class="zy-pr-proof-box">
@@ -1786,9 +1816,21 @@
             ` : ''}
           </div>
 
-          <button type="button" class="zy-pr-close-btn">Close</button>
+          <div class="zy-pr-thanks">Thank you for working with <strong>${escHtmlSafe(siteName)}</strong>! 💙</div>
+
+          <div class="zy-pr-actions">
+            <button type="button" class="zy-pr-close-btn" id="zy-pr-mark-read-btn"><i class="fas fa-check-double"></i> Mark as Read</button>
+            <button type="button" class="zy-pr-dismiss-btn" id="zy-pr-close-btn">Close</button>
+          </div>
         </div>
       `;
+
+      const cardEl = overlay.querySelector('.zy-pr-card');
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay && cardEl) {
+          zyNudgeModal(cardEl);
+        }
+      });
 
       const closeHandler = () => {
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
@@ -1797,7 +1839,8 @@
         showNext();
       };
 
-      overlay.querySelector('.zy-pr-close-btn')?.addEventListener('click', closeHandler);
+      overlay.querySelector('#zy-pr-mark-read-btn')?.addEventListener('click', closeHandler);
+      overlay.querySelector('#zy-pr-close-btn')?.addEventListener('click', closeHandler);
       overlay.querySelector('.zy-pr-x-btn')?.addEventListener('click', closeHandler);
       if (proofSrc) {
         const openZoom = () => window.zyPreviewPayoutProof(proofSrc, `Payout #${pid} — Payment Proof`);
@@ -1812,25 +1855,21 @@
       if (!rec || typeof rec !== 'object') return;
       const pid = Number(rec.payout_id || rec.id || 0);
       if (!pid || shownIds.has(pid)) return;
-      // Only display to matching role/user when on client or agent panel
-      const p = String(window.location.pathname || '').toLowerCase();
-      const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
-      const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+      const panelRole = detectReceiptPanelRole();
+      if (panelRole === 'owner') return;
       const rRole = String(rec.recipient_role || '').toLowerCase();
-      if (rRole === 'client' && !isClientPanel) return;
-      if (rRole === 'agent' && !isAgentPanel) return;
+      if (panelRole && rRole && rRole !== panelRole) return;
       shownIds.add(pid);
       queue.push(rec);
       showNext();
     }
 
     async function checkUnseenOnBoot() {
-      if (window.__AUTH_BLOCKED__) return;
-      const p = String(window.location.pathname || '').toLowerCase();
-      if (!p.includes('/client') && !p.includes('/agent') &&
-          typeof window.CLIENT_ID === 'undefined' && typeof window.AGENT_ID === 'undefined') {
-        return;
-      }
+      if (window.__AUTH_BLOCKED__ || isLoginPage()) return;
+      const panelRole = detectReceiptPanelRole();
+      if (panelRole === 'owner') return;
+      if (checkingUnseen) return;
+      checkingUnseen = true;
       try {
         const res = await fetch('/api/payout-requests/unseen-receipts', { credentials: 'include' });
         if (!res.ok) return;
@@ -1838,11 +1877,35 @@
         if (data && Array.isArray(data.receipts)) {
           data.receipts.forEach(enqueue);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        checkingUnseen = false;
+      }
     }
 
     window.ZyPayoutReceiptModal = { enqueue, checkUnseenOnBoot };
-    setTimeout(checkUnseenOnBoot, 750);
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => setTimeout(checkUnseenOnBoot, 250));
+    } else {
+      setTimeout(checkUnseenOnBoot, 250);
+    }
+    setTimeout(checkUnseenOnBoot, 900);
+
+    if (window.ZySharedWs && typeof window.ZySharedWs.onStatus === 'function') {
+      window.ZySharedWs.onStatus((isUp) => {
+        if (isUp) setTimeout(checkUnseenOnBoot, 200);
+      });
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) checkUnseenOnBoot();
+    });
+    window.addEventListener('focus', () => checkUnseenOnBoot());
+    setInterval(() => {
+      if (!document.hidden && !window.__AUTH_BLOCKED__ && !isLoginPage()) {
+        checkUnseenOnBoot();
+      }
+    }, 15000);
   })();
 
   window.zyCopyAccountBtn = async function (btnEl) {

@@ -30,6 +30,8 @@ let CLIENT_USER = {};
     }
     CLIENT_USER = JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || '{}');
     CLIENT_ID = CLIENT_USER.id;
+    window.CLIENT_USER = CLIENT_USER;
+    window.CLIENT_ID = CLIENT_ID;
 
     const uEl = document.getElementById('panel-username-side') || document.getElementById('client-username');
     if (uEl) uEl.textContent = CLIENT_USER.username || 'Client';

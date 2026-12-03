@@ -2280,45 +2280,19 @@ async function pgTopLeaderboard(opts = {}) {
 
     const weekStart = zyEsc(data.week_start || '');
     const weekEnd = zyEsc(data.week_end || '');
-    const top5 = Array.isArray(data.top5) ? data.top5 : [];
+    const top5 = Array.isArray(data.top5) ? data.top5.slice(0, 5) : [];
     const maxSms = Math.max(1, top5[0] ? Number(top5[0].total_sms || 0) : 0);
-    const me = data.my_stats || null;
-
-    const myStandingHtml = me ? `
-      <div class="zy-lb-kpi-strip zy-lb-kpi-strip-client">
-        <div class="zy-lb-kpi">
-          <div class="zy-lb-kpi-label">Your Chat ID</div>
-          <div class="zy-lb-kpi-val zy-lb-kpi-sm"><span class="zy-lb-chat-id">${zyEsc(me.display_id)}</span></div>
-        </div>
-        <div class="zy-lb-kpi">
-          <div class="zy-lb-kpi-label">Your Weekly Rank</div>
-          <div class="zy-lb-kpi-val">#${Number(me.rank || 0)} <span class="zy-lb-kpi-of">of ${Number(me.total_clients || 0)}</span></div>
-        </div>
-        <div class="zy-lb-kpi">
-          <div class="zy-lb-kpi-label">Your Working-Week SMS</div>
-          <div class="zy-lb-kpi-val">${Number(me.total_sms || 0).toLocaleString()}</div>
-        </div>
-        <div class="zy-lb-kpi">
-          <div class="zy-lb-kpi-label">Weekly Standing</div>
-          <div class="zy-lb-kpi-val zy-lb-kpi-sm">${me.is_in_top5
-            ? `<span class="zy-lb-state-on">Top 5 Member (${zyEsc(me.tier_label)})</span>`
-            : `<span class="zy-lb-need-note">+${Number(me.sms_to_top5 || 0).toLocaleString()} SMS to reach Top 5</span>`}
-          </div>
-        </div>
-      </div>` : '';
 
     const rowsHtml = !top5.length
       ? `<div class="zy-lb-empty">No working-week SMS leaderboard entries yet.</div>`
       : top5.map(r => {
           const pct = Number(r.total_sms || 0) > 0 ? Math.max(4, Math.round((Number(r.total_sms) / maxSms) * 100)) : 0;
-          const isMe = Boolean(r.is_me);
           return `
-            <div class="zy-lb-podium-row zy-lb-rank-${Number(r.rank)} ${isMe ? 'is-me' : ''}">
+            <div class="zy-lb-podium-row zy-lb-rank-${Number(r.rank)}">
               <div class="zy-lb-rank-num">#${Number(r.rank)}</div>
               <div class="zy-lb-id-col">
                 <div class="zy-lb-id-main">
                   <span class="zy-lb-chat-id">${zyEsc(r.display_id)}</span>
-                  ${isMe ? `<span class="zy-lb-you-tag">You</span>` : ''}
                 </div>
                 <div class="zy-lb-bar-track">
                   <div class="zy-lb-bar-fill zy-lb-tier-${zyEsc(r.tier)}" style="width:${pct}%"></div>
@@ -2326,7 +2300,7 @@ async function pgTopLeaderboard(opts = {}) {
               </div>
               <div class="zy-lb-score-col">
                 <div class="zy-lb-score-val">${Number(r.total_sms || 0).toLocaleString()} <span class="zy-lb-score-unit">SMS</span></div>
-                <div class="zy-lb-score-sub">Working-week total</div>
+                <div class="zy-lb-score-sub">This week total</div>
               </div>
               <div class="zy-lb-tier-col">
                 <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.tier)}">${zyEsc(r.tier_label)}</span>
@@ -2338,16 +2312,15 @@ async function pgTopLeaderboard(opts = {}) {
       <div id="zy-client-leaderboard-root" class="zy-lb-page">
         <div class="zy-lb-header">
           <div>
-            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> Top 5 Weekly Leaderboard</h1>
-            <p class="zy-lb-subtitle">Working week <strong>${weekStart}</strong> to <strong>${weekEnd}</strong> (Mon–Sun UTC). Only anonymous Chat IDs are shown to protect member privacy.</p>
+            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> This Week Top 5 Leaderboard</h1>
+            <p class="zy-lb-subtitle">This week: <strong>${weekStart}</strong> to <strong>${weekEnd}</strong> (Mon–Sun UTC · Resets every Monday).</p>
           </div>
         </div>
-        ${myStandingHtml}
         <div class="zy-lb-card">
           <div class="zy-lb-card-head">
             <div>
-              <h2 class="zy-lb-card-title">Current Working-Week Top 5</h2>
-              <div class="zy-lb-card-sub">Ranked automatically from high to low based on working-week SMS count.</div>
+              <h2 class="zy-lb-card-title">Top 5 Members — This Week</h2>
+              <div class="zy-lb-card-sub">Ranked automatically from high to low based on weekly SMS volume.</div>
             </div>
           </div>
           <div class="zy-lb-podium-list">${rowsHtml}</div>

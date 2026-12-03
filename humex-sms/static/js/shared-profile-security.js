@@ -344,6 +344,94 @@
           </form>
         </div>
 
+        ${(['agent', 'owner'].includes(String(user.role || '').toLowerCase())) ? `
+        <!-- CARD 4B: RATE-CHANGE SECURITY PIN -->
+        <div id="pro-rate-pin-card" class="zy-pro-card">
+          <div class="zy-pro-card-head">
+            <div>
+              <div class="zy-pro-card-title">RATE-CHANGE SECURITY PIN</div>
+              <div class="zy-pro-card-sub">Required whenever changing or hiding an already-set range rate. Keep this PIN private.</div>
+            </div>
+            <span id="pro-rate-pin-pill" class="zy-pro-pill ${user.has_rate_pin ? 'is-on' : 'is-off'}">
+              <i class="fas ${user.has_rate_pin ? 'fa-key' : 'fa-triangle-exclamation'}"></i>
+              ${user.has_rate_pin ? 'PIN Active' : 'Not Created'}
+            </span>
+          </div>
+
+          ${!user.has_rate_pin ? `
+            <form id="pro-rpin-create-form" onsubmit="window.HumexProfile.createRatePin(event)">
+              <div class="zy-pro-grid-2">
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-new">Create Security PIN</label>
+                  <input type="password" id="pro-rpin-new" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="4 to 12 characters" autocomplete="new-password">
+                </div>
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-conf">Confirm Security PIN</label>
+                  <input type="password" id="pro-rpin-conf" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="Repeat PIN" autocomplete="new-password">
+                </div>
+              </div>
+              <button type="submit" id="pro-rpin-create-btn" class="zy-pro-btn zy-pro-btn-primary">
+                <i class="fas fa-shield-halved"></i> Create &amp; Save PIN
+              </button>
+            </form>
+          ` : `
+            <form id="pro-rpin-change-form" onsubmit="window.HumexProfile.changeRatePin(event)">
+              <div class="zy-pro-field">
+                <label class="zy-pro-label" for="pro-rpin-curr">Current Security PIN</label>
+                <input type="password" id="pro-rpin-curr" class="zy-pro-input is-mono" maxlength="12" required placeholder="Enter current PIN" autocomplete="off">
+              </div>
+              <div class="zy-pro-grid-2">
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-chg-new">New Security PIN</label>
+                  <input type="password" id="pro-rpin-chg-new" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="4 to 12 characters" autocomplete="new-password">
+                </div>
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-chg-conf">Confirm New PIN</label>
+                  <input type="password" id="pro-rpin-chg-conf" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="Repeat new PIN" autocomplete="new-password">
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <button type="submit" id="pro-rpin-change-btn" class="zy-pro-btn zy-pro-btn-primary">
+                  <i class="fas fa-key"></i> Update PIN
+                </button>
+                <button type="button" class="zy-pro-btn zy-pro-btn-outline" onclick="window.HumexProfile.toggleForgotRatePin(true)">
+                  Forgot PIN?
+                </button>
+              </div>
+            </form>
+
+            <form id="pro-rpin-forgot-form" style="display:none;" onsubmit="window.HumexProfile.forgotRatePin(event)">
+              <div class="zy-pro-notice" style="margin-bottom:12px;">
+                <i class="fas fa-lock" style="color:var(--brand-primary); margin-right:6px;"></i>
+                Verify your <strong>Account Login Password</strong> to reset your forgotten Security PIN.
+              </div>
+              <div class="zy-pro-field">
+                <label class="zy-pro-label" for="pro-rpin-fgt-pwd">Account Login Password</label>
+                <input type="password" id="pro-rpin-fgt-pwd" class="zy-pro-input" required placeholder="Enter your login password" autocomplete="current-password">
+              </div>
+              <div class="zy-pro-grid-2">
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-fgt-new">New Security PIN</label>
+                  <input type="password" id="pro-rpin-fgt-new" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="4 to 12 characters" autocomplete="new-password">
+                </div>
+                <div class="zy-pro-field">
+                  <label class="zy-pro-label" for="pro-rpin-fgt-conf">Confirm New PIN</label>
+                  <input type="password" id="pro-rpin-fgt-conf" class="zy-pro-input is-mono" minlength="4" maxlength="12" required placeholder="Repeat new PIN" autocomplete="new-password">
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <button type="submit" id="pro-rpin-fgt-btn" class="zy-pro-btn zy-pro-btn-primary">
+                  <i class="fas fa-rotate"></i> Reset PIN with Password
+                </button>
+                <button type="button" class="zy-pro-btn zy-pro-btn-outline" onclick="window.HumexProfile.toggleForgotRatePin(false)">
+                  Back to Change PIN
+                </button>
+              </div>
+            </form>
+          `}
+        </div>
+        ` : ''}
+
         <!-- CARD 5: TWO-FACTOR AUTHENTICATION (2FA) -->
         <div id="pro-2fa-card" class="zy-pro-card">
           <div class="zy-pro-card-head">
@@ -581,8 +669,8 @@
 
     if (isAudit) {
       loadAuditLogs();
-    } else if (tabName === 'security' || tabName === 'password' || tabName === 'profile-security' || tabName === '2fa') {
-      const targetId = tabName === '2fa' ? 'pro-2fa-card' : 'pro-pwd-card';
+    } else if (tabName === 'security' || tabName === 'password' || tabName === 'profile-security' || tabName === '2fa' || tabName === 'rate-pin') {
+      const targetId = tabName === '2fa' ? 'pro-2fa-card' : (tabName === 'rate-pin' ? 'pro-rate-pin-card' : 'pro-pwd-card');
       setTimeout(() => {
         const el = document.getElementById(targetId);
         if (el) {
@@ -753,6 +841,134 @@
       }
     } catch (err) {
       showToast('Network error while updating password.', 'error');
+    }
+  }
+
+  function toggleForgotRatePin(showForgot) {
+    const chg = document.getElementById('pro-rpin-change-form');
+    const fgt = document.getElementById('pro-rpin-forgot-form');
+    if (chg) chg.style.display = showForgot ? 'none' : 'block';
+    if (fgt) fgt.style.display = showForgot ? 'block' : 'none';
+  }
+
+  async function createRatePin(e) {
+    if (e) e.preventDefault();
+    const pin = String(document.getElementById('pro-rpin-new')?.value || '').trim();
+    const confirm_pin = String(document.getElementById('pro-rpin-conf')?.value || '').trim();
+    if (pin.length < 4 || pin.length > 12) {
+      showToast('Security PIN must be 4 to 12 characters long.', 'error');
+      return;
+    }
+    if (pin !== confirm_pin) {
+      showToast('PIN and confirmation do not match.', 'error');
+      return;
+    }
+    const btn = document.getElementById('pro-rpin-create-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/user/rate-pin/create', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, confirm_pin })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        syncCachedUser({ has_rate_pin: true });
+        if (window._zyCrsState) window._zyCrsState.has_rate_pin = true;
+        showToast(data.message || 'Security PIN created!', 'success');
+        renderProfileView('page-content', 'details');
+      } else {
+        showToast(data.error || 'Failed to create Security PIN.', 'error');
+      }
+    } catch (_) {
+      showToast('Network error while creating Security PIN.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function changeRatePin(e) {
+    if (e) e.preventDefault();
+    const current_pin = String(document.getElementById('pro-rpin-curr')?.value || '').trim();
+    const new_pin = String(document.getElementById('pro-rpin-chg-new')?.value || '').trim();
+    const confirm_pin = String(document.getElementById('pro-rpin-chg-conf')?.value || '').trim();
+    if (!current_pin) {
+      showToast('Please enter your current Security PIN.', 'error');
+      return;
+    }
+    if (new_pin.length < 4 || new_pin.length > 12) {
+      showToast('New PIN must be 4 to 12 characters long.', 'error');
+      return;
+    }
+    if (new_pin !== confirm_pin) {
+      showToast('New PIN and confirmation do not match.', 'error');
+      return;
+    }
+    const btn = document.getElementById('pro-rpin-change-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/user/rate-pin/change', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_pin, new_pin, confirm_pin })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        syncCachedUser({ has_rate_pin: true });
+        showToast(data.message || 'Security PIN updated!', 'success');
+        document.getElementById('pro-rpin-change-form')?.reset();
+      } else {
+        showToast(data.error || 'Failed to update Security PIN.', 'error');
+      }
+    } catch (_) {
+      showToast('Network error while updating Security PIN.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function forgotRatePin(e) {
+    if (e) e.preventDefault();
+    const password = String(document.getElementById('pro-rpin-fgt-pwd')?.value || '');
+    const new_pin = String(document.getElementById('pro-rpin-fgt-new')?.value || '').trim();
+    const confirm_pin = String(document.getElementById('pro-rpin-fgt-conf')?.value || '').trim();
+    if (!password) {
+      showToast('Please enter your account login password.', 'error');
+      return;
+    }
+    if (new_pin.length < 4 || new_pin.length > 12) {
+      showToast('New PIN must be 4 to 12 characters long.', 'error');
+      return;
+    }
+    if (new_pin !== confirm_pin) {
+      showToast('New PIN and confirmation do not match.', 'error');
+      return;
+    }
+    const btn = document.getElementById('pro-rpin-fgt-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/user/rate-pin/forgot', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, new_pin, confirm_pin })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        syncCachedUser({ has_rate_pin: true });
+        if (window._zyCrsState) window._zyCrsState.has_rate_pin = true;
+        showToast(data.message || 'Security PIN reset successfully!', 'success');
+        document.getElementById('pro-rpin-forgot-form')?.reset();
+        toggleForgotRatePin(false);
+      } else {
+        showToast(data.error || 'Could not reset Security PIN.', 'error');
+      }
+    } catch (_) {
+      showToast('Network error while resetting Security PIN.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1141,6 +1357,10 @@
     renderTab: (tab, containerId) => renderProfileView(containerId, tab),
     savePersonal,
     changePassword,
+    createRatePin,
+    changeRatePin,
+    forgotRatePin,
+    toggleForgotRatePin,
     start2FASetup,
     confirmEnable2FA,
     disable2FA,

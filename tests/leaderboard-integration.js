@@ -114,9 +114,15 @@ async function main() {
       agLb1.data?.top5?.[4]?.real_sms === 1 &&
       agLb1.data?.clients?.find(x => x.client_id === 6)?.real_sms === 0
     );
-    check('Agent leaderboard auto-assigns 6-8 digit Chat IDs to every client',
-      agLb1.data?.clients?.every(x => /^\d{6,8}$/.test(String(x.chat_id || '')))
+    check('Agent leaderboard auto-assigns 6-8 digit Chat IDs and distinct 7-9 char Leaderboard IDs to every client',
+      agLb1.data?.clients?.every(x =>
+        /^\d{6,8}$/.test(String(x.chat_id || '')) &&
+        /^[A-Z0-9]{7,9}$/.test(String(x.leaderboard_id || '')) &&
+        String(x.leaderboard_id) !== String(x.chat_id)
+      )
     );
+    const lbIds = (agLb1.data?.clients || []).map(x => x.leaderboard_id);
+    check('Every client receives a unique Leaderboard ID', new Set(lbIds).size === lbIds.length);
 
     // 2. RBAC: Client cannot access Agent leaderboard or mutations
     const clForbid1 = await srv.api('GET', '/api/agent/leaderboard', { cookie: c1.cookie });
@@ -155,20 +161,27 @@ async function main() {
       Number(c6Stats.data?.week_count || 0) === 0
     );
 
-    // 5. Strict Client privacy: Client leaderboard NEVER leaks peer usernames or real/boost split
+    // 5. Strict Client privacy: NO total_clients, my_stats, is_me, chat_id, username, real_sms, boost_sms
     const c6Board = await srv.api('GET', '/api/client/leaderboard', { cookie: c6.cookie });
     check('Client 6 receives Top 5 leaderboard', c6Board.status === 200 && c6Board.data?.visible === true);
     const c6Top5 = c6Board.data?.top5 || [];
     const serialized = JSON.stringify(c6Board.data);
-    check('Client 6 appears #1 via Chat ID with combined total_sms=100 and is_me=true',
+    check('Client 6 appears #1 via dedicated 7-9 char Leaderboard ID (distinct from Chat ID) with total_sms=100',
       c6Top5.length === 5 &&
       c6Top5[0]?.rank === 1 &&
-      c6Top5[0]?.is_me === true &&
       c6Top5[0]?.total_sms === 100 &&
-      /^ID:\s\d{6,8}$/.test(String(c6Top5[0]?.display_id || ''))
+      c6Top5[0]?.leaderboard_id === c6TopEntry?.leaderboard_id &&
+      c6Top5[0]?.leaderboard_id !== c6TopEntry?.chat_id &&
+      /^ID:\s[A-Z0-9]{7,9}$/.test(String(c6Top5[0]?.display_id || ''))
     );
-    check('Client leaderboard strips username, client_id, real_sms, and boost_sms completely',
+    check('Client leaderboard omits total_clients and my_stats completely',
+      !('total_clients' in (c6Board.data || {})) &&
+      !('my_stats' in (c6Board.data || {}))
+    );
+    check('Client leaderboard rows strip is_me, chat_id, username, client_id, real_sms, and boost_sms completely',
       c6Top5.every(row =>
+        !('is_me' in row) &&
+        !('chat_id' in row) &&
         !('username' in row) &&
         !('name' in row) &&
         !('email' in row) &&
@@ -187,14 +200,9 @@ async function main() {
       'other_agent_client'
     ].filter(n => serialized.includes(n));
     check('Zero peer usernames appear anywhere in GET /api/client/leaderboard JSON', leakedNames.length === 0, leakedNames.join(','));
-
-    // Check c1 (now displaced to rank #3 or #4, NOT seeing boost breakdown)
-    const c1Board = await srv.api('GET', '/api/client/leaderboard', { cookie: c1.cookie });
-    check('Client 1 my_stats reflects updated combined rank',
-      c1Board.data?.my_stats?.is_in_top5 === true &&
-      c1Board.data?.my_stats?.total_sms === 5 &&
-      c1Board.data?.my_stats?.rank === 3
-    );
+    const allChatIds = (agLb1.data?.clients || []).map(x => String(x.chat_id));
+    const leakedChatIds = allChatIds.filter(cid => serialized.includes(`"${cid}"`) || serialized.includes(`ID: ${cid}`));
+    check('Zero client Chat IDs appear in GET /api/client/leaderboard JSON', leakedChatIds.length === 0, leakedChatIds.join(','));
 
     // 6. Connect WebSockets for Agent 1's Client (c1) & Agent 2's Client (c7) to test 1-click live Hide/Unhide
     ws1 = await connectWs(srv.base, c1.cookie);
@@ -237,7 +245,24 @@ async function main() {
     const c1ShowEvt = ws1.events.find(e => e.type === 'client_leaderboard_visibility_updated' && e.visible === true);
     check('Client 1 receives WS unhide event immediately', Boolean(c1ShowEvt));
 
-    // 8. Owner is strictly blocked (403) from viewing Agents' private client leaderboard
+    // 8. Monday week rollover auto-reset: stale previous-week boosts in agents.json are wiped automatically
+    const agentsPath = path.join(dir, 'agents.json');
+    const agentsRaw = JSON.parse(fs.readFileSync(agentsPath, 'utf-8'));
+    const ag1Idx = agentsRaw.findIndex(a => Number(a.id) === 1);
+    agentsRaw[ag1Idx].leaderboard_boosts = { [prevMon]: { '6': 500, '5': 250 } };
+    fs.writeFileSync(agentsPath, JSON.stringify(agentsRaw));
+    const c1AfterRollover = await srv.api('GET', '/api/client/leaderboard', { cookie: c1.cookie });
+    const ag1AfterRollover = await srv.api('GET', '/api/agent/leaderboard', { cookie: agent1.cookie });
+    const agentsAfterWipe = JSON.parse(fs.readFileSync(agentsPath, 'utf-8'));
+    check('Previous-week boosts auto-reset on week rollover: clients see pure real_sms (c1 #1 with 5 SMS)',
+      c1AfterRollover.data?.top5?.[0]?.total_sms === 5 &&
+      c1AfterRollover.data?.top5?.[0]?.leaderboard_id === ag1AfterRollover.data?.top5?.[0]?.leaderboard_id &&
+      ag1AfterRollover.data?.top5?.[0]?.client_id === 1 &&
+      ag1AfterRollover.data?.top5?.[0]?.boost_sms === 0 &&
+      Object.keys(agentsAfterWipe[ag1Idx].leaderboard_boosts || {}).length === 0
+    );
+
+    // 9. Owner is strictly blocked (403) from viewing Agents' private client leaderboard
     const ownerLbGet = await srv.api('GET', '/api/agent/leaderboard?agent_id=2', { cookie: owner.cookie });
     const ownerLbBoost = await srv.api('PUT', '/api/agent/leaderboard/boosts', { cookie: owner.cookie, body: { agent_id: 2, boosts: { '7': 10 } } });
     const ownerLbVis = await srv.api('PUT', '/api/agent/leaderboard/visibility', { cookie: owner.cookie, body: { agent_id: 2, visible: false } });

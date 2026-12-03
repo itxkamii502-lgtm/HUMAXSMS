@@ -8169,6 +8169,8 @@ function safeUser(u) {
       lk === 'two_fa_secret' ||
       lk === 'two_fa_backup_codes' ||
       lk === 'pending_2fa_secret' ||
+      lk === 'rate_pin_hash' ||
+      lk.includes('pin_hash') ||
       lk.includes('token') ||
       lk.includes('secret') ||
       lk.includes('otp')
@@ -8204,6 +8206,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
   { p: /^\/agent\/(client-rates|pkr-target|allocation-history|client-payment-tracker)(\/|$)/, roles: ['agent'] },
   { p: /^\/agent\/leaderboard(\/|$)/, roles: ['agent'] },
+  { p: /^\/user\/rate-pin(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['GET']), p: /^\/client\/rate-card$/, roles: ['client', 'agent'] },
   { p: /^\/method-vault\/agent(\/|$)/, roles: ['agent'] },
   { p: /^\/method-vault\/client(\/|$)/, roles: ['client'] },
@@ -8547,7 +8550,61 @@ app.post('/api/auth/login', (req, res) => {
   return res.status(401).json({ success: false, error: 'Invalid username or password', detail: 'Invalid username or password' });
 });
 
-// ── USER PROFILE & SECURITY APIS ────────────────────────────────
+// ── USER PROFILE, RATE SECURITY PIN & SECURITY APIS ──────────────
+const USER_RATE_PIN_RE = /^[A-Za-z0-9@#_-]{4,12}$/;
+const USER_RATE_PIN_ATTEMPTS = new Map();
+const USER_RATE_PIN_MAX_TRIES = 5;
+const USER_RATE_PIN_WINDOW_MS = 5 * 60 * 1000;
+
+function validateRatePinInput(rawPin) {
+  const clean = String(rawPin ?? '').trim();
+  if (!clean) return { ok: false, error: 'Security PIN is required.' };
+  if (clean.length < 4 || clean.length > 12) {
+    return { ok: false, error: 'Security PIN must be 4 to 12 characters long.' };
+  }
+  if (!USER_RATE_PIN_RE.test(clean)) {
+    return { ok: false, error: 'Security PIN may only contain letters, numbers, or @ # _ -.' };
+  }
+  return { ok: true, pin: clean };
+}
+
+function hashUserRatePin(rawPin) {
+  const salt = 'humax_rpin_v1_' + crypto.randomBytes(12).toString('hex');
+  const derived = crypto.scryptSync(String(rawPin).trim(), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyUserRatePinHash(rawPin, storedHash) {
+  const candidate = String(rawPin ?? '').trim();
+  if (!candidate || candidate.length > 32 || !storedHash || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  try {
+    const derived = crypto.scryptSync(candidate, parts[0], 32);
+    const expected = Buffer.from(parts[1], 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (_) {
+    return false;
+  }
+}
+
+function checkAndRecordRatePinFailure(attemptKey, recordFailure = false) {
+  const nowMs = Date.now();
+  const rec = USER_RATE_PIN_ATTEMPTS.get(attemptKey);
+  if (!recordFailure) {
+    if (rec && nowMs - rec.firstAt < USER_RATE_PIN_WINDOW_MS && rec.count >= USER_RATE_PIN_MAX_TRIES) {
+      return Math.ceil((USER_RATE_PIN_WINDOW_MS - (nowMs - rec.firstAt)) / 1000);
+    }
+    return 0;
+  }
+  const nextRec = (!rec || nowMs - rec.firstAt >= USER_RATE_PIN_WINDOW_MS)
+    ? { count: 1, firstAt: nowMs }
+    : { count: rec.count + 1, firstAt: rec.firstAt };
+  USER_RATE_PIN_ATTEMPTS.set(attemptKey, nextRec);
+  return 0;
+}
+
 app.get('/api/user/profile', (req, res) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -8577,10 +8634,115 @@ app.get('/api/user/profile', (req, res) => {
       theme_key: validUserThemeKey,
       two_fa: !!u.two_fa,
       two_fa_backup_count: Array.isArray(u.two_fa_backup_codes) ? u.two_fa_backup_codes.length : 0,
+      has_rate_pin: Boolean(u.rate_pin_hash),
+      rate_pin_updated_at: u.rate_pin_updated_at || null,
       status: u.status || 'active',
       avatar_url: u.avatar_url || ''
     }
   });
+});
+
+app.post('/api/user/rate-pin/create', (req, res) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  const roleLc = normRole(sessionUser.role);
+  if (roleLc !== 'agent' && roleLc !== 'owner') {
+    return res.status(403).json({ success: false, error: 'Forbidden.' });
+  }
+  const found = findUserAnywhere(sessionUser.username);
+  if (!found) return res.status(404).json({ success: false, error: 'User not found' });
+  if (found.user.rate_pin_hash) {
+    return res.status(409).json({ success: false, error: 'Security PIN is already created. Use Change PIN or Forgot PIN.' });
+  }
+  const rawPin = req.body?.pin ?? req.body?.new_pin ?? '';
+  const confirmPin = req.body?.confirm_pin;
+  const v = validateRatePinInput(rawPin);
+  if (!v.ok) return res.status(400).json({ success: false, error: v.error });
+  if (confirmPin !== undefined && String(confirmPin).trim() !== v.pin) {
+    return res.status(400).json({ success: false, error: 'PIN and confirmation do not match.' });
+  }
+  const nowIso = new Date().toISOString();
+  updateUserRecord(found.table, found.user.id, {
+    rate_pin_hash: hashUserRatePin(v.pin),
+    rate_pin_updated_at: nowIso
+  });
+  logAudit(sessionUser.username, 'Rate PIN Created', 'Created personal Rate-Change Security PIN', 'Security');
+  res.json({ success: true, has_rate_pin: true, rate_pin_updated_at: nowIso, message: 'Security PIN created and saved!' });
+});
+
+app.post('/api/user/rate-pin/change', (req, res) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  const roleLc = normRole(sessionUser.role);
+  if (roleLc !== 'agent' && roleLc !== 'owner') {
+    return res.status(403).json({ success: false, error: 'Forbidden.' });
+  }
+  const found = findUserAnywhere(sessionUser.username);
+  if (!found) return res.status(404).json({ success: false, error: 'User not found' });
+  if (!found.user.rate_pin_hash) {
+    return res.status(400).json({ success: false, error: 'No Security PIN exists yet. Please create one first.' });
+  }
+  const attemptKey = `rpin_chg:${roleLc}:${found.user.id}:${req.ip || 'local'}`;
+  const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+  if (waitSec > 0) {
+    return res.status(429).json({ success: false, error: `Too many invalid PIN attempts. Please wait ${waitSec}s and try again.` });
+  }
+  const currentPin = String(req.body?.current_pin ?? '').trim();
+  const newPinRaw = req.body?.new_pin ?? req.body?.pin ?? '';
+  const confirmPin = req.body?.confirm_pin;
+  if (!currentPin || !verifyUserRatePinHash(currentPin, found.user.rate_pin_hash)) {
+    checkAndRecordRatePinFailure(attemptKey, true);
+    return res.status(403).json({ success: false, error: 'Current Security PIN is incorrect.' });
+  }
+  const v = validateRatePinInput(newPinRaw);
+  if (!v.ok) return res.status(400).json({ success: false, error: v.error });
+  if (confirmPin !== undefined && String(confirmPin).trim() !== v.pin) {
+    return res.status(400).json({ success: false, error: 'New PIN and confirmation do not match.' });
+  }
+  USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+  const nowIso = new Date().toISOString();
+  updateUserRecord(found.table, found.user.id, {
+    rate_pin_hash: hashUserRatePin(v.pin),
+    rate_pin_updated_at: nowIso
+  });
+  logAudit(sessionUser.username, 'Rate PIN Changed', 'Updated personal Rate-Change Security PIN', 'Security');
+  res.json({ success: true, has_rate_pin: true, rate_pin_updated_at: nowIso, message: 'Security PIN updated successfully!' });
+});
+
+app.post('/api/user/rate-pin/forgot', (req, res) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  const roleLc = normRole(sessionUser.role);
+  if (roleLc !== 'agent' && roleLc !== 'owner') {
+    return res.status(403).json({ success: false, error: 'Forbidden.' });
+  }
+  const found = findUserAnywhere(sessionUser.username);
+  if (!found) return res.status(404).json({ success: false, error: 'User not found' });
+  const attemptKey = `rpin_fgt:${roleLc}:${found.user.id}:${req.ip || 'local'}`;
+  const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+  if (waitSec > 0) {
+    return res.status(429).json({ success: false, error: `Too many invalid password attempts. Please wait ${waitSec}s and try again.` });
+  }
+  const password = String(req.body?.password ?? '');
+  const newPinRaw = req.body?.new_pin ?? req.body?.pin ?? '';
+  const confirmPin = req.body?.confirm_pin;
+  if (!password || !verifyPassword(password, found.user.password)) {
+    checkAndRecordRatePinFailure(attemptKey, true);
+    return res.status(403).json({ success: false, error: 'Account login password is incorrect.' });
+  }
+  const v = validateRatePinInput(newPinRaw);
+  if (!v.ok) return res.status(400).json({ success: false, error: v.error });
+  if (confirmPin !== undefined && String(confirmPin).trim() !== v.pin) {
+    return res.status(400).json({ success: false, error: 'New PIN and confirmation do not match.' });
+  }
+  USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+  const nowIso = new Date().toISOString();
+  updateUserRecord(found.table, found.user.id, {
+    rate_pin_hash: hashUserRatePin(v.pin),
+    rate_pin_updated_at: nowIso
+  });
+  logAudit(sessionUser.username, 'Rate PIN Reset', 'Reset Rate-Change Security PIN using account password', 'Security');
+  res.json({ success: true, has_rate_pin: true, rate_pin_updated_at: nowIso, message: 'Security PIN reset successfully!' });
 });
 
 // ── USER PROFILE AVATAR (WHATSAPP-STYLE DP FOR LIVE CHAT) ───────
@@ -8965,6 +9127,7 @@ app.get('/api/auth/me', (req, res) => {
     username: sessionUser.username,
     role: sessionUser.role,
     chat_id: clientChatId || dbUser.chat_id || '',
+    has_rate_pin: (sessionUser.role === 'Agent' || sessionUser.role === 'Owner') ? Boolean(dbUser.rate_pin_hash) : false,
     agent_id: sessionUser.agent_id || null,
     payment_method: dbUser.payment_method || '',
     account_owner: dbUser.account_owner || dbUser.account_title || '',
@@ -10161,6 +10324,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
   res.json({
     success: true,
     agent_id: agentId,
+    has_rate_pin: Boolean(myAgentRec && myAgentRec.rate_pin_hash),
     usd_to_pkr_rate: fx,
     pending_count: pendingCount,
     configured_count: items.length - pendingCount,
@@ -10269,6 +10433,55 @@ function handleSaveAgentClientRates(req, res) {
     return res.status(400).json({ error: 'At least one range rate item is required.' });
   }
 
+  // Require personal Rate Security PIN whenever updating any already-configured range
+  let touchesExistingRate = false;
+  for (const raw of rawItems) {
+    const reqRangeId = raw.range_id != null ? Number(raw.range_id) : null;
+    const reqRangeName = String(raw.range_name || '').trim().toLowerCase();
+    const rng = ranges.find(r => (reqRangeId && Number(r.id) === reqRangeId)) ||
+                ranges.find(r => reqRangeName && String(r.range_name || r.name || '').trim().toLowerCase() === reqRangeName);
+    if (!rng) continue;
+    const existing = allRates.find(x => x && Number(x.agent_id) === agentId && Number(x.range_id) === Number(rng.id));
+    if (existing && Number(existing.client_rate_pkr) > 0) {
+      touchesExistingRate = true;
+      break;
+    }
+  }
+  if (touchesExistingRate) {
+    const agents = readDb('agents') || [];
+    const agRec = agents.find(a => a && Number(a.id) === agentId) || null;
+    if (!agRec || !agRec.rate_pin_hash) {
+      return res.status(403).json({
+        error: 'Please create your personal Security PIN first before changing an already-set range rate.',
+        require_rate_pin_setup: true
+      });
+    }
+    const attemptKey = `rpin_rate:${agentId}:${req.ip || 'local'}`;
+    const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+    if (waitSec > 0) {
+      return res.status(429).json({
+        error: `Too many invalid PIN attempts. Please wait ${waitSec}s and try again.`,
+        require_rate_pin: true
+      });
+    }
+    const submittedPin = req.body?.rate_pin ?? req.headers['x-rate-pin'] ?? '';
+    if (!String(submittedPin).trim()) {
+      return res.status(403).json({
+        error: 'Security PIN is required to change an already-set range rate.',
+        require_rate_pin: true
+      });
+    }
+    if (!verifyUserRatePinHash(submittedPin, agRec.rate_pin_hash)) {
+      checkAndRecordRatePinFailure(attemptKey, true);
+      logAudit(sessionUser.username, 'Client Rate Change Blocked', 'Invalid Rate Security PIN entered', 'Rates');
+      return res.status(403).json({
+        error: 'Invalid Security PIN. Rate was not changed.',
+        require_rate_pin: true
+      });
+    }
+    USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+  }
+
   const nowIso = new Date().toISOString();
   const savedItems = [];
 
@@ -10356,6 +10569,40 @@ app.delete('/api/agent/client-rates/:rangeId', requireAuth, (req, res) => {
   const agentId = Number(sessionUser.id);
   const rangeId = Number(req.params.rangeId);
   let allRates = getAllAgentClientRates();
+  const targetRec = allRates.find(x => x && Number(x.agent_id) === agentId && Number(x.range_id) === rangeId);
+  if (targetRec && Number(targetRec.client_rate_pkr) > 0) {
+    const agents = readDb('agents') || [];
+    const agRec = agents.find(a => a && Number(a.id) === agentId) || null;
+    if (!agRec || !agRec.rate_pin_hash) {
+      return res.status(403).json({
+        error: 'Please create your personal Security PIN first before modifying an existing range rate.',
+        require_rate_pin_setup: true
+      });
+    }
+    const attemptKey = `rpin_rate:${agentId}:${req.ip || 'local'}`;
+    const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+    if (waitSec > 0) {
+      return res.status(429).json({
+        error: `Too many invalid PIN attempts. Please wait ${waitSec}s and try again.`,
+        require_rate_pin: true
+      });
+    }
+    const submittedPin = req.body?.rate_pin ?? req.headers['x-rate-pin'] ?? '';
+    if (!String(submittedPin).trim()) {
+      return res.status(403).json({
+        error: 'Security PIN is required to modify an already-set range rate.',
+        require_rate_pin: true
+      });
+    }
+    if (!verifyUserRatePinHash(submittedPin, agRec.rate_pin_hash)) {
+      checkAndRecordRatePinFailure(attemptKey, true);
+      return res.status(403).json({
+        error: 'Invalid Security PIN. Range was not changed.',
+        require_rate_pin: true
+      });
+    }
+    USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+  }
   const before = allRates.length;
   allRates = allRates.filter(x => !(x && Number(x.agent_id) === agentId && Number(x.range_id) === rangeId));
   if (allRates.length !== before) {
@@ -11210,11 +11457,26 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
   const weekEndYmd = addDaysYmd(weekStartYmd, 6);
 
   const agents = readDb('agents') || [];
-  const ag = agents.find(a => a && Number(a.id) === aid) || null;
+  const agIdx = agents.findIndex(a => a && Number(a.id) === aid);
+  const ag = agIdx !== -1 ? agents[agIdx] : null;
   const visible = ag ? ag.client_leaderboard_visible !== false : true;
+
+  // Auto-reset fake boosts every Monday (00:00 UTC) so previous weeks' boosts NEVER carry over
+  if (ag && ag.leaderboard_boosts && typeof ag.leaderboard_boosts === 'object') {
+    const staleKeys = Object.keys(ag.leaderboard_boosts).filter(wk => wk !== weekStartYmd);
+    if (staleKeys.length > 0) {
+      const cleaned = {};
+      if (ag.leaderboard_boosts[weekStartYmd] && typeof ag.leaderboard_boosts[weekStartYmd] === 'object') {
+        cleaned[weekStartYmd] = ag.leaderboard_boosts[weekStartYmd];
+      }
+      agents[agIdx].leaderboard_boosts = cleaned;
+      writeDb('agents', agents);
+    }
+  }
   const weekBoosts = getAgentLeaderboardBoostsForWeek(ag, weekStartYmd);
 
-  // Ensure every client has an immutable 6-8 digit WhatsApp-style Chat ID
+  // Ensure every client has an independent random 7–9 character Leaderboard ID (never matched to Chat ID)
+  ensureAllClientsHaveLeaderboardId();
   ensureAllClientsHaveChatId();
   const allClients = (readDb('clients') || []).filter(c =>
     c && Number(c.agent_id) === aid && String(c.status || '').toLowerCase() !== 'deleted'
@@ -11257,11 +11519,13 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
     const boostSms = Number.isFinite(rawBoost) && rawBoost > 0 ? Math.min(1000000, Math.round(rawBoost)) : 0;
     const totalSms = realSms + boostSms;
     const chatId = String(cl.chat_id || '').trim() || ensureSingleClientChatId(cid) || String(100000 + (cid % 899999));
+    const leaderboardId = String(cl.leaderboard_id || '').trim() || ensureSingleClientLeaderboardId(cid);
     return {
       client_id: cid,
       username: String(cl.username || '').trim() || `Client #${cid}`,
       chat_id: chatId,
-      display_id: `ID: ${chatId}`,
+      leaderboard_id: leaderboardId,
+      display_id: `ID: ${leaderboardId}`,
       status: String(cl.status || 'active').toLowerCase(),
       real_sms: realSms,
       boost_sms: boostSms,
@@ -11301,48 +11565,29 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
   const totalWeekShownSms = ranked.reduce((acc, r) => acc + r.total_sms, 0);
 
   if (viewerClientId != null) {
-    const vCid = Number(viewerClientId);
     if (!visible) {
       return {
         agent_id: aid,
         visible: false,
         week_start: weekStartYmd,
         week_end: weekEndYmd,
-        total_clients: ranked.length,
-        top5: [],
-        my_stats: null
+        top5: []
       };
     }
     const sanitizeForClient = (r) => ({
       rank: r.rank,
-      chat_id: r.chat_id,
+      leaderboard_id: r.leaderboard_id,
       display_id: r.display_id,
       total_sms: r.total_sms,
       tier: r.tier,
-      tier_label: r.tier_label,
-      is_me: r.client_id === vCid
+      tier_label: r.tier_label
     });
-    const myRow = ranked.find(r => r.client_id === vCid) || null;
-    const fifthSms = top5Full.length >= 5 ? top5Full[4].total_sms : 0;
-    const smsToTop5 = myRow && myRow.rank > 5 ? Math.max(1, fifthSms - myRow.total_sms + 1) : 0;
     return {
       agent_id: aid,
       visible: true,
       week_start: weekStartYmd,
       week_end: weekEndYmd,
-      total_clients: ranked.length,
-      top5: top5Full.map(sanitizeForClient),
-      my_stats: myRow ? {
-        rank: myRow.rank,
-        total_clients: ranked.length,
-        chat_id: myRow.chat_id,
-        display_id: myRow.display_id,
-        total_sms: myRow.total_sms,
-        tier: myRow.tier,
-        tier_label: myRow.tier_label,
-        is_in_top5: myRow.rank <= 5,
-        sms_to_top5: smsToTop5
-      } : null
+      top5: top5Full.map(sanitizeForClient)
     };
   }
 
@@ -11422,15 +11667,8 @@ function handleSaveLeaderboardBoosts(req, res) {
     return res.status(400).json({ error: 'Invalid boosts payload.' });
   }
 
-  const existingMap = agents[idx].leaderboard_boosts && typeof agents[idx].leaderboard_boosts === 'object'
-    ? { ...agents[idx].leaderboard_boosts }
-    : {};
+  const existingMap = {};
   existingMap[weekStartYmd] = nextWeekBoosts;
-  // Prune boost snapshots older than ~12 weeks
-  const cutoffYmd = addDaysYmd(weekStartYmd, -84);
-  for (const wk of Object.keys(existingMap)) {
-    if (wk < cutoffYmd) delete existingMap[wk];
-  }
   agents[idx].leaderboard_boosts = existingMap;
   writeDb('agents', agents);
 
@@ -11498,9 +11736,7 @@ app.get('/api/client/leaderboard', requireAuth, requireApiRole(['client']), (req
       visible: false,
       week_start: getUtcWeekMondayYmd(new Date().toISOString().slice(0, 10)),
       week_end: addDaysYmd(getUtcWeekMondayYmd(new Date().toISOString().slice(0, 10)), 6),
-      total_clients: 0,
-      top5: [],
-      my_stats: null
+      top5: []
     });
   }
   const board = computeAgentTopLeaderboard(agentId, Number(req.sessionUser.id));
@@ -11798,6 +12034,36 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
   const id = Number(req.params.id);
   const idx = ranges.findIndex(r => r.id === id);
   if (idx === -1) return res.status(404).json({ error: 'Range not found' });
+
+  // If Owner has created a Rate Security PIN, enforce it when modifying existing range rates
+  const submittedRatePin = req.body.rate_pin ?? req.headers['x-rate-pin'];
+  if (req.body.rate_pin !== undefined) delete req.body.rate_pin;
+  const patchTouchesRate = (
+    req.body.company_cost !== undefined ||
+    req.body.cost !== undefined ||
+    req.body.payout !== undefined ||
+    req.body.payterms !== undefined
+  );
+  if (patchTouchesRate) {
+    const sessU = req.sessionUser || getSessionUser(req);
+    const ownerFound = sessU ? findUserAnywhere(sessU.username) : null;
+    if (ownerFound && ownerFound.user && ownerFound.user.rate_pin_hash) {
+      const attemptKey = `rpin_owner:${ownerFound.user.id}:${req.ip || 'local'}`;
+      const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+      if (waitSec > 0) {
+        return res.status(429).json({ error: `Too many invalid PIN attempts. Please wait ${waitSec}s and try again.`, require_rate_pin: true });
+      }
+      if (!String(submittedRatePin || '').trim()) {
+        return res.status(403).json({ error: 'Security PIN is required to change an already-set range rate.', require_rate_pin: true });
+      }
+      if (!verifyUserRatePinHash(submittedRatePin, ownerFound.user.rate_pin_hash)) {
+        checkAndRecordRatePinFailure(attemptKey, true);
+        return res.status(403).json({ error: 'Invalid Security PIN. Range rates were not updated.', require_rate_pin: true });
+      }
+      USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+    }
+  }
+
   const rangeName = (req.body.range_name || req.body.name || ranges[idx].range_name || ranges[idx].name || '').trim();
   const mergedForPt = { ...ranges[idx], ...req.body, range_name: rangeName };
   if (req.body.payterms !== undefined && req.body.active_payterms === undefined) {
@@ -26569,6 +26835,85 @@ function resolveClientChatIdByKey(actorKey, fallbackChatId = '') {
 
 // Backfill any existing VPS clients missing a 6-8 digit Chat ID on boot
 setImmediate(() => { try { ensureAllClientsHaveChatId(); } catch (_) {} });
+
+// ── Unique Random 7–9 Character Leaderboard ID System (Strict Separation from Chat ID) ──
+const CLIENT_LEADERBOARD_ID_RE = /^[A-Z0-9]{7,9}$/;
+const LEADERBOARD_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function randomLeaderboardCode() {
+  const len = crypto.randomInt(7, 10); // 7, 8, or 9 chars
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += LEADERBOARD_ID_ALPHABET[crypto.randomInt(0, LEADERBOARD_ID_ALPHABET.length)];
+  }
+  return out;
+}
+
+function generateUniqueClientLeaderboardId(clientsList = null, usedExtra = null) {
+  const clients = Array.isArray(clientsList) ? clientsList : (readDb('clients') || []);
+  const used = new Set(usedExtra || []);
+  for (const c of clients) {
+    if (!c) continue;
+    const lid = String(c.leaderboard_id || '').trim().toUpperCase();
+    const cid = String(c.chat_id || '').trim().toUpperCase();
+    if (lid) used.add(lid);
+    if (cid) used.add(cid);
+  }
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const candidate = randomLeaderboardCode();
+    if (!used.has(candidate) && /[A-Z]/.test(candidate)) return candidate;
+  }
+  return ('LB' + crypto.randomBytes(4).toString('hex').toUpperCase()).slice(0, 9);
+}
+
+function ensureAllClientsHaveLeaderboardId() {
+  try {
+    const clients = readDb('clients') || [];
+    if (!Array.isArray(clients) || !clients.length) return clients;
+    let changed = false;
+    const seen = new Set();
+    for (const c of clients) {
+      if (!c) continue;
+      const cid = String(c.chat_id || '').trim().toUpperCase();
+      if (cid) seen.add(cid);
+    }
+    for (const c of clients) {
+      if (!c) continue;
+      const cur = String(c.leaderboard_id || '').trim().toUpperCase();
+      if (CLIENT_LEADERBOARD_ID_RE.test(cur) && !seen.has(cur)) {
+        if (c.leaderboard_id !== cur) { c.leaderboard_id = cur; changed = true; }
+        seen.add(cur);
+      } else {
+        const nextLid = generateUniqueClientLeaderboardId(clients, seen);
+        c.leaderboard_id = nextLid;
+        seen.add(nextLid);
+        changed = true;
+      }
+    }
+    if (changed) writeDb('clients', clients);
+    return clients;
+  } catch (e) {
+    console.error('[LEADERBOARD-ID] ensureAllClientsHaveLeaderboardId error:', e.message);
+    return readDb('clients') || [];
+  }
+}
+
+function ensureSingleClientLeaderboardId(clientId) {
+  const cid = Number(clientId || 0);
+  if (!cid) return '';
+  const clients = readDb('clients') || [];
+  const idx = clients.findIndex(c => c && Number(c.id) === cid);
+  if (idx === -1) return randomLeaderboardCode();
+  const cur = String(clients[idx].leaderboard_id || '').trim().toUpperCase();
+  if (CLIENT_LEADERBOARD_ID_RE.test(cur)) return cur;
+  const fresh = generateUniqueClientLeaderboardId(clients);
+  clients[idx].leaderboard_id = fresh;
+  writeDb('clients', clients);
+  return fresh;
+}
+
+// Backfill any existing VPS clients missing a 7-9 char Leaderboard ID on boot
+setImmediate(() => { try { ensureAllClientsHaveLeaderboardId(); } catch (_) {} });
 
 function resolveLiveChatActor(sessionUser) {
   if (!sessionUser) return null;

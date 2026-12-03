@@ -3651,17 +3651,70 @@ async function submitEditRange(event, rangeId) {
       active: !(document.getElementById('er-active')?.value === 'blocked' || document.getElementById('er-active')?.value === '0')
     };
 
-    const result = await apiFetch(`/api/numbers/sms-ranges/${rangeId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload)
-    });
+    const sendPatch = async (extraPin) => {
+      const bodyPayload = extraPin ? { ...payload, rate_pin: extraPin } : payload;
+      const resp = await fetch(`${API}/api/numbers/sms-ranges/${encodeURIComponent(rangeId)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload)
+      });
+      const data = await resp.json().catch(() => ({}));
+      return { ok: resp.ok, status: resp.status, data };
+    };
 
+    let patchRes = await sendPatch('');
+    if (!patchRes.ok && patchRes.data && patchRes.data.require_rate_pin) {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save"></i> Save Changes'; }
+      openModal('Enter Security PIN to Update Rates', `
+        <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;">
+          Enter your personal <strong>Rate Security PIN</strong> to save updated rates for <b>${escapeHtml(range_name)}</b>.
+        </div>
+        <div class="form-group">
+          <label class="form-label" style="font-size:11px;font-weight:700;">Security PIN</label>
+          <input type="password" id="er-owner-rate-pin" class="form-control monospace" maxlength="12" placeholder="Enter PIN" autocomplete="off">
+        </div>
+        <div id="er-owner-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:6px;"></div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Cancel</button>
+          <button type="button" class="btn btn-primary btn-sm" id="er-owner-pin-confirm-btn"><i class="fas fa-check"></i> Verify PIN &amp; Save</button>
+        </div>
+      `);
+      setTimeout(() => {
+        const pinInp = document.getElementById('er-owner-rate-pin');
+        const cBtn = document.getElementById('er-owner-pin-confirm-btn');
+        if (pinInp) pinInp.focus();
+        if (cBtn) {
+          cBtn.onclick = async () => {
+            const pVal = String(pinInp?.value || '').trim();
+            const errEl = document.getElementById('er-owner-pin-err');
+            if (!pVal) {
+              if (errEl) { errEl.textContent = 'Please enter your Security PIN.'; errEl.style.display = 'block'; }
+              return;
+            }
+            cBtn.disabled = true;
+            const retryRes = await sendPatch(pVal);
+            if (retryRes.ok && retryRes.data && retryRes.data.id) {
+              closeModal();
+              toast('Range and rates updated successfully', 'success');
+              renderSmsRanges();
+            } else {
+              cBtn.disabled = false;
+              if (errEl) { errEl.textContent = retryRes.data?.error || 'Invalid Security PIN.'; errEl.style.display = 'block'; }
+            }
+          };
+        }
+      }, 40);
+      return;
+    }
+
+    const result = patchRes.ok ? patchRes.data : null;
     if (result && result.id) {
       closeModal();
       toast('Range and rates updated successfully', 'success');
       renderSmsRanges();
     } else {
-      toast(result?.error || 'Failed to update range', 'error');
+      toast(patchRes.data?.error || 'Failed to update range', 'error');
       if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save"></i> Save Changes'; }
     }
   } catch (err) {

@@ -303,7 +303,10 @@ async function pgClientRateSet() {
           </div>
           <input type="text" id="crs-search" class="zy-input" style="height:34px;width:220px;" placeholder="Search range…" oninput="zyCrsSetSearch(this.value)">
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" id="crs-pin-manage-btn" onclick="zyCrsOpenPinManagerModal()">
+            <i class="fas fa-key"></i> Security PIN
+          </button>
           <button type="button" class="btn btn-outline btn-sm" onclick="zyCrsReload(true)"><i class="fas fa-rotate"></i> Refresh</button>
           <button type="button" class="btn btn-primary btn-sm" id="crs-save-all-btn" onclick="zyCrsSaveAllModified()" disabled>
             <i class="fas fa-floppy-disk"></i> Save All Modified (0)
@@ -317,6 +320,15 @@ async function pgClientRateSet() {
   await zyCrsReload(true);
 }
 
+function zyCrsUpdatePinButtonUi() {
+  const btn = document.getElementById('crs-pin-manage-btn');
+  if (!btn) return;
+  const hasPin = Boolean(window._zyCrsState && window._zyCrsState.has_rate_pin);
+  btn.innerHTML = hasPin
+    ? `<i class="fas fa-shield-halved" style="color:#059669;"></i> Rate PIN Active`
+    : `<i class="fas fa-key" style="color:#d97706;"></i> Create Rate PIN`;
+}
+
 async function zyCrsReload(force = true) {
   const host = document.getElementById('crs-table-host');
   const topEl = document.getElementById('crs-top-cards');
@@ -327,6 +339,7 @@ async function zyCrsReload(force = true) {
       throw new Error(res?.error || 'Could not load Client Rate Set');
     }
     window._zyCrsState.fx = Number(res.usd_to_pkr_rate || 280);
+    window._zyCrsState.has_rate_pin = Boolean(res.has_rate_pin);
     window._zyCrsState.weekly_target = res.weekly_target || {};
     window._zyCrsState.ranges = Array.isArray(res.ranges) ? res.ranges : [];
     window._zyCrsState.pending_count = Number(res.pending_count || 0);
@@ -340,6 +353,7 @@ async function zyCrsReload(force = true) {
       fxEl.innerHTML = `Active FX (Owner): <strong class="zy-crs-num" style="color:var(--sp-text-primary);">1 USD = Rs. ${window._zyCrsState.fx.toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR</strong>`;
     }
 
+    zyCrsUpdatePinButtonUi();
     zyCrsRenderTopCards();
     zyCrsRenderVaultCard();
     zyCrsUpdateTabs();
@@ -781,6 +795,308 @@ window.zyCrsViewRangeSpec = function(rangeId) {
     </div>`, `<button type="button" class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };
 
+window._zyCrsPendingPinCb = null;
+
+window.zyCrsOpenPinManagerModal = function(opts = {}) {
+  const hasPin = Boolean(window._zyCrsState && window._zyCrsState.has_rate_pin);
+  const forAction = Boolean(opts && opts.onSuccess);
+  window._zyCrsPendingPinCb = forAction ? opts.onSuccess : null;
+  const actionLabel = zyEsc((opts && opts.label) || 'save rate changes');
+
+  if (!hasPin) {
+    zyModal(
+      forAction ? 'Create Your Security PIN First' : 'Create Rate-Change Security PIN',
+      `<div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:12px;line-height:1.45;">
+        ${forAction
+          ? `Changing an already-set range rate requires a personal <strong>Security PIN</strong>. Create your private 4–12 character PIN now to ${actionLabel}.`
+          : 'Create your private 4–12 character Security PIN. This PIN is required whenever changing or hiding an already-set range rate.'}
+      </div>
+      <div class="zy-pro-field" style="margin-bottom:10px;">
+        <label class="zy-pro-label" for="zy-crs-pin-new">New Security PIN (4–12 chars)</label>
+        <input type="password" id="zy-crs-pin-new" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Enter new PIN" autocomplete="new-password">
+      </div>
+      <div class="zy-pro-field">
+        <label class="zy-pro-label" for="zy-crs-pin-conf">Confirm Security PIN</label>
+        <input type="password" id="zy-crs-pin-conf" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Repeat new PIN" autocomplete="new-password">
+      </div>
+      <div id="zy-crs-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:8px;"></div>`,
+      `<button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+       <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-save-btn" onclick="zyCrsSubmitCreatePin()">
+         <i class="fas fa-shield-halved"></i> Create PIN${forAction ? ' &amp; Continue' : ''}
+       </button>`
+    );
+    setTimeout(() => document.getElementById('zy-crs-pin-new')?.focus(), 50);
+    return;
+  }
+
+  if (forAction) {
+    zyModal(
+      'Enter Rate Security PIN',
+      `<div id="zy-crs-pin-verify-box">
+        <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;line-height:1.45;">
+          Enter your personal <strong>Security PIN</strong> to ${actionLabel}.
+        </div>
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-pin-enter">Security PIN</label>
+          <input type="password" id="zy-crs-pin-enter" class="zy-input monospace" maxlength="12" placeholder="Enter your PIN" autocomplete="off"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();zyCrsSubmitVerifyPin();}">
+        </div>
+        <div style="margin-top:8px;">
+          <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(true)">
+            Forgot PIN? Reset with Account Password
+          </button>
+        </div>
+      </div>
+      <div id="zy-crs-pin-forgot-box" style="display:none;">
+        <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;line-height:1.45;">
+          Enter your <strong>Account Login Password</strong> to reset your Security PIN and continue.
+        </div>
+        <div class="zy-pro-field" style="margin-bottom:8px;">
+          <label class="zy-pro-label" for="zy-crs-fgt-pwd">Account Login Password</label>
+          <input type="password" id="zy-crs-fgt-pwd" class="zy-input" placeholder="Enter login password" autocomplete="current-password">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="zy-pro-field">
+            <label class="zy-pro-label" for="zy-crs-fgt-new">New PIN</label>
+            <input type="password" id="zy-crs-fgt-new" class="zy-input monospace" minlength="4" maxlength="12" placeholder="4–12 chars" autocomplete="new-password">
+          </div>
+          <div class="zy-pro-field">
+            <label class="zy-pro-label" for="zy-crs-fgt-conf">Confirm PIN</label>
+            <input type="password" id="zy-crs-fgt-conf" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Repeat PIN" autocomplete="new-password">
+          </div>
+        </div>
+        <div style="margin-top:8px;">
+          <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(false)">Back to Enter PIN</button>
+        </div>
+      </div>
+      <div id="zy-crs-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:8px;"></div>`,
+      `<button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+       <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-verify-btn" onclick="zyCrsSubmitVerifyPin()">
+         <i class="fas fa-check"></i> Verify PIN &amp; Save
+       </button>
+       <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-reset-btn" style="display:none;" onclick="zyCrsSubmitForgotModalPin()">
+         <i class="fas fa-rotate"></i> Reset PIN &amp; Save
+       </button>`
+    );
+    setTimeout(() => document.getElementById('zy-crs-pin-enter')?.focus(), 50);
+    return;
+  }
+
+  zyModal(
+    'Manage Rate Security PIN',
+    `<div id="zy-crs-pin-verify-box">
+      <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;">
+        Change your Security PIN anytime, or reset it with your account password if forgotten.
+      </div>
+      <div class="zy-pro-field" style="margin-bottom:8px;">
+        <label class="zy-pro-label" for="zy-crs-chg-curr">Current Security PIN</label>
+        <input type="password" id="zy-crs-chg-curr" class="zy-input monospace" maxlength="12" placeholder="Current PIN" autocomplete="off">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-chg-new">New PIN</label>
+          <input type="password" id="zy-crs-chg-new" class="zy-input monospace" minlength="4" maxlength="12" placeholder="4–12 chars" autocomplete="new-password">
+        </div>
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-chg-conf">Confirm PIN</label>
+          <input type="password" id="zy-crs-chg-conf" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Repeat PIN" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(true)">Forgot PIN? Reset with Password</button>
+      </div>
+    </div>
+    <div id="zy-crs-pin-forgot-box" style="display:none;">
+      <div class="zy-pro-field" style="margin-bottom:8px;">
+        <label class="zy-pro-label" for="zy-crs-fgt-pwd">Account Login Password</label>
+        <input type="password" id="zy-crs-fgt-pwd" class="zy-input" placeholder="Enter login password" autocomplete="current-password">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-fgt-new">New PIN</label>
+          <input type="password" id="zy-crs-fgt-new" class="zy-input monospace" minlength="4" maxlength="12" placeholder="4–12 chars" autocomplete="new-password">
+        </div>
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-fgt-conf">Confirm PIN</label>
+          <input type="password" id="zy-crs-fgt-conf" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Repeat PIN" autocomplete="new-password">
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(false)">Back to Change PIN</button>
+      </div>
+    </div>
+    <div id="zy-crs-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:8px;"></div>`,
+    `<button type="button" class="zy-btn-grey" onclick="closeModal()">Close</button>
+     <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-verify-btn" onclick="zyCrsSubmitChangeModalPin()">
+       <i class="fas fa-key"></i> Update PIN
+     </button>
+     <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-reset-btn" style="display:none;" onclick="zyCrsSubmitForgotModalPin()">
+       <i class="fas fa-rotate"></i> Reset PIN
+     </button>`
+  );
+};
+
+window.zyCrsToggleModalForgot = function(showForgot) {
+  const vBox = document.getElementById('zy-crs-pin-verify-box');
+  const fBox = document.getElementById('zy-crs-pin-forgot-box');
+  const vBtn = document.getElementById('zy-crs-pin-verify-btn');
+  const fBtn = document.getElementById('zy-crs-pin-reset-btn');
+  const errEl = document.getElementById('zy-crs-pin-err');
+  if (errEl) errEl.style.display = 'none';
+  if (vBox) vBox.style.display = showForgot ? 'none' : 'block';
+  if (fBox) fBox.style.display = showForgot ? 'block' : 'none';
+  if (vBtn) vBtn.style.display = showForgot ? 'none' : 'inline-flex';
+  if (fBtn) fBtn.style.display = showForgot ? 'inline-flex' : 'none';
+};
+
+function _zyCrsShowModalPinErr(msg) {
+  const el = document.getElementById('zy-crs-pin-err');
+  if (el) {
+    el.textContent = msg || 'Error';
+    el.style.display = 'block';
+  }
+}
+
+window.zyCrsSubmitCreatePin = async function() {
+  const pin = String(document.getElementById('zy-crs-pin-new')?.value || '').trim();
+  const confirm_pin = String(document.getElementById('zy-crs-pin-conf')?.value || '').trim();
+  if (pin.length < 4 || pin.length > 12) return _zyCrsShowModalPinErr('PIN must be 4 to 12 characters long.');
+  if (pin !== confirm_pin) return _zyCrsShowModalPinErr('PIN and confirmation do not match.');
+  const btn = document.getElementById('zy-crs-pin-save-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch('/api/user/rate-pin/create', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin, confirm_pin })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) {
+      _zyCrsShowModalPinErr(data?.error || 'Could not create PIN.');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    window._zyCrsState.has_rate_pin = true;
+    zyCrsUpdatePinButtonUi();
+    toast('Security PIN created and saved!', 'success');
+    const cb = window._zyCrsPendingPinCb;
+    window._zyCrsPendingPinCb = null;
+    closeModal();
+    if (typeof cb === 'function') await cb(pin);
+  } catch (err) {
+    _zyCrsShowModalPinErr(err?.message || 'Network error.');
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.zyCrsSubmitVerifyPin = async function() {
+  const pin = String(document.getElementById('zy-crs-pin-enter')?.value || '').trim();
+  if (!pin) return _zyCrsShowModalPinErr('Please enter your Security PIN.');
+  const cb = window._zyCrsPendingPinCb;
+  if (typeof cb !== 'function') { closeModal(); return; }
+  const btn = document.getElementById('zy-crs-pin-verify-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const ok = await cb(pin, _zyCrsShowModalPinErr);
+    if (ok !== false) {
+      window._zyCrsPendingPinCb = null;
+      closeModal();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.zyCrsSubmitChangeModalPin = async function() {
+  const current_pin = String(document.getElementById('zy-crs-chg-curr')?.value || '').trim();
+  const new_pin = String(document.getElementById('zy-crs-chg-new')?.value || '').trim();
+  const confirm_pin = String(document.getElementById('zy-crs-chg-conf')?.value || '').trim();
+  if (!current_pin) return _zyCrsShowModalPinErr('Enter current Security PIN.');
+  if (new_pin.length < 4 || new_pin.length > 12) return _zyCrsShowModalPinErr('New PIN must be 4 to 12 characters long.');
+  if (new_pin !== confirm_pin) return _zyCrsShowModalPinErr('New PIN and confirmation do not match.');
+  const btn = document.getElementById('zy-crs-pin-verify-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch('/api/user/rate-pin/change', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_pin, new_pin, confirm_pin })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) {
+      _zyCrsShowModalPinErr(data?.error || 'Failed to update PIN.');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    toast('Security PIN updated!', 'success');
+    closeModal();
+  } catch (err) {
+    _zyCrsShowModalPinErr(err?.message || 'Network error.');
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.zyCrsSubmitForgotModalPin = async function() {
+  const password = String(document.getElementById('zy-crs-fgt-pwd')?.value || '');
+  const new_pin = String(document.getElementById('zy-crs-fgt-new')?.value || '').trim();
+  const confirm_pin = String(document.getElementById('zy-crs-fgt-conf')?.value || '').trim();
+  if (!password) return _zyCrsShowModalPinErr('Enter your account login password.');
+  if (new_pin.length < 4 || new_pin.length > 12) return _zyCrsShowModalPinErr('New PIN must be 4 to 12 characters long.');
+  if (new_pin !== confirm_pin) return _zyCrsShowModalPinErr('New PIN and confirmation do not match.');
+  const btn = document.getElementById('zy-crs-pin-reset-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch('/api/user/rate-pin/forgot', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, new_pin, confirm_pin })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) {
+      _zyCrsShowModalPinErr(data?.error || 'Could not reset PIN.');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    window._zyCrsState.has_rate_pin = true;
+    zyCrsUpdatePinButtonUi();
+    toast('Security PIN reset successfully!', 'success');
+    const cb = window._zyCrsPendingPinCb;
+    window._zyCrsPendingPinCb = null;
+    closeModal();
+    if (typeof cb === 'function') await cb(new_pin);
+  } catch (err) {
+    _zyCrsShowModalPinErr(err?.message || 'Network error.');
+    if (btn) btn.disabled = false;
+  }
+};
+
+async function _zyCrsSendRatesWithPin(payload, onInlineErr) {
+  const resp = await fetch('/api/agent/client-rates', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Agent-ID': AGENT_ID || '' },
+    body: JSON.stringify(payload)
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.success) {
+    if (data && data.require_rate_pin_setup) {
+      window._zyCrsState.has_rate_pin = false;
+      zyCrsUpdatePinButtonUi();
+    }
+    const msg = data?.error || 'Failed to save client rate.';
+    if (typeof onInlineErr === 'function') {
+      onInlineErr(msg);
+      return null;
+    }
+    toast(msg, 'error');
+    return null;
+  }
+  return data;
+}
+
 window.zyCrsSaveRow = async function(rangeId) {
   const st = window._zyCrsState;
   const r = (st.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
@@ -798,23 +1114,33 @@ window.zyCrsSaveRow = async function(rangeId) {
   const batchSize = Math.min(1000, Math.max(1, parseInt(draft.batch_size, 10) || 25));
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
   const maxHold = Math.min(5000, Math.max(batchSize, parseInt(draft.max_hold_limit, 10) || batchSize));
-  const res = await apiFetch('/api/agent/client-rates', {
-    method: 'PUT',
-    body: JSON.stringify({
-      range_id: Number(rangeId),
-      client_rate_pkr: pkr,
-      batch_size: batchSize,
-      allowed_quantities: [batchSize],
-      daily_request_limit: dailyLimit,
-      max_hold_limit: maxHold,
-      published: true
-    })
-  });
-  if (res && res.success) {
+  const basePayload = {
+    range_id: Number(rangeId),
+    client_rate_pkr: pkr,
+    batch_size: batchSize,
+    allowed_quantities: [batchSize],
+    daily_request_limit: dailyLimit,
+    max_hold_limit: maxHold,
+    published: true
+  };
+  const alreadySet = Boolean(r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0));
+  const runSave = async (pinVal, onInlineErr) => {
+    const payload = pinVal ? { ...basePayload, rate_pin: pinVal } : basePayload;
+    const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
+    if (!res) return false;
     delete st.dirty[rangeId];
     toast(`Saved ${r.range_name} (Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})`, 'success');
     await zyCrsReload(true);
+    return true;
+  };
+  if (alreadySet) {
+    zyCrsOpenPinManagerModal({
+      label: `update rate for "${r.range_name}"`,
+      onSuccess: runSave
+    });
+    return;
   }
+  await runSave('');
 };
 
 window.zyCrsSaveAllModified = async function() {
@@ -822,6 +1148,7 @@ window.zyCrsSaveAllModified = async function() {
   const dirtyIds = Object.keys(st.dirty || {});
   if (!dirtyIds.length) return;
   const items = [];
+  let touchesExisting = false;
   for (const idStr of dirtyIds) {
     const rid = Number(idStr);
     const r = (st.ranges || []).find(x => Number(x.range_id) === rid);
@@ -834,6 +1161,9 @@ window.zyCrsSaveAllModified = async function() {
     if (Number(r.agent_rate_pkr) > 0 && pkr >= Number(r.agent_rate_pkr)) {
       toast(`${r.range_name}: Rs. ${zyFmtMoney(pkr, 4)} must be less than Rs. ${zyFmtMoney(Number(r.agent_rate_pkr), 4)}`, 'error');
       return;
+    }
+    if (r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0)) {
+      touchesExisting = true;
     }
     const batchSize = Math.min(1000, Math.max(1, parseInt(d.batch_size, 10) || 25));
     const dailyLimit = Math.min(50, Math.max(1, parseInt(d.daily_request_limit, 10) || 1));
@@ -848,24 +1178,55 @@ window.zyCrsSaveAllModified = async function() {
       published: true
     });
   }
-  const res = await apiFetch('/api/agent/client-rates', {
-    method: 'PUT',
-    body: JSON.stringify({ items })
-  });
-  if (res && res.success) {
+  const runBulkSave = async (pinVal, onInlineErr) => {
+    const payload = pinVal ? { items, rate_pin: pinVal } : { items };
+    const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
+    if (!res) return false;
     st.dirty = {};
     toast(`Saved ${res.saved_count || items.length} range configuration(s)`, 'success');
     await zyCrsReload(true);
+    return true;
+  };
+  if (touchesExisting) {
+    zyCrsOpenPinManagerModal({
+      label: `save changes to ${items.length} range(s)`,
+      onSuccess: runBulkSave
+    });
+    return;
   }
+  await runBulkSave('');
 };
 
 window.zyCrsUnpublishRow = async function(rangeId) {
-  const res = await apiFetch(`/api/agent/client-rates/${encodeURIComponent(rangeId)}`, { method: 'DELETE' });
-  if (res && res.success) {
+  const st = window._zyCrsState;
+  const r = (st.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
+  const runDelete = async (pinVal, onInlineErr) => {
+    const resp = await fetch(`/api/agent/client-rates/${encodeURIComponent(rangeId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Agent-ID': AGENT_ID || '',
+        ...(pinVal ? { 'x-rate-pin': pinVal } : {})
+      },
+      body: JSON.stringify(pinVal ? { rate_pin: pinVal } : {})
+    });
+    const res = await resp.json().catch(() => ({}));
+    if (!resp.ok || !res.success) {
+      const msg = res?.error || 'Could not hide range.';
+      if (typeof onInlineErr === 'function') { onInlineErr(msg); return false; }
+      toast(msg, 'error');
+      return false;
+    }
     delete window._zyCrsState.dirty[rangeId];
     toast('Range hidden from Client Rate Card', 'info');
     await zyCrsReload(true);
-  }
+    return true;
+  };
+  zyCrsOpenPinManagerModal({
+    label: `hide "${r?.range_name || 'range'}" from Client Rate Card`,
+    onSuccess: runDelete
+  });
 };
 
 window.zyCrsSaveTarget = async function(reloadClientPayouts = false) {
@@ -7677,6 +8038,7 @@ function _zyLbRenderAgentTable() {
   const ranked = _zyLbBuildPreviewRows().filter(r => {
     if (!q) return true;
     return String(r.username || '').toLowerCase().includes(q)
+      || String(r.leaderboard_id || '').toLowerCase().includes(q)
       || String(r.chat_id || '').toLowerCase().includes(q)
       || String(r.display_id || '').toLowerCase().includes(q);
   });
@@ -7696,7 +8058,7 @@ function _zyLbRenderAgentTable() {
         <td class="zy-lb-td-num" id="zy-lb-row-rank-${cid}">#${r.live_rank}</td>
         <td>
           <div class="zy-lb-tbl-user">${zyEsc(r.username)}</div>
-          <div class="zy-lb-tbl-chatid">${zyEsc(r.display_id)}</div>
+          <div class="zy-lb-tbl-chatid">LB ${zyEsc(r.display_id)}</div>
         </td>
         <td class="zy-lb-td-num">${Number(r.real_sms).toLocaleString()}</td>
         <td>
@@ -7837,8 +8199,8 @@ async function pgTopLeaderboard(opts = {}) {
       <div id="zy-agent-leaderboard-root" class="zy-lb-page">
         <div class="zy-lb-header">
           <div>
-            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> Top 5 Weekly Leaderboard</h1>
-            <p class="zy-lb-subtitle">Working week <strong>${zyEsc(_zyAgentLbState.week_start)}</strong> to <strong>${zyEsc(_zyAgentLbState.week_end)}</strong> (Mon–Sun UTC). Clients see only anonymous Chat IDs and combined weekly SMS.</p>
+            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> This Week Top 5 Leaderboard</h1>
+            <p class="zy-lb-subtitle">This week: <strong>${zyEsc(_zyAgentLbState.week_start)}</strong> to <strong>${zyEsc(_zyAgentLbState.week_end)}</strong> (Mon–Sun UTC). Clients see only Top 5 random Leaderboard IDs (never Chat IDs or total members). Boosts auto-reset every Monday.</p>
           </div>
           <div class="zy-lb-header-actions">
             <button type="button" id="zy-lb-vis-toggle-btn" class="zy-lb-vis-btn ${vis ? 'is-shown' : 'is-hidden'}" onclick="window.zyLbToggleClientVisibility()">
@@ -7849,7 +8211,7 @@ async function pgTopLeaderboard(opts = {}) {
 
         <div class="zy-lb-kpi-strip">
           <div class="zy-lb-kpi">
-            <div class="zy-lb-kpi-label">Working Week</div>
+            <div class="zy-lb-kpi-label">This Week (Mon–Sun)</div>
             <div class="zy-lb-kpi-val zy-lb-kpi-sm">${zyEsc(_zyAgentLbState.week_start)} &rarr; ${zyEsc(_zyAgentLbState.week_end)}</div>
           </div>
           <div class="zy-lb-kpi">
@@ -7870,7 +8232,7 @@ async function pgTopLeaderboard(opts = {}) {
           <div class="zy-lb-card-head">
             <div>
               <h2 class="zy-lb-card-title">Top 5 Ranking Preview</h2>
-              <div class="zy-lb-card-sub">Live order shown to clients (clients see Chat ID + combined total only; @username is visible to you only).</div>
+              <div class="zy-lb-card-sub">Live order shown to clients (clients see only random 7–9 char Leaderboard ID + total SMS; total member count &amp; @username stay hidden).</div>
             </div>
           </div>
           <div id="zy-lb-agent-top5-preview" class="zy-lb-podium-list"></div>
@@ -7879,11 +8241,11 @@ async function pgTopLeaderboard(opts = {}) {
         <div class="zy-lb-card">
           <div class="zy-lb-card-head zy-lb-card-head-wrap">
             <div>
-              <h2 class="zy-lb-card-title">All Clients &amp; Working-Week Boost SMS (${_zyAgentLbState.clients.length})</h2>
-              <div class="zy-lb-card-sub">Add display-only Extra Boost SMS (e.g. 50, 100). Real SMS, balances, and payouts are never altered.</div>
+              <h2 class="zy-lb-card-title">All Clients &amp; This Week Boost SMS (${_zyAgentLbState.clients.length})</h2>
+              <div class="zy-lb-card-sub">Add display-only Extra Boost SMS (e.g. 50, 100). Boosts automatically clear every Monday at 00:00 UTC so the new week starts on real data.</div>
             </div>
             <div class="zy-lb-toolbar">
-              <input type="text" class="zy-lb-search" placeholder="Search @user or ID…" value="${zyEsc(_zyAgentLbState.filter)}" oninput="window.zyLbFilterRows(this.value)">
+              <input type="text" class="zy-lb-search" placeholder="Search @user or LB ID…" value="${zyEsc(_zyAgentLbState.filter)}" oninput="window.zyLbFilterRows(this.value)">
               <button type="button" class="zy-lb-btn-secondary" onclick="window.zyLbSaveBoosts(true)" title="Reset all boosts for this week to 0">
                 <i class="fas fa-rotate-left"></i> Reset Week
               </button>
@@ -7897,7 +8259,7 @@ async function pgTopLeaderboard(opts = {}) {
               <thead>
                 <tr>
                   <th style="width:68px;">Rank</th>
-                  <th>Client &amp; Chat ID</th>
+                  <th>Client &amp; Leaderboard ID</th>
                   <th style="width:130px;text-align:right;">Week Real SMS</th>
                   <th style="width:240px;">Extra Boost SMS</th>
                   <th style="width:130px;text-align:right;">Total Shown</th>

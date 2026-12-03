@@ -1322,6 +1322,27 @@
             }
           }
         }
+        if (payload.type === 'client_leaderboard_visibility_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          const vis = Boolean(payload.visible);
+          if (isClientPanel && typeof window.zySyncLeaderboardNav === 'function') {
+            window.zySyncLeaderboardNav(vis);
+            const curClPage = String(sessionStorage.getItem('client_current_page') || '').toLowerCase();
+            if (!vis && (curClPage === 'top-leaderboard' || document.getElementById('zy-client-leaderboard-root'))) {
+              if (typeof window.toast === 'function') window.toast('Top 5 Leaderboard has been hidden by your Agent.', 'info');
+              if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            }
+          } else if (typeof window.zyHandleLeaderboardLiveUpdate === 'function') {
+            window.zyHandleLeaderboardLiveUpdate(payload);
+          }
+        }
+        if (payload.type === 'client_leaderboard_updated') {
+          if (typeof window.zyHandleLeaderboardLiveUpdate === 'function') {
+            window.zyHandleLeaderboardLiveUpdate(payload);
+          }
+        }
         if (payload.type === 'whitenoise_access_updated') {
           const p = String(window.location.pathname || '').toLowerCase();
           const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
@@ -1908,48 +1929,100 @@
     }, 15000);
   })();
 
-  window.zyCopyAccountBtn = async function (btnEl) {
-    if (!btnEl) return;
-    const val = String(btnEl.getAttribute('data-copy') || '').trim();
-    if (!val || val === '—') return;
+  window.zySyncCopyText = function (text, anchorEl) {
+    const val = String(text == null ? '' : text);
+    if (!val) return false;
     let copied = false;
+    let ta = null;
+    const prevFocus = document.activeElement;
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(val);
-        copied = true;
+      const modalHost = (anchorEl && anchorEl.closest && anchorEl.closest('.zy-modal, .modal, .modal-content, [role="dialog"]')) || null;
+      const mount = modalHost || document.body || document.documentElement;
+      ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '0';
+      ta.style.width = '2px';
+      ta.style.height = '2px';
+      ta.style.padding = '0';
+      ta.style.border = 'none';
+      ta.style.outline = 'none';
+      ta.style.boxShadow = 'none';
+      ta.style.background = 'transparent';
+      ta.style.opacity = '0.01';
+      ta.style.fontSize = '16px';
+      ta.style.zIndex = '99999';
+      mount.appendChild(ta);
+      if (typeof ta.focus === 'function') {
+        try { ta.focus({ preventScroll: true }); } catch (_) { ta.focus(); }
       }
-    } catch (_) {}
-    if (!copied) {
+      ta.select();
+      try { ta.setSelectionRange(0, val.length); } catch (_) {}
+      copied = Boolean(document.execCommand && document.execCommand('copy'));
+    } catch (_) {
+      copied = false;
+    } finally {
       try {
-        const ta = document.createElement('textarea');
-        ta.value = val;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.top = '-9999px';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.select();
-        ta.setSelectionRange(0, val.length);
-        copied = document.execCommand('copy');
-        document.body.removeChild(ta);
+        if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+      } catch (_) {}
+      try {
+        if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus !== document.body && document.contains(prevFocus)) {
+          prevFocus.focus({ preventScroll: true });
+        }
       } catch (_) {}
     }
-    if (!copied) {
-      if (typeof window.toast === 'function') window.toast('Unable to copy account number', 'error');
+    if (!copied && window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        return navigator.clipboard.writeText(val).then(() => true).catch(() => false);
+      } catch (_) {}
+    }
+    return copied;
+  };
+
+  window.zyCopyAccountBtn = function (btnEl) {
+    if (!btnEl) return;
+    let val = String(btnEl.getAttribute('data-copy') || '').trim();
+    if (!val || val === '—') {
+      const siblingCell = btnEl.closest('.zy-wallet-copy-cell');
+      if (siblingCell) {
+        const textNode = siblingCell.querySelector('strong, span, code');
+        if (textNode) val = String(textNode.textContent || '').trim();
+      }
+    }
+    if (!val || val === '—') {
+      if (typeof window.toast === 'function') window.toast('Nothing to copy yet.', 'warning');
       return;
     }
-    if (!btnEl.dataset.origHtml) {
-      btnEl.dataset.origHtml = btnEl.innerHTML;
-    }
-    btnEl.classList.add('is-copied');
-    btnEl.innerHTML = '<i class="fas fa-check"></i> Copied';
-    if (btnEl._zyCopyTimer) clearTimeout(btnEl._zyCopyTimer);
-    btnEl._zyCopyTimer = setTimeout(() => {
-      btnEl.classList.remove('is-copied');
-      if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
-    }, 1600);
-    if (typeof window.toast === 'function') {
-      window.toast('Account number copied!', 'success');
+
+    const markCopied = () => {
+      if (!btnEl.dataset.origHtml) {
+        btnEl.dataset.origHtml = btnEl.innerHTML;
+      }
+      btnEl.classList.add('is-copied');
+      btnEl.innerHTML = '<i class="fas fa-check"></i> Copied';
+      if (btnEl._zyCopyTimer) clearTimeout(btnEl._zyCopyTimer);
+      btnEl._zyCopyTimer = setTimeout(() => {
+        btnEl.classList.remove('is-copied');
+        if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
+      }, 1600);
+      if (typeof window.toast === 'function') {
+        window.toast('Copied to clipboard!', 'success');
+      }
+    };
+
+    const res = window.zySyncCopyText(val, btnEl);
+    if (res && typeof res.then === 'function') {
+      res.then(ok => {
+        if (ok) markCopied();
+        else if (typeof window.toast === 'function') window.toast('Unable to copy account details', 'error');
+      });
+    } else if (res) {
+      markCopied();
+    } else {
+      if (typeof window.toast === 'function') window.toast('Unable to copy account details', 'error');
     }
   };
 })();
+

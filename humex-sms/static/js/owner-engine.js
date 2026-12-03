@@ -2451,8 +2451,12 @@ async function submitAuraAddNumber(event) {
 }
 
 function copyAdminNumbers() {
-  const nums = (ZY_OWNER_ALL_NUMS || []).map(n => n.number || '');
-  navigator.clipboard.writeText(nums.join('\n')).then(() => toast('Numbers copied', 'success')).catch(() => toast('Copy failed', 'error'));
+  const nums = (ZY_OWNER_ALL_NUMS || []).map(n => n.number || '').filter(Boolean);
+  if (typeof window.zyCopyTextSafe === 'function') {
+    window.zyCopyTextSafe(nums.join('\n'), 'Numbers');
+    return;
+  }
+  navigator.clipboard && navigator.clipboard.writeText(nums.join('\n')).then(() => toast('Numbers copied', 'success')).catch(() => toast('Copy failed', 'error'));
 }
 
 function exportAdminNumbersCsv() {
@@ -10671,6 +10675,9 @@ async function zyExecuteDeleteAppLink(id) {
     await zyLoadOwnerAppLinksPage();
   }
 }
+
+/* Owner leaderboard access removed to enforce strict Owner-Client privacy */
+
 
 // ─── Init ─────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {

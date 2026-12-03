@@ -81,6 +81,11 @@ const ZY_CLIENT_ICONS = {
   'my-profile': `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="12" cy="8.2" r="3.8" fill="currentColor" opacity="0.28" stroke="currentColor" stroke-width="1.8"/>
     <path d="M5 19.8c.7-3.4 3.4-5.3 7-5.3s6.3 1.9 7 5.3" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  'top-leaderboard': `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M7.5 4.5h9v5.2a4.5 4.5 0 0 1-9 0V4.5Z" fill="currentColor" opacity="0.24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M7.5 6.2H4.8a1.3 1.3 0 0 0-1.3 1.3v1.1a3.2 3.2 0 0 0 3.2 3.2h.9M16.5 6.2h2.7a1.3 1.3 0 0 1 1.3 1.3v1.1a3.2 3.2 0 0 1-3.2 3.2h-.9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M12 14.2v3.3M8.8 19.5h6.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
   </svg>`
 };
 
@@ -94,6 +99,7 @@ const ZY_CLIENT_MENU = [
   { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
   { label: 'Apps Method', page: 'apps-method', color: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', hiddenByDefault: true },
   { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)', hiddenByDefault: true },
+  { label: 'Top 5 Leaderboard', page: 'top-leaderboard', color: '#d97706', tint: 'rgba(217, 119, 6, 0.14)', hiddenByDefault: true },
   {
     label: 'My Profile',
     groupId: 'sb-cl-profile',
@@ -113,6 +119,7 @@ const ZY_LABELS = {
   'app-links': 'Apps Links',
   'apps-method': 'Apps Method',
   'live-access': 'Live Access',
+  'top-leaderboard': 'Top 5 Leaderboard',
   'my-numbers': 'My Numbers',
   'sms-overview': 'Ranges Add',
   'sms-ranges': 'Ranges Add',
@@ -228,6 +235,7 @@ window.ZY_WHITENOISE_ACCESS = false;
 window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
+window.ZY_LEADERBOARD_VISIBLE = false;
 window._zyAuthMeLoaded = false;
 function _zySetClientNavVisible(el, visible) {
   if (!el) return;
@@ -244,6 +252,10 @@ window.zySyncLiveAccessNav = function(enabled) {
   window.ZY_LIVE_ACCESS_ENABLED = Boolean(enabled);
   _zySetClientNavVisible(document.getElementById('nav-live-access'), window.ZY_LIVE_ACCESS_ENABLED);
 };
+window.zySyncLeaderboardNav = function(visible) {
+  window.ZY_LEADERBOARD_VISIBLE = Boolean(visible);
+  _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), window.ZY_LEADERBOARD_VISIBLE);
+};
 window.zyRefreshWhitenoiseNav = function(me) {
   window._zyAuthMeLoaded = true;
   const allowed = Boolean(me && me.whitenoise_access);
@@ -258,6 +270,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
   }
+  const lbVisible = me && typeof me.leaderboard_visible === 'boolean' ? me.leaderboard_visible : true;
+  window.zySyncLeaderboardNav(lbVisible);
   if (!mvAllowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
     window.zyCloseClientAppsMethodDrawer();
   }
@@ -265,7 +279,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (
     (curPage === 'cdr2' && !allowed) ||
     (curPage === 'app-links' && !appAllowed) ||
-    (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+    (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
+    (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE)
   ) {
     try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
     if (typeof window.loadPage === 'function') window.loadPage('dashboard');

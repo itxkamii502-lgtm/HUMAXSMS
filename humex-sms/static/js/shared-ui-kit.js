@@ -624,8 +624,8 @@ function zyExportHtmlTable(id, kind) {
 
   if (kind === 'copy') {
     const text = visibleRows.map(r => r.join('\t')).join('\n');
-    navigator.clipboard && navigator.clipboard.writeText(text);
-    if (typeof toast === 'function') toast('Copied ' + visibleRows.length + ' rows', 'success');
+    if (typeof window.zyCopyTextSafe === 'function') window.zyCopyTextSafe(text, visibleRows.length + ' rows');
+    else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
     return;
   }
   if (kind === 'csv' || kind === 'excel') {
@@ -702,8 +702,8 @@ function zy2Export(id, kind) {
 
   const text = [visibleCols.join('\t')].concat(visibleRows.map(r => r.map(c => String(zyCell2(c).v ?? '')).join('\t'))).join('\n');
   if (kind === 'copy') {
-    navigator.clipboard && navigator.clipboard.writeText(text);
-    if (typeof toast === 'function') toast('Copied ' + visibleRows.length + ' rows', 'success');
+    if (typeof window.zyCopyTextSafe === 'function') window.zyCopyTextSafe(text, visibleRows.length + ' rows');
+    else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text);
     return;
   }
   if (kind === 'csv' || kind === 'excel') {
@@ -3133,18 +3133,21 @@ window.zyCopyNumber = function(num, el) {
   if (!num) return;
   const str = String(num).trim().replace(/^\++/, '');
   if (!str) return;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(str);
-    } else {
+  if (typeof window.zySyncCopyText === 'function') {
+    window.zySyncCopyText(str, el);
+  } else {
+    try {
       const ta = document.createElement('textarea');
       ta.value = str;
+      ta.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;font-size:16px;';
       document.body.appendChild(ta);
+      ta.focus();
       ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-  } catch (_) {}
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(str);
+    } catch (_) {}
+  }
 
   if (el) {
     const badge = el.querySelector ? el.querySelector('.zy-copy-badge') : null;
@@ -3310,30 +3313,13 @@ window.zyCopyVisibleMyNumbers = function(tableId) {
     if (typeof toast === 'function') toast(`Copied ${lines.length} ${scopeLbl} number${lines.length === 1 ? '' : 's'} (${modeLbl})`, 'success');
   };
 
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(payload).then(finishToast).catch(() => {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = payload;
-        ta.style.cssText = 'position:fixed;opacity:0;left:-9999px;';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        finishToast();
-      } catch (_) {}
-    });
-  } else {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = payload;
-      ta.style.cssText = 'position:fixed;opacity:0;left:-9999px;';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-      finishToast();
-    } catch (_) {}
+  const res = typeof window.zySyncCopyText === 'function' ? window.zySyncCopyText(payload) : false;
+  if (res && typeof res.then === 'function') {
+    res.then(ok => { if (ok) finishToast(); });
+  } else if (res) {
+    finishToast();
+  } else if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(payload).then(finishToast).catch(() => {});
   }
 };
 
@@ -4288,7 +4274,7 @@ window.zyRenderUnifiedDashboard = function (cfg) {
 };
 
 /* ═══ SAFE 1-CLICK CLIPBOARD COPY HELPER ═══ */
-window.zyCopyTextSafe = function (text, label) {
+window.zyCopyTextSafe = function (text, label, anchorEl) {
   const val = String(text == null ? '' : text);
   if (!val) {
     if (typeof toast === 'function') toast('Nothing to copy yet.', 'warning');
@@ -4297,39 +4283,38 @@ window.zyCopyTextSafe = function (text, label) {
   const done = () => {
     if (typeof toast === 'function') toast(`${label || 'Text'} copied!`, 'success');
   };
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    navigator.clipboard.writeText(val).then(done).catch(() => {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = val;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        done();
-      } catch (_) {
-        if (typeof toast === 'function') toast('Could not copy to clipboard.', 'error');
-      }
-    });
+  let ok = false;
+  if (typeof window.zySyncCopyText === 'function') {
+    const res = window.zySyncCopyText(val, anchorEl);
+    if (res && typeof res.then === 'function') {
+      res.then(r => {
+        if (r) done();
+        else if (typeof toast === 'function') toast('Could not copy to clipboard.', 'error');
+      });
+      return;
+    }
+    ok = Boolean(res);
   } else {
     try {
       const ta = document.createElement('textarea');
       ta.value = val;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
+      ta.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;font-size:16px;';
       document.body.appendChild(ta);
+      ta.focus();
       ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      done();
-    } catch (_) {
-      if (typeof toast === 'function') toast('Could not copy to clipboard.', 'error');
+      ta.setSelectionRange(0, val.length);
+      ok = document.execCommand('copy');
+      ta.remove();
+    } catch (_) { ok = false; }
+    if (!ok && window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(val).then(done).catch(() => {
+        if (typeof toast === 'function') toast('Could not copy to clipboard.', 'error');
+      });
+      return;
     }
   }
+  if (ok) done();
+  else if (typeof toast === 'function') toast('Could not copy to clipboard.', 'error');
 };
 
 /* ═══ CDR 2 (MONTHLY ROUTE) DAILY 12:00 PM PKT UPLOAD BANNER ═══ */
@@ -5064,28 +5049,13 @@ window.zyCopyAppLinkUrl = function (btn) {
       }, 1500);
       if (typeof window.toast === 'function') window.toast('App link copied!', 'success');
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(url).then(done).catch(() => {
-        const ta = document.createElement('textarea');
-        ta.value = url;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch (_) {}
-        document.body.removeChild(ta);
-        done();
-      });
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = url;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); } catch (_) {}
-      document.body.removeChild(ta);
+    const res = typeof window.zySyncCopyText === 'function' ? window.zySyncCopyText(url, btn) : false;
+    if (res && typeof res.then === 'function') {
+      res.then(ok => { if (ok) done(); });
+    } else if (res) {
       done();
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done).catch(() => {});
     }
   } catch (_) {}
 };

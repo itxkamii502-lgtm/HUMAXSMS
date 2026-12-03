@@ -1793,36 +1793,33 @@ window.zyToggleAllClientPass = function() {
   zySyncShowAllPassBtn();
 };
 
-window.zyCopyClientPass = async function(id, btnEl) {
+window.zyCopyClientPass = function(id, btnEl) {
   const pass = zyGetClientPasswordValue(id);
   if (!pass) {
     toast('No password available to copy', 'info');
     return;
   }
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(pass);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = pass;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
+  const done = () => {
     if (btnEl) {
-      const prev = btnEl.innerHTML;
+      const prev = btnEl.dataset.origHtml || btnEl.innerHTML;
+      btnEl.dataset.origHtml = prev;
       btnEl.classList.add('is-copied');
       btnEl.innerHTML = '<i class="fas fa-check"></i>';
       setTimeout(() => {
         btnEl.classList.remove('is-copied');
-        btnEl.innerHTML = prev;
+        btnEl.innerHTML = btnEl.dataset.origHtml || prev;
       }, 1500);
     }
     toast('Client password copied!', 'success');
-  } catch (e) {
+  };
+  const res = typeof window.zySyncCopyText === 'function' ? window.zySyncCopyText(pass, btnEl) : false;
+  if (res && typeof res.then === 'function') {
+    res.then(ok => ok ? done() : toast('Could not copy password', 'error'));
+  } else if (res) {
+    done();
+  } else if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(pass).then(done).catch(() => toast('Could not copy password', 'error'));
+  } else {
     toast('Could not copy password', 'error');
   }
 };
@@ -4287,8 +4284,13 @@ function zyCptRender(preserveFocus = false) {
               <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
               <div class="zy-cpt-client-sub">
                 <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
-                ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot" title="${zyEsc(r.saved_method + ': ' + r.saved_wallet)}">· ${zyEsc(r.saved_method)}</span>` : ''}
+                ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot" title="${zyEsc((r.saved_account_owner ? r.saved_account_owner + ' · ' : '') + r.saved_method + ': ' + r.saved_wallet)}">· ${zyEsc(r.saved_method)}</span>` : ''}
               </div>
+              ${(r.saved_account_owner || r.saved_wallet) ? `
+                <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;">
+                  ${r.saved_account_owner ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_account_owner)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner (${zyEsc(r.saved_account_owner)})"><i class="far fa-copy"></i> Owner</button>` : ''}
+                  ${r.saved_wallet ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_wallet)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Number (${zyEsc(r.saved_wallet)})"><i class="far fa-copy"></i> ${zyEsc(r.saved_wallet.length > 14 ? r.saved_wallet.slice(0, 12) + '…' : r.saved_wallet)}</button>` : ''}
+                </div>` : ''}
             </div>
           </div>
         </td>
@@ -7528,6 +7530,393 @@ window.zyMvSubmitDirectSend = async function(methodId) {
   }
 };
 
+/* ═══ TOP 5 WEEKLY LEADERBOARD (AGENT + BOOSTS + 1-CLICK CLIENT SIDEBAR TOGGLE) ═══ */
+let _zyAgentLbState = {
+  week_start: '',
+  week_end: '',
+  visible: true,
+  clients: [],
+  draftBoosts: {},
+  filter: '',
+  savingBoosts: false,
+  togglingVis: false
+};
+
+function _zyLbComputeTier(rank, totalSms) {
+  if (totalSms <= 0) return { tier: 'low', label: 'Low Activity' };
+  if (rank === 1) return { tier: 'top', label: 'Top #1' };
+  if (rank <= 3) return { tier: 'high', label: 'High' };
+  if (rank <= 5) return { tier: 'rising', label: 'Top 5' };
+  return { tier: 'low', label: 'Low' };
+}
+
+function _zyLbBuildPreviewRows() {
+  const rows = (_zyAgentLbState.clients || []).map(c => {
+    const cid = String(c.client_id);
+    const boostVal = Math.max(0, Math.min(1000000, Math.round(Number(
+      cid in _zyAgentLbState.draftBoosts ? _zyAgentLbState.draftBoosts[cid] : c.boost_sms
+    ) || 0)));
+    const realSms = Number(c.real_sms || 0);
+    return {
+      ...c,
+      boost_sms: boostVal,
+      total_sms: realSms + boostVal
+    };
+  });
+  rows.sort((a, b) => {
+    if (b.total_sms !== a.total_sms) return b.total_sms - a.total_sms;
+    if (b.real_sms !== a.real_sms) return b.real_sms - a.real_sms;
+    return a.client_id - b.client_id;
+  });
+  rows.forEach((r, idx) => {
+    const t = _zyLbComputeTier(idx + 1, r.total_sms);
+    r.live_rank = idx + 1;
+    r.live_tier = t.tier;
+    r.live_tier_label = t.label;
+  });
+  return rows;
+}
+
+function _zyLbHasUnsavedDraft() {
+  return (_zyAgentLbState.clients || []).some(c => {
+    const cid = String(c.client_id);
+    const draft = Math.max(0, Math.round(Number(_zyAgentLbState.draftBoosts[cid] ?? c.boost_sms) || 0));
+    return draft !== Math.round(Number(c.boost_sms || 0));
+  });
+}
+
+function _zyLbRenderAgentDynamicParts() {
+  const ranked = _zyLbBuildPreviewRows();
+  const top5 = ranked.slice(0, 5);
+  const maxSms = Math.max(1, top5[0] ? top5[0].total_sms : 0);
+  const totalReal = ranked.reduce((s, r) => s + r.real_sms, 0);
+  const totalShown = ranked.reduce((s, r) => s + r.total_sms, 0);
+  const vis = _zyAgentLbState.visible !== false;
+  const dirty = _zyLbHasUnsavedDraft();
+
+  const visBtn = document.getElementById('zy-lb-vis-toggle-btn');
+  if (visBtn) {
+    visBtn.disabled = _zyAgentLbState.togglingVis;
+    visBtn.className = `zy-lb-vis-btn ${vis ? 'is-shown' : 'is-hidden'}`;
+    visBtn.innerHTML = vis
+      ? `<i class="fas fa-eye-slash"></i> Hide from All Clients`
+      : `<i class="fas fa-eye"></i> Show in Client Sidebar`;
+    visBtn.title = vis
+      ? 'Click to hide Top 5 Leaderboard from every Client sidebar immediately'
+      : 'Click to show Top 5 Leaderboard in every Client sidebar immediately';
+  }
+
+  const visStatEl = document.getElementById('zy-lb-stat-vis');
+  if (visStatEl) {
+    visStatEl.innerHTML = vis
+      ? `<span class="zy-lb-state-on">Visible in Client Sidebar</span>`
+      : `<span class="zy-lb-state-off">Hidden from All Clients</span>`;
+  }
+  const shownStatEl = document.getElementById('zy-lb-stat-shown');
+  if (shownStatEl) shownStatEl.textContent = totalShown.toLocaleString();
+  const realStatEl = document.getElementById('zy-lb-stat-real');
+  if (realStatEl) realStatEl.textContent = totalReal.toLocaleString();
+
+  const saveBtn = document.getElementById('zy-lb-save-boosts-btn');
+  if (saveBtn) {
+    saveBtn.disabled = _zyAgentLbState.savingBoosts;
+    saveBtn.innerHTML = _zyAgentLbState.savingBoosts
+      ? `<i class="fas fa-spinner fa-spin"></i> Saving…`
+      : `<i class="fas fa-floppy-disk"></i> ${dirty ? 'Save Boosts *' : 'Save Boosts'}`;
+  }
+
+  const previewHost = document.getElementById('zy-lb-agent-top5-preview');
+  if (previewHost) {
+    if (!top5.length) {
+      previewHost.innerHTML = `<div class="zy-lb-empty">No active clients under your account yet.</div>`;
+    } else {
+      previewHost.innerHTML = top5.map(r => {
+        const pct = r.total_sms > 0 ? Math.max(4, Math.round((r.total_sms / maxSms) * 100)) : 0;
+        return `
+          <div class="zy-lb-podium-row zy-lb-rank-${r.live_rank}">
+            <div class="zy-lb-rank-num">#${r.live_rank}</div>
+            <div class="zy-lb-id-col">
+              <div class="zy-lb-id-main">
+                <span class="zy-lb-chat-id">${zyEsc(r.display_id)}</span>
+                <span class="zy-lb-agent-only-user">@${zyEsc(r.username)}</span>
+              </div>
+              <div class="zy-lb-bar-track">
+                <div class="zy-lb-bar-fill zy-lb-tier-${zyEsc(r.live_tier)}" style="width:${pct}%"></div>
+              </div>
+            </div>
+            <div class="zy-lb-score-col">
+              <div class="zy-lb-score-val">${Number(r.total_sms).toLocaleString()} <span class="zy-lb-score-unit">SMS</span></div>
+              <div class="zy-lb-score-sub">${r.boost_sms > 0 ? `${r.real_sms.toLocaleString()} real + ${r.boost_sms.toLocaleString()} boost` : `${r.real_sms.toLocaleString()} working-week`}</div>
+            </div>
+            <div class="zy-lb-tier-col">
+              <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+
+  // Update table calculated cells without rebuilding inputs (preserves focus while typing)
+  ranked.forEach(r => {
+    const cid = r.client_id;
+    const rankCell = document.getElementById(`zy-lb-row-rank-${cid}`);
+    const totalCell = document.getElementById(`zy-lb-row-total-${cid}`);
+    const tierCell = document.getElementById(`zy-lb-row-tier-${cid}`);
+    if (rankCell) rankCell.textContent = `#${r.live_rank}`;
+    if (totalCell) totalCell.textContent = Number(r.total_sms).toLocaleString();
+    if (tierCell) {
+      tierCell.innerHTML = `<span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>`;
+    }
+  });
+}
+
+function _zyLbRenderAgentTable() {
+  const tbody = document.getElementById('zy-lb-agent-tbody');
+  if (!tbody) return;
+  const q = String(_zyAgentLbState.filter || '').trim().toLowerCase();
+  const ranked = _zyLbBuildPreviewRows().filter(r => {
+    if (!q) return true;
+    return String(r.username || '').toLowerCase().includes(q)
+      || String(r.chat_id || '').toLowerCase().includes(q)
+      || String(r.display_id || '').toLowerCase().includes(q);
+  });
+
+  if (!ranked.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="zy-lb-empty">No matching clients found.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = ranked.map(r => {
+    const cid = r.client_id;
+    const boostVal = Math.max(0, Math.round(Number(
+      String(cid) in _zyAgentLbState.draftBoosts ? _zyAgentLbState.draftBoosts[String(cid)] : r.boost_sms
+    ) || 0));
+    return `
+      <tr class="zy-lb-tr ${r.live_rank <= 5 ? 'is-top5' : ''}">
+        <td class="zy-lb-td-num" id="zy-lb-row-rank-${cid}">#${r.live_rank}</td>
+        <td>
+          <div class="zy-lb-tbl-user">${zyEsc(r.username)}</div>
+          <div class="zy-lb-tbl-chatid">${zyEsc(r.display_id)}</div>
+        </td>
+        <td class="zy-lb-td-num">${Number(r.real_sms).toLocaleString()}</td>
+        <td>
+          <div class="zy-lb-boost-ctrl">
+            <input type="number" min="0" max="1000000" step="1"
+              id="zy-lb-boost-inp-${cid}"
+              class="zy-lb-boost-input"
+              value="${boostVal}"
+              oninput="window.zyLbSetDraftBoost(${cid}, this.value)">
+            <button type="button" class="zy-lb-qbtn" onclick="window.zyLbStepDraftBoost(${cid}, 50)" title="Add +50 extra SMS">+50</button>
+            <button type="button" class="zy-lb-qbtn" onclick="window.zyLbStepDraftBoost(${cid}, 100)" title="Add +100 extra SMS">+100</button>
+            <button type="button" class="zy-lb-qbtn is-clear" onclick="window.zyLbSetDraftBoost(${cid}, 0, true)" title="Clear boost">0</button>
+          </div>
+        </td>
+        <td class="zy-lb-td-num zy-lb-td-strong" id="zy-lb-row-total-${cid}">${Number(r.total_sms).toLocaleString()}</td>
+        <td id="zy-lb-row-tier-${cid}">
+          <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+window.zyLbSetDraftBoost = function (clientId, rawVal, syncInput) {
+  const num = Math.max(0, Math.min(1000000, Math.round(Number(rawVal) || 0)));
+  _zyAgentLbState.draftBoosts[String(clientId)] = num;
+  if (syncInput) {
+    const inp = document.getElementById(`zy-lb-boost-inp-${clientId}`);
+    if (inp) inp.value = String(num);
+  }
+  _zyLbRenderAgentDynamicParts();
+};
+
+window.zyLbStepDraftBoost = function (clientId, delta) {
+  const cur = Math.max(0, Math.round(Number(_zyAgentLbState.draftBoosts[String(clientId)] ?? 0) || 0));
+  window.zyLbSetDraftBoost(clientId, cur + Number(delta || 0), true);
+};
+
+window.zyLbFilterRows = function (val) {
+  _zyAgentLbState.filter = String(val || '');
+  _zyLbRenderAgentTable();
+};
+
+window.zyLbToggleClientVisibility = async function () {
+  if (_zyAgentLbState.togglingVis) return;
+  const nextVis = !(_zyAgentLbState.visible !== false);
+  _zyAgentLbState.togglingVis = true;
+  _zyLbRenderAgentDynamicParts();
+  try {
+    const res = await apiFetch('/api/agent/leaderboard/visibility', {
+      method: 'PUT',
+      body: JSON.stringify({ visible: nextVis })
+    });
+    _zyAgentLbState.visible = res && typeof res.visible === 'boolean' ? res.visible : nextVis;
+    toast(
+      _zyAgentLbState.visible
+        ? 'Top 5 Leaderboard is now live in all Clients\' sidebars.'
+        : 'Top 5 Leaderboard hidden immediately from all Clients.',
+      'success'
+    );
+  } catch (err) {
+    toast(err?.message || 'Could not update Client visibility', 'error');
+  } finally {
+    _zyAgentLbState.togglingVis = false;
+    _zyLbRenderAgentDynamicParts();
+  }
+};
+
+window.zyLbSaveBoosts = async function (resetAll) {
+  if (_zyAgentLbState.savingBoosts) return;
+  if (resetAll) {
+    (_zyAgentLbState.clients || []).forEach(c => {
+      _zyAgentLbState.draftBoosts[String(c.client_id)] = 0;
+    });
+  }
+  const boosts = {};
+  (_zyAgentLbState.clients || []).forEach(c => {
+    const cid = String(c.client_id);
+    const v = Math.max(0, Math.min(1000000, Math.round(Number(_zyAgentLbState.draftBoosts[cid] ?? 0) || 0)));
+    if (v > 0) boosts[cid] = v;
+  });
+  _zyAgentLbState.savingBoosts = true;
+  _zyLbRenderAgentDynamicParts();
+  try {
+    const res = await apiFetch('/api/agent/leaderboard/boosts', {
+      method: 'PUT',
+      body: JSON.stringify({ boosts })
+    });
+    if (res && Array.isArray(res.clients)) {
+      _zyAgentLbState.clients = res.clients;
+      _zyAgentLbState.draftBoosts = {};
+      res.clients.forEach(c => { _zyAgentLbState.draftBoosts[String(c.client_id)] = Number(c.boost_sms || 0); });
+    }
+    _zyLbRenderAgentTable();
+    _zyLbRenderAgentDynamicParts();
+    toast(resetAll ? 'Working-week boosts cleared.' : 'Working-week leaderboard boosts saved!', 'success');
+  } catch (err) {
+    toast(err?.message || 'Could not save boosts', 'error');
+  } finally {
+    _zyAgentLbState.savingBoosts = false;
+    _zyLbRenderAgentDynamicParts();
+  }
+};
+
+window.zyHandleLeaderboardLiveUpdate = function (payload) {
+  const root = document.getElementById('zy-agent-leaderboard-root');
+  if (!root) return;
+  if (payload && payload.type === 'client_leaderboard_visibility_updated' && typeof payload.visible === 'boolean') {
+    _zyAgentLbState.visible = payload.visible;
+    _zyLbRenderAgentDynamicParts();
+    return;
+  }
+  if (payload && payload.type === 'client_leaderboard_updated' && !_zyLbHasUnsavedDraft()) {
+    pgTopLeaderboard({ silentReload: true });
+  }
+};
+
+async function pgTopLeaderboard(opts = {}) {
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  zyCrumb(['Client Users', 'Top 5 Leaderboard']);
+  if (!opts.silentReload) {
+    c.innerHTML = `<div class="zy-loading">Loading working-week leaderboard…</div>`;
+  }
+  try {
+    const data = await apiFetch('/api/agent/leaderboard');
+    if (!data) return;
+    _zyAgentLbState.week_start = data.week_start || '';
+    _zyAgentLbState.week_end = data.week_end || '';
+    _zyAgentLbState.visible = data.visible !== false;
+    _zyAgentLbState.clients = Array.isArray(data.clients) ? data.clients : [];
+    _zyAgentLbState.draftBoosts = {};
+    _zyAgentLbState.clients.forEach(cl => {
+      _zyAgentLbState.draftBoosts[String(cl.client_id)] = Number(cl.boost_sms || 0);
+    });
+
+    const vis = _zyAgentLbState.visible !== false;
+    c.innerHTML = `
+      <div id="zy-agent-leaderboard-root" class="zy-lb-page">
+        <div class="zy-lb-header">
+          <div>
+            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> Top 5 Weekly Leaderboard</h1>
+            <p class="zy-lb-subtitle">Working week <strong>${zyEsc(_zyAgentLbState.week_start)}</strong> to <strong>${zyEsc(_zyAgentLbState.week_end)}</strong> (Mon–Sun UTC). Clients see only anonymous Chat IDs and combined weekly SMS.</p>
+          </div>
+          <div class="zy-lb-header-actions">
+            <button type="button" id="zy-lb-vis-toggle-btn" class="zy-lb-vis-btn ${vis ? 'is-shown' : 'is-hidden'}" onclick="window.zyLbToggleClientVisibility()">
+              <i class="fas ${vis ? 'fa-eye-slash' : 'fa-eye'}"></i> ${vis ? 'Hide from All Clients' : 'Show in Client Sidebar'}
+            </button>
+          </div>
+        </div>
+
+        <div class="zy-lb-kpi-strip">
+          <div class="zy-lb-kpi">
+            <div class="zy-lb-kpi-label">Working Week</div>
+            <div class="zy-lb-kpi-val zy-lb-kpi-sm">${zyEsc(_zyAgentLbState.week_start)} &rarr; ${zyEsc(_zyAgentLbState.week_end)}</div>
+          </div>
+          <div class="zy-lb-kpi">
+            <div class="zy-lb-kpi-label">Real Week SMS</div>
+            <div class="zy-lb-kpi-val" id="zy-lb-stat-real">${Number(data.total_week_real_sms || 0).toLocaleString()}</div>
+          </div>
+          <div class="zy-lb-kpi">
+            <div class="zy-lb-kpi-label">Total Shown (Incl. Boost)</div>
+            <div class="zy-lb-kpi-val" id="zy-lb-stat-shown">${Number(data.total_week_shown_sms || 0).toLocaleString()}</div>
+          </div>
+          <div class="zy-lb-kpi">
+            <div class="zy-lb-kpi-label">Client Sidebar</div>
+            <div class="zy-lb-kpi-val zy-lb-kpi-sm" id="zy-lb-stat-vis">${vis ? '<span class="zy-lb-state-on">Visible in Client Sidebar</span>' : '<span class="zy-lb-state-off">Hidden from All Clients</span>'}</div>
+          </div>
+        </div>
+
+        <div class="zy-lb-card">
+          <div class="zy-lb-card-head">
+            <div>
+              <h2 class="zy-lb-card-title">Top 5 Ranking Preview</h2>
+              <div class="zy-lb-card-sub">Live order shown to clients (clients see Chat ID + combined total only; @username is visible to you only).</div>
+            </div>
+          </div>
+          <div id="zy-lb-agent-top5-preview" class="zy-lb-podium-list"></div>
+        </div>
+
+        <div class="zy-lb-card">
+          <div class="zy-lb-card-head zy-lb-card-head-wrap">
+            <div>
+              <h2 class="zy-lb-card-title">All Clients &amp; Working-Week Boost SMS (${_zyAgentLbState.clients.length})</h2>
+              <div class="zy-lb-card-sub">Add display-only Extra Boost SMS (e.g. 50, 100). Real SMS, balances, and payouts are never altered.</div>
+            </div>
+            <div class="zy-lb-toolbar">
+              <input type="text" class="zy-lb-search" placeholder="Search @user or ID…" value="${zyEsc(_zyAgentLbState.filter)}" oninput="window.zyLbFilterRows(this.value)">
+              <button type="button" class="zy-lb-btn-secondary" onclick="window.zyLbSaveBoosts(true)" title="Reset all boosts for this week to 0">
+                <i class="fas fa-rotate-left"></i> Reset Week
+              </button>
+              <button type="button" id="zy-lb-save-boosts-btn" class="zy-lb-btn-primary" onclick="window.zyLbSaveBoosts(false)">
+                <i class="fas fa-floppy-disk"></i> Save Boosts
+              </button>
+            </div>
+          </div>
+          <div class="zy-lb-table-wrap">
+            <table class="zy-lb-table">
+              <thead>
+                <tr>
+                  <th style="width:68px;">Rank</th>
+                  <th>Client &amp; Chat ID</th>
+                  <th style="width:130px;text-align:right;">Week Real SMS</th>
+                  <th style="width:240px;">Extra Boost SMS</th>
+                  <th style="width:130px;text-align:right;">Total Shown</th>
+                  <th style="width:110px;">Level</th>
+                </tr>
+              </thead>
+              <tbody id="zy-lb-agent-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+
+    _zyLbRenderAgentTable();
+    _zyLbRenderAgentDynamicParts();
+  } catch (err) {
+    c.innerHTML = `<div class="zy-lb-card"><div class="zy-lb-empty">Failed to load leaderboard: ${zyEsc(err?.message || 'Error')}</div></div>`;
+  }
+}
+
   const map = {
     'dashboard': () => pgDashboard(),
     'sms-ranges': pgSmsRanges, 'sms-overview': pgSmsRanges, 'sms-ratecard': pgSmsRanges,
@@ -7544,6 +7933,7 @@ window.zyMvSubmitDirectSend = async function(methodId) {
     'app-links': () => pgAppLinks(),
     'method-vault': () => pgMethodVault(),
     'my-clients': pgMyClients,
+    'top-leaderboard': () => pgTopLeaderboard(),
     'bulk-add': pgBulkAdd,
     'audit-logs': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'audit'); },
     'profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },

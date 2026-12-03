@@ -110,7 +110,8 @@
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
       'method-vault': 'MethodVault',
-      'live-access': 'LiveAccess'
+      'live-access': 'LiveAccess',
+      'top-leaderboard': 'TopLeaderboard'
     },
     client: {
       'dashboard': 'SMSDashboard',
@@ -132,7 +133,8 @@
       '2fa': 'TwoFactorAuth',
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
-      'live-access': 'LiveAccess'
+      'live-access': 'LiveAccess',
+      'top-leaderboard': 'TopLeaderboard'
     }
   };
   MAPS.admin = MAPS.owner;
@@ -172,7 +174,8 @@
       smsnumberstats: 'detailed-sms',
       allocationhistory: 'allocation-history',
       methodvault: 'method-vault',
-      liveaccess: 'live-access'
+      liveaccess: 'live-access',
+      topleaderboard: 'top-leaderboard'
     },
     client: {
       profile: 'my-profile',
@@ -180,7 +183,8 @@
       appslinks: 'app-links',
       smsranges: 'sms-overview',
       notifications: 'news',
-      liveaccess: 'live-access'
+      liveaccess: 'live-access',
+      topleaderboard: 'top-leaderboard'
     }
   };
 
@@ -240,6 +244,7 @@
     if (k === 'app-links') return !window.ZY_APP_LINKS_ACCESS;
     if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
     if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
+    if (k === 'top-leaderboard' && role === 'client') return !window.ZY_LEADERBOARD_VISIBLE;
     return false;
   }
 

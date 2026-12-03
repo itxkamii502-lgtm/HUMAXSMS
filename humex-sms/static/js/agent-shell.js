@@ -37,6 +37,7 @@ const ZY_AGENT_MENU = [
       ['Client Number Requests', 'client-requests', 'fa-sim-card'],
       ['Client Payment Requests', 'client-payment-requests', 'fa-money-bill-transfer'],
       ['Client Payment Tracker', 'client-payment-tracker', 'fa-bullseye'],
+      ['Top 5 Leaderboard', 'top-leaderboard', 'fa-trophy'],
       ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
   ] },
   { t: "MY PROFILE", i: 'fa-user-shield', c: '#4f46e5', items: [
@@ -64,6 +65,7 @@ const ZY_LABELS = {
   'client-requests': 'Client Number Requests',
   'client-payment-requests': 'Client Payment Requests',
   'client-payment-tracker': 'Client Payment Tracker',
+  'top-leaderboard': 'Top 5 Leaderboard',
   'my-clients': 'Clients',
   'notifications': 'Notifications',
   'news-clients': 'Notifications',

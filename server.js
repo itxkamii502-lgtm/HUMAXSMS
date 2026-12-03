@@ -245,6 +245,24 @@ function broadcastWs(data, targetFilter = null) {
         return;
       }
 
+      if (data.type === 'client_leaderboard_visibility_updated' || data.type === 'client_leaderboard_updated') {
+        const targetAgentId = Number(data.agent_id || 0);
+        if (!targetAgentId) return;
+        if (isOwner || (uRole === 'agent' && Number(u.id) === targetAgentId)) {
+          client.send(msg);
+        } else if (uRole === 'client') {
+          let cAgId = u.agent_id != null ? Number(u.agent_id) : 0;
+          if (!cAgId) {
+            const clRec = (readDb('clients') || []).find(c => c && Number(c.id) === Number(u.id));
+            if (clRec && clRec.agent_id != null) cAgId = Number(clRec.agent_id);
+          }
+          if (cAgId === targetAgentId) {
+            client.send(msg);
+          }
+        }
+        return;
+      }
+
       // Safe non-sensitive events
       if (['heartbeat', 'connected', 'brand_theme_updated'].includes(data.type)) {
         client.send(msg);
@@ -8185,6 +8203,7 @@ const API_RULES = [
   { m: new Set(['POST']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
   { p: /^\/agent\/(client-rates|pkr-target|allocation-history|client-payment-tracker)(\/|$)/, roles: ['agent'] },
+  { p: /^\/agent\/leaderboard(\/|$)/, roles: ['agent'] },
   { m: new Set(['GET']), p: /^\/client\/rate-card$/, roles: ['client', 'agent'] },
   { p: /^\/method-vault\/agent(\/|$)/, roles: ['agent'] },
   { p: /^\/method-vault\/client(\/|$)/, roles: ['client'] },
@@ -8204,6 +8223,7 @@ const CLIENT_ALLOW = [
   { m: new Set(['POST']), p: /^\/numbers\/return-by-date$/ },
   { m: new Set(['POST']), p: /^\/numbers\/\d+\/whitenoise-fetch$/ },
   { m: new Set(['GET']), p: /^\/client\/rate-card$/ },
+  { m: new Set(['GET']), p: /^\/client\/leaderboard$/ },
   { m: new Set(['POST']), p: /^\/numbers\/(agent-allocate|request)$/ },
   { m: new Set(['POST']), p: /^\/numbers\/(\d+\/)?return$/ },
   { m: new Set(['GET']), p: /^\/agent-requests(\/\d+)?$/ },
@@ -8936,6 +8956,7 @@ app.get('/api/auth/me', (req, res) => {
   const found = findUserAnywhere(sessionUser.username);
   const dbUser = (found && found.user) || {};
   const clientChatId = sessionUser.role === 'Client' ? ensureSingleClientChatId(sessionUser.id) : '';
+  const leaderboardVisible = hasClientLeaderboardVisible(sessionUser, dbUser);
   const catalog = getThemeCatalog(readDb('settings') || {});
   const validUserThemeKey = (dbUser.theme_key && catalog.some(t => t.key === dbUser.theme_key)) ? dbUser.theme_key : '';
   res.json({
@@ -8960,6 +8981,7 @@ app.get('/api/auth/me', (req, res) => {
     app_links_access: appLinksAccess,
     live_access_enabled: liveAccessEnabled,
     method_vault_access: methodVaultAccess,
+    leaderboard_visible: leaderboardVisible,
     cdr2_terms_accepted: Boolean(dbUser.cdr2_terms_accepted_at),
     cdr2_terms_accepted_at: dbUser.cdr2_terms_accepted_at || null,
     permissions: sessionUser.role === 'Owner' ? ['all'] : [sessionUser.role.toLowerCase()]
@@ -9007,12 +9029,8 @@ function getScopedSmsList(req, fromDate = null) {
 
   if (isOwner) {
     const qAgentId = req.query.agent_id;
-    const qClientId = req.query.client_id;
     if (qAgentId && qAgentId !== 'undefined' && qAgentId !== 'null') {
       list = list.filter(s => Number(s.agent_id) === Number(qAgentId));
-    }
-    if (qClientId && qClientId !== 'undefined' && qClientId !== 'null') {
-      list = list.filter(s => Number(s.client_id) === Number(qClientId));
     }
   } else if (isAgent) {
     const myId = Number(sessionUser.id);
@@ -11152,6 +11170,341 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     payout: newPayout,
     remaining_balance_pkr: clients[cIdx].balance_pkr
   });
+});
+
+// ── Top 5 Working-Week Client Leaderboard (Chat-ID Anonymized for Clients) ──
+function hasClientLeaderboardVisible(sessionUser, dbUser = null) {
+  if (!sessionUser) return false;
+  const r = normRole(sessionUser.role);
+  if (r === 'owner') return true;
+  const agents = readDb('agents') || [];
+  if (r === 'agent') {
+    const ag = dbUser && dbUser.id != null ? dbUser : agents.find(a => a && Number(a.id) === Number(sessionUser.id));
+    return ag ? ag.client_leaderboard_visible !== false : true;
+  }
+  if (r === 'client') {
+    const clients = readDb('clients') || [];
+    const cl = dbUser && dbUser.agent_id != null ? dbUser : clients.find(c => c && Number(c.id) === Number(sessionUser.id));
+    const agId = Number((cl && cl.agent_id) || sessionUser.agent_id || 0);
+    if (!agId) return false;
+    const ag = agents.find(a => a && Number(a.id) === agId);
+    return ag ? ag.client_leaderboard_visible !== false : true;
+  }
+  return false;
+}
+
+function getAgentLeaderboardBoostsForWeek(agentRec, weekStartYmd) {
+  if (!agentRec || typeof agentRec !== 'object') return {};
+  const map = agentRec.leaderboard_boosts && typeof agentRec.leaderboard_boosts === 'object'
+    ? agentRec.leaderboard_boosts
+    : {};
+  const weekObj = map[weekStartYmd];
+  return weekObj && typeof weekObj === 'object' ? weekObj : {};
+}
+
+function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
+  const aid = Number(agentId || 0);
+  const now = new Date();
+  const todayYmd = now.toISOString().slice(0, 10);
+  const weekStartYmd = getUtcWeekMondayYmd(todayYmd);
+  const weekEndYmd = addDaysYmd(weekStartYmd, 6);
+
+  const agents = readDb('agents') || [];
+  const ag = agents.find(a => a && Number(a.id) === aid) || null;
+  const visible = ag ? ag.client_leaderboard_visible !== false : true;
+  const weekBoosts = getAgentLeaderboardBoostsForWeek(ag, weekStartYmd);
+
+  // Ensure every client has an immutable 6-8 digit WhatsApp-style Chat ID
+  ensureAllClientsHaveChatId();
+  const allClients = (readDb('clients') || []).filter(c =>
+    c && Number(c.agent_id) === aid && String(c.status || '').toLowerCase() !== 'deleted'
+  );
+
+  const clientById = new Map();
+  const clientByUsername = new Map();
+  const smsCounts = new Map();
+  for (const cl of allClients) {
+    const cid = Number(cl.id);
+    const uname = String(cl.username || '').trim().toLowerCase();
+    clientById.set(cid, cl);
+    if (uname) clientByUsername.set(uname, cl);
+    smsCounts.set(cid, 0);
+  }
+
+  // Count ALL working-week SMS for this Agent's clients (Mon..Sun UTC)
+  const allSms = readSmsWithArchive();
+  for (const s of allSms) {
+    if (!s || s.client_deleted) continue;
+    let cl = null;
+    if (s.client_id != null && s.client_id !== '') {
+      cl = clientById.get(Number(s.client_id)) || null;
+    }
+    if (!cl && s.client_username) {
+      cl = clientByUsername.get(String(s.client_username).trim().toLowerCase()) || null;
+    }
+    if (!cl) continue;
+    const rawTs = String(s.timestamp || s.date || '').replace('T', ' ');
+    const tsYmd = normalizeYmd(rawTs.slice(0, 10));
+    if (!tsYmd || tsYmd < weekStartYmd || tsYmd > weekEndYmd) continue;
+    const cid = Number(cl.id);
+    smsCounts.set(cid, (smsCounts.get(cid) || 0) + 1);
+  }
+
+  const ranked = allClients.map(cl => {
+    const cid = Number(cl.id);
+    const realSms = Number(smsCounts.get(cid) || 0);
+    const rawBoost = Number(weekBoosts[String(cid)] || 0);
+    const boostSms = Number.isFinite(rawBoost) && rawBoost > 0 ? Math.min(1000000, Math.round(rawBoost)) : 0;
+    const totalSms = realSms + boostSms;
+    const chatId = String(cl.chat_id || '').trim() || ensureSingleClientChatId(cid) || String(100000 + (cid % 899999));
+    return {
+      client_id: cid,
+      username: String(cl.username || '').trim() || `Client #${cid}`,
+      chat_id: chatId,
+      display_id: `ID: ${chatId}`,
+      status: String(cl.status || 'active').toLowerCase(),
+      real_sms: realSms,
+      boost_sms: boostSms,
+      total_sms: totalSms
+    };
+  });
+
+  ranked.sort((a, b) => {
+    if (b.total_sms !== a.total_sms) return b.total_sms - a.total_sms;
+    if (b.real_sms !== a.real_sms) return b.real_sms - a.real_sms;
+    return a.client_id - b.client_id;
+  });
+
+  ranked.forEach((row, idx) => {
+    const rank = idx + 1;
+    row.rank = rank;
+    if (row.total_sms <= 0) {
+      row.tier = 'low';
+      row.tier_label = 'Low Activity';
+    } else if (rank === 1) {
+      row.tier = 'top';
+      row.tier_label = 'Top #1';
+    } else if (rank <= 3) {
+      row.tier = 'high';
+      row.tier_label = 'High';
+    } else if (rank <= 5) {
+      row.tier = 'rising';
+      row.tier_label = 'Top 5';
+    } else {
+      row.tier = 'low';
+      row.tier_label = 'Low';
+    }
+  });
+
+  const top5Full = ranked.slice(0, 5);
+  const totalWeekRealSms = ranked.reduce((acc, r) => acc + r.real_sms, 0);
+  const totalWeekShownSms = ranked.reduce((acc, r) => acc + r.total_sms, 0);
+
+  if (viewerClientId != null) {
+    const vCid = Number(viewerClientId);
+    if (!visible) {
+      return {
+        agent_id: aid,
+        visible: false,
+        week_start: weekStartYmd,
+        week_end: weekEndYmd,
+        total_clients: ranked.length,
+        top5: [],
+        my_stats: null
+      };
+    }
+    const sanitizeForClient = (r) => ({
+      rank: r.rank,
+      chat_id: r.chat_id,
+      display_id: r.display_id,
+      total_sms: r.total_sms,
+      tier: r.tier,
+      tier_label: r.tier_label,
+      is_me: r.client_id === vCid
+    });
+    const myRow = ranked.find(r => r.client_id === vCid) || null;
+    const fifthSms = top5Full.length >= 5 ? top5Full[4].total_sms : 0;
+    const smsToTop5 = myRow && myRow.rank > 5 ? Math.max(1, fifthSms - myRow.total_sms + 1) : 0;
+    return {
+      agent_id: aid,
+      visible: true,
+      week_start: weekStartYmd,
+      week_end: weekEndYmd,
+      total_clients: ranked.length,
+      top5: top5Full.map(sanitizeForClient),
+      my_stats: myRow ? {
+        rank: myRow.rank,
+        total_clients: ranked.length,
+        chat_id: myRow.chat_id,
+        display_id: myRow.display_id,
+        total_sms: myRow.total_sms,
+        tier: myRow.tier,
+        tier_label: myRow.tier_label,
+        is_in_top5: myRow.rank <= 5,
+        sms_to_top5: smsToTop5
+      } : null
+    };
+  }
+
+  return {
+    agent_id: aid,
+    agent_username: ag ? ag.username : `Agent #${aid}`,
+    visible,
+    week_start: weekStartYmd,
+    week_end: weekEndYmd,
+    total_clients: ranked.length,
+    total_week_real_sms: totalWeekRealSms,
+    total_week_shown_sms: totalWeekShownSms,
+    top5: top5Full,
+    clients: ranked
+  };
+}
+
+function resolveLeaderboardTargetAgentId(req) {
+  const sessionUser = req.sessionUser;
+  const role = normRole(sessionUser && sessionUser.role);
+  if (role === 'agent') return Number(sessionUser.id || 0);
+  return 0;
+}
+
+app.get('/api/agent/leaderboard', requireAuth, requireApiRole(['agent']), (req, res) => {
+  const targetAgentId = resolveLeaderboardTargetAgentId(req);
+  if (!targetAgentId) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+  const board = computeAgentTopLeaderboard(targetAgentId, null);
+  res.json({ success: true, ...board });
+});
+
+function handleSaveLeaderboardBoosts(req, res) {
+  const targetAgentId = resolveLeaderboardTargetAgentId(req);
+  if (!targetAgentId) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+  const agents = readDb('agents') || [];
+  const idx = agents.findIndex(a => a && Number(a.id) === targetAgentId);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const weekStartYmd = getUtcWeekMondayYmd(todayYmd);
+
+  // Build strict allowlist of client IDs owned by this Agent
+  const ownedClientIds = new Set(
+    (readDb('clients') || [])
+      .filter(c => c && Number(c.agent_id) === targetAgentId && String(c.status || '').toLowerCase() !== 'deleted')
+      .map(c => Number(c.id))
+  );
+
+  const rawBoosts = req.body && req.body.boosts;
+  const nextWeekBoosts = {};
+  if (Array.isArray(rawBoosts)) {
+    for (const item of rawBoosts) {
+      if (!item) continue;
+      const cid = Number(item.client_id);
+      if (!ownedClientIds.has(cid)) continue;
+      const val = Math.round(Number(item.boost_sms || 0));
+      if (Number.isFinite(val) && val > 0) {
+        nextWeekBoosts[String(cid)] = Math.min(1000000, val);
+      }
+    }
+  } else if (rawBoosts && typeof rawBoosts === 'object') {
+    for (const [k, rawV] of Object.entries(rawBoosts)) {
+      const cid = Number(k);
+      if (!ownedClientIds.has(cid)) continue;
+      const val = Math.round(Number(rawV || 0));
+      if (Number.isFinite(val) && val > 0) {
+        nextWeekBoosts[String(cid)] = Math.min(1000000, val);
+      }
+    }
+  } else {
+    return res.status(400).json({ error: 'Invalid boosts payload.' });
+  }
+
+  const existingMap = agents[idx].leaderboard_boosts && typeof agents[idx].leaderboard_boosts === 'object'
+    ? { ...agents[idx].leaderboard_boosts }
+    : {};
+  existingMap[weekStartYmd] = nextWeekBoosts;
+  // Prune boost snapshots older than ~12 weeks
+  const cutoffYmd = addDaysYmd(weekStartYmd, -84);
+  for (const wk of Object.keys(existingMap)) {
+    if (wk < cutoffYmd) delete existingMap[wk];
+  }
+  agents[idx].leaderboard_boosts = existingMap;
+  writeDb('agents', agents);
+
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Leaderboard Boosts Updated',
+    `Updated working-week (${weekStartYmd}) leaderboard SMS boosts for Agent #${targetAgentId}`,
+    'leaderboard'
+  );
+  broadcastWs({
+    type: 'client_leaderboard_updated',
+    agent_id: targetAgentId,
+    week_start: weekStartYmd
+  });
+
+  const board = computeAgentTopLeaderboard(targetAgentId, null);
+  res.json({ success: true, ...board });
+}
+app.put('/api/agent/leaderboard/boosts', requireAuth, requireApiRole(['agent']), handleSaveLeaderboardBoosts);
+app.post('/api/agent/leaderboard/boosts', requireAuth, requireApiRole(['agent']), handleSaveLeaderboardBoosts);
+
+function handleToggleLeaderboardVisibility(req, res) {
+  const targetAgentId = resolveLeaderboardTargetAgentId(req);
+  if (!targetAgentId) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+  const agents = readDb('agents') || [];
+  const idx = agents.findIndex(a => a && Number(a.id) === targetAgentId);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+  const curVis = agents[idx].client_leaderboard_visible !== false;
+  const nextVis = typeof req.body?.visible === 'boolean' ? req.body.visible : !curVis;
+  agents[idx].client_leaderboard_visible = nextVis;
+  writeDb('agents', agents);
+
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Client Leaderboard Visibility',
+    `${nextVis ? 'Shown' : 'Hidden'} Top 5 Leaderboard in Client sidebar for Agent #${targetAgentId}`,
+    'leaderboard'
+  );
+  broadcastWs({
+    type: 'client_leaderboard_visibility_updated',
+    agent_id: targetAgentId,
+    visible: nextVis
+  });
+
+  res.json({
+    success: true,
+    agent_id: targetAgentId,
+    visible: nextVis
+  });
+}
+app.put('/api/agent/leaderboard/visibility', requireAuth, requireApiRole(['agent']), handleToggleLeaderboardVisibility);
+app.post('/api/agent/leaderboard/visibility', requireAuth, requireApiRole(['agent']), handleToggleLeaderboardVisibility);
+
+app.get('/api/client/leaderboard', requireAuth, requireApiRole(['client']), (req, res) => {
+  const clients = readDb('clients') || [];
+  const cl = clients.find(c => c && Number(c.id) === Number(req.sessionUser.id));
+  const agentId = Number((cl && cl.agent_id) || req.sessionUser.agent_id || 0);
+  if (!agentId) {
+    return res.json({
+      success: true,
+      visible: false,
+      week_start: getUtcWeekMondayYmd(new Date().toISOString().slice(0, 10)),
+      week_end: addDaysYmd(getUtcWeekMondayYmd(new Date().toISOString().slice(0, 10)), 6),
+      total_clients: 0,
+      top5: [],
+      my_stats: null
+    });
+  }
+  const board = computeAgentTopLeaderboard(agentId, Number(req.sessionUser.id));
+  res.json({ success: true, ...board });
 });
 
 app.get('/api/client/rate-card', requireAuth, (req, res) => {
@@ -16075,12 +16428,12 @@ function registerPaginatedCrud(routePath, tableName) {
       data = data.filter(d => (d.role || '').toLowerCase() === role.toLowerCase());
     }
     if (tableName === 'numbers') {
-      const allClients = (agent_id || req.query.client_id || search) ? (readDb('clients') || []) : [];
+      const allClients = ((isOwner && agent_id) || (!isOwner && !isClient && req.query.client_id) || (!isOwner && search)) ? (readDb('clients') || []) : [];
       const allAgents = search ? (readDb('agents') || []) : [];
       const allRanges = (req.query.range || (isOwner && req.query.provider) || search) ? (readDb('sms_ranges') || []) : [];
 
       const cleanAgentIdParam = (agent_id && agent_id !== 'null' && agent_id !== 'undefined') ? String(agent_id).trim() : '';
-      const cleanClientIdParam = (req.query.client_id && req.query.client_id !== 'null' && req.query.client_id !== 'undefined') ? String(req.query.client_id).trim() : '';
+      const cleanClientIdParam = (!isOwner && !isClient && req.query.client_id && req.query.client_id !== 'null' && req.query.client_id !== 'undefined') ? String(req.query.client_id).trim() : '';
 
       if (cleanAgentIdParam && isOwner) {
         const agClientIds = new Set(
@@ -16098,7 +16451,7 @@ function registerPaginatedCrud(routePath, tableName) {
         });
       }
 
-      if (!isClient && cleanClientIdParam) {
+      if (!isClient && !isOwner && cleanClientIdParam) {
         const targetClId = cleanClientIdParam;
         const targetCl = allClients.find(c => String(c.id) === targetClId);
         const targetClUser = targetCl && targetCl.username ? String(targetCl.username).toLowerCase() : '';
@@ -16297,9 +16650,17 @@ function registerPaginatedCrud(routePath, tableName) {
           copy.agent_username = agById.get(effAgId);
           copy.agent_name = agById.get(effAgId);
         }
+        copy.client_id = null;
         copy.client_username = '';
         copy.client_name = '';
         copy.user = '';
+        delete copy.client_rate;
+        delete copy.client_payout;
+        delete copy.client_rate_pkr;
+        delete copy.client_currency;
+        delete copy.client_payterm;
+        delete copy.client_assigned_at;
+        delete copy.client_assign_source;
         return copy;
       });
     } else if (tableName === 'number_transfers' && isOwner) {
@@ -16867,6 +17228,29 @@ function registerPaginatedCrud(routePath, tableName) {
     }
     if (tableName === 'numbers' && !isOwner) {
       safeItem = sanitizeNumberForRole(safeItem, false);
+    } else if (tableName === 'numbers' && isOwner) {
+      if (safeItem.agent_id == null && safeItem.client_id != null) {
+        const clRec = (readDb('clients') || []).find(c => Number(c.id) === Number(safeItem.client_id));
+        if (clRec && clRec.agent_id != null) {
+          const agRec = (readDb('agents') || []).find(a => Number(a.id) === Number(clRec.agent_id));
+          safeItem.agent_id = Number(clRec.agent_id);
+          if (agRec) {
+            safeItem.agent_username = agRec.username || agRec.name || `Agent #${safeItem.agent_id}`;
+            safeItem.agent_name = safeItem.agent_username;
+          }
+        }
+      }
+      safeItem.client_id = null;
+      safeItem.client_username = '';
+      safeItem.client_name = '';
+      safeItem.user = '';
+      delete safeItem.client_rate;
+      delete safeItem.client_payout;
+      delete safeItem.client_rate_pkr;
+      delete safeItem.client_currency;
+      delete safeItem.client_payterm;
+      delete safeItem.client_assigned_at;
+      delete safeItem.client_assign_source;
     }
     res.json(safeItem);
   });
@@ -20740,10 +21124,26 @@ app.get('/api/notifications/header-feed', (req, res) => {
       recentSms = [];
     }
 
-    const latestSms = recentSms.slice(0, 8).map(s => ({
-      ...s,
-      cli: String(s.cli || s.app || s.sender || '—').trim() || '—'
-    }));
+    const latestSms = recentSms.slice(0, 8).map(s => {
+      const row = {
+        ...s,
+        cli: String(s.cli || s.app || s.sender || '—').trim() || '—'
+      };
+      if (sr === 'owner') {
+        row.client_id = null;
+        row.client = '';
+        row.client_username = '';
+        row.client_name = '';
+        row.client_display = '';
+        row.user = '';
+        delete row.client_rate;
+        delete row.client_payout;
+        delete row.client_amount;
+        delete row.client_amount_pkr;
+        delete row.unit_client_rate_pkr;
+      }
+      return row;
+    });
 
     // Latest Owner Broadcast (for popup modal on open)
     const latestBroadcast = (Array.isArray(announcements) ? announcements : []).find(a => {
@@ -22848,21 +23248,19 @@ app.get('/api/client/:client_id/numbers', requireAuth, (req, res) => {
   const isClientSelf = sRole === 'client' && String(sessionUser.id) === cid;
   const isClientAgent = sRole === 'agent' && Number(client.agent_id) === Number(sessionUser.id);
 
-  if (!isOwner && !isClientSelf && !isClientAgent) {
-    return res.status(403).json({ error: 'Forbidden. You cannot view this client numbers.' });
+  if (!isClientSelf && !isClientAgent) {
+    return res.status(403).json({ error: 'Forbidden. Client numbers are strictly private to their managing Agent.' });
   }
 
   let numbers = (readDb('numbers') || []).filter(n => String(n.client_id) === cid);
-  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (!hasWhitenoiseAccess(sessionUser)) {
     const wnRangesMap = buildRangesLookupMap();
     const wnTags = getWhitenoiseProviderTags();
     numbers = numbers.filter(n => !isWhitenoiseRecord(n, wnRangesMap, wnTags));
   }
-  if (!isOwner) {
-    const wnTags = getWhitenoiseProviderTags();
-    const rateCtx = buildNumberRateDisplayContext(wnTags);
-    numbers = numbers.map(n => sanitizeNumberForRole(enrichNumberClientRateForDisplay(n, rateCtx), false, wnTags));
-  }
+  const wnTags = getWhitenoiseProviderTags();
+  const rateCtx = buildNumberRateDisplayContext(wnTags);
+  numbers = numbers.map(n => sanitizeNumberForRole(enrichNumberClientRateForDisplay(n, rateCtx), false, wnTags));
   const page = parseInt(req.query.page) || 1;
   const limit = parseInt(req.query.limit) || 100;
   const start = (page - 1) * limit;
@@ -22888,6 +23286,18 @@ app.get('/api/sms/client-logs', requireAuth, (req, res) => {
       delete item.profit;
       delete item.admin_profit;
       delete item.gross_margin;
+    } else {
+      item.client_id = null;
+      item.client = '';
+      item.client_username = '';
+      item.client_name = '';
+      item.client_display = '';
+      item.user = '';
+      delete item.client_rate;
+      delete item.client_payout;
+      delete item.client_amount;
+      delete item.client_amount_pkr;
+      delete item.unit_client_rate_pkr;
     }
     return item;
   });
@@ -23073,7 +23483,7 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
     list = list.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
     const wnExcelRows = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
       agent_id: isOwner ? req.query.agent_id : null,
-      client_id: (isOwner || isAgent) ? req.query.client_id : null
+      client_id: isAgent ? req.query.client_id : null
     });
     if (wnExcelRows.length > 0) {
       list = [...wnExcelRows, ...list];
@@ -23398,7 +23808,7 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
 
     const validKeys = rawKeys
       .map(k => (k === 'service' ? 'cli' : k))
-      .filter(k => (k !== 'provider' || isOwner) && ['hour', 'date', 'daily', 'day', 'month', 'year', 'provider', 'range', 'agent', 'client', 'number', 'cli'].includes(k));
+      .filter(k => (k !== 'provider' || isOwner) && (k !== 'client' || !isOwner) && ['hour', 'date', 'daily', 'day', 'month', 'year', 'provider', 'range', 'agent', 'client', 'number', 'cli'].includes(k));
 
     if (validKeys.length > 0) {
       const groups = new Map();
@@ -23606,11 +24016,17 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       }
 
       const pageSlice = isAll ? groupedResult : groupedResult.slice(start, start + limit);
-      const safeGroupedResult = isOwner ? pageSlice : pageSlice.map(g => {
+      const safeGroupedResult = pageSlice.map(g => {
         const copy = { ...g };
         if (isClient) {
           delete copy.profit;
           delete copy.agent_payout;
+        } else if (isOwner) {
+          delete copy.client;
+          delete copy.client_id;
+          delete copy.client_is_deleted;
+          delete copy.client_payout;
+          delete copy.client_payout_pkr;
         }
         return copy;
       });
@@ -23826,12 +24242,18 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
       }
     } else {
       item.my_payout = Number(item.company_rate != null ? item.company_rate : (item.company_payout != null ? item.company_payout : (item.carrier_revenue || 0)));
-      // Owner visibility stops at Agent tier — never expose private Client usernames to Owner
+      // Owner visibility stops at Agent tier — never expose private Client identities or IDs to Owner
+      item.client_id = null;
       item.client = '';
       item.client_username = '';
       item.client_name = '';
       item.client_display = '';
       item.user = '';
+      delete item.client_rate;
+      delete item.client_payout;
+      delete item.client_amount;
+      delete item.client_amount_pkr;
+      delete item.unit_client_rate_pkr;
     }
     if (whitenoiseOnly) {
       item.payterm = 'Monthly';
@@ -25901,7 +26323,7 @@ app.get('/api/reports/business', (req, res) => {
     if (!aid && s.user && clientToAgent[String(s.user).toLowerCase()]) {
       aid = clientToAgent[String(s.user).toLowerCase()];
     }
-    const agentName = aid ? (agentNames[aid] || `Agent #${aid}`) : (s.agent || s.user || 'Direct');
+    const agentName = aid ? (agentNames[aid] || `Agent #${aid}`) : (s.agent || s.agent_username || 'Direct');
     if (!agentTotals[agentName]) {
       agentTotals[agentName] = { agent: agentName, sms_count: 0, revenue: 0 };
     }
@@ -29146,14 +29568,30 @@ app.get('/api/reports/orphans', requireAuth, (req, res) => {
     return hasMissingClient || hasMissingAgent;
   });
 
+  const sanitizedOrphanNumbers = orphanedNumbers.map(n => {
+    const copy = { ...n };
+    copy.client_id = null;
+    copy.client_username = '';
+    copy.client_name = '';
+    copy.user = '';
+    delete copy.client_rate;
+    delete copy.client_payout;
+    delete copy.client_rate_pkr;
+    delete copy.client_currency;
+    delete copy.client_payterm;
+    delete copy.client_assigned_at;
+    delete copy.client_assign_source;
+    return copy;
+  });
+
   res.json({
     success: true,
     summary: {
       orphaned_clients_count: orphanedClients.length,
       orphaned_numbers_count: orphanedNumbers.length
     },
-    orphaned_clients: orphanedClients.map(safeUser),
-    orphaned_numbers: orphanedNumbers
+    orphaned_clients: [],
+    orphaned_numbers: sanitizedOrphanNumbers
   });
 });
 

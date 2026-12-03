@@ -2012,10 +2012,13 @@ async function pgClientPaymentRequestsLoad() {
       ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:6px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>`
       : '';
     const accOwner = String(r.account_owner || r.account_title || '').trim();
-    const accWallet = String(r.wallet || r.address || '—').trim();
-    const accHtml = accOwner
-      ? `<div><strong>${zyEsc(accOwner)}</strong></div><div class="monospace" style="font-size:11.5px;color:#475569;">${zyEsc(accWallet)}</div>`
-      : `<span class="monospace">${zyEsc(accWallet)}</span>`;
+    const accWallet = String(r.wallet || r.address || '').trim();
+    const accHtml = (accOwner || (accWallet && accWallet !== '—'))
+      ? `<div style="display:flex;flex-direction:column;gap:3px;">
+           ${accOwner ? `<div class="zy-wallet-copy-cell"><strong>${zyEsc(accOwner)}</strong><button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(accOwner)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button></div>` : ''}
+           ${accWallet && accWallet !== '—' ? `<div class="zy-wallet-copy-cell"><span class="monospace" style="font-size:11.5px;color:#475569;">${zyEsc(accWallet)}</span><button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(accWallet)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button></div>` : ''}
+         </div>`
+      : `<span class="monospace">—</span>`;
 
     return [
       (ts || '').replace('T', ' ').slice(0, 19),
@@ -2239,6 +2242,122 @@ function zyRenderClientAppLinksBody() {
   `;
 }
 
+/* ═══ TOP 5 WEEKLY LEADERBOARD (CLIENT — STRICT CHAT-ID ANONYMOUS) ═══ */
+window.zyHandleLeaderboardLiveUpdate = function (payload) {
+  const root = document.getElementById('zy-client-leaderboard-root');
+  if (!root || !payload) return;
+  if (payload.type === 'client_leaderboard_updated') {
+    pgTopLeaderboard({ silentReload: true });
+  }
+};
+
+async function pgTopLeaderboard(opts = {}) {
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  zyCrumb(['Dashboard', 'Top 5 Leaderboard']);
+  if (!opts.silentReload) {
+    c.innerHTML = `<div class="zy-loading">Loading weekly leaderboard…</div>`;
+  }
+  try {
+    const data = await apiFetch('/api/client/leaderboard');
+    if (!data) return;
+
+    if (data.visible === false) {
+      if (typeof window.zySyncLeaderboardNav === 'function') window.zySyncLeaderboardNav(false);
+      c.innerHTML = `
+        <div class="zy-lb-card">
+          <div class="zy-lb-empty">
+            <i class="fas fa-eye-slash" style="font-size:22px;margin-bottom:8px;display:block;"></i>
+            Top 5 Leaderboard is currently hidden by your Agent.
+          </div>
+        </div>`;
+      if (typeof window.loadPage === 'function') {
+        try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+        setTimeout(() => { if (!window.ZY_LEADERBOARD_VISIBLE) window.loadPage('dashboard'); }, 50);
+      }
+      return;
+    }
+
+    const weekStart = zyEsc(data.week_start || '');
+    const weekEnd = zyEsc(data.week_end || '');
+    const top5 = Array.isArray(data.top5) ? data.top5 : [];
+    const maxSms = Math.max(1, top5[0] ? Number(top5[0].total_sms || 0) : 0);
+    const me = data.my_stats || null;
+
+    const myStandingHtml = me ? `
+      <div class="zy-lb-kpi-strip zy-lb-kpi-strip-client">
+        <div class="zy-lb-kpi">
+          <div class="zy-lb-kpi-label">Your Chat ID</div>
+          <div class="zy-lb-kpi-val zy-lb-kpi-sm"><span class="zy-lb-chat-id">${zyEsc(me.display_id)}</span></div>
+        </div>
+        <div class="zy-lb-kpi">
+          <div class="zy-lb-kpi-label">Your Weekly Rank</div>
+          <div class="zy-lb-kpi-val">#${Number(me.rank || 0)} <span class="zy-lb-kpi-of">of ${Number(me.total_clients || 0)}</span></div>
+        </div>
+        <div class="zy-lb-kpi">
+          <div class="zy-lb-kpi-label">Your Working-Week SMS</div>
+          <div class="zy-lb-kpi-val">${Number(me.total_sms || 0).toLocaleString()}</div>
+        </div>
+        <div class="zy-lb-kpi">
+          <div class="zy-lb-kpi-label">Weekly Standing</div>
+          <div class="zy-lb-kpi-val zy-lb-kpi-sm">${me.is_in_top5
+            ? `<span class="zy-lb-state-on">Top 5 Member (${zyEsc(me.tier_label)})</span>`
+            : `<span class="zy-lb-need-note">+${Number(me.sms_to_top5 || 0).toLocaleString()} SMS to reach Top 5</span>`}
+          </div>
+        </div>
+      </div>` : '';
+
+    const rowsHtml = !top5.length
+      ? `<div class="zy-lb-empty">No working-week SMS leaderboard entries yet.</div>`
+      : top5.map(r => {
+          const pct = Number(r.total_sms || 0) > 0 ? Math.max(4, Math.round((Number(r.total_sms) / maxSms) * 100)) : 0;
+          const isMe = Boolean(r.is_me);
+          return `
+            <div class="zy-lb-podium-row zy-lb-rank-${Number(r.rank)} ${isMe ? 'is-me' : ''}">
+              <div class="zy-lb-rank-num">#${Number(r.rank)}</div>
+              <div class="zy-lb-id-col">
+                <div class="zy-lb-id-main">
+                  <span class="zy-lb-chat-id">${zyEsc(r.display_id)}</span>
+                  ${isMe ? `<span class="zy-lb-you-tag">You</span>` : ''}
+                </div>
+                <div class="zy-lb-bar-track">
+                  <div class="zy-lb-bar-fill zy-lb-tier-${zyEsc(r.tier)}" style="width:${pct}%"></div>
+                </div>
+              </div>
+              <div class="zy-lb-score-col">
+                <div class="zy-lb-score-val">${Number(r.total_sms || 0).toLocaleString()} <span class="zy-lb-score-unit">SMS</span></div>
+                <div class="zy-lb-score-sub">Working-week total</div>
+              </div>
+              <div class="zy-lb-tier-col">
+                <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.tier)}">${zyEsc(r.tier_label)}</span>
+              </div>
+            </div>`;
+        }).join('');
+
+    c.innerHTML = `
+      <div id="zy-client-leaderboard-root" class="zy-lb-page">
+        <div class="zy-lb-header">
+          <div>
+            <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> Top 5 Weekly Leaderboard</h1>
+            <p class="zy-lb-subtitle">Working week <strong>${weekStart}</strong> to <strong>${weekEnd}</strong> (Mon–Sun UTC). Only anonymous Chat IDs are shown to protect member privacy.</p>
+          </div>
+        </div>
+        ${myStandingHtml}
+        <div class="zy-lb-card">
+          <div class="zy-lb-card-head">
+            <div>
+              <h2 class="zy-lb-card-title">Current Working-Week Top 5</h2>
+              <div class="zy-lb-card-sub">Ranked automatically from high to low based on working-week SMS count.</div>
+            </div>
+          </div>
+          <div class="zy-lb-podium-list">${rowsHtml}</div>
+        </div>
+      </div>`;
+  } catch (err) {
+    c.innerHTML = `<div class="zy-lb-card"><div class="zy-lb-empty">Failed to load leaderboard: ${zyEsc(err?.message || 'Error')}</div></div>`;
+  }
+}
+
 /* ── router ─────────────────────────────────────────────────── */
 (function zyHookClientPages() {
   const map = {
@@ -2257,6 +2376,7 @@ function zyRenderClientAppLinksBody() {
     'live-chat': () => { if (window.HumexLiveChat) window.HumexLiveChat.renderPage('page-content'); },
     'live-access': () => { if (window.zyRenderLiveAccessPage) window.zyRenderLiveAccessPage({ role: 'client' }); },
     'app-links': pgAppLinks,
+    'top-leaderboard': pgTopLeaderboard,
     'my-profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
     'profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
     'profile-security': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'security'); },
@@ -2268,7 +2388,8 @@ function zyRenderClientAppLinksBody() {
     if (window._zyAuthMeLoaded && (
       (page === 'cdr2' && !window.ZY_WHITENOISE_ACCESS) ||
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
-      (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
+      (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
+      (page === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE)
     )) {
       page = 'dashboard';
     }

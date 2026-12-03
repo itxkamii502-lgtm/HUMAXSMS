@@ -237,7 +237,7 @@
             <label class="zy-pro-label">Group Chat ID (6–8 Digits)</label>
             <div style="display:flex;align-items:center;gap:8px;max-width:340px;">
               <input type="text" id="pro-client-chat-id" class="zy-pro-input" style="font-family:monospace;font-weight:800;letter-spacing:0.08em;" value="${escapeHtml(user.chat_id)}" readonly>
-              <button type="button" class="zy-pro-btn zy-pro-btn-primary" style="white-space:nowrap;" onclick="navigator.clipboard&&navigator.clipboard.writeText('${escapeHtml(user.chat_id)}');if(typeof toast==='function')toast('Chat ID copied!','success');">
+              <button type="button" class="zy-pro-btn zy-pro-btn-primary" style="white-space:nowrap;" data-copy="${escapeHtml(user.chat_id)}" onclick="window.zyCopyAccountBtn ? window.zyCopyAccountBtn(this) : (window.zyCopyTextSafe && window.zyCopyTextSafe('${escapeHtml(user.chat_id)}', 'Chat ID', this));">
                 <i class="far fa-copy"></i> Copy
               </button>
             </div>
@@ -596,6 +596,15 @@
 
   function copyText(text, successMsg) {
     if (!text) return;
+    if (typeof window.zySyncCopyText === 'function') {
+      const res = window.zySyncCopyText(text);
+      if (res && typeof res.then === 'function') {
+        res.then(ok => { if (ok) showToast(successMsg || 'Copied!', 'success'); });
+      } else if (res) {
+        showToast(successMsg || 'Copied!', 'success');
+      }
+      return;
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => showToast(successMsg || 'Copied!', 'success')).catch(() => {});
     }

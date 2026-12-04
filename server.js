@@ -177,8 +177,42 @@ function broadcastWs(data, targetFilter = null) {
       }
 
       if (data.type === 'live_access_otp') {
-        if (isOwner || hasLiveAccess(u)) {
+        if (isOwner) {
           client.send(msg);
+          return;
+        }
+        if (!hasLiveAccess(u)) return;
+        if (uRole === 'client') {
+          const mode = resolveClientLiveAccessDedupeMode(u);
+          const itemData = (payload && payload.data) || payload || {};
+          const cKey = makeLiveAccessConsecutiveKey(itemData.range, itemData.cli);
+          if (mode === 'deactive_duplicate' && cKey) {
+            const prevKey = getClientLastLiveAccessKey(Number(u.id), itemData.id);
+            if (prevKey && prevKey === cKey) {
+              return;
+            }
+          }
+          if (cKey) CLIENT_LAST_LA_KEY.set(Number(u.id), cKey);
+        }
+        client.send(msg);
+        return;
+      }
+
+      if (data.type === 'live_access_dedupe_updated') {
+        const targetAgentId = Number(data.agent_id || 0);
+        const targetClientId = data.client_id != null && data.client_id !== '' ? Number(data.client_id) : null;
+        if (isOwner) return;
+        if (uRole === 'agent' && targetAgentId && Number(u.id) === targetAgentId) {
+          client.send(msg);
+        } else if (uRole === 'client') {
+          let cAgId = u.agent_id != null ? Number(u.agent_id) : 0;
+          if (!cAgId) {
+            const clRec = (readDb('clients') || []).find(c => c && Number(c.id) === Number(u.id));
+            if (clRec && clRec.agent_id != null) cAgId = Number(clRec.agent_id);
+          }
+          if (targetAgentId && cAgId === targetAgentId && (targetClientId == null || Number(u.id) === targetClientId)) {
+            client.send(msg);
+          }
         }
         return;
       }
@@ -245,7 +279,7 @@ function broadcastWs(data, targetFilter = null) {
       if (data.type === 'client_leaderboard_visibility_updated' || data.type === 'client_leaderboard_updated') {
         const targetAgentId = Number(data.agent_id || 0);
         if (!targetAgentId) return;
-        if (isOwner || (uRole === 'agent' && Number(u.id) === targetAgentId)) {
+        if (uRole === 'agent' && Number(u.id) === targetAgentId) {
           client.send(msg);
         } else if (uRole === 'client') {
           let cAgId = u.agent_id != null ? Number(u.agent_id) : 0;
@@ -647,6 +681,25 @@ const periodStatsCache = new Map();
 const dashboardStatsCache = new Map();
 const htmlTemplateCache = new Map();
 let liveAccessSortedCache = { ref: null, len: -1, headTs: '', tailTs: '', list: [] };
+const CLIENT_LAST_LA_KEY = new Map();
+const LEADERBOARD_WS_TIMERS = new Map();
+function scheduleLeaderboardUpdateBroadcast(agentId, timestampOrIso = null) {
+  const aid = Number(agentId || 0);
+  if (!aid) return;
+  if (LEADERBOARD_WS_TIMERS.has(aid)) return;
+  const t = setTimeout(() => {
+    LEADERBOARD_WS_TIMERS.delete(aid);
+    try {
+      const ymd = normalizeYmd(String(timestampOrIso || new Date().toISOString()).slice(0, 10)) || new Date().toISOString().slice(0, 10);
+      broadcastWs({
+        type: 'client_leaderboard_updated',
+        agent_id: aid,
+        week_start: getUtcWeekMondayYmd(ymd)
+      });
+    } catch (_) {}
+  }, 250);
+  LEADERBOARD_WS_TIMERS.set(aid, t);
+}
 function appendSmsLog(entry, log) {
   smsIndexSync(log);
   log.unshift(entry);
@@ -2386,6 +2439,75 @@ function hasLiveAccess(userOrRef) {
   return false;
 }
 
+function normalizeLiveAccessDedupeMode(raw) {
+  if (raw === false || raw === 0) return 'duplicate';
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (s === 'duplicate' || s === 'duplicates' || s === 'allow' || s === 'off' || s === 'false' || s === '0') {
+    return 'duplicate';
+  }
+  return 'deactive_duplicate';
+}
+
+function makeLiveAccessConsecutiveKey(rangeName, cliName) {
+  const r = String(rangeName || 'International').trim().replace(/\s+/g, ' ').toLowerCase();
+  const c = String(cliName || 'SMS').trim().replace(/\s+/g, ' ').toLowerCase();
+  return `${r}||${c}`;
+}
+
+function resolveClientLiveAccessDedupeMode(userOrRef) {
+  if (!userOrRef) return 'deactive_duplicate';
+  const role = normRole(userOrRef.role || 'client');
+  if (role !== 'client') return 'duplicate';
+  const clients = readDb('clients') || [];
+  const unameLow = String(userOrRef.username || '').trim().toLowerCase();
+  const cl = clients.find(c =>
+    c && (
+      (userOrRef.id != null && Number(c.id) === Number(userOrRef.id)) ||
+      (unameLow && String(c.username || '').trim().toLowerCase() === unameLow)
+    )
+  );
+  if (cl && cl.live_access_dedupe != null && cl.live_access_dedupe !== '') {
+    return normalizeLiveAccessDedupeMode(cl.live_access_dedupe);
+  }
+  const aid = Number((cl && cl.agent_id) || userOrRef.agent_id || 0);
+  if (aid) {
+    const ag = (readDb('agents') || []).find(a => a && Number(a.id) === aid);
+    if (ag && ag.client_live_access_dedupe != null && ag.client_live_access_dedupe !== '') {
+      return normalizeLiveAccessDedupeMode(ag.client_live_access_dedupe);
+    }
+  }
+  if (userOrRef.live_access_dedupe != null && userOrRef.live_access_dedupe !== '') {
+    return normalizeLiveAccessDedupeMode(userOrRef.live_access_dedupe);
+  }
+  return 'deactive_duplicate';
+}
+
+function getClientLastLiveAccessKey(clientId, excludeSmsId = null) {
+  const cid = Number(clientId || 0);
+  if (!cid) return '';
+  if (CLIENT_LAST_LA_KEY.has(cid)) {
+    return CLIENT_LAST_LA_KEY.get(cid) || '';
+  }
+  const smsAll = readDb('sms_log') || [];
+  const wnRangesMap = buildRangesLookupMap();
+  const wnTags = getWhitenoiseProviderTags();
+  const enrichSms = buildSmsEnricher();
+  const excl = excludeSmsId != null && excludeSmsId !== '' ? String(excludeSmsId) : null;
+  for (let i = 0; i < smsAll.length && i < 200; i++) {
+    const raw = smsAll[i];
+    if (!raw || raw.record_type === 'excel_stat') continue;
+    if (excl && String(raw.id) === excl) continue;
+    if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;
+    const item = enrichSms(raw);
+    const rangeName = String(item.range_name || item.range_label || item.range || item.country || 'International').trim();
+    const cliName = String(item.cli || item.app || item.sender || 'SMS').trim();
+    const key = makeLiveAccessConsecutiveKey(rangeName, cliName);
+    CLIENT_LAST_LA_KEY.set(cid, key);
+    return key;
+  }
+  return '';
+}
+
 function maskOtpInSmsBody(rawMessage, knownOtp = '') {
   let text = String(rawMessage || '');
   if (!text) return '';
@@ -3585,6 +3707,10 @@ function ingestSms({
         });
       }
     } catch (_) {}
+
+    if (entry.agent_id) {
+      scheduleLeaderboardUpdateBroadcast(entry.agent_id, entry.timestamp);
+    }
 
     const live = liveTrafficStats();
     broadcastWs({
@@ -8374,6 +8500,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
   { p: /^\/agent\/(client-rates|pkr-target|allocation-history|client-payment-tracker)(\/|$)/, roles: ['agent'] },
   { p: /^\/agent\/leaderboard(\/|$)/, roles: ['agent'] },
+  { p: /^\/agent\/live-access(\/|$)/, roles: ['agent'] },
   { p: /^\/user\/rate-pin(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['GET']), p: /^\/client\/rate-card$/, roles: ['client', 'agent'] },
   { p: /^\/method-vault\/agent(\/|$)/, roles: ['agent'] },
@@ -9312,6 +9439,12 @@ app.get('/api/auth/me', (req, res) => {
     whitenoise_access: wnAccess,
     app_links_access: appLinksAccess,
     live_access_enabled: liveAccessEnabled,
+    ...(sessionUser.role === 'Client'
+      ? { live_access_dedupe_mode: resolveClientLiveAccessDedupeMode(sessionUser) }
+      : {}),
+    ...(sessionUser.role === 'Agent'
+      ? { client_live_access_dedupe: normalizeLiveAccessDedupeMode(dbUser.client_live_access_dedupe) }
+      : {}),
     ...(sessionUser.role === 'Agent' || sessionUser.role === 'Owner'
       ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) }
       : {}),
@@ -11621,8 +11754,34 @@ function getAgentLeaderboardBoostsForWeek(agentRec, weekStartYmd) {
   const map = agentRec.leaderboard_boosts && typeof agentRec.leaderboard_boosts === 'object'
     ? agentRec.leaderboard_boosts
     : {};
-  const weekObj = map[weekStartYmd];
-  return weekObj && typeof weekObj === 'object' ? weekObj : {};
+  const wk = map[weekStartYmd];
+  return (wk && typeof wk === 'object' && !Array.isArray(wk)) ? wk : {};
+}
+
+function getAgentLeaderboardPinnedForWeek(agentRec, weekStartYmd) {
+  if (!agentRec || typeof agentRec !== 'object') return [];
+  const map = agentRec.leaderboard_pinned && typeof agentRec.leaderboard_pinned === 'object'
+    ? agentRec.leaderboard_pinned
+    : {};
+  const arr = map[weekStartYmd];
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const rawId of arr) {
+    const cid = Number(rawId);
+    if (!Number.isFinite(cid) || cid <= 0 || seen.has(cid)) continue;
+    seen.add(cid);
+    out.push(cid);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function calcPinnedLeadStep(refFloor, weekStartYmd, clientId, slotIdx) {
+  const scale = refFloor > 0 ? Math.max(5, Math.min(80, Math.round(refFloor * 0.06))) : 8;
+  const wkTail = String(weekStartYmd || '').slice(-1).charCodeAt(0) || 0;
+  const h = ((Number(clientId) * 31 + (slotIdx + 1) * 17 + wkTail) % 9) + 1;
+  return scale + h;
 }
 
 function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
@@ -11637,7 +11796,8 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
   const ag = agIdx !== -1 ? agents[agIdx] : null;
   const visible = ag ? ag.client_leaderboard_visible !== false : true;
 
-  // Auto-reset fake boosts every Monday (00:00 UTC) so previous weeks' boosts NEVER carry over
+  // Auto-reset fake boosts & pinned Top-5 locks every Monday (00:00 UTC) so previous weeks NEVER carry over
+  let agentNeedsWrite = false;
   if (ag && ag.leaderboard_boosts && typeof ag.leaderboard_boosts === 'object') {
     const staleKeys = Object.keys(ag.leaderboard_boosts).filter(wk => wk !== weekStartYmd);
     if (staleKeys.length > 0) {
@@ -11646,9 +11806,24 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
         cleaned[weekStartYmd] = ag.leaderboard_boosts[weekStartYmd];
       }
       agents[agIdx].leaderboard_boosts = cleaned;
-      writeDb('agents', agents);
+      agentNeedsWrite = true;
     }
   }
+  if (ag && ag.leaderboard_pinned && typeof ag.leaderboard_pinned === 'object') {
+    const stalePinKeys = Object.keys(ag.leaderboard_pinned).filter(wk => wk !== weekStartYmd);
+    if (stalePinKeys.length > 0) {
+      const cleanedPins = {};
+      if (Array.isArray(ag.leaderboard_pinned[weekStartYmd])) {
+        cleanedPins[weekStartYmd] = ag.leaderboard_pinned[weekStartYmd];
+      }
+      agents[agIdx].leaderboard_pinned = cleanedPins;
+      agentNeedsWrite = true;
+    }
+  }
+  if (agentNeedsWrite) {
+    writeDb('agents', agents);
+  }
+
   const weekBoosts = getAgentLeaderboardBoostsForWeek(ag, weekStartYmd);
 
   // Ensure every client has an independent random 7–9 character Leaderboard ID (never matched to Chat ID)
@@ -11669,6 +11844,12 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
     smsCounts.set(cid, 0);
   }
 
+  // Filter pinned Top-5 IDs strictly to active clients belonging to this Agent
+  const rawPinnedIds = getAgentLeaderboardPinnedForWeek(ag, weekStartYmd);
+  const pinnedIds = rawPinnedIds.filter(cid => clientById.has(cid)).slice(0, 5);
+  const pinnedSlotByCid = new Map();
+  pinnedIds.forEach((cid, idx) => pinnedSlotByCid.set(cid, idx + 1));
+
   // Count ALL working-week SMS for this Agent's clients (Mon..Sun UTC)
   const allSms = readSmsWithArchive();
   for (const s of allSms) {
@@ -11688,15 +11869,22 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
     smsCounts.set(cid, (smsCounts.get(cid) || 0) + 1);
   }
 
+  // First pass: real + manual boost
+  const rowByCid = new Map();
+  let challengerMax = 0;
   const ranked = allClients.map(cl => {
     const cid = Number(cl.id);
     const realSms = Number(smsCounts.get(cid) || 0);
     const rawBoost = Number(weekBoosts[String(cid)] || 0);
     const boostSms = Number.isFinite(rawBoost) && rawBoost > 0 ? Math.min(1000000, Math.round(rawBoost)) : 0;
-    const totalSms = realSms + boostSms;
+    const baseSms = realSms + boostSms;
+    const pinnedSlot = pinnedSlotByCid.get(cid) || null;
+    if (!pinnedSlot && baseSms > challengerMax) {
+      challengerMax = baseSms;
+    }
     const chatId = String(cl.chat_id || '').trim() || ensureSingleClientChatId(cid) || String(100000 + (cid % 899999));
     const leaderboardId = String(cl.leaderboard_id || '').trim() || ensureSingleClientLeaderboardId(cid);
-    return {
+    const rec = {
       client_id: cid,
       username: String(cl.username || '').trim() || `Client #${cid}`,
       chat_id: chatId,
@@ -11705,12 +11893,37 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
       status: String(cl.status || 'active').toLowerCase(),
       real_sms: realSms,
       boost_sms: boostSms,
-      total_sms: totalSms
+      auto_shift_sms: 0,
+      pinned_slot: pinnedSlot,
+      total_sms: baseSms
     };
+    rowByCid.set(cid, rec);
+    return rec;
   });
+
+  // Dynamic Auto-Shift for Pinned Top 5:
+  // If any non-pinned client wins more real SMS (or a lower-slot member rises), configured members
+  // automatically shift above that floor proportionally so Agent's configured Top 5 stay ahead dynamically.
+  if (pinnedIds.length > 0) {
+    let floorBelow = challengerMax;
+    for (let i = pinnedIds.length - 1; i >= 0; i--) {
+      const cid = pinnedIds[i];
+      const rec = rowByCid.get(cid);
+      if (!rec) continue;
+      const baseSms = rec.real_sms + rec.boost_sms;
+      let targetTotal = baseSms;
+      if (baseSms <= floorBelow) {
+        targetTotal = floorBelow + calcPinnedLeadStep(floorBelow, weekStartYmd, cid, i);
+      }
+      rec.total_sms = targetTotal;
+      rec.auto_shift_sms = Math.max(0, targetTotal - baseSms);
+      floorBelow = targetTotal;
+    }
+  }
 
   ranked.sort((a, b) => {
     if (b.total_sms !== a.total_sms) return b.total_sms - a.total_sms;
+    if ((a.pinned_slot || 999) !== (b.pinned_slot || 999)) return (a.pinned_slot || 999) - (b.pinned_slot || 999);
     if (b.real_sms !== a.real_sms) return b.real_sms - a.real_sms;
     return a.client_id - b.client_id;
   });
@@ -11773,6 +11986,8 @@ function computeAgentTopLeaderboard(agentId, viewerClientId = null) {
     visible,
     week_start: weekStartYmd,
     week_end: weekEndYmd,
+    challenger_max_sms: challengerMax,
+    pinned_client_ids: pinnedIds,
     total_clients: ranked.length,
     total_week_real_sms: totalWeekRealSms,
     total_week_shown_sms: totalWeekShownSms,
@@ -11819,39 +12034,69 @@ function handleSaveLeaderboardBoosts(req, res) {
   );
 
   const rawBoosts = req.body && req.body.boosts;
-  const nextWeekBoosts = {};
-  if (Array.isArray(rawBoosts)) {
-    for (const item of rawBoosts) {
-      if (!item) continue;
-      const cid = Number(item.client_id);
-      if (!ownedClientIds.has(cid)) continue;
-      const val = Math.round(Number(item.boost_sms || 0));
-      if (Number.isFinite(val) && val > 0) {
-        nextWeekBoosts[String(cid)] = Math.min(1000000, val);
-      }
-    }
-  } else if (rawBoosts && typeof rawBoosts === 'object') {
-    for (const [k, rawV] of Object.entries(rawBoosts)) {
-      const cid = Number(k);
-      if (!ownedClientIds.has(cid)) continue;
-      const val = Math.round(Number(rawV || 0));
-      if (Number.isFinite(val) && val > 0) {
-        nextWeekBoosts[String(cid)] = Math.min(1000000, val);
-      }
-    }
-  } else {
-    return res.status(400).json({ error: 'Invalid boosts payload.' });
+  const hasBoosts = req.body && ('boosts' in req.body);
+  const hasPinned = req.body && ('pinned_client_ids' in req.body);
+
+  if (!hasBoosts && !hasPinned) {
+    return res.status(400).json({ error: 'Invalid leaderboard configuration payload.' });
   }
 
-  const existingMap = {};
-  existingMap[weekStartYmd] = nextWeekBoosts;
-  agents[idx].leaderboard_boosts = existingMap;
+  if (hasBoosts) {
+    const nextWeekBoosts = {};
+    if (Array.isArray(rawBoosts)) {
+      for (const item of rawBoosts) {
+        if (!item) continue;
+        const cid = Number(item.client_id);
+        if (!ownedClientIds.has(cid)) continue;
+        const val = Math.round(Number(item.boost_sms || 0));
+        if (Number.isFinite(val) && val > 0) {
+          nextWeekBoosts[String(cid)] = Math.min(1000000, val);
+        }
+      }
+    } else if (rawBoosts && typeof rawBoosts === 'object') {
+      for (const [k, rawV] of Object.entries(rawBoosts)) {
+        const cid = Number(k);
+        if (!ownedClientIds.has(cid)) continue;
+        const val = Math.round(Number(rawV || 0));
+        if (Number.isFinite(val) && val > 0) {
+          nextWeekBoosts[String(cid)] = Math.min(1000000, val);
+        }
+      }
+    } else {
+      return res.status(400).json({ error: 'Invalid boosts payload.' });
+    }
+    const existingMap = {};
+    existingMap[weekStartYmd] = nextWeekBoosts;
+    agents[idx].leaderboard_boosts = existingMap;
+  }
+
+  if (hasPinned) {
+    const rawPinned = req.body.pinned_client_ids;
+    if (!Array.isArray(rawPinned)) {
+      return res.status(400).json({ error: 'Invalid pinned_client_ids array.' });
+    }
+    const nextPinned = [];
+    const seenPins = new Set();
+    for (const rawCid of rawPinned) {
+      const cid = Number(rawCid);
+      if (!ownedClientIds.has(cid) || seenPins.has(cid)) continue;
+      seenPins.add(cid);
+      nextPinned.push(cid);
+      if (nextPinned.length >= 5) break;
+    }
+    const existingPinMap = {};
+    if (nextPinned.length > 0) {
+      existingPinMap[weekStartYmd] = nextPinned;
+    }
+    agents[idx].leaderboard_pinned = existingPinMap;
+  }
+
   writeDb('agents', agents);
 
   logAudit(
     req.sessionUser.username || 'Agent',
-    'Leaderboard Boosts Updated',
-    `Updated working-week (${weekStartYmd}) leaderboard SMS boosts for Agent #${targetAgentId}`,
+    'Leaderboard Config Updated',
+    `Updated working-week (${weekStartYmd}) leaderboard config for Agent #${targetAgentId}`,
     'leaderboard'
   );
   broadcastWs({
@@ -17095,6 +17340,7 @@ function registerPaginatedCrud(routePath, tableName) {
         safeCl.effective_whitenoise_access = hasWhitenoiseAccess({ ...copy, role: 'Client' });
         safeCl.live_access = Boolean(copy.live_access);
         safeCl.effective_live_access = hasLiveAccess({ ...copy, role: 'Client' });
+        safeCl.live_access_dedupe = resolveClientLiveAccessDedupeMode({ ...copy, role: 'Client' });
         if (isAgent && Number(copy.agent_id) === Number(sessionUser.id)) {
           safeCl.client_password = copy.client_pass_enc ? decryptClientPassword(copy.client_pass_enc) : '';
         }
@@ -17336,6 +17582,10 @@ function registerPaginatedCrud(routePath, tableName) {
       item.whitenoise_access = agentHasWn ? Boolean(req.body && req.body.whitenoise_access) : false;
       item.app_links_access = agentHasAppLinks ? Boolean(req.body && req.body.app_links_access) : false;
       item.live_access = clientsLiveAllowed ? Boolean(req.body && req.body.live_access) : false;
+      const agRec = (readDb('agents') || []).find(a => a && Number(a.id) === Number(sessionUser.id));
+      item.live_access_dedupe = (req.body && 'live_access_dedupe' in req.body)
+        ? normalizeLiveAccessDedupeMode(req.body.live_access_dedupe)
+        : normalizeLiveAccessDedupeMode(agRec && agRec.client_live_access_dedupe);
       const rawChatId = String((req.body && req.body.chat_id) || '').trim();
       if (rawChatId) {
         if (!CLIENT_CHAT_ID_RE.test(rawChatId)) {
@@ -17838,7 +18088,13 @@ function registerPaginatedCrud(routePath, tableName) {
           }
           req.body.live_access = wantLive;
         }
-      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'live_access' in req.body)) {
+        if (req.body && ('live_access_dedupe' in req.body)) {
+          if (!isAgent) {
+            return res.status(403).json({ error: 'Forbidden. Only managing Agent can change Live Access Duplicate mode.' });
+          }
+          req.body.live_access_dedupe = normalizeLiveAccessDedupeMode(req.body.live_access_dedupe);
+        }
+      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'live_access' in req.body || 'live_access_dedupe' in req.body)) {
         return res.status(403).json({ error: 'Forbidden. Only Owner/authorized Agent may manage feature access.' });
       }
       if (tableName === 'numbers') {
@@ -25080,7 +25336,7 @@ app.put('/api/owner/whitenoise-portal', requireAuth, (req, res) => {
   res.json({ success: true, portal: portalObj });
 });
 
-// ── Live Access (API-Only OTP Feed with Server-Side Masked OTPs + Role Access Control) ──
+// ── Live Access (API-Only OTP Feed with Server-Side Masked OTPs + Role Access Control + Client Range+CLI Dedupe) ──
 app.get('/api/live-access', requireAuth, (req, res) => {
   const sessionUser = req.sessionUser;
   const sRole = normRole(sessionUser && sessionUser.role);
@@ -25094,6 +25350,12 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   if (!hasLiveAccess(sessionUser)) {
     return res.status(403).json({ error: 'Forbidden. Live Access is not enabled for your account.' });
   }
+
+  const clientDedupeMode = sRole === 'client' ? resolveClientLiveAccessDedupeMode(sessionUser) : 'duplicate';
+  const dedupeActive = sRole === 'client' && clientDedupeMode === 'deactive_duplicate';
+  const agentRow = sRole === 'agent'
+    ? (readDb('agents') || []).find(a => a && Number(a.id) === Number(sessionUser.id))
+    : null;
 
   const smsAll = readDb('sms_log') || [];
   const wnRangesMap = buildRangesLookupMap();
@@ -25119,12 +25381,18 @@ app.get('/api/live-access', requireAuth, (req, res) => {
     liveAccessSortedCache = { ref: smsAll, len: smsAll.length, headTs, tailTs, list: sorted };
   }
   const sorted = liveAccessSortedCache.list;
+  let lastUnfilteredKey = '';
   for (const raw of sorted) {
     if (!raw || raw.record_type === 'excel_stat') continue;
     if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;
     const item = enrichSms(raw);
     const rangeName = String(item.range_name || item.range_label || item.range || item.country || 'International').trim();
     const cliName = String(item.cli || item.app || item.sender || 'SMS').trim();
+    const cKey = makeLiveAccessConsecutiveKey(rangeName, cliName);
+    if (dedupeActive) {
+      if (lastUnfilteredKey && lastUnfilteredKey === cKey) continue;
+      lastUnfilteredKey = cKey;
+    }
     const maskedSms = maskOtpInSmsBody(item.message || '', item.otp || '');
     if (qRange && !rangeName.toLowerCase().includes(qRange)) continue;
     if (qSearch) {
@@ -25144,6 +25412,10 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   const hasNext = matched.length > offset + limit;
   const pageData = matched.slice(offset, offset + limit);
 
+  if (sRole === 'client' && page === 1 && !qSearch && !qRange && pageData.length > 0) {
+    CLIENT_LAST_LA_KEY.set(Number(sessionUser.id), makeLiveAccessConsecutiveKey(pageData[0].range, pageData[0].cli));
+  }
+
   res.json({
     success: true,
     data: pageData,
@@ -25151,12 +25423,89 @@ app.get('/api/live-access', requireAuth, (req, res) => {
     limit,
     has_next: hasNext,
     has_prev: page > 1,
+    ...(sRole === 'client' ? { live_access_dedupe_mode: clientDedupeMode } : {}),
+    ...(sRole === 'agent' ? { client_live_access_dedupe: normalizeLiveAccessDedupeMode(agentRow && agentRow.client_live_access_dedupe) } : {}),
     ...(sRole === 'owner' ? {
       live_access_agents_enabled: agentsEnabled,
       live_access_clients_enabled: clientsEnabled
     } : {})
   });
 });
+
+function handleAgentLiveAccessDedupeConfig(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const body = req.body || {};
+  const mode = normalizeLiveAccessDedupeMode(body.mode);
+  const clientId = body.client_id != null && body.client_id !== '' ? Number(body.client_id) : null;
+
+  const agents = readDb('agents') || [];
+  const agIdx = agents.findIndex(a => a && Number(a.id) === aid);
+  if (agIdx === -1) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+
+  const clients = readDb('clients') || [];
+  if (clientId != null) {
+    const cIdx = clients.findIndex(c => c && Number(c.id) === clientId);
+    if (cIdx === -1 || Number(clients[cIdx].agent_id) !== aid) {
+      return res.status(403).json({ error: 'Forbidden. You can only configure your own clients.' });
+    }
+    clients[cIdx].live_access_dedupe = mode;
+    writeDb('clients', clients);
+    CLIENT_LAST_LA_KEY.delete(clientId);
+    logAudit(
+      req.sessionUser.username || 'Agent',
+      'Client Live Access Dedupe Updated',
+      `Set Client #${clientId} live_access_dedupe=${mode}`,
+      'LiveAccess'
+    );
+    broadcastWs({
+      type: 'live_access_dedupe_updated',
+      agent_id: aid,
+      client_id: clientId,
+      mode
+    });
+    return res.json({ success: true, agent_id: aid, client_id: clientId, mode });
+  }
+
+  agents[agIdx].client_live_access_dedupe = mode;
+  writeDb('agents', agents);
+
+  let clientsChanged = false;
+  for (const cl of clients) {
+    if (cl && Number(cl.agent_id) === aid && String(cl.status || '').toLowerCase() !== 'deleted') {
+      cl.live_access_dedupe = mode;
+      CLIENT_LAST_LA_KEY.delete(Number(cl.id));
+      clientsChanged = true;
+    }
+  }
+  if (clientsChanged) {
+    writeDb('clients', clients);
+  }
+
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Client Live Access Dedupe Mode',
+    `Set Agent #${aid} client_live_access_dedupe=${mode} across clients`,
+    'LiveAccess'
+  );
+  broadcastWs({
+    type: 'live_access_dedupe_updated',
+    agent_id: aid,
+    client_id: null,
+    mode
+  });
+
+  res.json({
+    success: true,
+    agent_id: aid,
+    client_id: null,
+    mode,
+    client_live_access_dedupe: mode
+  });
+}
+app.put('/api/agent/live-access/dedupe', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessDedupeConfig);
+app.post('/api/agent/live-access/dedupe', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessDedupeConfig);
 
 // ── Per-Range Inactivity Auto-Scanner & Blocked Numbers System ───────────────
 function scanInactiveNumbers() {

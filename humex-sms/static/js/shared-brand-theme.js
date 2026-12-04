@@ -1358,6 +1358,28 @@
             }
           }
         }
+        if (payload.type === 'live_access_dedupe_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          const nextMode = payload.mode === 'duplicate' ? 'duplicate' : 'deactive_duplicate';
+          if (isAgentPanel && Number(payload.agent_id) === Number(window.AGENT_ID || 0)) {
+            if (payload.client_id == null) {
+              window._zyAgentLaDedupeMode = nextMode;
+              if (typeof window.zySyncAgentDedupeButtons === 'function') window.zySyncAgentDedupeButtons();
+            }
+            if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+              window.zyLoadAgentLiveAccessClients(true);
+            }
+          } else if (isClientPanel) {
+            window._zyLiveAccessDedupeMode = nextMode;
+            if (document.getElementById('zy-live-access-tbody') && typeof window.zyFetchLiveAccessFeed === 'function') {
+              window.zyFetchLiveAccessFeed(true, window._zyLiveAccessPage || 1);
+            } else if (document.getElementById('zy-ud-live-access-body') && typeof window.pgDashboard === 'function') {
+              window.pgDashboard();
+            }
+          }
+        }
         if (payload.type === 'method_vault_access_updated') {
           const p = String(window.location.pathname || '').toLowerCase();
           const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);

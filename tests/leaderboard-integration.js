@@ -270,6 +270,75 @@ async function main() {
       ownerLbGet.status === 403 && ownerLbBoost.status === 403 && ownerLbVis.status === 403 &&
       !JSON.stringify(ownerLbGet.data || {}).includes('top5')
     );
+
+    // 10. Top 5 Pinning & Adaptive Auto-Shift: Agent pins [6, 5, 4, 3, 2], unpinned c1 surges to 500 SMS
+    const pinSave = await srv.api('PUT', '/api/agent/leaderboard/boosts', {
+      cookie: agent1.cookie,
+      body: { boosts: {}, pinned_client_ids: [6, 5, 4, 3, 2, 7] }
+    });
+    check('Agent can pin 5 owned members (ignoring cross-tenant client 7)',
+      pinSave.status === 200 &&
+      Array.isArray(pinSave.data?.pinned_client_ids) &&
+      pinSave.data.pinned_client_ids.length === 5 &&
+      !pinSave.data.pinned_client_ids.includes(7)
+    );
+
+    // Stop server briefly to inject real sms_log surge for unpinned challenger c1 (200 real SMS) and test live auto-shift
+    const curSmsPath = path.join(dir, 'sms_log.json');
+    const smsCur = JSON.parse(fs.readFileSync(curSmsPath, 'utf-8'));
+    let surgeId = 9000;
+    for (let i = 0; i < 200; i++) {
+      smsCur.unshift(mkSms(surgeId++, curMon, 1, 'alpha_top_secret_name', 1, 'agent_one'));
+    }
+    fs.writeFileSync(curSmsPath, JSON.stringify(smsCur));
+    // Re-read via restart or direct DB reload — wait: DB_CACHE in server.js caches sms_log unless invalidated via API.
+    // Instead, send 3 real inbound SMS via /api/inbound OR let's restart server cleanly on same dir!
+    // Even simpler: stop and restart server isn't needed if we set c1's number and call /api/inbound, OR restart srv2.
+    await srv.stop();
+    const srv2 = await startServer(dir, 3098);
+    try {
+      const ag1B = await srv2.login('agent_one', 'agentpass1');
+      const c1B = await srv2.login('alpha_top_secret_name', 'clientpass1');
+      const agSurgeBoard = await srv2.api('GET', '/api/agent/leaderboard', { cookie: ag1B.cookie });
+      const clSurgeBoard = await srv2.api('GET', '/api/client/leaderboard', { cookie: c1B.cookie });
+      const agTop5Ids = (agSurgeBoard.data?.top5 || []).map(r => r.client_id);
+      const clTop5 = clSurgeBoard.data?.top5 || [];
+      check('Pinned Top 5 [6,5,4,3,2] dynamically auto-shifts above unpinned challenger c1 (205 real SMS) in strict slot order',
+        agSurgeBoard.data?.challenger_max_sms === 205 &&
+        JSON.stringify(agTop5Ids) === JSON.stringify([6, 5, 4, 3, 2]) &&
+        agSurgeBoard.data?.top5?.[4]?.total_sms > 205 &&
+        agSurgeBoard.data?.top5?.[4]?.auto_shift_sms > 0 &&
+        agSurgeBoard.data?.top5?.[0]?.total_sms > agSurgeBoard.data?.top5?.[1]?.total_sms &&
+        agSurgeBoard.data?.top5?.[0]?.real_sms === 0
+      );
+      check('Client leaderboard sees auto-shifted totals without auto_shift_sms or pinned_slot fields leaked',
+        clTop5.length === 5 &&
+        clTop5[4]?.total_sms === agSurgeBoard.data?.top5?.[4]?.total_sms &&
+        clTop5.every(row => !('auto_shift_sms' in row) && !('pinned_slot' in row) && !('real_sms' in row))
+      );
+
+      // 11. Monday rollover auto-resets leaderboard_pinned too
+      const agentsRaw2 = JSON.parse(fs.readFileSync(agentsPath, 'utf-8'));
+      const ag1Idx2 = agentsRaw2.findIndex(a => Number(a.id) === 1);
+      agentsRaw2[ag1Idx2].leaderboard_pinned = { [prevMon]: [6, 5, 4, 3, 2] };
+      fs.writeFileSync(agentsPath, JSON.stringify(agentsRaw2));
+    } finally {
+      await srv2.stop();
+    }
+    const srv3 = await startServer(dir, 3098);
+    try {
+      const ag1C = await srv3.login('agent_one', 'agentpass1');
+      const agAfterPinRoll = await srv3.api('GET', '/api/agent/leaderboard', { cookie: ag1C.cookie });
+      const agentsAfterPinWipe = JSON.parse(fs.readFileSync(agentsPath, 'utf-8'));
+      const ag1Idx3 = agentsAfterPinWipe.findIndex(a => Number(a.id) === 1);
+      check('Previous-week leaderboard_pinned auto-resets on Monday rollover and c1 returns to #1 naturally',
+        (agAfterPinRoll.data?.pinned_client_ids || []).length === 0 &&
+        agAfterPinRoll.data?.top5?.[0]?.client_id === 1 &&
+        Object.keys(agentsAfterPinWipe[ag1Idx3].leaderboard_pinned || {}).length === 0
+      );
+    } finally {
+      await srv3.stop();
+    }
   } finally {
     try { ws1?.ws?.close(); } catch (_) {}
     try { ws7?.ws?.close(); } catch (_) {}

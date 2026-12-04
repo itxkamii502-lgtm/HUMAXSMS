@@ -15109,6 +15109,119 @@ table.zy-la-table td.zy-la-sms-td .zy-sms-cell {
   color: var(--sp-text-muted, #64748b) !important;
   font-weight: 600;
 }
+.zy-la-dedupe-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  background: var(--sp-bg-surface, #ffffff);
+  border: 1px solid var(--sp-border, #e2e8f0);
+  border-radius: 10px;
+}
+.zy-la-dedupe-info {
+  min-width: 240px;
+  flex: 1;
+}
+.zy-la-dedupe-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sp-text-primary, #0f172a);
+}
+.zy-la-dedupe-sub {
+  font-size: 11.5px;
+  color: var(--sp-text-muted, #64748b);
+  margin-top: 2px;
+}
+.zy-la-dedupe-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.zy-la-dedupe-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 7px;
+  border: 1px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-subtle, #f8fafc);
+  color: var(--sp-text-secondary, #334155);
+  cursor: pointer;
+  transition: all .15s ease;
+}
+.zy-la-dedupe-btn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+.zy-la-dedupe-btn.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.zy-la-dedupe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.zy-la-dedupe-chip.is-deact {
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.3);
+  color: #047857;
+}
+.zy-la-dedupe-chip.is-dup {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #1d4ed8;
+}
+[data-theme="dark"] .zy-la-dedupe-bar,
+body.dark .zy-la-dedupe-bar {
+  background: var(--sp-bg-surface, #111c30);
+  border-color: var(--sp-border, #22334f);
+}
+[data-theme="dark"] .zy-la-dedupe-title,
+body.dark .zy-la-dedupe-title {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .zy-la-dedupe-sub,
+body.dark .zy-la-dedupe-sub {
+  color: #94a3b8;
+}
+[data-theme="dark"] .zy-la-dedupe-btn,
+body.dark .zy-la-dedupe-btn {
+  background: #18253d;
+  border-color: #2d4060;
+  color: #cbd5e1;
+}
+[data-theme="dark"] .zy-la-dedupe-btn.is-active,
+body.dark .zy-la-dedupe-btn.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+[data-theme="dark"] .zy-la-dedupe-chip.is-deact,
+body.dark .zy-la-dedupe-chip.is-deact {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+[data-theme="dark"] .zy-la-dedupe-chip.is-dup,
+body.dark .zy-la-dedupe-chip.is-dup {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.38);
+  color: #93c5fd;
+}
 
 /* Header Notification & Theme Toggle guaranteed contrast in Light & Dark */
 .zy-bell-btn,
@@ -23148,6 +23261,47 @@ body.dark-mode .zy-lb-vis-btn.is-hidden,
   background: rgba(5, 150, 105, 0.16);
   border-color: rgba(16, 185, 129, 0.35);
   color: #6ee7b7;
+}
+
+.zy-lb-pin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 5px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+}
+.zy-lb-pin-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.zy-lb-pin-slot {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 5px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+}
+body.dark .zy-lb-pin-tag,
+body.dark-mode .zy-lb-pin-tag,
+[data-theme="dark"] .zy-lb-pin-tag,
+body.dark .zy-lb-pin-slot,
+body.dark-mode .zy-lb-pin-slot,
+[data-theme="dark"] .zy-lb-pin-slot {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
 }
 
 

@@ -7966,11 +7966,13 @@ window.zyMvSubmitDirectSend = async function(methodId) {
 };
 
 /* ═══ TOP 5 WEEKLY LEADERBOARD (AGENT + BOOSTS + 1-CLICK CLIENT SIDEBAR TOGGLE) ═══ */
-let _zyAgentLbState = {
+const _zyAgentLbState = {
   week_start: '',
   week_end: '',
   visible: true,
   clients: [],
+  pinnedIds: [],
+  savedPinnedIds: [],
   draftBoosts: {},
   filter: '',
   savingBoosts: false,
@@ -7985,21 +7987,64 @@ function _zyLbComputeTier(rank, totalSms) {
   return { tier: 'low', label: 'Low' };
 }
 
+function _zyLbCalcLeadStep(refFloor, weekStartYmd, clientId, slotIdx) {
+  const scale = refFloor > 0 ? Math.max(5, Math.min(80, Math.round(refFloor * 0.06))) : 8;
+  const wkTail = String(weekStartYmd || '').slice(-1).charCodeAt(0) || 0;
+  const h = ((Number(clientId) * 31 + (slotIdx + 1) * 17 + wkTail) % 9) + 1;
+  return scale + h;
+}
+
 function _zyLbBuildPreviewRows() {
+  const pinnedList = (_zyAgentLbState.pinnedIds || []).slice(0, 5);
+  const slotByCid = new Map();
+  pinnedList.forEach((cid, i) => slotByCid.set(Number(cid), i + 1));
+
+  let challengerMax = 0;
+  const rowByCid = new Map();
   const rows = (_zyAgentLbState.clients || []).map(c => {
-    const cid = String(c.client_id);
+    const cid = Number(c.client_id);
+    const cidKey = String(cid);
     const boostVal = Math.max(0, Math.min(1000000, Math.round(Number(
-      cid in _zyAgentLbState.draftBoosts ? _zyAgentLbState.draftBoosts[cid] : c.boost_sms
+      cidKey in _zyAgentLbState.draftBoosts ? _zyAgentLbState.draftBoosts[cidKey] : c.boost_sms
     ) || 0)));
     const realSms = Number(c.real_sms || 0);
-    return {
+    const baseSms = realSms + boostVal;
+    const pinnedSlot = slotByCid.get(cid) || null;
+    if (!pinnedSlot && baseSms > challengerMax) {
+      challengerMax = baseSms;
+    }
+    const rec = {
       ...c,
       boost_sms: boostVal,
-      total_sms: realSms + boostVal
+      auto_shift_sms: 0,
+      pinned_slot: pinnedSlot,
+      total_sms: baseSms
     };
+    rowByCid.set(cid, rec);
+    return rec;
   });
+
+  if (pinnedList.length > 0) {
+    let floorBelow = challengerMax;
+    const wk = _zyAgentLbState.week_start || new Date().toISOString().slice(0, 10);
+    for (let i = pinnedList.length - 1; i >= 0; i--) {
+      const cid = Number(pinnedList[i]);
+      const rec = rowByCid.get(cid);
+      if (!rec) continue;
+      const baseSms = rec.real_sms + rec.boost_sms;
+      let targetTotal = baseSms;
+      if (baseSms <= floorBelow) {
+        targetTotal = floorBelow + _zyLbCalcLeadStep(floorBelow, wk, cid, i);
+      }
+      rec.total_sms = targetTotal;
+      rec.auto_shift_sms = Math.max(0, targetTotal - baseSms);
+      floorBelow = targetTotal;
+    }
+  }
+
   rows.sort((a, b) => {
     if (b.total_sms !== a.total_sms) return b.total_sms - a.total_sms;
+    if ((a.pinned_slot || 999) !== (b.pinned_slot || 999)) return (a.pinned_slot || 999) - (b.pinned_slot || 999);
     if (b.real_sms !== a.real_sms) return b.real_sms - a.real_sms;
     return a.client_id - b.client_id;
   });
@@ -8013,11 +8058,16 @@ function _zyLbBuildPreviewRows() {
 }
 
 function _zyLbHasUnsavedDraft() {
-  return (_zyAgentLbState.clients || []).some(c => {
+  const boostsDirty = (_zyAgentLbState.clients || []).some(c => {
     const cid = String(c.client_id);
     const draft = Math.max(0, Math.round(Number(_zyAgentLbState.draftBoosts[cid] ?? c.boost_sms) || 0));
     return draft !== Math.round(Number(c.boost_sms || 0));
   });
+  if (boostsDirty) return true;
+  const curPins = (_zyAgentLbState.pinnedIds || []).map(Number);
+  const savedPins = (_zyAgentLbState.savedPinnedIds || []).map(Number);
+  if (curPins.length !== savedPins.length) return true;
+  return curPins.some((id, idx) => id !== savedPins[idx]);
 }
 
 function _zyLbRenderAgentDynamicParts() {
@@ -8028,6 +8078,7 @@ function _zyLbRenderAgentDynamicParts() {
   const totalShown = ranked.reduce((s, r) => s + r.total_sms, 0);
   const vis = _zyAgentLbState.visible !== false;
   const dirty = _zyLbHasUnsavedDraft();
+  const pinCount = (_zyAgentLbState.pinnedIds || []).length;
 
   const visBtn = document.getElementById('zy-lb-vis-toggle-btn');
   if (visBtn) {
@@ -8051,13 +8102,15 @@ function _zyLbRenderAgentDynamicParts() {
   if (shownStatEl) shownStatEl.textContent = totalShown.toLocaleString();
   const realStatEl = document.getElementById('zy-lb-stat-real');
   if (realStatEl) realStatEl.textContent = totalReal.toLocaleString();
+  const pinStatEl = document.getElementById('zy-lb-stat-pins');
+  if (pinStatEl) pinStatEl.textContent = `${pinCount} / 5 Locked`;
 
   const saveBtn = document.getElementById('zy-lb-save-boosts-btn');
   if (saveBtn) {
     saveBtn.disabled = _zyAgentLbState.savingBoosts;
     saveBtn.innerHTML = _zyAgentLbState.savingBoosts
       ? `<i class="fas fa-spinner fa-spin"></i> Saving…`
-      : `<i class="fas fa-floppy-disk"></i> ${dirty ? 'Save Boosts *' : 'Save Boosts'}`;
+      : `<i class="fas fa-floppy-disk"></i> ${dirty ? 'Save Top 5 Config *' : 'Save Top 5 Config'}`;
   }
 
   const previewHost = document.getElementById('zy-lb-agent-top5-preview');
@@ -8067,6 +8120,10 @@ function _zyLbRenderAgentDynamicParts() {
     } else {
       previewHost.innerHTML = top5.map(r => {
         const pct = r.total_sms > 0 ? Math.max(4, Math.round((r.total_sms / maxSms) * 100)) : 0;
+        const parts = [`${r.real_sms.toLocaleString()} real`];
+        if (r.boost_sms > 0) parts.push(`+${r.boost_sms.toLocaleString()} boost`);
+        if (r.auto_shift_sms > 0) parts.push(`+${r.auto_shift_sms.toLocaleString()} auto-shift`);
+        const pinTag = r.pinned_slot ? `<span class="zy-lb-pin-tag"><i class="fas fa-thumbtack"></i> Locked #${r.pinned_slot}</span>` : '';
         return `
           <div class="zy-lb-podium-row zy-lb-rank-${r.live_rank}">
             <div class="zy-lb-rank-num">#${r.live_rank}</div>
@@ -8074,6 +8131,7 @@ function _zyLbRenderAgentDynamicParts() {
               <div class="zy-lb-id-main">
                 <span class="zy-lb-chat-id">${zyEsc(r.display_id)}</span>
                 <span class="zy-lb-agent-only-user">@${zyEsc(r.username)}</span>
+                ${pinTag}
               </div>
               <div class="zy-lb-bar-track">
                 <div class="zy-lb-bar-fill zy-lb-tier-${zyEsc(r.live_tier)}" style="width:${pct}%"></div>
@@ -8081,7 +8139,7 @@ function _zyLbRenderAgentDynamicParts() {
             </div>
             <div class="zy-lb-score-col">
               <div class="zy-lb-score-val">${Number(r.total_sms).toLocaleString()} <span class="zy-lb-score-unit">SMS</span></div>
-              <div class="zy-lb-score-sub">${r.boost_sms > 0 ? `${r.real_sms.toLocaleString()} real + ${r.boost_sms.toLocaleString()} boost` : `${r.real_sms.toLocaleString()} working-week`}</div>
+              <div class="zy-lb-score-sub">${parts.join(' ')}</div>
             </div>
             <div class="zy-lb-tier-col">
               <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>
@@ -8098,7 +8156,11 @@ function _zyLbRenderAgentDynamicParts() {
     const totalCell = document.getElementById(`zy-lb-row-total-${cid}`);
     const tierCell = document.getElementById(`zy-lb-row-tier-${cid}`);
     if (rankCell) rankCell.textContent = `#${r.live_rank}`;
-    if (totalCell) totalCell.textContent = Number(r.total_sms).toLocaleString();
+    if (totalCell) {
+      totalCell.innerHTML = r.auto_shift_sms > 0
+        ? `${Number(r.total_sms).toLocaleString()} <div style="font-size:10.5px;font-weight:700;color:#2563eb;">+${Number(r.auto_shift_sms).toLocaleString()} auto-shift</div>`
+        : Number(r.total_sms).toLocaleString();
+    }
     if (tierCell) {
       tierCell.innerHTML = `<span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>`;
     }
@@ -8118,15 +8180,32 @@ function _zyLbRenderAgentTable() {
   });
 
   if (!ranked.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="zy-lb-empty">No matching clients found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="zy-lb-empty">No matching clients found.</td></tr>`;
     return;
   }
 
+  const pinCount = (_zyAgentLbState.pinnedIds || []).length;
   tbody.innerHTML = ranked.map(r => {
     const cid = r.client_id;
     const boostVal = Math.max(0, Math.round(Number(
       String(cid) in _zyAgentLbState.draftBoosts ? _zyAgentLbState.draftBoosts[String(cid)] : r.boost_sms
     ) || 0));
+    const slot = r.pinned_slot;
+    const pinCtrl = slot
+      ? `<div class="zy-lb-pin-ctrl">
+           <span class="zy-lb-pin-slot">Top #${slot}</span>
+           <button type="button" class="zy-lb-qbtn" ${slot <= 1 ? 'disabled' : ''} onclick="window.zyLbMovePinned(${cid}, -1)" title="Move up in Top 5">&uarr;</button>
+           <button type="button" class="zy-lb-qbtn" ${slot >= pinCount ? 'disabled' : ''} onclick="window.zyLbMovePinned(${cid}, 1)" title="Move down in Top 5">&darr;</button>
+           <button type="button" class="zy-lb-qbtn is-clear" onclick="window.zyLbTogglePin(${cid})" title="Remove Top 5 Lock">&times;</button>
+         </div>`
+      : `<button type="button" class="zy-lb-qbtn" ${pinCount >= 5 ? 'disabled title="All 5 Top slots locked"' : ''} onclick="window.zyLbTogglePin(${cid})">
+           <i class="fas fa-thumbtack"></i> Pin Top 5
+         </button>`;
+
+    const totalHtml = r.auto_shift_sms > 0
+      ? `${Number(r.total_sms).toLocaleString()} <div style="font-size:10.5px;font-weight:700;color:#2563eb;">+${Number(r.auto_shift_sms).toLocaleString()} auto-shift</div>`
+      : Number(r.total_sms).toLocaleString();
+
     return `
       <tr class="zy-lb-tr ${r.live_rank <= 5 ? 'is-top5' : ''}">
         <td class="zy-lb-td-num" id="zy-lb-row-rank-${cid}">#${r.live_rank}</td>
@@ -8135,6 +8214,7 @@ function _zyLbRenderAgentTable() {
           <div class="zy-lb-tbl-chatid">LB ${zyEsc(r.display_id)}</div>
         </td>
         <td class="zy-lb-td-num">${Number(r.real_sms).toLocaleString()}</td>
+        <td>${pinCtrl}</td>
         <td>
           <div class="zy-lb-boost-ctrl">
             <input type="number" min="0" max="1000000" step="1"
@@ -8147,13 +8227,52 @@ function _zyLbRenderAgentTable() {
             <button type="button" class="zy-lb-qbtn is-clear" onclick="window.zyLbSetDraftBoost(${cid}, 0, true)" title="Clear boost">0</button>
           </div>
         </td>
-        <td class="zy-lb-td-num zy-lb-td-strong" id="zy-lb-row-total-${cid}">${Number(r.total_sms).toLocaleString()}</td>
+        <td class="zy-lb-td-num zy-lb-td-strong" id="zy-lb-row-total-${cid}">${totalHtml}</td>
         <td id="zy-lb-row-tier-${cid}">
           <span class="zy-lb-tier-label zy-lb-tier-${zyEsc(r.live_tier)}">${zyEsc(r.live_tier_label)}</span>
         </td>
       </tr>`;
   }).join('');
 }
+
+window.zyLbTogglePin = function (clientId) {
+  const cid = Number(clientId);
+  const pins = (_zyAgentLbState.pinnedIds || []).slice();
+  const idx = pins.indexOf(cid);
+  if (idx !== -1) {
+    pins.splice(idx, 1);
+  } else {
+    if (pins.length >= 5) {
+      toast('Maximum 5 Top members can be locked.', 'warning');
+      return;
+    }
+    pins.push(cid);
+  }
+  _zyAgentLbState.pinnedIds = pins;
+  _zyLbRenderAgentTable();
+  _zyLbRenderAgentDynamicParts();
+};
+
+window.zyLbMovePinned = function (clientId, delta) {
+  const cid = Number(clientId);
+  const pins = (_zyAgentLbState.pinnedIds || []).slice();
+  const idx = pins.indexOf(cid);
+  const next = idx + Number(delta || 0);
+  if (idx === -1 || next < 0 || next >= pins.length) return;
+  const tmp = pins[next];
+  pins[next] = pins[idx];
+  pins[idx] = tmp;
+  _zyAgentLbState.pinnedIds = pins;
+  _zyLbRenderAgentTable();
+  _zyLbRenderAgentDynamicParts();
+};
+
+window.zyLbAutoPinCurrentTop5 = function () {
+  const ranked = _zyLbBuildPreviewRows();
+  _zyAgentLbState.pinnedIds = ranked.slice(0, 5).map(r => Number(r.client_id));
+  _zyLbRenderAgentTable();
+  _zyLbRenderAgentDynamicParts();
+};
 
 window.zyLbSetDraftBoost = function (clientId, rawVal, syncInput) {
   const num = Math.max(0, Math.min(1000000, Math.round(Number(rawVal) || 0)));
@@ -8206,6 +8325,7 @@ window.zyLbSaveBoosts = async function (resetAll) {
     (_zyAgentLbState.clients || []).forEach(c => {
       _zyAgentLbState.draftBoosts[String(c.client_id)] = 0;
     });
+    _zyAgentLbState.pinnedIds = [];
   }
   const boosts = {};
   (_zyAgentLbState.clients || []).forEach(c => {
@@ -8213,23 +8333,26 @@ window.zyLbSaveBoosts = async function (resetAll) {
     const v = Math.max(0, Math.min(1000000, Math.round(Number(_zyAgentLbState.draftBoosts[cid] ?? 0) || 0)));
     if (v > 0) boosts[cid] = v;
   });
+  const pinned_client_ids = (_zyAgentLbState.pinnedIds || []).slice(0, 5).map(Number);
   _zyAgentLbState.savingBoosts = true;
   _zyLbRenderAgentDynamicParts();
   try {
     const res = await apiFetch('/api/agent/leaderboard/boosts', {
       method: 'PUT',
-      body: JSON.stringify({ boosts })
+      body: JSON.stringify({ boosts, pinned_client_ids })
     });
     if (res && Array.isArray(res.clients)) {
       _zyAgentLbState.clients = res.clients;
+      _zyAgentLbState.pinnedIds = Array.isArray(res.pinned_client_ids) ? res.pinned_client_ids.map(Number) : pinned_client_ids;
+      _zyAgentLbState.savedPinnedIds = _zyAgentLbState.pinnedIds.slice();
       _zyAgentLbState.draftBoosts = {};
       res.clients.forEach(c => { _zyAgentLbState.draftBoosts[String(c.client_id)] = Number(c.boost_sms || 0); });
     }
     _zyLbRenderAgentTable();
     _zyLbRenderAgentDynamicParts();
-    toast(resetAll ? 'Working-week boosts cleared.' : 'Working-week leaderboard boosts saved!', 'success');
+    toast(resetAll ? 'Working-week Top 5 locks & boosts cleared.' : 'Working-week Top 5 configuration saved!', 'success');
   } catch (err) {
-    toast(err?.message || 'Could not save boosts', 'error');
+    toast(err?.message || 'Could not save Top 5 configuration', 'error');
   } finally {
     _zyAgentLbState.savingBoosts = false;
     _zyLbRenderAgentDynamicParts();
@@ -8263,6 +8386,8 @@ async function pgTopLeaderboard(opts = {}) {
     _zyAgentLbState.week_end = data.week_end || '';
     _zyAgentLbState.visible = data.visible !== false;
     _zyAgentLbState.clients = Array.isArray(data.clients) ? data.clients : [];
+    _zyAgentLbState.pinnedIds = Array.isArray(data.pinned_client_ids) ? data.pinned_client_ids.map(Number) : [];
+    _zyAgentLbState.savedPinnedIds = _zyAgentLbState.pinnedIds.slice();
     _zyAgentLbState.draftBoosts = {};
     _zyAgentLbState.clients.forEach(cl => {
       _zyAgentLbState.draftBoosts[String(cl.client_id)] = Number(cl.boost_sms || 0);
@@ -8274,7 +8399,7 @@ async function pgTopLeaderboard(opts = {}) {
         <div class="zy-lb-header">
           <div>
             <h1 class="zy-lb-title"><i class="fas fa-trophy zy-lb-trophy-ico"></i> This Week Top 5 Leaderboard</h1>
-            <p class="zy-lb-subtitle">This week: <strong>${zyEsc(_zyAgentLbState.week_start)}</strong> to <strong>${zyEsc(_zyAgentLbState.week_end)}</strong> (Mon–Sun UTC). Clients see only Top 5 random Leaderboard IDs (never Chat IDs or total members). Boosts auto-reset every Monday.</p>
+            <p class="zy-lb-subtitle">This week: <strong>${zyEsc(_zyAgentLbState.week_start)}</strong> to <strong>${zyEsc(_zyAgentLbState.week_end)}</strong> (Mon–Sun UTC). Lock your Top 5 members below so their SMS auto-shifts above any challenger automatically as real traffic rises. Resets every Monday.</p>
           </div>
           <div class="zy-lb-header-actions">
             <button type="button" id="zy-lb-vis-toggle-btn" class="zy-lb-vis-btn ${vis ? 'is-shown' : 'is-hidden'}" onclick="window.zyLbToggleClientVisibility()">
@@ -8293,8 +8418,8 @@ async function pgTopLeaderboard(opts = {}) {
             <div class="zy-lb-kpi-val" id="zy-lb-stat-real">${Number(data.total_week_real_sms || 0).toLocaleString()}</div>
           </div>
           <div class="zy-lb-kpi">
-            <div class="zy-lb-kpi-label">Total Shown (Incl. Boost)</div>
-            <div class="zy-lb-kpi-val" id="zy-lb-stat-shown">${Number(data.total_week_shown_sms || 0).toLocaleString()}</div>
+            <div class="zy-lb-kpi-label">Locked Top 5 Slots</div>
+            <div class="zy-lb-kpi-val zy-lb-kpi-sm" id="zy-lb-stat-pins">${_zyAgentLbState.pinnedIds.length} / 5 Locked</div>
           </div>
           <div class="zy-lb-kpi">
             <div class="zy-lb-kpi-label">Client Sidebar</div>
@@ -8306,7 +8431,7 @@ async function pgTopLeaderboard(opts = {}) {
           <div class="zy-lb-card-head">
             <div>
               <h2 class="zy-lb-card-title">Top 5 Ranking Preview</h2>
-              <div class="zy-lb-card-sub">Live order shown to clients (clients see only random 7–9 char Leaderboard ID + total SMS; total member count &amp; @username stay hidden).</div>
+              <div class="zy-lb-card-sub">Live order shown to clients (clients see only random 7–9 char Leaderboard ID + total SMS; real vs auto-shift &amp; usernames stay hidden).</div>
             </div>
           </div>
           <div id="zy-lb-agent-top5-preview" class="zy-lb-podium-list"></div>
@@ -8315,16 +8440,19 @@ async function pgTopLeaderboard(opts = {}) {
         <div class="zy-lb-card">
           <div class="zy-lb-card-head zy-lb-card-head-wrap">
             <div>
-              <h2 class="zy-lb-card-title">All Clients &amp; This Week Boost SMS (${_zyAgentLbState.clients.length})</h2>
-              <div class="zy-lb-card-sub">Add display-only Extra Boost SMS (e.g. 50, 100). Boosts automatically clear every Monday at 00:00 UTC so the new week starts on real data.</div>
+              <h2 class="zy-lb-card-title">Configure Top 5 &amp; Adaptive Shift (${_zyAgentLbState.clients.length})</h2>
+              <div class="zy-lb-card-sub">Pin up to 5 members — whenever another client climbs in real SMS, locked Top 5 members automatically shift higher proportionally.</div>
             </div>
             <div class="zy-lb-toolbar">
               <input type="text" class="zy-lb-search" placeholder="Search @user or LB ID…" value="${zyEsc(_zyAgentLbState.filter)}" oninput="window.zyLbFilterRows(this.value)">
-              <button type="button" class="zy-lb-btn-secondary" onclick="window.zyLbSaveBoosts(true)" title="Reset all boosts for this week to 0">
+              <button type="button" class="zy-lb-btn-secondary" onclick="window.zyLbAutoPinCurrentTop5()" title="Lock current Top 5 ranking">
+                <i class="fas fa-thumbtack"></i> Lock Current Top 5
+              </button>
+              <button type="button" class="zy-lb-btn-secondary" onclick="window.zyLbSaveBoosts(true)" title="Reset all Top 5 locks & boosts for this week">
                 <i class="fas fa-rotate-left"></i> Reset Week
               </button>
               <button type="button" id="zy-lb-save-boosts-btn" class="zy-lb-btn-primary" onclick="window.zyLbSaveBoosts(false)">
-                <i class="fas fa-floppy-disk"></i> Save Boosts
+                <i class="fas fa-floppy-disk"></i> Save Top 5 Config
               </button>
             </div>
           </div>
@@ -8332,12 +8460,13 @@ async function pgTopLeaderboard(opts = {}) {
             <table class="zy-lb-table">
               <thead>
                 <tr>
-                  <th style="width:68px;">Rank</th>
+                  <th style="width:64px;">Rank</th>
                   <th>Client &amp; Leaderboard ID</th>
-                  <th style="width:130px;text-align:right;">Week Real SMS</th>
-                  <th style="width:240px;">Extra Boost SMS</th>
+                  <th style="width:110px;text-align:right;">Week Real</th>
+                  <th style="width:185px;">Top 5 Lock Slot</th>
+                  <th style="width:225px;">Extra Offset (Opt.)</th>
                   <th style="width:130px;text-align:right;">Total Shown</th>
-                  <th style="width:110px;">Level</th>
+                  <th style="width:105px;">Level</th>
                 </tr>
               </thead>
               <tbody id="zy-lb-agent-tbody"></tbody>

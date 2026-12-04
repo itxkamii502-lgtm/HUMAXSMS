@@ -4269,19 +4269,16 @@ window.zyRenderUnifiedDashboard = function (cfg) {
               <tr>
                 <th>CLI / App</th>
                 <th>Range</th>
-                <th class="r">Time (UTC)</th>
               </tr>
             </thead>
             <tbody>
               ${items.slice(0, 8).map(ev => {
                 const cli = ev.cli || ev.app || ev.service || '—';
                 const rng = ev.range_name || ev.range || ev.country || '—';
-                const ts = String(ev.timestamp || ev.created_at || ev.time || '').replace('T', ' ').slice(11, 19) || 'Live';
                 return `
                   <tr class="zy-live-row-fade">
                     <td><span class="zy-ud-cli-tag">${zyEsc(cli)}</span></td>
                     <td><strong>${zyEsc(rng)}</strong></td>
-                    <td class="r zy-ud-num" style="color:var(--sp-text-muted);font-size:11.5px;">${zyEsc(ts)}</td>
                   </tr>
                 `;
               }).join('')}
@@ -4819,29 +4816,13 @@ window.zyRenderLiveAccessTableBody = function () {
   }
 
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
+    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
       <i class="fas fa-satellite-dish" style="font-size:20px;color:#94a3b8;display:block;margin-bottom:8px;"></i>
       No API OTP messages available on this page.
     </td></tr>`;
     window.zyRenderLiveAccessPager();
     return;
   }
-
-  const fmtTimeCell = (raw) => {
-    if (!raw) return '—';
-    let tsStr = '';
-    if (typeof window.zyFormatUtc === 'function') {
-      const d = new Date(raw);
-      if (!isNaN(d.getTime())) tsStr = window.zyFormatUtc(d, false);
-    }
-    if (!tsStr) {
-      tsStr = String(raw).replace('T', ' ').replace(/\.\d+Z?$/i, '').slice(0, 19);
-    }
-    if (typeof window.zyFormatDateTimeStacked === 'function') {
-      return window.zyFormatDateTimeStacked(tsStr).h;
-    }
-    return esc(tsStr || '—');
-  };
 
   tbody.innerHTML = rows.slice(0, window._zyLiveAccessLimit || 25).map(r => {
     const smsText = String(r.sms || '');
@@ -4850,7 +4831,6 @@ window.zyRenderLiveAccessTableBody = function () {
       : `<div class="zy-sms-cell">${esc(smsText)}</div>`;
     return `
     <tr>
-      <td class="zy-la-time">${fmtTimeCell(r.timestamp || r.created_at || r.created || '')}</td>
       <td class="zy-la-range" title="${esc(r.range || 'International')}">${esc(r.range || 'International')}</td>
       <td class="zy-la-cli-td">
         <span class="zy-la-cli">${esc(r.cli || 'SMS')}</span>
@@ -4861,12 +4841,25 @@ window.zyRenderLiveAccessTableBody = function () {
   window.zyRenderLiveAccessPager();
 };
 
+window.zyLiveAccessConsecKey = function (item) {
+  if (!item) return '';
+  const r = String(item.range || 'International').trim().replace(/\s+/g, ' ').toLowerCase();
+  const c = String(item.cli || 'SMS').trim().replace(/\s+/g, ' ').toLowerCase();
+  return `${r}||${c}`;
+};
+
 window.zyHandleLiveAccessWsEvent = function (item) {
   if (!item || !document.getElementById('zy-live-access-tbody')) return;
   // Only live-prepend when user is on Live (Page 1)
   if (Number(window._zyLiveAccessPage || 1) !== 1) return;
   const key = item.id != null ? String(item.id) : `${item.range}|${item.cli}|${item.sms}|${item.timestamp}`;
   if (window._zyLiveAccessIds.has(key)) return;
+  if (window._zyLiveAccessRole === 'client' && window._zyLiveAccessDedupeMode === 'deactive_duplicate') {
+    const head = (window._zyLiveAccessRows || [])[0];
+    if (head && window.zyLiveAccessConsecKey(head) === window.zyLiveAccessConsecKey(item)) {
+      return;
+    }
+  }
   window._zyLiveAccessIds.add(key);
   window._zyLiveAccessRows.unshift(item);
   const maxRows = window._zyLiveAccessLimit || 25;
@@ -4875,6 +4868,65 @@ window.zyHandleLiveAccessWsEvent = function (item) {
     window._zyLiveAccessHasNext = true;
   }
   window.zyRenderLiveAccessTableBody();
+};
+
+window.zySyncAgentDedupeButtons = function () {
+  const mode = window._zyAgentLaDedupeMode === 'duplicate' ? 'duplicate' : 'deactive_duplicate';
+  const btnDup = document.getElementById('ag-la-btn-dedupe-dup');
+  const btnDeact = document.getElementById('ag-la-btn-dedupe-deact');
+  const statusEl = document.getElementById('ag-la-dedupe-status');
+  if (btnDup) btnDup.classList.toggle('is-active', mode === 'duplicate');
+  if (btnDeact) btnDeact.classList.toggle('is-active', mode === 'deactive_duplicate');
+  if (statusEl) {
+    statusEl.innerHTML = (mode === 'duplicate'
+      ? 'Clients see ALL incoming messages (including consecutive duplicates)'
+      : 'Clients see consecutive Range + CLI duplicates removed cleanly') + ' · <span>Your Agent feed always stays full live.</span>';
+  }
+};
+
+window.zyAgentSetClientDedupeMode = async function (mode, clientId = null) {
+  const cleanMode = mode === 'duplicate' ? 'duplicate' : 'deactive_duplicate';
+  try {
+    const res = await apiFetch('/api/agent/live-access/dedupe', {
+      method: 'PUT',
+      body: JSON.stringify(clientId != null ? { mode: cleanMode, client_id: Number(clientId) } : { mode: cleanMode })
+    });
+    if (!res || !res.success) return;
+    if (clientId == null) {
+      window._zyAgentLaDedupeMode = cleanMode;
+      window.zySyncAgentDedupeButtons();
+      if (Array.isArray(window._zyAgentLaClients)) {
+        window._zyAgentLaClients.forEach(cl => { if (cl) cl.live_access_dedupe = cleanMode; });
+      }
+      if (typeof toast === 'function') {
+        toast(
+          cleanMode === 'duplicate'
+            ? 'Client Live Access set to Duplicate (all consecutive SMS shown to clients).'
+            : 'Client Live Access set to Deactive Duplicate (consecutive Range + CLI hidden for clients).',
+          'success'
+        );
+      }
+    } else {
+      if (Array.isArray(window._zyAgentLaClients)) {
+        const hit = window._zyAgentLaClients.find(cl => cl && Number(cl.id) === Number(clientId));
+        if (hit) hit.live_access_dedupe = cleanMode;
+      }
+      if (typeof toast === 'function') {
+        toast(
+          cleanMode === 'duplicate'
+            ? 'Client switched to Duplicate mode (all messages visible).'
+            : 'Client switched to Deactive Duplicate mode (consecutive Range + CLI deduplicated).',
+          'success'
+        );
+      }
+    }
+    const clPanel = document.getElementById('zy-la-clients-panel');
+    if (clPanel && Array.isArray(window._zyAgentLaClients)) {
+      window.zyRenderAgentLiveAccessClientsPanel(clPanel, window._zyAgentLaClients);
+    }
+  } catch (err) {
+    if (typeof toast === 'function') toast(err?.message || 'Could not update Client Duplicate setting', 'error');
+  }
 };
 
 window.zySaveLiveAccessToggle = async function (field, checked) {
@@ -4914,7 +4966,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     const res = await apiFetch(`/api/live-access?${qs.toString()}`);
     if (res && res.error) {
       if (!silent) {
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
       }
       return;
     }
@@ -4923,6 +4975,14 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     window._zyLiveAccessHasNext = Boolean(res?.has_next);
     window._zyLiveAccessHasPrev = Boolean(res?.has_prev);
     window._zyLiveAccessIds = new Set(list.map(r => (r.id != null ? String(r.id) : `${r.range}|${r.cli}|${r.sms}|${r.timestamp}`)));
+
+    if (typeof res?.live_access_dedupe_mode === 'string') {
+      window._zyLiveAccessDedupeMode = res.live_access_dedupe_mode;
+    }
+    if (typeof res?.client_live_access_dedupe === 'string') {
+      window._zyAgentLaDedupeMode = res.client_live_access_dedupe;
+      window.zySyncAgentDedupeButtons();
+    }
 
     // Sync Owner toggle switches if present
     const agToggle = document.getElementById('zy-la-toggle-agents');
@@ -4941,7 +5001,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
   } catch (err) {
     if (!silent) {
       const msg = (err && err.message) || 'Could not load Live Access feed';
-      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
     }
   }
 };
@@ -4957,6 +5017,7 @@ window.zyOnLiveAccessSearchInput = function () {
 
 window.zyRenderLiveAccessPage = async function (opts = {}) {
   const role = String(opts.role || 'owner').toLowerCase();
+  window._zyLiveAccessRole = role;
   const isOwner = role === 'owner' || role === 'admin';
   const isAgent = role === 'agent';
   const c = document.getElementById('page-content');
@@ -4969,6 +5030,12 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       c.innerHTML = '';
       if (typeof window.loadPage === 'function') window.loadPage('dashboard');
       return;
+    }
+    if (role === 'client' && typeof me.live_access_dedupe_mode === 'string') {
+      window._zyLiveAccessDedupeMode = me.live_access_dedupe_mode;
+    }
+    if (isAgent && typeof me.client_live_access_dedupe === 'string') {
+      window._zyAgentLaDedupeMode = me.client_live_access_dedupe;
     }
   }
   if (typeof zyCrumb === 'function') zyCrumb(['Live Access']);
@@ -5001,6 +5068,22 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       </label>
     </div>` : '';
 
+  const agentDedupeBar = isAgent ? `
+    <div class="zy-la-dedupe-bar">
+      <div class="zy-la-dedupe-info">
+        <div class="zy-la-dedupe-title"><i class="fas fa-filter" style="color:#2563eb;margin-right:6px;"></i> Client Live Access Duplicate Mode</div>
+        <div id="ag-la-dedupe-status" class="zy-la-dedupe-sub">${window._zyAgentLaDedupeMode === 'duplicate' ? 'Clients see ALL incoming messages (including consecutive duplicates)' : 'Clients see consecutive Range + CLI duplicates removed cleanly'} · <span>Your Agent feed always stays full live.</span></div>
+      </div>
+      <div class="zy-la-dedupe-btns">
+        <button type="button" id="ag-la-btn-dedupe-dup" class="zy-la-dedupe-btn ${window._zyAgentLaDedupeMode === 'duplicate' ? 'is-active' : ''}" onclick="zyAgentSetClientDedupeMode('duplicate')">
+          <i class="fas fa-clone"></i> Duplicate
+        </button>
+        <button type="button" id="ag-la-btn-dedupe-deact" class="zy-la-dedupe-btn ${window._zyAgentLaDedupeMode !== 'duplicate' ? 'is-active' : ''}" onclick="zyAgentSetClientDedupeMode('deactive_duplicate')">
+          <i class="fas fa-filter-circle-xmark"></i> Deactive Duplicate
+        </button>
+      </div>
+    </div>` : '';
+
   const agentTabs = isAgent ? `
     <div class="zy-applinks-tabbar" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
       <button type="button" id="ag-la-tab-feed" class="zy-applinks-tab active" onclick="zySwitchAgentLiveAccessTab('feed')">
@@ -5025,6 +5108,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       </div>
     </div>
     ${ownerControls}
+    ${agentDedupeBar}
     ${agentTabs}
     <div id="zy-la-feed-panel">
       <div class="apx-card zy-la-card">
@@ -5038,14 +5122,13 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
           <table class="zy-dt zy-dt2-table data-table zy-la-table">
             <thead>
               <tr>
-                <th class="zy-la-th-time">Time</th>
                 <th class="zy-la-th-range">Range</th>
                 <th class="zy-la-th-cli">CLI</th>
                 <th class="zy-la-th-sms">SMS</th>
               </tr>
             </thead>
             <tbody id="zy-live-access-tbody">
-              <tr><td colspan="4" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
+              <tr><td colspan="3" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
             </tbody>
           </table>
         </div>
@@ -5056,6 +5139,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
 
   await window.zyFetchLiveAccessFeed(false, 1);
   if (isAgent) {
+    window.zySyncAgentDedupeButtons();
     window.zyLoadAgentLiveAccessClients(false);
   }
 
@@ -5131,13 +5215,18 @@ window.zyRenderAgentLiveAccessClientsPanel = function (host, list) {
         ${sorted.map(cl => {
           const savedOn = Boolean(cl.live_access);
           const effOn = Boolean(masterOn && savedOn);
+          const clDedupe = cl.live_access_dedupe === 'duplicate' ? 'duplicate' : 'deactive_duplicate';
+          const nextClDedupe = clDedupe === 'duplicate' ? 'deactive_duplicate' : 'duplicate';
           return `
             <div class="zy-access-row">
               <div>
                 <div style="font-weight:700;font-size:13px;">${esc(cl.username || '—')} <span style="font-weight:400;color:var(--text-muted,#64748b);font-size:12px;">${cl.full_name ? `· ${esc(cl.full_name)}` : ''}</span></div>
-                <div style="font-size:11.5px;color:var(--text-muted,#64748b);">Status: ${esc(cl.status || 'active')}</div>
+                <div style="font-size:11.5px;color:var(--text-muted,#64748b);">Status: ${esc(cl.status || 'active')} · Feed: <b>${clDedupe === 'duplicate' ? 'Duplicate' : 'Deactive Duplicate'}</b></div>
               </div>
-              <div style="display:flex;align-items:center;gap:10px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                <button type="button" class="zy-la-dedupe-chip ${clDedupe === 'deactive_duplicate' ? 'is-deact' : 'is-dup'}" onclick="zyAgentSetClientDedupeMode('${nextClDedupe}', ${Number(cl.id)})" title="Click to toggle Duplicate vs Deactive Duplicate for this client">
+                  <i class="fas fa-${clDedupe === 'duplicate' ? 'clone' : 'filter-circle-xmark'}" style="margin-right:4px;"></i>${clDedupe === 'duplicate' ? 'Duplicate' : 'Deactive Duplicate'}
+                </button>
                 <span class="badge ${effOn ? 'badge-green' : ''}" style="${effOn ? '' : 'background:var(--bg-hover,#f1f5f9);color:#64748b;'}">${effOn ? 'Visible' : (savedOn && !masterOn ? 'Paused' : 'Hidden')}</span>
                 <button type="button" class="${savedOn ? 'zy-btn-grey' : 'zy-btn-blue'}" ${!masterOn && !savedOn ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : ''} onclick="zyAgentToggleClientLiveAccess(${Number(cl.id)}, ${savedOn ? 'false' : 'true'})">
                   <i class="fas fa-${savedOn ? 'eye-slash' : 'check'}" style="margin-right:4px;"></i>${savedOn ? 'Disable' : 'Enable'}

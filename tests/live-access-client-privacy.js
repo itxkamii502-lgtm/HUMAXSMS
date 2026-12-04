@@ -95,7 +95,7 @@ async function main() {
       grantC1.status === 200 &&
       grantC1.data?.live_access === true &&
       wsC1.events.some(e => e.type === 'live_access_access_updated' && e.live_access_enabled === true) &&
-      wsC2.events.length === 0
+      !wsC2.events.some(e => e.type === 'live_access_access_updated' || e.type === 'live_access_otp')
     );
 
     const meC1Granted = await srv.api('GET', '/api/auth/me', { cookie: c1.cookie });
@@ -104,6 +104,7 @@ async function main() {
     const apiC2StillDeny = await srv.api('GET', '/api/live-access?limit=10', { cookie: c2.cookie });
     check('Client 1 gets 200 on /api/live-access while Client 2 remains 403',
       meC1Granted.data?.live_access_enabled === true &&
+      meC1Granted.data?.live_access_dedupe_mode === 'deactive_duplicate' &&
       meC2StillOff.data?.live_access_enabled === false &&
       apiC1Ok.status === 200 &&
       apiC2StillDeny.status === 403
@@ -123,7 +124,95 @@ async function main() {
       wsC2.events.filter(e => e.type === 'live_access_otp').length === 0
     );
 
-    // 4. Owner master toggle OFF overrides saved client grant until turned back ON
+    // 4. Consecutive Range+CLI deduplication for Clients vs Raw Unfiltered Feed for Agent
+    // Add a second range + number so we can test both same Range+CLI and different Range / CLI
+    const addRange2 = await srv.api('POST', '/api/numbers/sms-ranges', {
+      cookie: owner.cookie,
+      body: { range_name: 'Ghana MTN NS5', name: 'Ghana MTN NS5', country: 'Ghana', provider: 'MTN', prefix: '23354', cost: 0.02, payout: 0.01, currency: 'USD' }
+    });
+    const addNum2 = await srv.api('POST', '/api/numbers', {
+      cookie: owner.cookie,
+      body: { number: '233540000099', country: 'Ghana', provider: 'MTN', range_id: addRange2.data?.id || 2, range_name: 'Ghana MTN NS5', status: 'active' }
+    });
+    check('Secondary range & number created for dedupe boundary test', addRange2.status === 200 && addNum2.status === 200);
+
+    // Connect Agent WS to confirm Agent always sees raw unfiltered duplicates
+    const wsAg1 = await connectWs(port, agent1.cookie);
+    await sleep(80);
+    wsC1.events.length = 0;
+    wsAg1.events.length = 0;
+
+    // Seed chronological sequence via inbound:
+    // 1) Range1 + Binance (OTP 1001)
+    // 2) Range1 + Binance (OTP 1002 - consecutive duplicate Range+CLI -> suppressed for Client, kept for Agent)
+    // 3) Range1 + Binance (OTP 1003 - consecutive duplicate Range+CLI -> suppressed for Client, kept for Agent)
+    // 4) Range2 + Binance (OTP 1004 - SAME CLI, DIFFERENT Range -> SHOWN to Client)
+    // 5) Range1 + Binance (OTP 1005 - Interrupted earlier, now SHOWN again to Client)
+    const seq = [
+      { number: '233500000005', sender: 'Binance', message: 'Binance code 110001' },
+      { number: '233500000004', sender: 'Binance', message: 'Binance code 110002' },
+      { number: '233500000005', sender: 'Binance', message: 'Binance code 110003' },
+      { number: '233540000099', sender: 'Binance', message: 'Binance code 110004' },
+      { number: '233500000005', sender: 'Binance', message: 'Binance code 110005' }
+    ];
+    for (const s of seq) {
+      await srv.api('POST', '/api/inbound', { headers: { 'x-inbound-token': 'inbound-secret' }, body: s });
+      await sleep(30);
+    }
+    await sleep(150);
+
+    const agWsLaCount = wsAg1.events.filter(e => e.type === 'live_access_otp' && e.data?.cli === 'Binance').length;
+    const c1WsLaCount = wsC1.events.filter(e => e.type === 'live_access_otp' && e.data?.cli === 'Binance').length;
+    const agFeedRes = await srv.api('GET', '/api/live-access?limit=25', { cookie: agent1.cookie });
+    const c1FeedRes = await srv.api('GET', '/api/live-access?limit=25', { cookie: c1.cookie });
+    const agBinanceRows = (agFeedRes.data?.data || []).filter(r => r.cli === 'Binance');
+    const c1BinanceRows = (c1FeedRes.data?.data || []).filter(r => r.cli === 'Binance');
+    check('Agent receives ALL 5 raw Binance rows (WS + API) while Client (deactive_duplicate) collapses consecutive Range+CLI to 3 rows',
+      agWsLaCount === 5 &&
+      c1WsLaCount === 3 &&
+      agBinanceRows.length === 5 &&
+      c1BinanceRows.length === 3 &&
+      c1BinanceRows[0]?.range === 'Ghana Orange NS2' &&
+      c1BinanceRows[1]?.range === 'Ghana MTN NS5' &&
+      c1BinanceRows[2]?.range === 'Ghana Orange NS2'
+    );
+
+    // CDR remains completely untouched (all 5 Binance messages + earlier ones preserved)
+    const cdrOwnerRes = await srv.api('GET', '/api/sms/logs?limit=50', { cookie: owner.cookie });
+    const cdrBinanceCount = (cdrOwnerRes.data?.data || []).filter(r => r.cli === 'Binance').length;
+    check('CDR (sms_log) preserves all 5 raw Binance SMS untouched by Live Access dedupe', cdrBinanceCount === 5);
+
+    // Agent toggles Client Live Access to Duplicate mode -> Client immediately sees all 5 Binance rows
+    wsC1.events.length = 0;
+    const setDupRes = await srv.api('PUT', '/api/agent/live-access/dedupe', {
+      cookie: agent1.cookie,
+      body: { mode: 'duplicate' }
+    });
+    await sleep(120);
+    const c1FeedDup = await srv.api('GET', '/api/live-access?limit=25', { cookie: c1.cookie });
+    const c1BinanceDup = (c1FeedDup.data?.data || []).filter(r => r.cli === 'Binance');
+    check('Agent Duplicate toggle switches Client to see all 5 consecutive rows + emits live_access_dedupe_updated',
+      setDupRes.status === 200 &&
+      setDupRes.data?.mode === 'duplicate' &&
+      c1FeedDup.data?.live_access_dedupe_mode === 'duplicate' &&
+      c1BinanceDup.length === 5 &&
+      wsC1.events.some(e => e.type === 'live_access_dedupe_updated' && e.mode === 'duplicate')
+    );
+
+    // Agent switches specific client (Client 1) back to Deactive Duplicate
+    const setDeactRes = await srv.api('PUT', '/api/agent/live-access/dedupe', {
+      cookie: agent1.cookie,
+      body: { mode: 'deactive_duplicate', client_id: 1 }
+    });
+    const c1FeedDeact = await srv.api('GET', '/api/live-access?limit=25', { cookie: c1.cookie });
+    check('Agent per-client Deactive Duplicate restores consecutive Range+CLI filtering for Client 1',
+      setDeactRes.status === 200 &&
+      setDeactRes.data?.mode === 'deactive_duplicate' &&
+      (c1FeedDeact.data?.data || []).filter(r => r.cli === 'Binance').length === 3
+    );
+    try { wsAg1?.ws?.close(); } catch (_) {}
+
+    // 5. Owner master toggle OFF overrides saved client grant until turned back ON
     wsC1.events.length = 0;
     await srv.api('PUT', '/api/owner/live-access-config', {
       cookie: owner.cookie,
@@ -153,7 +242,7 @@ async function main() {
       wsC2.events.every(e => !(e.type === 'live_access_access_updated' && e.live_access_enabled === true))
     );
 
-    // 5. Agent revokes Client 1
+    // 6. Agent revokes Client 1
     wsC1.events.length = 0;
     const revokeC1 = await srv.api('PATCH', '/api/clients/1', {
       cookie: agent1.cookie,
@@ -168,7 +257,7 @@ async function main() {
       wsC1.events.some(e => e.type === 'live_access_access_updated' && e.live_access_enabled === false)
     );
 
-    // 6. Newly created client defaults to live_access: false
+    // 7. Newly created client defaults to live_access: false
     const newClRes = await srv.api('POST', '/api/clients', {
       cookie: agent1.cookie,
       body: { username: 'client_fresh9', password: 'freshpass9', agent_id: 1 }

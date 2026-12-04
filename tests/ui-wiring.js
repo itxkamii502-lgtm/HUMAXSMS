@@ -2048,6 +2048,30 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentJs.includes("agentHasWn\n            ? { label: 'Monthly {W} (30d)'") &&
     brandThemeJs.includes("'payout-requests', 'my-balance', 'payment-requests'")
   );
+
+  // 25. Live Access Time-Hidden + Range+CLI Consecutive Dedupe Controls & Top-5 Pin/Auto-Shift
+  const liveAccessRenderSlice = sharedKitJs.slice(
+    sharedKitJs.indexOf('window.zyRenderLiveAccessTableBody'),
+    sharedKitJs.indexOf('window.zyCopyAppLinkUrl')
+  );
+  assertCheck('LiveAccess 25a: Live Access hides Time column (Range|CLI|SMS), adds consecutive Range+CLI dedupe, and wires Agent Duplicate / Deactive Duplicate buttons',
+    !liveAccessRenderSlice.includes('zy-la-time') &&
+    !liveAccessRenderSlice.includes('zy-la-th-time') &&
+    liveAccessRenderSlice.includes('zyLiveAccessConsecKey') &&
+    liveAccessRenderSlice.includes("zyAgentSetClientDedupeMode('duplicate')") &&
+    liveAccessRenderSlice.includes("zyAgentSetClientDedupeMode('deactive_duplicate')") &&
+    panelCssSrc.includes('.zy-la-dedupe-bar') &&
+    panelCssSrc.includes('.zy-la-dedupe-chip')
+  );
+  assertCheck('Leaderboard 25b: Agent Leaderboard wires Top-5 Lock Slots, Auto-Shift preview, and server pinned_client_ids computation',
+    agentPagesJsSrc.includes('zyLbTogglePin') &&
+    agentPagesJsSrc.includes('zyLbMovePinned') &&
+    agentPagesJsSrc.includes('zyLbAutoPinCurrentTop5') &&
+    agentPagesJsSrc.includes('_zyLbCalcLeadStep') &&
+    serverJsSrc.includes('getAgentLeaderboardPinnedForWeek') &&
+    serverJsSrc.includes('calcPinnedLeadStep') &&
+    panelCssSrc.includes('.zy-lb-pin-tag')
+  );
 })();
 
 if (failed) {

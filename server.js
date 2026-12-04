@@ -2748,6 +2748,164 @@ function matchesRangeRef(item, rangeId, rangeName) {
   return false;
 }
 
+function normalizeRangeNameKey(name) {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function findDuplicateSmsRange(name, excludeRangeId = null, rangesList = null) {
+  const targetKey = normalizeRangeNameKey(name);
+  if (!targetKey) return null;
+  const ranges = Array.isArray(rangesList) ? rangesList : (readDb('sms_ranges') || []);
+  const excl = excludeRangeId != null && excludeRangeId !== '' ? Number(excludeRangeId) : null;
+  return ranges.find(r => {
+    if (!r) return false;
+    if (excl != null && Number(r.id) === excl) return false;
+    const k1 = normalizeRangeNameKey(r.range_name);
+    const k2 = normalizeRangeNameKey(r.name);
+    return (k1 && k1 === targetKey) || (k2 && k2 === targetKey);
+  }) || null;
+}
+
+function makeUniqueRangeName(baseName, rangesList = null) {
+  const cleanBase = String(baseName || 'Range').trim().replace(/\s+/g, ' ') || 'Range';
+  const ranges = Array.isArray(rangesList) ? rangesList : (readDb('sms_ranges') || []);
+  if (!findDuplicateSmsRange(cleanBase, null, ranges)) return cleanBase;
+  for (let i = 2; i <= 500; i++) {
+    const candidate = `${cleanBase} (${i})`;
+    if (!findDuplicateSmsRange(candidate, null, ranges)) return candidate;
+  }
+  return `${cleanBase} (${Date.now().toString().slice(-4)})`;
+}
+
+function normalizeNumberDigits(raw) {
+  return String(raw || '').replace(/\D/g, '');
+}
+
+function getSystemIntegrityAudit(preloadedNumbers = null, preloadedRanges = null, preloadedAgents = null) {
+  const ranges = Array.isArray(preloadedRanges) ? preloadedRanges : (readDb('sms_ranges') || []);
+  const numbers = Array.isArray(preloadedNumbers) ? preloadedNumbers : (readDb('numbers') || []);
+  const agents = Array.isArray(preloadedAgents) ? preloadedAgents : (readDb('agents') || []);
+  const agMap = new Map(agents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
+  const rngById = new Map(ranges.map(r => [Number(r.id), r]));
+
+  const countByRangeId = new Map();
+  const activeByRangeId = new Map();
+  const blockedByRangeId = new Map();
+  const numsByDigits = new Map();
+  let totalActive = 0;
+  let totalBlocked = 0;
+  let totalMasterFree = 0;
+  let totalAgentHeld = 0;
+  let totalClientAssigned = 0;
+
+  for (const n of numbers) {
+    if (!n) continue;
+    const isBlocked = String(n.status || '').toLowerCase() === 'blocked';
+    if (isBlocked) totalBlocked++;
+    else totalActive++;
+
+    if (!isBlocked) {
+      if (n.client_id) totalClientAssigned++;
+      else if (n.agent_id) totalAgentHeld++;
+      else totalMasterFree++;
+    }
+
+    if (n.range_id != null) {
+      const rid = Number(n.range_id);
+      countByRangeId.set(rid, (countByRangeId.get(rid) || 0) + 1);
+      if (isBlocked) blockedByRangeId.set(rid, (blockedByRangeId.get(rid) || 0) + 1);
+      else activeByRangeId.set(rid, (activeByRangeId.get(rid) || 0) + 1);
+    }
+
+    const dg = normalizeNumberDigits(n.number);
+    if (dg) {
+      if (!numsByDigits.has(dg)) numsByDigits.set(dg, []);
+      numsByDigits.get(dg).push(n);
+    }
+  }
+
+  const rangesByNameKey = new Map();
+  for (const r of ranges) {
+    if (!r) continue;
+    const displayName = String(r.range_name || r.name || r.country || '').trim();
+    const key = normalizeRangeNameKey(displayName);
+    if (!key) continue;
+    if (!rangesByNameKey.has(key)) rangesByNameKey.set(key, []);
+    rangesByNameKey.get(key).push({
+      id: r.id,
+      range_name: displayName,
+      country: r.country || '',
+      prefix: r.prefix || '',
+      provider: r.provider || '',
+      status: (r.active === false || String(r.range_status || r.status || '').toLowerCase() === 'blocked') ? 'blocked' : 'active',
+      total_numbers: countByRangeId.get(Number(r.id)) || 0,
+      active_numbers: activeByRangeId.get(Number(r.id)) || 0,
+      blocked_numbers: blockedByRangeId.get(Number(r.id)) || 0
+    });
+  }
+
+  const duplicate_ranges = [];
+  for (const [key, list] of rangesByNameKey.entries()) {
+    if (list.length > 1) {
+      duplicate_ranges.push({
+        key,
+        display_name: list[0].range_name,
+        count: list.length,
+        ranges: list
+      });
+    }
+  }
+
+  let duplicate_numbers_count = 0;
+  const duplicate_numbers = [];
+  for (const [dg, rows] of numsByDigits.entries()) {
+    if (rows.length > 1) {
+      duplicate_numbers_count++;
+      if (duplicate_numbers.length < 200) {
+        duplicate_numbers.push({
+          digits: dg,
+          count: rows.length,
+          occurrences: rows.map(item => {
+            const rObj = item.range_id != null ? rngById.get(Number(item.range_id)) : null;
+            const rName = item.range_name || (rObj && (rObj.range_name || rObj.name)) || item.country || (item.range_id ? `Range #${item.range_id}` : 'Unassigned');
+            const tier = item.client_id
+              ? 'Client (via Agent)'
+              : (item.agent_id ? 'Agent Pool' : 'Master Pool');
+            return {
+              id: item.id,
+              number: item.number,
+              range_id: item.range_id || null,
+              range_name: rName,
+              status: String(item.status || 'active').toLowerCase(),
+              pool_tier: tier,
+              agent_username: item.agent_id ? (agMap.get(Number(item.agent_id)) || item.agent_username || `Agent #${item.agent_id}`) : ''
+            };
+          })
+        });
+      }
+    }
+  }
+
+  return {
+    totals: {
+      ranges_count: ranges.length,
+      numbers_total: numbers.length,
+      numbers_active: totalActive,
+      numbers_blocked: totalBlocked,
+      master_free: totalMasterFree,
+      agent_held: totalAgentHeld,
+      client_assigned: totalClientAssigned
+    },
+    duplicate_ranges_count: duplicate_ranges.length,
+    duplicate_ranges,
+    duplicate_numbers_count,
+    duplicate_numbers
+  };
+}
+
 function isClientAdminAssigned(n) {
   if (!n) return false;
   return String(n.client_assign_source || '').trim().toLowerCase() === 'admin';
@@ -2805,7 +2963,7 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
   // Admin/Agent manually assigned numbers do NOT count toward Client self-allocate limits;
   // they remain tracked separately in admin_assigned_count & total_held_count for Return by Date.
   const heldInRangeAll = numbers.filter(n =>
-    n && Number(n.client_id) === cid && matchesRangeRef(n, rangeId, rangeName)
+    n && Number(n.client_id) === cid && matchesRangeRef(n, rangeId, rangeName) && String(n.status || '').toLowerCase() !== 'blocked'
   );
   const adminAssignedCount = heldInRangeAll.filter(n => isClientAdminAssigned(n)).length;
   const heldCount = heldInRangeAll.length - adminAssignedCount;
@@ -3084,14 +3242,14 @@ function ingestSms({
     const rateCard = readDb('rate_card') || [];
 
     let rng = null;
-    // 1. Prioritize range lookup by range_name
-    if (numberRec && numberRec.range_name) {
-      const rn = String(numberRec.range_name).trim().toLowerCase();
-      rng = ranges.find(r => (r.range_name && String(r.range_name).trim().toLowerCase() === rn) || (r.name && String(r.name).trim().toLowerCase() === rn));
-    }
-    // 2. Fallback to range_id
-    if (!rng && numberRec && numberRec.range_id) {
+    // 1. Prioritize exact range_id lookup so duplicate legacy range names never cross-predict
+    if (numberRec && numberRec.range_id != null) {
       rng = ranges.find(r => Number(r.id) === Number(numberRec.range_id));
+    }
+    // 2. Fallback to range_name
+    if (!rng && numberRec && numberRec.range_name) {
+      const rn = normalizeRangeNameKey(numberRec.range_name);
+      rng = ranges.find(r => normalizeRangeNameKey(r.range_name) === rn || normalizeRangeNameKey(r.name) === rn);
     }
     // 3. Fallback to prefix
     if (!rng && digits) {
@@ -6797,6 +6955,7 @@ app.use([
   '/api/numbers/bulk-unassign-many',
   '/api/numbers/bulk-return',
   '/api/numbers/return-by-date',
+  '/api/numbers/verify',
   '/api/whitenoise-excel/upload',
   '/api/backup/restore',
   '/api/backup/import'
@@ -8197,7 +8356,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const API_RULES = [
   { p: /^\/(backup|login-panels|cr-api-connections|whitenoise-connections|whitenoise-excel|firewall|owner|providers|payout-rates|permissions)(\/|$)/, roles: ['owner'] },
   { p: /^\/(reports|dashboard|cli-routes)(\/|$)/, roles: ['owner'] },
-  { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|download|test|blacklist)(\/.*)?$/, roles: ['owner'] },
+  { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/numbers$/, roles: ['owner'] },
   { m: new Set(['DELETE']), p: /^\/numbers\/[^/]+$/, roles: ['owner'] },
   { p: /^\/numbers\/(bulk-allocate|allocation-history)(\/.*)?$/, roles: ['owner', 'agent'] },
@@ -10134,8 +10293,10 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
 
     const rangeNums = numbers.filter(n => n && matchesRangeRef(n, r.id, rangeName));
     const totalCount = rangeNums.length;
+    const blockedCount = rangeNums.filter(n => String(n.status || '').toLowerCase() === 'blocked').length;
+    const activeCount = totalCount - blockedCount;
     const ownerFreeCount = rangeNums.filter(n => !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked').length;
-    const heldCount = totalCount - ownerFreeCount;
+    const heldCount = rangeNums.filter(n => Boolean(n.agent_id || n.client_id) && String(n.status || '').toLowerCase() !== 'blocked').length;
 
     const base = {
       ...r,
@@ -10151,6 +10312,8 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
       owner_free_count: ownerFreeCount,
       available: ownerFreeCount,
       held_count: heldCount,
+      active_count: activeCount,
+      blocked_count: blockedCount,
       total_count: totalCount,
       numbers_count: totalCount
     };
@@ -10164,8 +10327,8 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
       let agentExtras = {};
       if (isAgent && _viewer && _viewer.id != null) {
         const aid = Number(_viewer.id);
-        const agentFreeCount = rangeNums.filter(n => Number(n.agent_id) === aid && !n.client_id).length;
-        const agentClientHeldCount = rangeNums.filter(n => Number(n.agent_id) === aid && Boolean(n.client_id)).length;
+        const agentFreeCount = rangeNums.filter(n => Number(n.agent_id) === aid && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked').length;
+        const agentClientHeldCount = rangeNums.filter(n => Number(n.agent_id) === aid && Boolean(n.client_id) && String(n.status || '').toLowerCase() !== 'blocked').length;
         const agentTotalHeld = agentFreeCount + agentClientHeldCount;
         const agPendingReqs = allRequests.filter(reqItem =>
           reqItem &&
@@ -11983,7 +12146,15 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
     req.body.payterm = norm;
   }
   const ranges = readDb('sms_ranges') || [];
-  const rangeName = (req.body.range_name || req.body.name || req.body.country || 'Range').trim();
+  const rangeName = String(req.body.range_name || req.body.name || req.body.country || 'Range').trim().replace(/\s+/g, ' ');
+  const dupRange = findDuplicateSmsRange(rangeName, null, ranges);
+  if (dupRange) {
+    return res.status(409).json({
+      error: `Range name "${rangeName}" already exists (Range #${dupRange.id}: "${dupRange.range_name || dupRange.name}"). Duplicate range names break SMS prediction — please choose a unique range name.`,
+      duplicate_range_id: dupRange.id,
+      duplicate_range_name: dupRange.range_name || dupRange.name
+    });
+  }
   const isWnRng = isWhitenoiseRecord({ ...req.body, range_name: rangeName });
   const ptInfo = resolveRangeActivePayterms({ ...req.body, range_name: rangeName }, isWnRng);
   const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
@@ -12077,7 +12248,18 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
     }
   }
 
-  const rangeName = (req.body.range_name || req.body.name || ranges[idx].range_name || ranges[idx].name || '').trim();
+  const prevName = String(ranges[idx].range_name || ranges[idx].name || '').trim();
+  const rangeName = String(req.body.range_name || req.body.name || prevName || '').trim().replace(/\s+/g, ' ');
+  const nameChanged = (req.body.range_name !== undefined || req.body.name !== undefined) &&
+    normalizeRangeNameKey(rangeName) !== normalizeRangeNameKey(prevName);
+  const dupRange = findDuplicateSmsRange(rangeName, id, ranges);
+  if (dupRange && (nameChanged || normalizeRangeNameKey(rangeName) !== normalizeRangeNameKey(prevName))) {
+    return res.status(409).json({
+      error: `Range name "${rangeName}" already exists (Range #${dupRange.id}: "${dupRange.range_name || dupRange.name}"). Please choose a unique range name.`,
+      duplicate_range_id: dupRange.id,
+      duplicate_range_name: dupRange.range_name || dupRange.name
+    });
+  }
   const mergedForPt = { ...ranges[idx], ...req.body, range_name: rangeName };
   if (req.body.payterms !== undefined && req.body.active_payterms === undefined) {
     delete mergedForPt.active_payterms;
@@ -12619,6 +12801,15 @@ app.post('/api/numbers/import-to-range', (req, res) => {
     let rng = null;
 
     if (newRange) {
+      const requestedNewName = String(newRange.name || newRange.range_name || newRange.country || 'Range').trim().replace(/\s+/g, ' ');
+      const dupNewRng = findDuplicateSmsRange(requestedNewName, null, ranges);
+      if (dupNewRng) {
+        return res.status(409).json({
+          error: `Range name "${requestedNewName}" already exists (Range #${dupNewRng.id}). Please select that existing range or use a unique name.`,
+          duplicate_range_id: dupNewRng.id,
+          duplicate_range_name: dupNewRng.range_name || dupNewRng.name
+        });
+      }
       const isWnNew = isWhitenoiseRecord(newRange);
       const effNewPt = isWnNew ? 'Monthly' : normalizePaytermKey(newRange.payterm || newRange.payout_schedule || 'Weekly');
       const newMeta = getPaytermMeta(effNewPt);
@@ -12630,8 +12821,8 @@ app.post('/api/numbers/import-to-range', (req, res) => {
         country: newRange.country || '',
         provider: newRange.provider || 'Manual',
         prefix: newRange.prefix || '',
-        range_name: (newRange.name || newRange.range_name || newRange.country || 'Range').trim(),
-        name: (newRange.name || newRange.range_name || newRange.country || 'Range').trim(),
+        range_name: requestedNewName,
+        name: requestedNewName,
         cost: cost,
         payterm: newMeta.key,
         payout_schedule: newMeta.schedule,
@@ -12830,11 +13021,15 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
     let totalAdded = 0;
 
     const monthDay = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const existingDigits = new Set(numbersDb.map(n => normalizeNumberDigits(n && n.number)).filter(Boolean));
+    const seenBatch = new Set();
+    let skippedDuplicates = 0;
 
+    let baseBulkId = nextId(numbersDb, 'numbers');
     for (const key of Object.keys(groups)) {
       const grp = groups[key];
       const provPart = (grp.provider && grp.provider !== 'Manual' && grp.provider !== grp.country) ? ` ${grp.provider}` : '';
-      const rangeName = `${grp.country}${provPart} SSP ${monthDay}`;
+      const rangeName = makeUniqueRangeName(`${grp.country}${provPart} SSP ${monthDay}`, ranges);
       const isWnGrp = isWhitenoiseRecord({ provider: grp.provider, range_name: rangeName });
       const grpPt = isWnGrp ? 'Monthly' : normalizePaytermKey(payoutSchedule || 'Weekly');
       const grpMeta = getPaytermMeta(grpPt);
@@ -12870,14 +13065,12 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
         created: new Date().toISOString()
       });
 
-      const existingDigits = new Set(numbersDb.map(n => String(n.number || '').replace(/\D/g, '')).filter(Boolean));
-      const seenBatch = new Set();
-
       for (let i = 0; i < grp.numbers.length; i++) {
         const num = grp.numbers[i];
-        const digits = String(num).replace(/\D/g, '');
+        const digits = normalizeNumberDigits(num);
         if (!digits) continue;
         if (existingDigits.has(digits) || seenBatch.has(digits)) {
+          skippedDuplicates++;
           continue;
         }
         seenBatch.add(digits);
@@ -12885,7 +13078,7 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
 
         const bulkImpNowIso = new Date().toISOString();
         numbersDb.push({
-          id: nextId(numbersDb, 'numbers') + totalAdded,
+          id: baseBulkId++,
           number: num,
           range_id: rngEntry.id,
           range_name: rngEntry.range_name,
@@ -12914,10 +13107,11 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
     writeDb('rate_card', rateCard);
     writeDb('numbers', numbersDb);
 
-    logAudit('Admin', 'Bulk Range Import', `Created ${createdRanges.length} range(s), imported ${totalAdded} numbers`, 'Numbers');
+    logAudit('Admin', 'Bulk Range Import', `Created ${createdRanges.length} range(s), imported ${totalAdded} numbers (skipped ${skippedDuplicates} duplicates)`, 'Numbers');
     res.json({
       ranges_created: createdRanges.length,
       numbers_imported: totalAdded,
+      skipped_duplicates: skippedDuplicates,
       ranges: createdRanges.map(r => ({
         name: r.range_name,
         country: r.country,
@@ -25288,6 +25482,510 @@ app.post('/api/numbers/blocked/delete', requireAuth, (req, res) => {
     logAudit(sessionUser.username, 'Delete Blocked Numbers', `Permanently deleted ${deleted} blocked number(s) from system pool`, 'Numbers');
   }
   res.json({ success: true, deleted });
+});
+
+// ══════════════════════════════════════════════════════════════════
+//  OWNER NUMBER VERIFICATION / RECONCILIATION & DUPLICATE INTEGRITY
+//  - Reconciles upstream provider's active list against selected Range or All Ranges
+//  - Identifies Matched Active, Missing from Provider (Dead/Reclaimed), Already Blocked,
+//    Duplicates Across Other Ranges, and Brand-New Unadded numbers
+//  - Supports 10,000–50,000+ numbers smoothly via server-side cached pagination
+//  - Bulk Block Selected or Block All Missing across all pages (Owner Privacy safe)
+// ══════════════════════════════════════════════════════════════════
+const VERIFY_RUN_CACHE = new Map();
+const VERIFY_RUN_TTL_MS = 30 * 60 * 1000;
+
+function pruneVerifyRunCache() {
+  const now = Date.now();
+  for (const [k, v] of VERIFY_RUN_CACHE.entries()) {
+    if (!v || (now - v.created_at) > VERIFY_RUN_TTL_MS) {
+      VERIFY_RUN_CACHE.delete(k);
+    }
+  }
+  if (VERIFY_RUN_CACHE.size > 20) {
+    const oldest = [...VERIFY_RUN_CACHE.entries()].sort((a, b) => a[1].created_at - b[1].created_at);
+    while (VERIFY_RUN_CACHE.size > 15 && oldest.length) {
+      VERIFY_RUN_CACHE.delete(oldest.shift()[0]);
+    }
+  }
+}
+
+function parseVerifyInputNumbers(rawInput) {
+  const tokens = Array.isArray(rawInput)
+    ? rawInput.map(x => String(x || '').trim()).filter(Boolean)
+    : String(rawInput || '').split(/[\r\n,;|\t\s]+/).map(x => x.trim()).filter(Boolean);
+
+  const valid = []; // [{ raw, digits }]
+  const seen = new Set();
+  let batchDuplicates = 0;
+  let invalidCount = 0;
+
+  for (const tok of tokens) {
+    if (/^(number|numbers|phone|msisdn|did|mobile|cli|status|range|country)$/i.test(tok)) continue;
+    const digits = normalizeNumberDigits(tok);
+    if (digits.length < 6 || digits.length > 16) {
+      invalidCount++;
+      continue;
+    }
+    if (seen.has(digits)) {
+      batchDuplicates++;
+      continue;
+    }
+    seen.add(digits);
+    valid.push({ raw: tok.startsWith('+') ? `+${digits}` : digits, digits });
+  }
+
+  return {
+    total_tokens: tokens.length,
+    valid,
+    seen,
+    batch_duplicates: batchDuplicates,
+    invalid_count: invalidCount
+  };
+}
+
+function buildVerifyPanelRow(n, rngById, agById) {
+  const rng = n.range_id != null ? rngById.get(Number(n.range_id)) : null;
+  const rangeName = n.range_name || (rng && (rng.range_name || rng.name)) || n.country || (n.range_id ? `Range #${n.range_id}` : 'Unassigned');
+  const isBlocked = String(n.status || '').toLowerCase() === 'blocked';
+  const poolTier = n.client_id ? 'client' : (n.agent_id ? 'agent' : 'master');
+  const poolLabel = poolTier === 'client'
+    ? 'Assigned to Client (via Agent)'
+    : (poolTier === 'agent' ? 'Agent Pool' : 'Master Pool (Free)');
+  const agentUsername = n.agent_id
+    ? (agById.get(Number(n.agent_id)) || n.agent_username || `Agent #${n.agent_id}`)
+    : '';
+  return {
+    id: n.id,
+    number: String(n.number || '').trim(),
+    digits: normalizeNumberDigits(n.number),
+    range_id: n.range_id != null ? Number(n.range_id) : (rng ? Number(rng.id) : null),
+    range_name: rangeName,
+    status: isBlocked ? 'blocked' : (n.agent_id || n.client_id ? 'assigned' : 'active'),
+    is_blocked: isBlocked,
+    blocked_reason: isBlocked ? String(n.blocked_reason || 'Blocked') : '',
+    pool_tier: poolTier,
+    pool_label: poolLabel,
+    agent_username: agentUsername,
+    sms_count: Number(n.sms_count || 0),
+    last_sms_at: n.last_sms_at || n.last_sms || null,
+    created_at: n.assigned_at || n.created_at || n.created || ''
+  };
+}
+
+function filterVerifyCategoryList(run, category, pool = 'all', search = '') {
+  let list = [];
+  if (category === 'missing_active') list = run.missing_active || [];
+  else if (category === 'matched_active') list = run.matched_active || [];
+  else if (category === 'missing_blocked') list = run.missing_blocked || [];
+  else if (category === 'other_range_dup') list = run.other_range_dup || [];
+  else if (category === 'new_unadded') list = run.new_unadded || [];
+
+  const poolKey = String(pool || 'all').trim().toLowerCase();
+  const q = String(search || '').trim().toLowerCase();
+  if (poolKey === 'all' && !q) return list;
+
+  return list.filter(item => {
+    if (poolKey !== 'all' && item.pool_tier && item.pool_tier !== poolKey) return false;
+    if (poolKey !== 'all' && !item.pool_tier && category !== 'new_unadded') return false;
+    if (q) {
+      const hay = `${item.number || ''} ${item.digits || ''} ${item.range_name || ''} ${item.existing_range_name || ''} ${item.agent_username || ''} ${item.pool_label || ''} ${item.blocked_reason || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function refreshVerifySummary(run) {
+  const mActive = run.missing_active || [];
+  const mBlocked = run.missing_blocked || [];
+  run.summary = {
+    ...run.summary,
+    matched_count: (run.matched_active || []).length,
+    missing_active_count: mActive.length,
+    missing_blocked_count: mBlocked.length,
+    missing_total_count: mActive.length + mBlocked.length,
+    missing_master_count: mActive.filter(x => x.pool_tier === 'master').length,
+    missing_agent_count: mActive.filter(x => x.pool_tier === 'agent').length,
+    missing_client_count: mActive.filter(x => x.pool_tier === 'client').length,
+    other_range_dup_count: (run.other_range_dup || []).length,
+    new_unadded_count: (run.new_unadded || []).length
+  };
+  return run.summary;
+}
+
+app.get('/api/numbers/verify/audit', requireAuth, (req, res) => {
+  if (normRole(req.sessionUser?.role) !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+  }
+  const audit = getSystemIntegrityAudit();
+  res.json({ success: true, ...audit });
+});
+
+app.post('/api/numbers/verify', requireAuth, (req, res) => {
+  try {
+    if (normRole(req.sessionUser?.role) !== 'owner') {
+      return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+    }
+    const body = req.body || {};
+    const scope = String(body.scope || (body.range_id ? 'range' : 'all')).trim().toLowerCase() === 'range' ? 'range' : 'all';
+    const rawNumbers = body.numbers_text !== undefined ? body.numbers_text : body.numbers;
+
+    const parsed = parseVerifyInputNumbers(rawNumbers);
+    if (!parsed.valid.length) {
+      return res.status(400).json({ error: 'Please paste or upload at least one valid phone number (6–16 digits).' });
+    }
+
+    const ranges = readDb('sms_ranges') || [];
+    const numbersDb = readDb('numbers') || [];
+    const agents = readDb('agents') || [];
+    const rngById = new Map(ranges.map(r => [Number(r.id), r]));
+    const agById = new Map(agents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
+
+    let targetRange = null;
+    let targetRangeName = 'All Ranges (System-Wide)';
+    if (scope === 'range') {
+      const rid = Number(body.range_id);
+      targetRange = ranges.find(r => r && Number(r.id) === rid);
+      if (!targetRange) {
+        return res.status(404).json({ error: 'Selected range not found.' });
+      }
+      targetRangeName = targetRange.range_name || targetRange.name || targetRange.country || `Range #${targetRange.id}`;
+    }
+
+    // Build global digits index across all panel numbers
+    const allByDigits = new Map();
+    const scopeRows = [];
+    const scopeIdSet = new Set();
+
+    for (const n of numbersDb) {
+      if (!n) continue;
+      const dg = normalizeNumberDigits(n.number);
+      if (dg) {
+        if (!allByDigits.has(dg)) allByDigits.set(dg, []);
+        allByDigits.get(dg).push(n);
+      }
+      if (scope === 'all' || matchesRangeRef(n, targetRange.id, targetRangeName)) {
+        scopeRows.push(n);
+        scopeIdSet.add(Number(n.id));
+      }
+    }
+
+    const matched_active = [];
+    const missing_active = [];
+    const missing_blocked = [];
+    const matchedDigitsInScope = new Set();
+    let scopeBlockedCount = 0;
+    let scopeActiveCount = 0;
+
+    for (const n of scopeRows) {
+      const row = buildVerifyPanelRow(n, rngById, agById);
+      if (row.is_blocked) scopeBlockedCount++;
+      else scopeActiveCount++;
+
+      if (row.digits && parsed.seen.has(row.digits)) {
+        matchedDigitsInScope.add(row.digits);
+        matched_active.push(row);
+      } else if (row.is_blocked) {
+        missing_blocked.push(row);
+      } else {
+        missing_active.push(row);
+      }
+    }
+
+    const other_range_dup = [];
+    const new_unadded = [];
+
+    for (const inp of parsed.valid) {
+      if (matchedDigitsInScope.has(inp.digits)) continue;
+      const existingAnywhere = allByDigits.get(inp.digits);
+      if (existingAnywhere && existingAnywhere.length > 0) {
+        const firstOther = existingAnywhere.find(x => !scopeIdSet.has(Number(x.id))) || existingAnywhere[0];
+        const row = buildVerifyPanelRow(firstOther, rngById, agById);
+        other_range_dup.push({
+          ...row,
+          input_number: inp.raw,
+          existing_range_id: row.range_id,
+          existing_range_name: row.range_name,
+          existing_status: row.status
+        });
+      } else {
+        new_unadded.push({
+          number: inp.raw,
+          digits: inp.digits,
+          range_id: targetRange ? Number(targetRange.id) : null,
+          range_name: targetRange ? targetRangeName : 'Not Assigned',
+          status: 'not_in_panel'
+        });
+      }
+    }
+
+    pruneVerifyRunCache();
+    const verifyId = crypto.randomBytes(14).toString('hex');
+    const audit = getSystemIntegrityAudit(numbersDb, ranges, agents);
+
+    const run = {
+      verify_id: verifyId,
+      owner_id: Number(req.sessionUser.id),
+      scope,
+      range_id: targetRange ? Number(targetRange.id) : null,
+      range_name: targetRangeName,
+      created_at: Date.now(),
+      matched_active,
+      missing_active,
+      missing_blocked,
+      other_range_dup,
+      new_unadded,
+      summary: {
+        input_total_tokens: parsed.total_tokens,
+        input_unique_valid: parsed.valid.length,
+        input_batch_duplicates: parsed.batch_duplicates,
+        input_invalid: parsed.invalid_count,
+        scope_total: scopeRows.length,
+        scope_active: scopeActiveCount,
+        scope_blocked: scopeBlockedCount
+      }
+    };
+    refreshVerifySummary(run);
+    VERIFY_RUN_CACHE.set(verifyId, run);
+
+    const initialCategory = run.missing_active.length > 0
+      ? 'missing_active'
+      : (run.matched_active.length > 0 ? 'matched_active' : 'new_unadded');
+    const initialPageSize = 50;
+    const initialList = filterVerifyCategoryList(run, initialCategory, 'all', '');
+
+    res.json({
+      success: true,
+      verify_id: verifyId,
+      scope,
+      range_id: run.range_id,
+      range_name: targetRangeName,
+      summary: run.summary,
+      integrity_audit: {
+        duplicate_ranges_count: audit.duplicate_ranges_count,
+        duplicate_ranges: audit.duplicate_ranges,
+        duplicate_numbers_count: audit.duplicate_numbers_count,
+        duplicate_numbers: audit.duplicate_numbers.slice(0, 50)
+      },
+      initial_category: initialCategory,
+      initial_items: initialList.slice(0, initialPageSize),
+      initial_total: initialList.length
+    });
+  } catch (err) {
+    console.error('POST /api/numbers/verify error:', err);
+    res.status(500).json({ error: err.message || 'Verification failed' });
+  }
+});
+
+app.get('/api/numbers/verify/:verifyId/items', requireAuth, (req, res) => {
+  if (normRole(req.sessionUser?.role) !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+  }
+  pruneVerifyRunCache();
+  const run = VERIFY_RUN_CACHE.get(String(req.params.verifyId || '').trim());
+  if (!run || Number(run.owner_id) !== Number(req.sessionUser.id)) {
+    return res.status(404).json({ error: 'Verification session expired. Please run Verify again.' });
+  }
+  const category = String(req.query.category || 'missing_active').trim();
+  const pool = String(req.query.pool || 'all').trim();
+  const search = String(req.query.search || '').trim();
+  const limit = Math.max(1, Math.min(500, parseInt(req.query.limit, 10) || 50));
+  const filtered = filterVerifyCategoryList(run, category, pool, search);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / limit));
+  const page = Math.max(1, Math.min(totalPages, parseInt(req.query.page, 10) || 1));
+  const start = (page - 1) * limit;
+
+  res.json({
+    success: true,
+    verify_id: run.verify_id,
+    category,
+    total: filtered.length,
+    page,
+    limit,
+    total_pages: totalPages,
+    items: filtered.slice(start, start + limit),
+    summary: run.summary
+  });
+});
+
+app.post('/api/numbers/verify/:verifyId/block-missing', requireAuth, (req, res) => {
+  if (normRole(req.sessionUser?.role) !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+  }
+  pruneVerifyRunCache();
+  const run = VERIFY_RUN_CACHE.get(String(req.params.verifyId || '').trim());
+  if (!run || Number(run.owner_id) !== Number(req.sessionUser.id)) {
+    return res.status(404).json({ error: 'Verification session expired. Please run Verify again.' });
+  }
+
+  const body = req.body || {};
+  const blockAll = Boolean(body.block_all);
+  const reason = String(body.reason || 'Removed by Provider (Verify Sync)').trim().slice(0, 140) || 'Removed by Provider (Verify Sync)';
+  const pool = String(body.pool || 'all').trim();
+  const search = String(body.search || '').trim();
+
+  let targetIdSet = null;
+  if (blockAll) {
+    const matching = filterVerifyCategoryList(run, 'missing_active', pool, search);
+    targetIdSet = new Set(matching.map(x => Number(x.id)).filter(Number.isFinite));
+  } else {
+    const ids = Array.isArray(body.number_ids) ? body.number_ids.map(Number).filter(Number.isFinite) : [];
+    targetIdSet = new Set(ids);
+  }
+
+  if (!targetIdSet || !targetIdSet.size) {
+    return res.status(400).json({ error: 'No active missing numbers selected to block.' });
+  }
+
+  const nowIso = new Date().toISOString();
+  const numbers = readDb('numbers') || [];
+  let blockedCount = 0;
+
+  for (const n of numbers) {
+    if (!n || !targetIdSet.has(Number(n.id))) continue;
+    if (String(n.status || '').toLowerCase() === 'blocked') continue;
+    n.status = 'blocked';
+    n.inactivity_flagged = false;
+    n.blocked_at = nowIso;
+    n.blocked_reason = reason;
+    n.updated_at = nowIso;
+    blockedCount++;
+  }
+
+  if (blockedCount > 0) {
+    writeDb('numbers', numbers);
+    logAudit(
+      req.sessionUser.username,
+      'Verify Sync Block Numbers',
+      `Blocked ${blockedCount} number(s) removed by provider in "${run.range_name}"`,
+      'Numbers'
+    );
+  }
+
+  // Update cached verification run so KPIs and tables refresh immediately
+  const remainingMissingActive = [];
+  for (const item of (run.missing_active || [])) {
+    if (targetIdSet.has(Number(item.id))) {
+      run.missing_blocked.unshift({
+        ...item,
+        status: 'blocked',
+        is_blocked: true,
+        blocked_reason: reason
+      });
+    } else {
+      remainingMissingActive.push(item);
+    }
+  }
+  run.missing_active = remainingMissingActive;
+  run.summary.scope_active = Math.max(0, Number(run.summary.scope_active || 0) - blockedCount);
+  run.summary.scope_blocked = Number(run.summary.scope_blocked || 0) + blockedCount;
+  refreshVerifySummary(run);
+
+  res.json({
+    success: true,
+    blocked: blockedCount,
+    summary: run.summary
+  });
+});
+
+app.post('/api/numbers/verify/:verifyId/add-new', requireAuth, (req, res) => {
+  if (normRole(req.sessionUser?.role) !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+  }
+  pruneVerifyRunCache();
+  const run = VERIFY_RUN_CACHE.get(String(req.params.verifyId || '').trim());
+  if (!run || Number(run.owner_id) !== Number(req.sessionUser.id)) {
+    return res.status(404).json({ error: 'Verification session expired. Please run Verify again.' });
+  }
+
+  const body = req.body || {};
+  const targetRangeId = Number(body.range_id || run.range_id || 0);
+  if (!targetRangeId) {
+    return res.status(400).json({ error: 'Select a target range before adding new numbers.' });
+  }
+  const ranges = readDb('sms_ranges') || [];
+  const rng = ranges.find(r => r && Number(r.id) === targetRangeId);
+  if (!rng) {
+    return res.status(404).json({ error: 'Target range not found.' });
+  }
+
+  const toAdd = run.new_unadded || [];
+  if (!toAdd.length) {
+    return res.status(400).json({ error: 'No unadded new numbers in this verification run.' });
+  }
+
+  const numbers = readDb('numbers') || [];
+  const existingDigits = new Set(numbers.map(n => normalizeNumberDigits(n && n.number)).filter(Boolean));
+  const targetRangeName = rng.range_name || rng.name || rng.country || `Range #${rng.id}`;
+  const isWnTarget = isWhitenoiseRecord(rng);
+  const ptInfo = resolveRangeActivePayterms(rng, isWnTarget);
+  const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
+  let baseId = nextId(numbers, 'numbers');
+  const nowIso = new Date().toISOString();
+  let inserted = 0;
+  let skipped = 0;
+  const stillNew = [];
+
+  for (const item of toAdd) {
+    const dg = normalizeNumberDigits(item.digits || item.number);
+    if (!dg || existingDigits.has(dg)) {
+      skipped++;
+      continue;
+    }
+    existingDigits.add(dg);
+    const rec = {
+      id: baseId++,
+      number: item.number,
+      range_id: rng.id,
+      range_name: targetRangeName,
+      prefix: rng.prefix || '',
+      app: 'Unassigned',
+      status: 'active',
+      agent_id: null,
+      client_id: null,
+      user: 'unallocated',
+      country: rng.country || '',
+      provider: rng.provider || 'Manual',
+      payterm: ptMeta.key,
+      client_payterm: ptMeta.key,
+      payout_schedule: ptMeta.schedule,
+      cycle_days: ptMeta.cycle_days,
+      hold_days: ptMeta.hold_days,
+      ...(isWnTarget ? { is_whitenoise: true } : {}),
+      otp_limit: rng.otp_limit || 0,
+      created_at: nowIso,
+      created: nowIso,
+      allocated_at: nowIso,
+      last_sms: null,
+      sms_count: 0,
+      notes: 'Added via Number Verify'
+    };
+    numbers.push(rec);
+    if (run.scope === 'all' || Number(run.range_id) === Number(rng.id)) {
+      run.matched_active.push(buildVerifyPanelRow(rec, new Map([[Number(rng.id), rng]]), new Map()));
+      run.summary.scope_total = Number(run.summary.scope_total || 0) + 1;
+      run.summary.scope_active = Number(run.summary.scope_active || 0) + 1;
+    } else {
+      stillNew.push(item);
+    }
+    inserted++;
+  }
+
+  if (inserted > 0) {
+    writeDb('numbers', numbers);
+    logAudit(req.sessionUser.username, 'Verify Add New Numbers', `Added ${inserted} new number(s) to "${targetRangeName}"`, 'Numbers');
+  }
+  run.new_unadded = stillNew;
+  refreshVerifySummary(run);
+
+  res.json({
+    success: true,
+    inserted,
+    skipped_duplicates: skipped,
+    range_name: targetRangeName,
+    summary: run.summary
+  });
 });
 
 app.put('/api/owner/live-access-config', requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {

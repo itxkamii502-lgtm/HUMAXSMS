@@ -14,6 +14,7 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "SMS RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool Hub', 'my-numbers', 'fa-mobile-screen'],
+      ['Number Verify', 'verify-numbers', 'fa-check-double'],
       ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Smart Excel Import', 'smart-sheet-import', 'fa-file-excel'],
@@ -199,6 +200,7 @@ if (typeof window.Chart === 'undefined') {
 /* breadcrumb + close the sidebar drawer after navigating */
 const OWNER_ROUTE_PARENT = {
   'bulk-allocation': 'my-numbers',
+  'verify-numbers': 'my-numbers',
   'revoke-numbers': 'my-numbers',
   'blocked-numbers': 'my-numbers',
   'sms-rate-card': 'sms-ranges',
@@ -235,6 +237,7 @@ const ZY_ADMIN_LABELS = {
   'vps-health': 'VPS Health',
   'smart-sheet-import': 'Smart Excel Import',
   'bulk-allocation': 'Bulk Allocation',
+  'verify-numbers': 'Number Verify',
   'revoke-numbers': 'Blocked Numbers',
   'blocked-numbers': 'Blocked Numbers',
   'sms-ranges': 'Ranges Add',

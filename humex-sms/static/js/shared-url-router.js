@@ -11,6 +11,7 @@
       'dashboard': 'SMSDashboard',
       'live-chat': 'LiveChat',
       'my-numbers': 'SMSNumbers',
+      'verify-numbers': 'NumberVerify',
       'bulk-allocation': 'SMSBulkAllocations',
       'allocation-history': 'AllocationHistory',
       'sms-ranges': 'SMSRanges',
@@ -154,7 +155,8 @@
       methodvaultsettings: 'method-vault-settings',
       notifications: 'notifications',
       appslinks: 'app-links',
-      smartsheetimport: 'smart-sheet-import'
+      smartsheetimport: 'smart-sheet-import',
+      numberverify: 'verify-numbers'
     },
     agent: {
       profile: 'my-profile',

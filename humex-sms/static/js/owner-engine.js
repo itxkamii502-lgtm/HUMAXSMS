@@ -322,6 +322,7 @@ function renderOwnerHubTabs(hub, activePage) {
   const hubs = {
     numbers: [
       ['my-numbers', 'fa-mobile-screen', 'My Numbers'],
+      ['verify-numbers', 'fa-check-double', 'Number Verify'],
       ['bulk-allocation', 'fa-diagram-project', 'Bulk Allocation'],
       ['blocked-numbers', 'fa-ban', 'Blocked Numbers']
     ],
@@ -626,6 +627,7 @@ function loadPage(page) {
     'dashboard': renderDashboard,
     'vps-health': () => { if (typeof window.renderVpsHealth === 'function') window.renderVpsHealth(); },
     'my-numbers': renderMyNumbers,
+    'verify-numbers': renderVerifyNumbers,
     'bulk-allocation': renderBulkAllocation,
     'allocation-history': renderAllocationHistory,
     'sms-ranges': renderSmsRanges,
@@ -2871,6 +2873,7 @@ async function renderSmsRanges() {
       const resolved = zyResolveRangePaytermRates(r);
       const costVal = parseFloat(r.company_cost !== undefined ? r.company_cost : (r.cost ?? 0)) || 0;
       const qty = Number(r.total_count ?? r.numbers_count ?? r.qty ?? 0);
+      const blk = Number(r.blocked_count ?? 0);
       const free = Number(r.free_count ?? r.unassigned_count ?? 0);
       const held = Number(r.held_count ?? Math.max(0, qty - free));
       const rangeName = String(r.range_name || r.name || r.country || '—').trim();
@@ -2905,7 +2908,7 @@ async function renderSmsRanges() {
         { v: costVal, h: `<span class="monospace fw-600">${currSym} ${zyFmtMoney(costVal, 4)}</span>` },
         fmtRateCell(resolved.Weekly),
         fmtRateCell(resolved.Monthly),
-        { v: qty, h: `<span class="monospace fw-600">${qty.toLocaleString()}</span>` },
+        { v: qty, h: `<span class="monospace fw-600">${qty.toLocaleString()}</span>${blk > 0 ? `<div style="font-size:10px;color:#dc2626;font-weight:700;">${blk.toLocaleString()} blocked</div>` : ''}` },
         { v: free, h: `<span class="monospace fw-600" style="color:${free > 0 ? '#059669' : '#dc2626'};">${free.toLocaleString()}</span>` },
         { v: held, h: `<span class="monospace fw-600" style="color:#2563eb;">${held.toLocaleString()}</span>` },
         { v: isBlockedRng ? 'Blocked' : 'Active', h: statusCellHtml },
@@ -3428,9 +3431,8 @@ async function submitAddRange(event) {
       closeModal();
       toast('Range and rate card saved successfully', 'success');
       renderSmsRanges();
-    } else {
-      toast(result?.error || 'Failed to add range', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-plus"></i> Save Range & Rates'; }
+    } else if (result && result.error) {
+      toast(result.error, 'error');
     }
   } catch (err) {
     console.error('submitAddRange error:', err);
@@ -4234,7 +4236,7 @@ window.zyOwnerRenderBlockedTable = function () {
       { v: cleanNum, h: `<span style="font-family:monospace;font-weight:800;color:#dc2626;background:#fef2f2;padding:3px 7px;border-radius:6px;border:1px solid #fecaca;"><i class="fas fa-ban" style="margin-right:4px;font-size:10.5px;"></i>${escapeHtml(cleanNum)}</span>` },
       { v: n.range_name || '—', h: `<span style="font-weight:700;color:#dc2626;">${escapeHtml(n.range_name || '—')}</span>` },
       { v: n.agent_username || 'Unassigned', h: n.agent_username && n.agent_username !== 'Unassigned' ? `<span class="fw-600">${escapeHtml(n.agent_username)}</span>` : '<span style="color:#94a3b8;">Master Pool</span>' },
-      { v: n.inactivity_days_limit || 0, h: n.inactivity_days_limit ? `<span class="badge badge-red">${n.inactivity_days_limit}d Auto-Block</span>` : '<span class="badge badge-red">Manual</span>' },
+      { v: n.inactivity_days_limit || 0, h: n.inactivity_days_limit ? `<span class="badge badge-red">${n.inactivity_days_limit}d Auto-Block</span>` : (String(n.blocked_reason || '').toLowerCase().includes('provider') ? '<span class="badge badge-red">Provider Verify</span>' : '<span class="badge badge-red">Manual</span>') },
       { v: n.last_sms_at || '', h: `<span style="font-size:11.5px;color:#64748b;">${n.last_sms_at ? escapeHtml(String(n.last_sms_at).slice(0, 16).replace('T', ' ')) : 'No SMS received'}</span>` },
       { v: n.blocked_reason || 'Blocked', h: `<span style="color:#dc2626;font-weight:700;font-size:12px;">${escapeHtml(n.blocked_reason || 'Blocked')}</span>` }
     ];
@@ -4299,6 +4301,790 @@ window.zyOwnerDeleteBlockedNumbers = async function () {
   } catch (err) {
     toast(err?.message || 'Failed to delete blocked numbers', 'error');
   }
+};
+
+// ─── NUMBER VERIFY & DUPLICATE INTEGRITY HUB ──────────────────────
+window._zyVerifyState = {
+  ranges: [],
+  audit: null,
+  verifyId: null,
+  scope: 'range',
+  rangeId: '',
+  rangeName: '',
+  summary: null,
+  category: 'missing_active',
+  pool: 'all',
+  search: '',
+  page: 1,
+  limit: 50,
+  total: 0,
+  totalPages: 1,
+  items: [],
+  selectedIds: new Set(),
+  selectAllActiveMissing: false,
+  searchTimer: null
+};
+
+async function renderVerifyNumbers() {
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  if (typeof zyCrumb === 'function') {
+    zyCrumb(['Virtual Numbers', 'Number Verify']);
+  }
+
+  c.innerHTML = `
+    <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div>
+        <div class="page-title" style="font-size:18px;font-weight:800;">
+          <i class="fas fa-check-double" style="color:#2563eb;margin-right:6px;"></i> Number Verify &amp; Provider Reconciliation
+        </div>
+        <div class="page-subtitle" style="font-size:12.5px;">
+          Paste or upload your active numbers from the upstream provider panel to verify which numbers are still active, block removed/dead numbers in bulk, and detect cross-range or duplicate-range collisions.
+        </div>
+      </div>
+      <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" onclick="zyVerifyRefreshAudit(true)">
+          <i class="fas fa-shield-halved"></i> Scan System Duplicates
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('blocked-numbers')">
+          <i class="fas fa-ban"></i> View Blocked Numbers
+        </button>
+      </div>
+    </div>
+    ${renderOwnerHubTabs('numbers', 'verify-numbers')}
+
+    <div id="zy-verify-audit-banner"></div>
+
+    <div class="apx-card zy-panel" style="margin-bottom:16px;">
+      <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div class="apx-card-title"><i class="fas fa-list-check"></i> Step 1 — Select Scope &amp; Paste Active Provider Numbers</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="zy-verify-line-count" class="badge badge-blue">0 numbers pasted</span>
+        </div>
+      </div>
+      <div class="apx-card-body" style="padding:16px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:14px;margin-bottom:14px;align-items:end;">
+          <div>
+            <label class="zy-filter-label" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;display:block;margin-bottom:6px;">Verification Scope</label>
+            <div style="display:flex;gap:8px;">
+              <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:12.5px;font-weight:600;background:#fff;color:#1e293b;">
+                <input type="radio" name="zy-verify-scope" value="range" checked onchange="zyVerifyOnScopeChange('range')"> Specific Range
+              </label>
+              <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:12.5px;font-weight:600;background:#fff;color:#1e293b;">
+                <input type="radio" name="zy-verify-scope" value="all" onchange="zyVerifyOnScopeChange('all')"> All Ranges (Overall)
+              </label>
+            </div>
+          </div>
+
+          <div id="zy-verify-range-wrap">
+            <label for="zy-verify-range-select" class="zy-filter-label" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;display:block;margin-bottom:6px;">Select Range to Verify *</label>
+            <select id="zy-verify-range-select" class="apx-select" style="width:100%;height:38px;border:1.5px solid #cbd5e1;border-radius:6px;background:#fff;padding:0 10px;font-size:13px;color:#1e293b;">
+              <option value="">Loading ranges…</option>
+            </select>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <input type="file" id="zy-verify-file" accept=".txt,.csv,.xlsx,.xls" style="display:none" onchange="zyVerifyOnFileSelected(this)">
+            <button type="button" class="btn btn-outline btn-sm" style="height:38px;" onclick="document.getElementById('zy-verify-file').click()">
+              <i class="fas fa-file-arrow-up"></i> Load TXT / CSV / Excel
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" style="height:38px;" onclick="zyVerifyClearInput()">
+              <i class="fas fa-eraser"></i> Clear
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="zy-verify-textarea" class="form-label" style="font-size:12px;font-weight:700;margin-bottom:6px;display:block;">
+            Provider Active Numbers List (Supports 10,000+ numbers — newline, comma, or space separated)
+          </label>
+          <textarea id="zy-verify-textarea" rows="7" class="form-control monospace" placeholder="Paste active numbers copied from your upstream provider panel here...&#10;e.g.&#10;233551234567&#10;233551234568&#10;..." oninput="zyVerifyUpdateCounter()" style="width:100%;font-size:12.5px;line-height:1.45;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:8px;resize:vertical;"></textarea>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="font-size:12px;color:#64748b;">
+            <i class="fas fa-circle-info" style="color:#2563eb;margin-right:4px;"></i>
+            Numbers currently in the selected scope but <b>not</b> in your provider list will be flagged under <b>Missing from Provider</b> so you can select and block them together.
+          </div>
+          <button type="button" id="zy-verify-run-btn" class="btn btn-primary" style="height:40px;padding:0 22px;font-weight:700;" onclick="zyVerifyRun()">
+            <i class="fas fa-magnifying-glass-chart"></i> Verify Numbers Against Panel
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="zy-verify-results-host"></div>
+  `;
+
+  await Promise.all([zyVerifyLoadScopeRanges(), zyVerifyRefreshAudit(false)]);
+}
+
+async function zyVerifyLoadScopeRanges() {
+  const sel = document.getElementById('zy-verify-range-select');
+  if (!sel) return;
+  try {
+    const data = await apiFetch('/api/numbers/sms-ranges');
+    const ranges = (Array.isArray(data) ? data : (data?.data || []))
+      .slice()
+      .sort((a, b) => String(a.range_name || a.name || '').localeCompare(String(b.range_name || b.name || ''), undefined, { sensitivity: 'base' }));
+    window._zyVerifyState.ranges = ranges;
+    const prev = window._zyVerifyState.rangeId || '';
+    sel.innerHTML = '<option value="">-- Select Range --</option>' + ranges.map(r => {
+      const rName = r.range_name || r.name || r.country || `Range #${r.id}`;
+      const activeCnt = Number(r.active_count ?? ((r.total_count ?? r.numbers_count ?? 0) - (r.blocked_count ?? 0)));
+      const totalCnt = Number(r.total_count ?? r.numbers_count ?? 0);
+      const blockedCnt = Number(r.blocked_count ?? 0);
+      const meta = blockedCnt > 0
+        ? `${activeCnt.toLocaleString()} active · ${blockedCnt.toLocaleString()} blocked`
+        : `${totalCnt.toLocaleString()} nums`;
+      return `<option value="${escapeHtml(String(r.id))}"${String(r.id) === String(prev) ? ' selected' : ''}>${escapeHtml(rName)} (${meta})</option>`;
+    }).join('');
+  } catch (err) {
+    sel.innerHTML = '<option value="">Failed to load ranges</option>';
+  }
+}
+
+async function zyVerifyRefreshAudit(showToast = false) {
+  const host = document.getElementById('zy-verify-audit-banner');
+  if (!host) return;
+  try {
+    const res = await apiFetch('/api/numbers/verify/audit', { silent: !showToast });
+    if (!res || !res.success) return;
+    window._zyVerifyState.audit = res;
+    zyVerifyRenderAuditBanner();
+    if (showToast) {
+      const dr = res.duplicate_ranges_count || 0;
+      const dn = res.duplicate_numbers_count || 0;
+      if (!dr && !dn) toast('System integrity clean: 0 duplicate range names & 0 cross-range duplicate numbers.', 'success');
+      else toast(`Audit found ${dr} duplicate range name group(s) and ${dn} duplicate number(s).`, 'warning');
+    }
+  } catch (_) {}
+}
+
+function zyVerifyRenderAuditBanner() {
+  const host = document.getElementById('zy-verify-audit-banner');
+  const audit = window._zyVerifyState.audit;
+  if (!host || !audit) return;
+
+  const totals = audit.totals || {};
+  const dupRanges = audit.duplicate_ranges || [];
+  const dupNumsCount = Number(audit.duplicate_numbers_count || 0);
+  const dupNums = audit.duplicate_numbers || [];
+
+  const dupRangeHtml = dupRanges.length ? `
+    <div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:8px;padding:14px 16px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="font-size:13.5px;font-weight:800;color:#991b1b;">
+          <i class="fas fa-triangle-exclamation" style="margin-right:6px;"></i>
+          Duplicate Range Names Detected (${dupRanges.length} group${dupRanges.length === 1 ? '' : 's'}) — Rename to Restore Accurate Prediction
+        </div>
+        <span class="badge badge-red">New duplicate range names are now blocked automatically</span>
+      </div>
+      <div style="display:grid;gap:8px;">
+        ${dupRanges.map(grp => `
+          <div style="background:#fff;border:1px solid #fecaca;border-radius:6px;padding:10px 12px;">
+            <div style="font-size:12px;font-weight:700;color:#7f1d1d;margin-bottom:6px;">
+              Colliding Name: "${escapeHtml(grp.display_name)}" (${grp.count} ranges)
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              ${(grp.ranges || []).map(r => `
+                <div style="display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;font-size:12px;">
+                  <span><b>#${r.id}</b> ${escapeHtml(r.range_name)} <small style="color:#64748b;">(${escapeHtml(r.provider || 'Direct')} · ${r.active_numbers} active)</small></span>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="zyOwnerQuickRenameDuplicateRange(${r.id}, '${String(r.range_name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">
+                    <i class="fas fa-pen"></i> Rename
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const dupNumHtml = dupNumsCount > 0 ? `
+    <div style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:8px;padding:12px 16px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="font-size:13px;font-weight:800;color:#92400e;">
+          <i class="fas fa-clone" style="margin-right:6px;"></i>
+          Legacy Cross-Range Duplicate Numbers Detected: ${dupNumsCount.toLocaleString()} number(s)
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="zyVerifyToggleDupNumbersPanel()">
+          <i class="fas fa-eye"></i> Inspect Duplicates
+        </button>
+      </div>
+      <div id="zy-verify-dup-nums-panel" style="display:none;margin-top:10px;max-height:240px;overflow:auto;background:#fff;border:1px solid #fde68a;border-radius:6px;padding:8px;">
+        <table class="table" style="width:100%;font-size:12px;margin:0;">
+          <thead><tr><th>Number</th><th>Occurrences Across Ranges</th></tr></thead>
+          <tbody>
+            ${dupNums.slice(0, 50).map(dn => `
+              <tr>
+                <td class="monospace fw-700">${escapeHtml(dn.digits)}</td>
+                <td>${(dn.occurrences || []).map(o => `<span class="badge ${o.status === 'blocked' ? 'badge-red' : 'badge-blue'}" style="margin-right:4px;">${escapeHtml(o.range_name)} (${escapeHtml(o.status)} · ${escapeHtml(o.pool_tier)})</span>`).join('')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  ` : '';
+
+  const statsStrip = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:10px;margin-bottom:14px;">
+      <div class="card" style="padding:10px 14px;margin:0;">
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Panel Active Numbers</div>
+        <div style="font-size:20px;font-weight:800;color:#059669;">${Number(totals.numbers_active || 0).toLocaleString()}</div>
+      </div>
+      <div class="card" style="padding:10px 14px;margin:0;">
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Blocked Numbers</div>
+        <div style="font-size:20px;font-weight:800;color:#dc2626;">${Number(totals.numbers_blocked || 0).toLocaleString()}</div>
+      </div>
+      <div class="card" style="padding:10px 14px;margin:0;">
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Master Pool (Free)</div>
+        <div style="font-size:20px;font-weight:800;color:#2563eb;">${Number(totals.master_free || 0).toLocaleString()}</div>
+      </div>
+      <div class="card" style="padding:10px 14px;margin:0;">
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Agent &amp; Client Held</div>
+        <div style="font-size:20px;font-weight:800;color:#7c3aed;">${(Number(totals.agent_held || 0) + Number(totals.client_assigned || 0)).toLocaleString()}</div>
+      </div>
+    </div>
+  `;
+
+  host.innerHTML = statsStrip + dupRangeHtml + dupNumHtml;
+}
+
+window.zyVerifyToggleDupNumbersPanel = function () {
+  const el = document.getElementById('zy-verify-dup-nums-panel');
+  if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+};
+
+window.zyOwnerQuickRenameDuplicateRange = function (rangeId, currentName) {
+  openModal('Rename Duplicate Range', `
+    <form onsubmit="zyOwnerSubmitQuickRenameRange(event, ${Number(rangeId)})">
+      <div style="font-size:12.5px;color:#475569;margin-bottom:10px;">
+        Current colliding name: <b>${escapeHtml(currentName)}</b> (#${Number(rangeId)}). Enter a unique name so SMS traffic and rates map accurately.
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="form-label" style="font-size:12px;font-weight:700;">New Unique Range Name *</label>
+        <input id="zy-rename-range-inp" class="form-control" value="${escapeHtml(currentName)}" required style="width:100%;height:38px;">
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm" id="zy-rename-range-btn"><i class="fas fa-save"></i> Save Unique Name</button>
+      </div>
+    </form>
+  `);
+  setTimeout(() => {
+    const inp = document.getElementById('zy-rename-range-inp');
+    if (inp) { inp.focus(); inp.select(); }
+  }, 50);
+};
+
+window.zyOwnerSubmitQuickRenameRange = async function (ev, rangeId) {
+  ev.preventDefault();
+  const nextName = String(document.getElementById('zy-rename-range-inp')?.value || '').trim();
+  if (!nextName) { toast('Range name is required', 'error'); return; }
+  const btn = document.getElementById('zy-rename-range-btn');
+  if (btn) btn.disabled = true;
+  const res = await apiFetch(`/api/numbers/sms-ranges/${encodeURIComponent(rangeId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ range_name: nextName, name: nextName })
+  });
+  if (btn) btn.disabled = false;
+  if (res && res.id) {
+    closeModal();
+    toast(`Range #${rangeId} renamed to "${res.range_name}"`, 'success');
+    await Promise.all([zyVerifyLoadScopeRanges(), zyVerifyRefreshAudit(false)]);
+  }
+};
+
+window.zyVerifyOnScopeChange = function (scope) {
+  window._zyVerifyState.scope = scope === 'all' ? 'all' : 'range';
+  const wrap = document.getElementById('zy-verify-range-wrap');
+  if (wrap) wrap.style.display = scope === 'all' ? 'none' : 'block';
+};
+
+window.zyVerifyClearInput = function () {
+  const ta = document.getElementById('zy-verify-textarea');
+  if (ta) ta.value = '';
+  const f = document.getElementById('zy-verify-file');
+  if (f) f.value = '';
+  zyVerifyUpdateCounter();
+};
+
+window.zyVerifyUpdateCounter = function () {
+  const ta = document.getElementById('zy-verify-textarea');
+  const badge = document.getElementById('zy-verify-line-count');
+  if (!ta || !badge) return;
+  const val = ta.value || '';
+  if (!val.trim()) {
+    badge.textContent = '0 numbers pasted';
+    return;
+  }
+  const tokens = val.split(/[\r\n,;|\t\s]+/).filter(Boolean);
+  badge.textContent = `${tokens.length.toLocaleString()} entries pasted`;
+};
+
+window.zyVerifyOnFileSelected = function (input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const ext = String(file.name || '').toLowerCase();
+  const ta = document.getElementById('zy-verify-textarea');
+  if (!ta) return;
+
+  if ((ext.endsWith('.xlsx') || ext.endsWith('.xls')) && typeof XLSX !== 'undefined') {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      try {
+        const wb = XLSX.read(e.target.result, { type: 'array', cellDates: false });
+        const extracted = [];
+        for (const sName of (wb.SheetNames || [])) {
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, raw: true, defval: '' });
+          for (const row of rows) {
+            for (const cell of (row || [])) {
+              if (cell === '' || cell === null || cell === undefined) continue;
+              const digits = String(typeof cell === 'number' ? Math.trunc(cell) : cell).replace(/\D/g, '');
+              if (digits.length >= 6 && digits.length <= 16) extracted.push(digits);
+            }
+          }
+        }
+        ta.value = extracted.join('\n');
+        zyVerifyUpdateCounter();
+        toast(`Loaded ${extracted.length.toLocaleString()} numbers from ${file.name}`, 'success');
+      } catch (err) {
+        toast('Could not read Excel file: ' + (err.message || err), 'error');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  } else {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      ta.value = String(e.target.result || '');
+      zyVerifyUpdateCounter();
+      toast(`Loaded ${file.name}`, 'success');
+    };
+    reader.readAsText(file);
+  }
+};
+
+async function zyVerifyRun() {
+  const st = window._zyVerifyState;
+  const scopeRadio = document.querySelector('input[name="zy-verify-scope"]:checked');
+  const scope = scopeRadio ? scopeRadio.value : st.scope || 'range';
+  const rangeId = document.getElementById('zy-verify-range-select')?.value || '';
+  const numbersText = document.getElementById('zy-verify-textarea')?.value || '';
+
+  if (scope === 'range' && !rangeId) {
+    toast('Please select a Range to verify against (or switch to All Ranges).', 'error');
+    return;
+  }
+  if (!numbersText.trim()) {
+    toast('Please paste or load your active provider numbers list first.', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('zy-verify-run-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verifying…';
+  }
+
+  try {
+    const res = await apiFetch('/api/numbers/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope,
+        range_id: scope === 'range' ? Number(rangeId) : null,
+        numbers_text: numbersText
+      })
+    });
+    if (!res || !res.success) return;
+
+    st.verifyId = res.verify_id;
+    st.scope = res.scope;
+    st.rangeId = res.range_id || '';
+    st.rangeName = res.range_name || 'All Ranges';
+    st.summary = res.summary || {};
+    st.category = res.initial_category || 'missing_active';
+    st.pool = 'all';
+    st.search = '';
+    st.page = 1;
+    st.limit = 50;
+    st.items = res.initial_items || [];
+    st.total = Number(res.initial_total || st.items.length);
+    st.totalPages = Math.max(1, Math.ceil(st.total / st.limit));
+    st.selectedIds = new Set();
+    st.selectAllActiveMissing = false;
+
+    if (res.integrity_audit) {
+      st.audit = { ...(st.audit || {}), ...res.integrity_audit };
+      zyVerifyRenderAuditBanner();
+    }
+
+    zyVerifyRenderResultsShell();
+    toast(`Verified ${Number(st.summary.matched_count || 0).toLocaleString()} active · Found ${Number(st.summary.missing_active_count || 0).toLocaleString()} missing from provider`, st.summary.missing_active_count > 0 ? 'warning' : 'success');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fas fa-magnifying-glass-chart"></i> Verify Numbers Against Panel';
+    }
+  }
+}
+
+function zyVerifyRenderResultsShell() {
+  const host = document.getElementById('zy-verify-results-host');
+  const st = window._zyVerifyState;
+  const s = st.summary;
+  if (!host || !s) return;
+
+  const tabs = [
+    { key: 'missing_active', label: 'Missing from Provider (Active)', count: s.missing_active_count || 0, color: '#dc2626', icon: 'fa-triangle-exclamation' },
+    { key: 'matched_active', label: 'Verified Active', count: s.matched_count || 0, color: '#059669', icon: 'fa-circle-check' },
+    { key: 'missing_blocked', label: 'Already Blocked', count: s.missing_blocked_count || 0, color: '#64748b', icon: 'fa-ban' },
+    { key: 'other_range_dup', label: 'In Other Ranges (Duplicate)', count: s.other_range_dup_count || 0, color: '#d97706', icon: 'fa-clone' },
+    { key: 'new_unadded', label: 'New (Not in Panel)', count: s.new_unadded_count || 0, color: '#2563eb', icon: 'fa-plus-circle' }
+  ];
+
+  host.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:10px;margin-bottom:14px;">
+      <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #334155;">
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Panel Scope (${escapeHtml(st.rangeName)})</div>
+        <div style="font-size:22px;font-weight:800;color:#0f172a;">${Number(s.scope_total || 0).toLocaleString()}</div>
+        <div style="font-size:11.5px;color:#475569;">${Number(s.scope_active || 0).toLocaleString()} active · ${Number(s.scope_blocked || 0).toLocaleString()} blocked</div>
+      </div>
+
+      <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #059669;">
+        <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;">Verified Active (Matched)</div>
+        <div style="font-size:22px;font-weight:800;color:#059669;">${Number(s.matched_count || 0).toLocaleString()}</div>
+        <div style="font-size:11.5px;color:#047857;">From ${Number(s.input_unique_valid || 0).toLocaleString()} unique provider numbers</div>
+      </div>
+
+      <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #dc2626;background:#fef2f2;">
+        <div style="font-size:11px;font-weight:700;color:#991b1b;text-transform:uppercase;">Missing from Provider (Active)</div>
+        <div style="font-size:22px;font-weight:800;color:#dc2626;">${Number(s.missing_active_count || 0).toLocaleString()}</div>
+        <div style="font-size:11.5px;color:#991b1b;">Master: ${Number(s.missing_master_count || 0).toLocaleString()} · Agent: ${Number(s.missing_agent_count || 0).toLocaleString()} · Client: ${Number(s.missing_client_count || 0).toLocaleString()}</div>
+      </div>
+
+      <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #d97706;">
+        <div style="font-size:11px;font-weight:700;color:#b45309;text-transform:uppercase;">Other Ranges / Dupes</div>
+        <div style="font-size:22px;font-weight:800;color:#d97706;">${Number(s.other_range_dup_count || 0).toLocaleString()}</div>
+        <div style="font-size:11.5px;color:#64748b;">Batch dupes ignored: ${Number(s.input_batch_duplicates || 0).toLocaleString()}</div>
+      </div>
+
+      <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #2563eb;">
+        <div style="font-size:11px;font-weight:700;color:#1d4ed8;text-transform:uppercase;">Brand-New (Not Added)</div>
+        <div style="font-size:22px;font-weight:800;color:#2563eb;">${Number(s.new_unadded_count || 0).toLocaleString()}</div>
+        <div style="font-size:11.5px;color:#64748b;">Present on provider, absent in panel</div>
+      </div>
+    </div>
+
+    <div class="apx-card zy-panel">
+      <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${tabs.map(t => `
+            <button type="button" class="btn btn-sm ${st.category === t.key ? 'btn-primary' : 'btn-outline'}" onclick="zyVerifySwitchCategory('${t.key}')">
+              <i class="fas ${t.icon}"></i> ${t.label}
+              <span class="badge" style="margin-left:4px;background:${st.category === t.key ? '#fff' : '#e2e8f0'};color:${t.color};font-weight:800;">${Number(t.count).toLocaleString()}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="apx-card-body" style="padding:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            ${st.category !== 'new_unadded' ? `
+              <select id="zy-verify-pool-filter" class="form-control" style="height:34px;font-size:12.5px;width:auto;" onchange="zyVerifyOnFilterChange()">
+                <option value="all"${st.pool === 'all' ? ' selected' : ''}>All Pool Tiers</option>
+                <option value="master"${st.pool === 'master' ? ' selected' : ''}>Master Pool (Free)</option>
+                <option value="agent"${st.pool === 'agent' ? ' selected' : ''}>Agent Pool</option>
+                <option value="client"${st.pool === 'client' ? ' selected' : ''}>Assigned to Client (via Agent)</option>
+              </select>
+            ` : ''}
+            <input type="text" id="zy-verify-search" class="form-control" value="${escapeHtml(st.search)}" placeholder="Search number, range, agent…" oninput="zyVerifyOnSearchInput()" style="height:34px;width:230px;font-size:12.5px;">
+            <select id="zy-verify-limit" class="form-control" style="height:34px;font-size:12.5px;width:auto;" onchange="zyVerifyOnLimitChange()">
+              <option value="50"${st.limit === 50 ? ' selected' : ''}>50 / page</option>
+              <option value="100"${st.limit === 100 ? ' selected' : ''}>100 / page</option>
+              <option value="250"${st.limit === 250 ? ' selected' : ''}>250 / page</option>
+            </select>
+          </div>
+
+          <div id="zy-verify-bulk-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"></div>
+        </div>
+
+        <div id="zy-verify-table-wrap"></div>
+      </div>
+    </div>
+  `;
+
+  zyVerifyRenderBulkBar();
+  zyVerifyRenderTable();
+}
+
+function zyVerifyRenderBulkBar() {
+  const bar = document.getElementById('zy-verify-bulk-actions');
+  const st = window._zyVerifyState;
+  if (!bar || !st.summary) return;
+
+  if (st.category === 'missing_active') {
+    const missingTotal = Number(st.summary.missing_active_count || 0);
+    const selCount = st.selectAllActiveMissing ? st.total : st.selectedIds.size;
+    if (!missingTotal) {
+      bar.innerHTML = `<span class="badge badge-green"><i class="fas fa-check"></i> All panel numbers verified active</span>`;
+      return;
+    }
+    bar.innerHTML = `
+      <button type="button" class="btn btn-outline btn-sm" onclick="zyVerifyToggleSelectAllMissing()">
+        <i class="fas fa-check-double"></i> ${st.selectAllActiveMissing ? 'Clear All Selection' : `Select All ${st.total.toLocaleString()} Missing`}
+      </button>
+      <button type="button" class="btn btn-warning btn-sm" style="background:#ea580c;border-color:#ea580c;color:#fff;" ${selCount > 0 ? '' : 'disabled'} onclick="zyVerifyBlockSelected()">
+        <i class="fas fa-ban"></i> Block Selected (${selCount.toLocaleString()})
+      </button>
+      <button type="button" class="btn btn-danger btn-sm" onclick="zyVerifyBlockAllMissing()">
+        <i class="fas fa-ban"></i> Block All ${st.total.toLocaleString()} Missing
+      </button>
+    `;
+  } else if (st.category === 'new_unadded' && Number(st.summary.new_unadded_count || 0) > 0 && st.rangeId) {
+    bar.innerHTML = `
+      <button type="button" class="btn btn-success btn-sm" onclick="zyVerifyAddNewToRange()">
+        <i class="fas fa-plus-circle"></i> Add All ${Number(st.summary.new_unadded_count).toLocaleString()} New to ${escapeHtml(st.rangeName)}
+      </button>
+    `;
+  } else {
+    bar.innerHTML = '';
+  }
+}
+
+function zyVerifyRenderTable() {
+  const wrap = document.getElementById('zy-verify-table-wrap');
+  const st = window._zyVerifyState;
+  if (!wrap) return;
+
+  const items = st.items || [];
+  if (!items.length) {
+    wrap.innerHTML = `<div style="text-align:center;padding:34px;color:#64748b;font-size:13px;">No numbers match this tab/filter.</div>`;
+    return;
+  }
+
+  const showChecks = st.category === 'missing_active';
+  const allPageChecked = showChecks && items.length > 0 && items.every(x => st.selectAllActiveMissing || st.selectedIds.has(Number(x.id)));
+
+  const rowsHtml = items.map(item => {
+    const id = Number(item.id || 0);
+    const checked = st.selectAllActiveMissing || st.selectedIds.has(id);
+    const statusBadge = item.status === 'blocked'
+      ? '<span class="badge badge-red">Blocked</span>'
+      : (item.status === 'not_in_panel'
+        ? '<span class="badge badge-blue">Not Added</span>'
+        : (item.pool_tier === 'master'
+          ? '<span class="badge badge-green">Active (Master Free)</span>'
+          : '<span class="badge badge-blue">Active (Assigned)</span>'));
+    const tierTxt = item.pool_label || (st.category === 'new_unadded' ? 'New Provider Number' : '—');
+    const agTxt = item.agent_username ? escapeHtml(item.agent_username) : '—';
+    const rangeCol = st.category === 'other_range_dup'
+      ? `<span class="badge badge-amber" style="background:#fef3c7;color:#92400e;">Exists in: ${escapeHtml(item.existing_range_name || item.range_name || '—')}</span>`
+      : escapeHtml(item.range_name || '—');
+
+    return `
+      <tr>
+        ${showChecks ? `<td><input type="checkbox" ${checked ? 'checked' : ''} onchange="zyVerifyToggleRow(${id}, this.checked)"></td>` : ''}
+        <td class="monospace fw-700">${escapeHtml(item.number || item.digits || '')}</td>
+        <td>${rangeCol}</td>
+        <td>${escapeHtml(tierTxt)}</td>
+        <td>${agTxt}</td>
+        <td>${statusBadge}</td>
+        <td>${Number(item.sms_count || 0).toLocaleString()}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const pageFrom = ((st.page - 1) * st.limit) + 1;
+  const pageTo = Math.min(st.total, pageFrom + items.length - 1);
+
+  wrap.innerHTML = `
+    ${st.selectAllActiveMissing ? `
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#991b1b;font-weight:700;">
+        <i class="fas fa-check-double" style="margin-right:5px;"></i>
+        All ${st.total.toLocaleString()} matching active missing numbers across all pages are selected for blocking.
+      </div>
+    ` : ''}
+    <div style="overflow-x:auto;">
+      <table class="table" style="width:100%;font-size:12.5px;">
+        <thead>
+          <tr>
+            ${showChecks ? `<th style="width:34px;"><input type="checkbox" ${allPageChecked ? 'checked' : ''} onchange="zyVerifyTogglePageAll(this.checked)"></th>` : ''}
+            <th>Number</th>
+            <th>Range</th>
+            <th>Pool Tier</th>
+            <th>Agent</th>
+            <th>Status</th>
+            <th>SMS</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:12px;color:#64748b;">
+      <div>Showing <b>${pageFrom.toLocaleString()}–${pageTo.toLocaleString()}</b> of <b>${st.total.toLocaleString()}</b></div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="btn btn-outline btn-sm" ${st.page <= 1 ? 'disabled' : ''} onclick="zyVerifyGoPage(${st.page - 1})"><i class="fas fa-chevron-left"></i> Prev</button>
+        <span style="padding:0 6px;">Page <b>${st.page}</b> / <b>${st.totalPages}</b></span>
+        <button type="button" class="btn btn-outline btn-sm" ${st.page >= st.totalPages ? 'disabled' : ''} onclick="zyVerifyGoPage(${st.page + 1})">Next <i class="fas fa-chevron-right"></i></button>
+      </div>
+    </div>
+  `;
+}
+
+async function zyVerifyLoadItems(targetPage = 1) {
+  const st = window._zyVerifyState;
+  if (!st.verifyId) return;
+  const params = new URLSearchParams({
+    category: st.category,
+    pool: st.pool,
+    search: st.search,
+    page: String(Math.max(1, targetPage)),
+    limit: String(st.limit)
+  });
+  const res = await apiFetch(`/api/numbers/verify/${encodeURIComponent(st.verifyId)}/items?${params.toString()}`);
+  if (!res || !res.success) return;
+  st.items = res.items || [];
+  st.total = Number(res.total || 0);
+  st.page = Number(res.page || 1);
+  st.totalPages = Number(res.total_pages || 1);
+  if (res.summary) st.summary = res.summary;
+  zyVerifyRenderResultsShell();
+}
+
+window.zyVerifySwitchCategory = function (cat) {
+  const st = window._zyVerifyState;
+  st.category = cat;
+  st.page = 1;
+  st.selectedIds = new Set();
+  st.selectAllActiveMissing = false;
+  zyVerifyLoadItems(1);
+};
+
+window.zyVerifyOnFilterChange = function () {
+  const st = window._zyVerifyState;
+  st.pool = document.getElementById('zy-verify-pool-filter')?.value || 'all';
+  st.page = 1;
+  st.selectedIds = new Set();
+  st.selectAllActiveMissing = false;
+  zyVerifyLoadItems(1);
+};
+
+window.zyVerifyOnLimitChange = function () {
+  const st = window._zyVerifyState;
+  st.limit = parseInt(document.getElementById('zy-verify-limit')?.value, 10) || 50;
+  st.page = 1;
+  zyVerifyLoadItems(1);
+};
+
+window.zyVerifyOnSearchInput = function () {
+  const st = window._zyVerifyState;
+  st.search = (document.getElementById('zy-verify-search')?.value || '').trim();
+  clearTimeout(st.searchTimer);
+  st.searchTimer = setTimeout(() => {
+    st.page = 1;
+    st.selectAllActiveMissing = false;
+    zyVerifyLoadItems(1);
+  }, 250);
+};
+
+window.zyVerifyGoPage = function (p) {
+  zyVerifyLoadItems(p);
+};
+
+window.zyVerifyToggleRow = function (id, checked) {
+  const st = window._zyVerifyState;
+  st.selectAllActiveMissing = false;
+  if (checked) st.selectedIds.add(Number(id));
+  else st.selectedIds.delete(Number(id));
+  zyVerifyRenderBulkBar();
+};
+
+window.zyVerifyTogglePageAll = function (checked) {
+  const st = window._zyVerifyState;
+  st.selectAllActiveMissing = false;
+  for (const item of (st.items || [])) {
+    const id = Number(item.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    if (checked) st.selectedIds.add(id);
+    else st.selectedIds.delete(id);
+  }
+  zyVerifyRenderBulkBar();
+  zyVerifyRenderTable();
+};
+
+window.zyVerifyToggleSelectAllMissing = function () {
+  const st = window._zyVerifyState;
+  st.selectAllActiveMissing = !st.selectAllActiveMissing;
+  if (!st.selectAllActiveMissing) st.selectedIds.clear();
+  zyVerifyRenderBulkBar();
+  zyVerifyRenderTable();
+};
+
+async function zyVerifyExecuteBlock(blockAll) {
+  const st = window._zyVerifyState;
+  if (!st.verifyId) return;
+  const count = blockAll ? st.total : st.selectedIds.size;
+  if (!count) { toast('Select at least one number to block.', 'warning'); return; }
+
+  const ok = typeof zyConfirm === 'function'
+    ? await zyConfirm(
+        `Block ${count.toLocaleString()} number(s) removed by the provider? They will move to Blocked Numbers (Red) and cannot be allocated.`,
+        { title: 'Confirm Bulk Block', confirmLabel: `Block ${count.toLocaleString()} Numbers`, danger: true }
+      )
+    : true;
+  if (!ok) return;
+
+  const payload = blockAll
+    ? { block_all: true, pool: st.pool, search: st.search, reason: 'Removed by Provider (Verify Sync)' }
+    : { block_all: false, number_ids: Array.from(st.selectedIds), reason: 'Removed by Provider (Verify Sync)' };
+
+  const res = await apiFetch(`/api/numbers/verify/${encodeURIComponent(st.verifyId)}/block-missing`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (!res || !res.success) return;
+
+  toast(`Blocked ${Number(res.blocked || 0).toLocaleString()} number(s) successfully.`, 'success');
+  st.selectedIds.clear();
+  st.selectAllActiveMissing = false;
+  if (res.summary) st.summary = res.summary;
+  await Promise.all([zyVerifyLoadItems(1), zyVerifyLoadScopeRanges(), zyVerifyRefreshAudit(false)]);
+}
+
+window.zyVerifyBlockSelected = function () {
+  const st = window._zyVerifyState;
+  zyVerifyExecuteBlock(Boolean(st.selectAllActiveMissing));
+};
+
+window.zyVerifyBlockAllMissing = function () {
+  zyVerifyExecuteBlock(true);
+};
+
+window.zyVerifyAddNewToRange = async function () {
+  const st = window._zyVerifyState;
+  if (!st.verifyId || !st.rangeId) return;
+  const cnt = Number(st.summary?.new_unadded_count || 0);
+  if (!cnt) return;
+  const ok = typeof zyConfirm === 'function'
+    ? await zyConfirm(`Add ${cnt.toLocaleString()} brand-new verified number(s) into "${st.rangeName}"? Duplicate checks remain active.`, {
+        title: 'Add New Numbers to Range',
+        confirmLabel: `Add ${cnt.toLocaleString()} Numbers`
+      })
+    : true;
+  if (!ok) return;
+
+  const res = await apiFetch(`/api/numbers/verify/${encodeURIComponent(st.verifyId)}/add-new`, {
+    method: 'POST',
+    body: JSON.stringify({ range_id: Number(st.rangeId) })
+  });
+  if (!res || !res.success) return;
+  toast(`Added ${Number(res.inserted || 0).toLocaleString()} new number(s) into "${res.range_name}".`, 'success');
+  if (res.summary) st.summary = res.summary;
+  await Promise.all([zyVerifyLoadItems(1), zyVerifyLoadScopeRanges(), zyVerifyRefreshAudit(false)]);
 };
 
 async function doRevokeNumbers(event) {
@@ -10339,7 +11125,7 @@ async function zySubmitSmartQuickCreateRange(event, groupKey) {
     });
 
     if (!created || !created.id) {
-      toast(created?.error || 'Failed to create range.', 'error');
+      if (created && created.error) toast(created.error, 'error');
       if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-plus-circle"></i> Create Range &amp; Save'; }
       return;
     }

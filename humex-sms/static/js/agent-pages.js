@@ -1989,6 +1989,7 @@ async function pgMyClients() {
         <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">Create clients, manage their credentials, control active status, and allocate number pools.</div>
       </div>
       <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `<button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyOpenClientLiveAccessManager()"><i class="fas fa-tower-broadcast"></i> Client Live Access</button>` : ''}
         <button type="button" id="zy-clients-toggle-all-pass" class="zy-pass-header-btn" onclick="zyToggleAllClientPass(this)" title="Show or hide all client passwords">
           <i class="fas fa-eye"></i> <span>Show All Passwords</span>
         </button>
@@ -2015,8 +2016,10 @@ async function pgMyClients() {
     const rawSt = String(x.status || 'active').trim().toLowerCase();
     const isAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt);
     const effClientWn = Boolean(window.ZY_WHITENOISE_ACCESS && (x.effective_whitenoise_access !== undefined ? x.effective_whitenoise_access : x.whitenoise_access));
+    const effClientLive = Boolean(window.ZY_LIVE_ACCESS_CLIENTS_ENABLED && (x.effective_live_access !== undefined ? x.effective_live_access : x.live_access));
     const hasWnBadge = effClientWn ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
     const hasAppLinksBadge = x.app_links_access ? ` <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;">APPS</span>` : '';
+    const hasLiveBadge = effClientLive ? ` <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:10px;">LIVE</span>` : '';
     const actionHtml = `
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyViewClientDetails(${x.id})" title="View Details" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;"><i class="fas fa-eye"></i></button>
@@ -2032,7 +2035,7 @@ async function pgMyClients() {
       ? `<span class="monospace" style="font-weight:700;color:#2563eb;background:rgba(37,99,235,0.08);border:1px solid rgba(37,99,235,0.22);padding:2px 7px;border-radius:6px;font-size:11.5px;">${zyEsc(x.chat_id)}</span>`
       : '<span style="color:#94a3b8;">Auto</span>';
     const r = [
-      `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasWnBadge}${hasAppLinksBadge}</span>`,
+      `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasWnBadge}${hasAppLinksBadge}${hasLiveBadge}</span>`,
       { v: x.chat_id || '', h: chatIdHtml },
       { v: '', h: zyBuildClientPassCellHtml(x) },
       zyEsc(x.full_name || '—'),
@@ -2223,6 +2226,13 @@ function zyAddClientModal() {
         <span>Allow Apps Links Menu (Show Apps Links Directory in Client Sidebar)</span>
       </label>
     </div>` : '';
+  const liveAccessToggle = window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `
+    <div style="margin-top:10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;color:#065f46;">
+        <input type="checkbox" id="nc-live-access">
+        <span>Allow Live Access (Show Live Access in Client Sidebar &amp; Dashboard)</span>
+      </label>
+    </div>` : '';
   zyModal('Add New Client', `
     <div class="zy-acct-search-box">
       <label class="zy-lbl" for="nc-existing-search"><i class="fas fa-search" style="margin-right:5px;"></i>Search Existing Clients</label>
@@ -2255,7 +2265,8 @@ function zyAddClientModal() {
       <div><label class="zy-lbl">Skype ID</label><input class="zy-input" id="nc-skype" placeholder="Skype ID"></div>
     </div>
     ${wnToggle}
-    ${appLinksToggle}`,
+    ${appLinksToggle}
+    ${liveAccessToggle}`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>
      <button class="zy-btn-blue" onclick="zySaveClient()"><i class="fas fa-user-plus" style="margin-right:4px;"></i> Create Client</button>`);
   if (!Array.isArray(ZY_CLIENTS) || !ZY_CLIENTS.length) {
@@ -2296,6 +2307,7 @@ window.zyFilterExistingClientsModal = function(q) {
 async function zySaveClient() {
   const wnEl = document.getElementById('nc-wn-access');
   const alEl = document.getElementById('nc-applinks-access');
+  const laEl = document.getElementById('nc-live-access');
   const chatIdVal = (document.getElementById('nc-chat-id')?.value || '').trim();
   if (chatIdVal && !/^\d{6,8}$/.test(chatIdVal)) {
     toast('Group Chat ID must be 6 to 8 digits (numbers only).', 'error');
@@ -2314,6 +2326,7 @@ async function zySaveClient() {
   if (chatIdVal) p.chat_id = chatIdVal;
   if (wnEl) p.whitenoise_access = Boolean(wnEl.checked);
   if (alEl) p.app_links_access = Boolean(alEl.checked);
+  if (laEl) p.live_access = Boolean(laEl.checked);
   if (p.username.length < 6 || p.password.length < 6) { toast('Username and password need 6+ characters', 'error'); return; }
   const r = await apiFetch('/api/clients', { method: 'POST', body: JSON.stringify(p) });
   if (r && r.id) { closeModal(); zyFlash(`Client Added${r.chat_id ? ` (Chat ID: ${r.chat_id})` : ''}.`); loadPage('my-clients'); }
@@ -2404,6 +2417,13 @@ window.zyEditClientModal = async function(id) {
         <span>Allow Apps Links Menu (Show Apps Links Directory in Client Sidebar)</span>
       </label>
     </div>` : '';
+  const liveAccessToggle = window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `
+    <div style="margin-top:10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;color:#065f46;">
+        <input type="checkbox" id="ec-live-access" ${c.live_access ? 'checked' : ''}>
+        <span>Allow Live Access (Show Live Access in Client Sidebar &amp; Dashboard)</span>
+      </label>
+    </div>` : '';
   zyModal(`Edit Client — ${zyEsc(c.username)}`, `
     <div style="margin-bottom:10px;">
       <label class="zy-lbl">Group Chat ID (6–8 Digits — shown to peers in Group Chat)</label>
@@ -2427,6 +2447,7 @@ window.zyEditClientModal = async function(id) {
     </div>
     ${wnToggle}
     ${appLinksToggle}
+    ${liveAccessToggle}
     ${allocBlock}
   `,
   `<button class="zy-btn-grey" onclick="closeModal()">Close</button>
@@ -2459,6 +2480,10 @@ window.zySaveEditClient = async function(id) {
   if (alEl) {
     p.app_links_access = Boolean(alEl.checked);
   }
+  const laEl = document.getElementById('ec-live-access');
+  if (laEl) {
+    p.live_access = Boolean(laEl.checked);
+  }
   const modeEl = document.getElementById('ec-alloc-mode');
   if (modeEl) {
     const dRaw = document.getElementById('ec-alloc-daily')?.value;
@@ -2475,6 +2500,52 @@ window.zySaveEditClient = async function(id) {
   } else {
     toast(r?.error || 'Failed to update client', 'error');
   }
+};
+
+window.zyOpenClientLiveAccessManager = function() {
+  if (!window.ZY_LIVE_ACCESS_CLIENTS_ENABLED) {
+    toast('Client Live Access is disabled by the Owner.', 'info');
+    return;
+  }
+  window._zyLaModalSearch = '';
+  zyModal('Client Live Access Permissions', `
+    <div style="font-size:12.5px;color:#475569;margin-bottom:10px;padding:9px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;">
+      <i class="fas fa-tower-broadcast" style="color:#059669;margin-right:6px;"></i>
+      Clients enabled below see <strong>Live Access</strong> in their Sidebar and Dashboard. Disabled Clients see zero trace of Live Access anywhere.
+    </div>
+    <input type="search" class="zy-input" placeholder="Search clients by username or name…" oninput="window._zyLaModalSearch=this.value;zyRenderClientLiveAccessModalList()" style="margin-bottom:10px;">
+    <div id="zy-la-modal-list" style="max-height:360px;overflow-y:auto;"></div>
+  `, `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
+  window.zyRenderClientLiveAccessModalList();
+};
+
+window.zyRenderClientLiveAccessModalList = function() {
+  const host = document.getElementById('zy-la-modal-list');
+  if (!host) return;
+  const q = String(window._zyLaModalSearch || '').trim().toLowerCase();
+  const list = (Array.isArray(ZY_CLIENTS) ? ZY_CLIENTS : [])
+    .filter(cl => !q || String(cl.username || '').toLowerCase().includes(q) || String(cl.full_name || '').toLowerCase().includes(q))
+    .sort((a, b) => String(a.username || '').localeCompare(String(b.username || ''), undefined, { sensitivity: 'base' }));
+  if (!list.length) {
+    host.innerHTML = `<div class="zy-empty" style="padding:24px;">No clients found.</div>`;
+    return;
+  }
+  host.innerHTML = `<div class="zy-access-list">${list.map(cl => {
+    const on = Boolean(cl.live_access);
+    return `
+      <div class="zy-access-row">
+        <div>
+          <div style="font-weight:700;font-size:13px;">${zyEsc(cl.username || '—')} <span style="font-weight:400;color:#64748b;font-size:12px;">${cl.full_name ? `· ${zyEsc(cl.full_name)}` : ''}</span></div>
+          <div style="font-size:11.5px;color:#64748b;">Status: ${zyEsc(cl.status || 'active')}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="badge ${on ? 'badge-green' : ''}" style="${on ? '' : 'background:#f1f5f9;color:#64748b;'}">${on ? 'Visible' : 'Hidden'}</span>
+          <button type="button" class="${on ? 'zy-btn-grey' : 'zy-btn-blue'}" onclick="zyAgentToggleClientLiveAccess(${Number(cl.id)}, ${on ? 'false' : 'true'})">
+            <i class="fas fa-${on ? 'eye-slash' : 'check'}" style="margin-right:4px;"></i>${on ? 'Disable' : 'Enable'}
+          </button>
+        </div>
+      </div>`;
+  }).join('')}</div>`;
 };
 
 window.zyViewClientDetails = function(id) {
@@ -2505,6 +2576,9 @@ window.zyViewClientDetails = function(id) {
     `<div>${line('Monthly Route (CDR 2)', (window.ZY_WHITENOISE_ACCESS && (u.effective_whitenoise_access !== undefined ? u.effective_whitenoise_access : u.whitenoise_access))
       ? 'Enabled (CDR 2 · Monthly 30/5 {W})'
       : (u.whitenoise_access && !window.ZY_WHITENOISE_ACCESS ? 'Paused (Owner Disabled Agent Access · Saved)' : 'Disabled'))}</div>` +
+    `<div>${line('Live Access', (window.ZY_LIVE_ACCESS_CLIENTS_ENABLED && (u.effective_live_access !== undefined ? u.effective_live_access : u.live_access))
+      ? 'Enabled (Sidebar & Dashboard Live Stream)'
+      : (u.live_access && !window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? 'Paused (Owner Disabled Client Live Access · Saved)' : 'Disabled'))}</div>` +
     `</div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
 };

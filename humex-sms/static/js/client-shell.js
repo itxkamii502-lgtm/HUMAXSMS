@@ -522,11 +522,13 @@ pgDashboard = async function () {
       pendingStrip
     };
 
+    const clientHasLiveAccess = Boolean((meRes && typeof meRes.live_access_enabled === 'boolean') ? meRes.live_access_enabled : window.ZY_LIVE_ACCESS_ENABLED);
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Client',
         showQuickAccess: false,
+        showLiveAccess: clientHasLiveAccess,
         weeklyTarget: clientWeeklyTarget,
         rangesRoute: 'sms-overview',
         reportsRoute: 'my-sms',

@@ -187,6 +187,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
 window.ZY_WHITENOISE_ACCESS = false;
 window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
+window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
 window._zyAuthMeLoaded = false;
 function _zySetNavVisible(el, visible) {
@@ -215,6 +216,9 @@ window.zyRefreshWhitenoiseNav = function(me) {
   const mvAllowed = Boolean(me && me.method_vault_access);
   window.ZY_METHOD_VAULT_ACCESS = mvAllowed;
   _zySetNavVisible(document.getElementById('nav-method-vault'), mvAllowed);
+  if (me && typeof me.live_access_clients_enabled === 'boolean') {
+    window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = me.live_access_clients_enabled;
+  }
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
   }
@@ -341,12 +345,14 @@ pgDashboard = async function () {
 
     const dashAlertHtml = '';
 
+    const agentHasLiveAccess = Boolean((meRes && typeof meRes.live_access_enabled === 'boolean') ? meRes.live_access_enabled : window.ZY_LIVE_ACCESS_ENABLED);
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Agent',
         alertHtml: dashAlertHtml,
         showQuickAccess: false,
+        showLiveAccess: agentHasLiveAccess,
         weeklyTarget: null,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'detailed-sms',

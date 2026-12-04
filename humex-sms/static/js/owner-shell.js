@@ -390,6 +390,7 @@ renderDashboard = async function () {
         roleLabel: 'Owner',
         alertHtml,
         showQuickAccess: false,
+        showLiveAccess: true,
         weeklyTarget: null,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'my-sms',

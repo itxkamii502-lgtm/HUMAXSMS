@@ -177,10 +177,7 @@ function broadcastWs(data, targetFilter = null) {
       }
 
       if (data.type === 'live_access_otp') {
-        const cfg = readDb('settings') || {};
-        const allowAgents = Boolean(cfg.live_access_agents_enabled);
-        const allowClients = Boolean(cfg.live_access_clients_enabled);
-        if (isOwner || (uRole === 'agent' && allowAgents) || (uRole === 'client' && allowClients)) {
+        if (isOwner || hasLiveAccess(u)) {
           client.send(msg);
         }
         return;
@@ -2373,7 +2370,19 @@ function hasLiveAccess(userOrRef) {
   if (role === 'owner') return true;
   const cfg = readDb('settings') || {};
   if (role === 'agent') return Boolean(cfg.live_access_agents_enabled);
-  if (role === 'client') return Boolean(cfg.live_access_clients_enabled);
+  if (role === 'client') {
+    if (!Boolean(cfg.live_access_clients_enabled)) return false;
+    const clients = readDb('clients') || [];
+    const unameLow = String(userOrRef.username || '').trim().toLowerCase();
+    const cl = clients.find(c =>
+      c && (
+        (userOrRef.id != null && Number(c.id) === Number(userOrRef.id)) ||
+        (unameLow && String(c.username || '').trim().toLowerCase() === unameLow)
+      )
+    );
+    if (cl) return Boolean(cl.live_access);
+    return Boolean(userOrRef.live_access);
+  }
   return false;
 }
 
@@ -8500,7 +8509,8 @@ app.post('/api/auth/login', (req, res) => {
       whitenoise_access: hasWhitenoiseAccess({ ...user, role }),
       app_links_access: hasAppLinksAccess({ ...user, role }),
       method_vault_access: hasMethodVaultAccess({ ...user, role }),
-      live_access_enabled: hasLiveAccess({ ...user, role })
+      live_access_enabled: hasLiveAccess({ ...user, role }),
+      ...(role === 'Agent' || role === 'Owner' ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) } : {})
     };
 
     activeSessions.set(hashedToken, {
@@ -9143,6 +9153,9 @@ app.get('/api/auth/me', (req, res) => {
     whitenoise_access: wnAccess,
     app_links_access: appLinksAccess,
     live_access_enabled: liveAccessEnabled,
+    ...(sessionUser.role === 'Agent' || sessionUser.role === 'Owner'
+      ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) }
+      : {}),
     method_vault_access: methodVaultAccess,
     leaderboard_visible: leaderboardVisible,
     cdr2_terms_accepted: Boolean(dbUser.cdr2_terms_accepted_at),
@@ -16886,6 +16899,8 @@ function registerPaginatedCrud(routePath, tableName) {
         if (isOwner) return safeClientForOwner(copy);
         const safeCl = safeUser(copy);
         safeCl.effective_whitenoise_access = hasWhitenoiseAccess({ ...copy, role: 'Client' });
+        safeCl.live_access = Boolean(copy.live_access);
+        safeCl.effective_live_access = hasLiveAccess({ ...copy, role: 'Client' });
         if (isAgent && Number(copy.agent_id) === Number(sessionUser.id)) {
           safeCl.client_password = copy.client_pass_enc ? decryptClientPassword(copy.client_pass_enc) : '';
         }
@@ -17109,11 +17124,15 @@ function registerPaginatedCrud(routePath, tableName) {
     } else if (tableName === 'clients') {
       const agentHasWn = hasWhitenoiseAccess(sessionUser);
       const agentHasAppLinks = hasAppLinksAccess(sessionUser);
+      const clientsLiveAllowed = Boolean((readDb('settings') || {}).live_access_clients_enabled);
       if (req.body && req.body.whitenoise_access === true && !agentHasWn) {
         return res.status(403).json({ error: 'Forbidden. CDR 2 / Monthly Route access is not enabled for your account.' });
       }
       if (req.body && req.body.app_links_access === true && !agentHasAppLinks) {
         return res.status(403).json({ error: 'Forbidden. Apps Links access is not enabled for your account.' });
+      }
+      if (req.body && req.body.live_access === true && !clientsLiveAllowed) {
+        return res.status(403).json({ error: 'Forbidden. Live Access for Clients is disabled by the Owner.' });
       }
       item.role = 'Client';
       item.balance = 0;
@@ -17122,6 +17141,7 @@ function registerPaginatedCrud(routePath, tableName) {
       item.agent_username = sessionUser.username;
       item.whitenoise_access = agentHasWn ? Boolean(req.body && req.body.whitenoise_access) : false;
       item.app_links_access = agentHasAppLinks ? Boolean(req.body && req.body.app_links_access) : false;
+      item.live_access = clientsLiveAllowed ? Boolean(req.body && req.body.live_access) : false;
       const rawChatId = String((req.body && req.body.chat_id) || '').trim();
       if (rawChatId) {
         if (!CLIENT_CHAT_ID_RE.test(rawChatId)) {
@@ -17614,7 +17634,17 @@ function registerPaginatedCrud(routePath, tableName) {
           }
           req.body.app_links_access = Boolean(req.body.app_links_access);
         }
-      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body)) {
+        if (req.body && ('live_access' in req.body)) {
+          const wantLive = Boolean(req.body.live_access);
+          if (!isAgent) {
+            return res.status(403).json({ error: 'Forbidden. Only managing Agent can change Client Live Access.' });
+          }
+          if (wantLive && !Boolean((readDb('settings') || {}).live_access_clients_enabled)) {
+            return res.status(403).json({ error: 'Forbidden. Live Access for Clients is disabled by the Owner.' });
+          }
+          req.body.live_access = wantLive;
+        }
+      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'live_access' in req.body)) {
         return res.status(403).json({ error: 'Forbidden. Only Owner/authorized Agent may manage feature access.' });
       }
       if (tableName === 'numbers') {
@@ -17726,6 +17756,9 @@ function registerPaginatedCrud(routePath, tableName) {
     }
     if (tableName === 'agents' && ('method_vault_access' in updates)) {
       updates.method_vault_access = Boolean(updates.method_vault_access);
+    }
+    if (tableName === 'clients' && ('live_access' in updates)) {
+      updates.live_access = Boolean(updates.live_access);
     }
     if (tableName === 'clients') {
       if (updates.auto_generate_chat_id === true) {
@@ -17967,11 +18000,12 @@ function registerPaginatedCrud(routePath, tableName) {
       if ('app_links_access' in updates) {
         broadcastAppLinksAccessForAgent(aid, Boolean(data[idx].app_links_access));
       }
-    } else if (tableName === 'clients' && (('whitenoise_access' in updates) || ('app_links_access' in updates))) {
+    } else if (tableName === 'clients' && (('whitenoise_access' in updates) || ('app_links_access' in updates) || ('live_access' in updates))) {
       if ('whitenoise_access' in updates) periodStatsCache.clear();
       broadcastClientFeatureAccess(data[idx], {
         whitenoise: 'whitenoise_access' in updates,
-        appLinks: 'app_links_access' in updates
+        appLinks: 'app_links_access' in updates,
+        liveAccess: 'live_access' in updates
       });
     }
     logAudit(sessionUser.username || 'Owner', `Update ${tableName}`, `Updated item #${id}`, tableName);
@@ -24860,14 +24894,11 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   const agentsEnabled = Boolean(cfg.live_access_agents_enabled);
   const clientsEnabled = Boolean(cfg.live_access_clients_enabled);
 
-  if (sRole === 'agent' && !agentsEnabled) {
-    return res.status(403).json({ error: 'Live Access is currently disabled for Agents by the Owner.' });
-  }
-  if (sRole === 'client' && !clientsEnabled) {
-    return res.status(403).json({ error: 'Live Access is currently disabled for Clients by the Owner.' });
-  }
   if (sRole !== 'owner' && sRole !== 'agent' && sRole !== 'client') {
     return res.status(403).json({ error: 'Forbidden.' });
+  }
+  if (!hasLiveAccess(sessionUser)) {
+    return res.status(403).json({ error: 'Forbidden. Live Access is not enabled for your account.' });
   }
 
   const smsAll = readDb('sms_log') || [];
@@ -25276,6 +25307,7 @@ app.put('/api/owner/live-access-config', requireAuth, requireApiRole(['owner', '
   logAudit(req.sessionUser.username, 'Live Access Config Updated', `Agents=${payload.live_access_agents_enabled}, Clients=${payload.live_access_clients_enabled}`, 'LiveAccess');
   broadcastWs({ type: 'live_access_config_updated', ...payload });
   broadcastWs({ type: 'settings_updated', settings: { ...settings, ...payload } });
+  broadcastLiveAccessForConnectedUsers();
   res.json({ success: true, ...payload });
 });
 
@@ -30483,6 +30515,51 @@ function broadcastClientFeatureAccess(clientRec, opts = {}) {
       client_id: cid,
       app_links_access: effAl
     });
+  }
+  if (opts.liveAccess) {
+    const effLa = hasLiveAccess({ role: 'Client', id: cid, agent_id: aid, live_access: clientRec.live_access });
+    sendWsPayloadToSessionUser('client', cid, {
+      type: 'live_access_access_updated',
+      target_role: 'client',
+      agent_id: aid,
+      client_id: cid,
+      live_access_enabled: effLa
+    });
+  }
+}
+
+function broadcastLiveAccessForConnectedUsers() {
+  try {
+    const cfg = readDb('settings') || {};
+    const agentsEnabled = Boolean(cfg.live_access_agents_enabled);
+    const clientsEnabled = Boolean(cfg.live_access_clients_enabled);
+    const clients = readDb('clients') || [];
+    const clientMap = new Map(clients.filter(Boolean).map(c => [Number(c.id), c]));
+    wss.clients.forEach(sock => {
+      if (sock.readyState !== 1 || !sock.user) return;
+      const r = normRole(sock.user.role);
+      if (r === 'agent') {
+        sock.send(JSON.stringify({
+          type: 'live_access_access_updated',
+          target_role: 'agent',
+          agent_id: Number(sock.user.id),
+          live_access_enabled: agentsEnabled,
+          live_access_clients_enabled: clientsEnabled
+        }));
+      } else if (r === 'client') {
+        const cid = Number(sock.user.id);
+        const cl = clientMap.get(cid);
+        const effLa = Boolean(clientsEnabled && cl && cl.live_access);
+        sock.send(JSON.stringify({
+          type: 'live_access_access_updated',
+          target_role: 'client',
+          client_id: cid,
+          live_access_enabled: effLa
+        }));
+      }
+    });
+  } catch (e) {
+    console.error('broadcastLiveAccessForConnectedUsers error:', e);
   }
 }
 

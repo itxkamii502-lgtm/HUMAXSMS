@@ -6817,6 +6817,9 @@ a.zy-ud-sum-item {
     gap: 16px;
     align-items: stretch;
   }
+  .zy-ud-bot-row.zy-ud-bot-row-single {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Compact Clean Tables inside Dashboard Cards */
@@ -15704,6 +15707,9 @@ body.dark .zy-vps-auto-btn.is-on {
   .zy-ud-bot-row > .zy-ud-card {
     grid-column: span 6 !important;
     min-height: 320px;
+  }
+  .zy-ud-bot-row.zy-ud-bot-row-single > .zy-ud-card {
+    grid-column: 1 / -1 !important;
   }
   .zy-ud-card-head {
     padding: 14px 18px;

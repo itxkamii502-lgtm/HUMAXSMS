@@ -1284,19 +1284,77 @@
         if (payload.type === 'live_access_config_updated' || payload.type === 'settings_updated') {
           const cfg = payload.type === 'settings_updated' ? (payload.settings || payload.data || {}) : payload;
           const hasKeys = ('live_access_agents_enabled' in cfg) || ('live_access_clients_enabled' in cfg);
-          if (hasKeys && typeof window.zySyncLiveAccessNav === 'function') {
+          if (hasKeys) {
             const p = String(window.location.pathname || '').toLowerCase();
             const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
             const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
-            if (isAgentPanel || isClientPanel) {
-              const enabled = isAgentPanel
-                ? Boolean(cfg.live_access_agents_enabled)
-                : Boolean(cfg.live_access_clients_enabled);
-              window.zySyncLiveAccessNav(enabled);
-              if (!enabled && document.getElementById('zy-live-access-tbody')) {
-                if (typeof window.toast === 'function') window.toast('Live Access has been disabled by Administrator.', 'info');
-                if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            if (isAgentPanel) {
+              if ('live_access_clients_enabled' in cfg) {
+                window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = Boolean(cfg.live_access_clients_enabled);
               }
+              if ('live_access_agents_enabled' in cfg && typeof window.zySyncLiveAccessNav === 'function') {
+                const enabled = Boolean(cfg.live_access_agents_enabled);
+                window.zySyncLiveAccessNav(enabled);
+                const curAgPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || '').toLowerCase();
+                if (!enabled && (curAgPage === 'live-access' || document.getElementById('zy-live-access-tbody'))) {
+                  try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+                  if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+                } else if (curAgPage === 'dashboard' && typeof window.pgDashboard === 'function') {
+                  window.pgDashboard();
+                } else if (curAgPage === 'my-clients' && typeof window.loadPage === 'function') {
+                  window.loadPage('my-clients');
+                } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+                  window.zyLoadAgentLiveAccessClients(true);
+                }
+              } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+                window.zyLoadAgentLiveAccessClients(true);
+              }
+            } else if (isClientPanel && ('live_access_clients_enabled' in cfg) && !Boolean(cfg.live_access_clients_enabled)) {
+              if (typeof window.zySyncLiveAccessNav === 'function') window.zySyncLiveAccessNav(false);
+              const curClPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '').toLowerCase();
+              if (curClPage === 'live-access' || document.getElementById('zy-live-access-tbody')) {
+                try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+                if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+              } else if ((curClPage === 'dashboard' || document.getElementById('zy-ud-live-access-body')) && typeof window.pgDashboard === 'function') {
+                window.pgDashboard();
+              }
+            }
+          }
+        }
+        if (payload.type === 'live_access_access_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          if ((isAgentPanel && (!payload.target_role || payload.target_role === 'agent')) ||
+              (isClientPanel && (!payload.target_role || payload.target_role === 'client'))) {
+            const enabled = Boolean(payload.live_access_enabled);
+            window._zyAuthMeLoaded = true;
+            if (isAgentPanel && typeof payload.live_access_clients_enabled === 'boolean') {
+              window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = payload.live_access_clients_enabled;
+            }
+            try {
+              if (window.AGENT_USER && isAgentPanel) window.AGENT_USER.live_access_enabled = enabled;
+              if (window.CLIENT_USER && isClientPanel) window.CLIENT_USER.live_access_enabled = enabled;
+              const rawSess = sessionStorage.getItem('admin_user');
+              if (rawSess) {
+                const sessObj = JSON.parse(rawSess);
+                sessObj.live_access_enabled = enabled;
+                sessionStorage.setItem('admin_user', JSON.stringify(sessObj));
+              }
+            } catch (_) {}
+            if (typeof window.zySyncLiveAccessNav === 'function') {
+              window.zySyncLiveAccessNav(enabled);
+            }
+            const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem(isClientPanel ? 'client_current_page' : 'agent_current_page') || '').toLowerCase();
+            if (!enabled && (curPage === 'live-access' || document.getElementById('zy-live-access-tbody'))) {
+              try { sessionStorage.setItem(isClientPanel ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
+              if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            } else if ((curPage === 'dashboard' || document.getElementById('zy-client-week-chart') || document.getElementById('zy-agent-week-chart')) && typeof window.pgDashboard === 'function') {
+              window.pgDashboard();
+            } else if (isAgentPanel && document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+              window.zyLoadAgentLiveAccessClients(true);
+            } else if (isAgentPanel && curPage === 'my-clients' && typeof window.loadPage === 'function') {
+              window.loadPage('my-clients');
             }
           }
         }

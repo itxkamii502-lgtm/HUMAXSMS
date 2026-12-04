@@ -3916,6 +3916,14 @@ window.zyRenderUnifiedDashboard = function (cfg) {
 
   const chartId = cfg.chartId || 'zy-ud-weekly-chart';
   const liveAccessHostId = 'zy-ud-live-access-body';
+  const roleLow = String(cfg.roleLabel || '').toLowerCase();
+  const showLiveAccess = roleLow === 'owner'
+    ? (cfg.showLiveAccess !== false)
+    : Boolean(cfg.showLiveAccess === true || (cfg.showLiveAccess === undefined && window._zyAuthMeLoaded && window.ZY_LIVE_ACCESS_ENABLED));
+  if (window._zyDashLiveAccessTimer) {
+    clearInterval(window._zyDashLiveAccessTimer);
+    window._zyDashLiveAccessTimer = null;
+  }
 
   const quickTilesHtml = shortcuts.map((s, idx) => {
     const tone = s.tone || (idx % 2 === 0 ? 'blue' : 'green');
@@ -4189,8 +4197,9 @@ window.zyRenderUnifiedDashboard = function (cfg) {
         </div>
       </div>
 
-      <!-- Row 5: Live Access Feed + Latest 10 App Links -->
-      <div class="zy-ud-bot-row">
+      <!-- Row 5: Live Access Feed (only when permitted) + Latest 10 App Links -->
+      <div class="zy-ud-bot-row${showLiveAccess ? '' : ' zy-ud-bot-row-single'}">
+        ${showLiveAccess ? `
         <div class="zy-ud-card" style="display:flex;flex-direction:column;">
           <div class="zy-ud-card-head">
             <div class="zy-ud-card-title"><span class="zy-live-pulse-dot" aria-hidden="true"></span> Live Access</div>
@@ -4199,7 +4208,7 @@ window.zyRenderUnifiedDashboard = function (cfg) {
           <div id="${liveAccessHostId}" class="zy-ud-live-access-wrap">
             <div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>Loading live access feed…</div>
           </div>
-        </div>
+        </div>` : ''}
 
         <div class="zy-ud-card" style="display:flex;flex-direction:column;">
           <div class="zy-ud-card-head">
@@ -4217,6 +4226,10 @@ window.zyRenderUnifiedDashboard = function (cfg) {
 
   window.zyRenderWeeklyAreaChart(chartId, cfg.weeklyLabels, cfg.weeklyTraffic);
 
+  if (!showLiveAccess) {
+    return;
+  }
+
   // Auto-updating Live Access feed widget (auto-stops when leaving dashboard)
   const renderLiveAccessFeed = async () => {
     const host = document.getElementById(liveAccessHostId);
@@ -4227,14 +4240,23 @@ window.zyRenderUnifiedDashboard = function (cfg) {
       }
       return;
     }
-    const roleLow = String(cfg.roleLabel || '').toLowerCase();
     if (roleLow !== 'owner' && window._zyAuthMeLoaded && !window.ZY_LIVE_ACCESS_ENABLED) {
-      host.innerHTML = `<div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>Live Access feed is currently disabled.</div>`;
+      if (window._zyDashLiveAccessTimer) {
+        clearInterval(window._zyDashLiveAccessTimer);
+        window._zyDashLiveAccessTimer = null;
+      }
+      const card = host.closest('.zy-ud-card');
+      const row = host.closest('.zy-ud-bot-row');
+      if (card) card.remove();
+      if (row) row.classList.add('zy-ud-bot-row-single');
       return;
     }
     try {
       const res = await apiFetch('/api/live-access?limit=8', { silent: true }).catch(() => null);
       if (!document.getElementById(liveAccessHostId)) return;
+      if (res && res.error) {
+        return;
+      }
       const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
       if (!items.length) {
         host.innerHTML = `<div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>No live SMS access events yet.</div>`;
@@ -4871,7 +4893,7 @@ window.zySaveLiveAccessToggle = async function (field, checked) {
       const agState = document.getElementById('zy-la-agent-state');
       const clState = document.getElementById('zy-la-client-state');
       if (agState) agState.textContent = res.live_access_agents_enabled ? 'ON — All Agents can see Live Access' : 'OFF — Hidden from Agents';
-      if (clState) clState.textContent = res.live_access_clients_enabled ? 'ON — All Clients can see Live Access' : 'OFF — Hidden from Clients';
+      if (clState) clState.textContent = res.live_access_clients_enabled ? 'ON — Clients enabled by their Agent can see Live Access' : 'OFF — Hidden from all Clients';
     }
   } catch (err) {
     if (typeof toast === 'function') toast(err?.message || 'Failed to update Live Access permission', 'error');
@@ -4913,7 +4935,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     }
     if (clToggle && typeof res.live_access_clients_enabled === 'boolean') {
       clToggle.checked = res.live_access_clients_enabled;
-      if (clState) clState.textContent = res.live_access_clients_enabled ? 'ON — All Clients can see Live Access' : 'OFF — Hidden from Clients';
+      if (clState) clState.textContent = res.live_access_clients_enabled ? 'ON — Clients enabled by their Agent can see Live Access' : 'OFF — Hidden from all Clients';
     }
     window.zyRenderLiveAccessTableBody();
   } catch (err) {
@@ -4936,6 +4958,7 @@ window.zyOnLiveAccessSearchInput = function () {
 window.zyRenderLiveAccessPage = async function (opts = {}) {
   const role = String(opts.role || 'owner').toLowerCase();
   const isOwner = role === 'owner' || role === 'admin';
+  const isAgent = role === 'agent';
   const c = document.getElementById('page-content');
   if (!c) return;
   if (!isOwner) {
@@ -4954,6 +4977,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
 
   window._zyLiveAccessPage = 1;
   window._zyLiveAccessLimit = 25;
+  window._zyAgentLaTab = window._zyAgentLaTab === 'clients' && isAgent ? 'clients' : 'feed';
   if (window._zyLiveAccessPollTimer) {
     clearInterval(window._zyLiveAccessPollTimer);
     window._zyLiveAccessPollTimer = null;
@@ -4977,6 +5001,16 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       </label>
     </div>` : '';
 
+  const agentTabs = isAgent ? `
+    <div class="zy-applinks-tabbar" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <button type="button" id="ag-la-tab-feed" class="zy-applinks-tab active" onclick="zySwitchAgentLiveAccessTab('feed')">
+        <i class="fas fa-tower-broadcast"></i> Live Feed
+      </button>
+      <button type="button" id="ag-la-tab-clients" class="zy-applinks-tab" onclick="zySwitchAgentLiveAccessTab('clients')">
+        <i class="fas fa-users"></i> Client Access (<span id="ag-la-cnt-clients">0/0</span>)
+      </button>
+    </div>` : '';
+
   c.innerHTML = `
     <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
       <div>
@@ -4991,32 +5025,39 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       </div>
     </div>
     ${ownerControls}
-    <div class="apx-card zy-la-card">
-      <div class="apx-card-header zy-la-head">
-        <span class="zy-la-head-title">
-          <i class="fas fa-shield-halved" style="color:#059669;margin-right:6px;"></i> Live API Messages (Masked OTP)
-        </span>
-        <input type="text" id="zy-live-access-search" class="zy-la-search" oninput="zyOnLiveAccessSearchInput()" placeholder="Search Range, CLI, or SMS…">
+    ${agentTabs}
+    <div id="zy-la-feed-panel">
+      <div class="apx-card zy-la-card">
+        <div class="apx-card-header zy-la-head">
+          <span class="zy-la-head-title">
+            <i class="fas fa-shield-halved" style="color:#059669;margin-right:6px;"></i> Live API Messages (Masked OTP)
+          </span>
+          <input type="text" id="zy-live-access-search" class="zy-la-search" oninput="zyOnLiveAccessSearchInput()" placeholder="Search Range, CLI, or SMS…">
+        </div>
+        <div class="zy-dt-wrap zy-la-tbl-wrap">
+          <table class="zy-dt zy-dt2-table data-table zy-la-table">
+            <thead>
+              <tr>
+                <th class="zy-la-th-time">Time</th>
+                <th class="zy-la-th-range">Range</th>
+                <th class="zy-la-th-cli">CLI</th>
+                <th class="zy-la-th-sms">SMS</th>
+              </tr>
+            </thead>
+            <tbody id="zy-live-access-tbody">
+              <tr><td colspan="4" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="zy-live-access-pager"></div>
       </div>
-      <div class="zy-dt-wrap zy-la-tbl-wrap">
-        <table class="zy-dt zy-dt2-table data-table zy-la-table">
-          <thead>
-            <tr>
-              <th class="zy-la-th-time">Time</th>
-              <th class="zy-la-th-range">Range</th>
-              <th class="zy-la-th-cli">CLI</th>
-              <th class="zy-la-th-sms">SMS</th>
-            </tr>
-          </thead>
-          <tbody id="zy-live-access-tbody">
-            <tr><td colspan="4" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div id="zy-live-access-pager"></div>
-    </div>`;
+    </div>
+    ${isAgent ? `<div id="zy-la-clients-panel" style="display:none;"></div>` : ''}`;
 
   await window.zyFetchLiveAccessFeed(false, 1);
+  if (isAgent) {
+    window.zyLoadAgentLiveAccessClients(false);
+  }
 
   window._zyLiveAccessPollTimer = setInterval(() => {
     if (!document.getElementById('zy-live-access-tbody')) {
@@ -5024,12 +5065,117 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       window._zyLiveAccessPollTimer = null;
       return;
     }
+    if (isAgent && window._zyAgentLaTab === 'clients') return;
     if (Number(window._zyLiveAccessPage || 1) === 1) {
       window.zyFetchLiveAccessFeed(true, 1);
     }
   }, 5000);
   if (typeof activePollers !== 'undefined' && Array.isArray(activePollers)) {
     activePollers.push(window._zyLiveAccessPollTimer);
+  }
+};
+
+window.zySwitchAgentLiveAccessTab = function (tab) {
+  window._zyAgentLaTab = tab === 'clients' ? 'clients' : 'feed';
+  const feedBtn = document.getElementById('ag-la-tab-feed');
+  const clBtn = document.getElementById('ag-la-tab-clients');
+  const feedPanel = document.getElementById('zy-la-feed-panel');
+  const clPanel = document.getElementById('zy-la-clients-panel');
+  if (feedBtn) feedBtn.classList.toggle('active', window._zyAgentLaTab === 'feed');
+  if (clBtn) clBtn.classList.toggle('active', window._zyAgentLaTab === 'clients');
+  if (feedPanel) feedPanel.style.display = window._zyAgentLaTab === 'feed' ? '' : 'none';
+  if (clPanel) clPanel.style.display = window._zyAgentLaTab === 'clients' ? '' : 'none';
+  if (window._zyAgentLaTab === 'clients') {
+    window.zyLoadAgentLiveAccessClients(true);
+  }
+};
+
+window.zyLoadAgentLiveAccessClients = async function (renderList = true) {
+  const host = document.getElementById('zy-la-clients-panel');
+  const aid = window.AGENT_ID || '';
+  if (!aid) return;
+  try {
+    const res = await apiFetch(`/api/clients?agent_id=${encodeURIComponent(aid)}&limit=500`, { silent: true }).catch(() => null);
+    const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    window._zyAgentLaClients = list;
+    const enabledCount = list.filter(x => Boolean(window.ZY_LIVE_ACCESS_CLIENTS_ENABLED && x.live_access)).length;
+    const cntEl = document.getElementById('ag-la-cnt-clients');
+    if (cntEl) cntEl.textContent = `${enabledCount}/${list.length}`;
+    if (renderList && host) {
+      window.zyRenderAgentLiveAccessClientsPanel(host, list);
+    }
+  } catch (_) {}
+};
+
+window.zyRenderAgentLiveAccessClientsPanel = function (host, list) {
+  if (!host) return;
+  const esc = (s) => (typeof window.zyEsc === 'function' ? window.zyEsc(s) : String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])));
+  const masterOn = Boolean(window.ZY_LIVE_ACCESS_CLIENTS_ENABLED);
+  const q = String(window._zyAgentLaClientSearch || '').trim().toLowerCase();
+  const sorted = (Array.isArray(list) ? list : [])
+    .filter(cl => !q || String(cl.username || '').toLowerCase().includes(q) || String(cl.full_name || '').toLowerCase().includes(q))
+    .sort((a, b) => String(a.username || '').localeCompare(String(b.username || ''), undefined, { sensitivity: 'base' }));
+  host.innerHTML = `
+    <div class="zy-card" style="padding:16px 18px;">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+        <div style="font-size:12.5px;color:var(--text-muted,#64748b);padding:9px 12px;background:var(--bg-hover,#f8fafc);border-radius:8px;flex:1;min-width:240px;">
+          <i class="fas fa-shield-halved" style="color:${masterOn ? '#059669' : '#d97706'};margin-right:6px;"></i>
+          ${masterOn
+            ? 'Choose which Clients can see <strong>Live Access</strong> in their Sidebar and Dashboard. Unselected Clients will see no trace of Live Access anywhere.'
+            : '<strong>Client Live Access is currently OFF in Owner Settings.</strong> Ask the Owner to enable Client Live Access before granting it to Clients.'}
+        </div>
+        <input type="search" class="zy-input" placeholder="Search clients…" value="${esc(window._zyAgentLaClientSearch || '')}" oninput="window._zyAgentLaClientSearch=this.value;zyRenderAgentLiveAccessClientsPanel(document.getElementById('zy-la-clients-panel'),window._zyAgentLaClients||[])" style="max-width:220px;margin:0;padding:7px 10px;">
+      </div>
+      ${!sorted.length ? `<div class="zy-empty" style="padding:28px;">No clients found.</div>` : `
+      <div class="zy-access-list">
+        ${sorted.map(cl => {
+          const savedOn = Boolean(cl.live_access);
+          const effOn = Boolean(masterOn && savedOn);
+          return `
+            <div class="zy-access-row">
+              <div>
+                <div style="font-weight:700;font-size:13px;">${esc(cl.username || '—')} <span style="font-weight:400;color:var(--text-muted,#64748b);font-size:12px;">${cl.full_name ? `· ${esc(cl.full_name)}` : ''}</span></div>
+                <div style="font-size:11.5px;color:var(--text-muted,#64748b);">Status: ${esc(cl.status || 'active')}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="badge ${effOn ? 'badge-green' : ''}" style="${effOn ? '' : 'background:var(--bg-hover,#f1f5f9);color:#64748b;'}">${effOn ? 'Visible' : (savedOn && !masterOn ? 'Paused' : 'Hidden')}</span>
+                <button type="button" class="${savedOn ? 'zy-btn-grey' : 'zy-btn-blue'}" ${!masterOn && !savedOn ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : ''} onclick="zyAgentToggleClientLiveAccess(${Number(cl.id)}, ${savedOn ? 'false' : 'true'})">
+                  <i class="fas fa-${savedOn ? 'eye-slash' : 'check'}" style="margin-right:4px;"></i>${savedOn ? 'Disable' : 'Enable'}
+                </button>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`}
+    </div>`;
+};
+
+window.zyAgentToggleClientLiveAccess = async function (clientId, enable) {
+  const res = await apiFetch(`/api/clients/${clientId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ live_access: Boolean(enable) })
+  });
+  if (res && (res.id || res.success)) {
+    if (typeof toast === 'function') {
+      toast(enable ? 'Live Access enabled for this client.' : 'Live Access hidden for this client.', 'success');
+    }
+    if (Array.isArray(window.ZY_CLIENTS)) {
+      const idx = window.ZY_CLIENTS.findIndex(x => Number(x.id) === Number(clientId));
+      if (idx !== -1) {
+        window.ZY_CLIENTS[idx].live_access = Boolean(enable);
+        window.ZY_CLIENTS[idx].effective_live_access = Boolean(window.ZY_LIVE_ACCESS_CLIENTS_ENABLED && enable);
+      }
+    }
+    if (document.getElementById('zy-la-clients-panel')) {
+      window.zyLoadAgentLiveAccessClients(true);
+    }
+    if (document.getElementById('zy-la-modal-list') && typeof window.zyRenderClientLiveAccessModalList === 'function') {
+      window.zyRenderClientLiveAccessModalList();
+    }
+    if (document.getElementById('agt-clients-table-host') && typeof window.loadPage === 'function') {
+      window.loadPage('my-clients');
+    }
+  } else if (res && res.error && typeof toast === 'function') {
+    toast(res.error, 'error');
   }
 };
 

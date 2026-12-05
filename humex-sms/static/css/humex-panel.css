@@ -8471,6 +8471,41 @@ body.dark .zy-side-logout:hover,
 .zy-crs-rate-inp.is-dirty {
   border-color: #2563eb;
 }
+.zy-crs-mode-select {
+  width: 132px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.zy-crs-mode-select.is-self {
+  border-color: #10b981;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.08);
+}
+.zy-crs-mode-select.is-request {
+  border-color: #cbd5e1;
+  color: var(--sp-text-primary, #0f172a);
+  background: var(--sp-bg-surface, #ffffff);
+}
+.zy-crs-mode-select.is-dirty {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+[data-theme="dark"] .zy-crs-mode-select.is-self,
+body.dark .zy-crs-mode-select.is-self {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.16);
+}
+[data-theme="dark"] .zy-crs-mode-select.is-request,
+body.dark .zy-crs-mode-select.is-request {
+  color: #e2e8f0;
+  border-color: #334155;
+  background: #0f172a;
+}
 .zy-crs-alert-bar {
   display: flex;
   align-items: center;
@@ -18539,6 +18574,273 @@ body.dark .zy-cl-pt-rate {
 [data-theme="dark"] .zy-cl-pt-unit,
 body.dark .zy-cl-pt-unit {
   color: #cbd5e1;
+}
+
+/* ── Compact Video-Matched Client Ranges Add Layout ── */
+.zy-cl-ranges-compact .zy-dt2-top {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 10px 12px !important;
+  border-bottom: 1px solid var(--sp-border, #e2e8f0) !important;
+}
+.zy-cl-ranges-compact .zy-search {
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 150px;
+}
+.zy-cl-ranges-compact .zy-search .zy-mag {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: auto;
+  height: auto;
+  font-size: 13px;
+  color: #64748b;
+  pointer-events: none;
+}
+.zy-cl-ranges-compact .zy-search input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px 0 32px !important;
+  border-radius: 8px;
+  border: 1.5px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-surface, #ffffff) !important;
+  color: var(--sp-text-primary, #0f172a);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.zy-cl-ranges-compact .zy-dt2-right {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.zy-cl-ranges-compact .zy-show {
+  margin-left: 0;
+}
+.zy-cl-ranges-compact .zy-dt2-table thead th {
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  padding: 9px 10px !important;
+  white-space: nowrap;
+}
+.zy-cl-ranges-compact .zy-dt2-table tbody td {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  padding: 8px 10px !important;
+  vertical-align: middle !important;
+}
+.zy-cl-ranges-compact .zy-cl-rc-rname {
+  display: inline-block;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  line-height: 1.25;
+  white-space: normal;
+  word-break: break-word;
+  max-width: 210px;
+}
+.zy-cl-ranges-compact .zy-cl-rate-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.zy-cl-ranges-compact .zy-cl-rate-plain {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.zy-cl-ranges-compact .zy-cl-rate-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+  line-height: 1;
+}
+.zy-cl-stat-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.zy-cl-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+.zy-cl-stat-pill.is-qty {
+  background: #2563eb;
+}
+.zy-cl-stat-pill.is-hold {
+  background: #475569;
+}
+.zy-cl-stat-pill.is-free {
+  background: #16a34a;
+}
+.zy-cl-stat-pill.is-empty {
+  background: #dc2626;
+  opacity: 0.85;
+}
+.zy-cl-act-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.zy-cl-ranges-compact .zy-cl-act-btn {
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 9px !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  border-radius: 6px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.zy-cl-ranges-compact .zy-cl-act-btn.is-req {
+  background: #2563eb !important;
+  border-color: #2563eb !important;
+  color: #ffffff !important;
+}
+.zy-cl-ranges-compact .zy-cl-act-btn.is-req:hover {
+  background: #1d4ed8 !important;
+}
+.zy-cl-ranges-compact .zy-cl-act-btn.is-pend {
+  background: #fffbeb !important;
+  border-color: #fde68a !important;
+  color: #b45309 !important;
+  cursor: not-allowed;
+}
+.zy-cl-ranges-compact .zy-cl-act-btn.is-muted {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+  color: #64748b !important;
+  cursor: not-allowed;
+}
+.zy-cl-ranges-compact .zy-cl-act-eye {
+  min-width: 28px !important;
+  width: 28px !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  color: #0284c7 !important;
+  border-color: #bae6fd !important;
+  background: #f0f9ff !important;
+}
+@media (max-width: 640px) {
+  .zy-cl-ranges-compact .zy-dt2-top {
+    padding: 8px 10px !important;
+  }
+  .zy-cl-ranges-compact .zy-search {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .zy-cl-ranges-compact .zy-dt2-right {
+    width: 100%;
+    justify-content: space-between !important;
+  }
+  .zy-cl-ranges-compact .zy-dt2-table thead th {
+    font-size: 11px !important;
+    padding: 7px 6px !important;
+  }
+  .zy-cl-ranges-compact .zy-dt2-table tbody td {
+    font-size: 12px !important;
+    padding: 6px 6px !important;
+  }
+  .zy-cl-ranges-compact .zy-cl-rc-rname {
+    font-size: 12px !important;
+    max-width: 118px;
+  }
+  .zy-cl-ranges-compact .zy-cl-rate-plain {
+    font-size: 11.5px;
+  }
+  .zy-cl-stat-pills {
+    gap: 2px;
+  }
+  .zy-cl-stat-pill {
+    min-width: 22px;
+    height: 21px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    border-radius: 4px;
+  }
+  .zy-cl-ranges-compact .zy-cl-act-btn {
+    min-height: 25px !important;
+    height: 25px !important;
+    padding: 0 6px !important;
+    font-size: 10.5px !important;
+    gap: 3px;
+  }
+  .zy-cl-ranges-compact .zy-cl-act-eye {
+    min-width: 25px !important;
+    width: 25px !important;
+    min-height: 25px !important;
+    height: 25px !important;
+    font-size: 10.5px !important;
+  }
+}
+[data-theme="dark"] .zy-cl-ranges-compact .zy-dt2-table thead th,
+body.dark .zy-cl-ranges-compact .zy-dt2-table thead th,
+[data-theme="dark"] .zy-cl-ranges-compact .zy-dt2-table tbody td,
+body.dark .zy-cl-ranges-compact .zy-dt2-table tbody td,
+[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-rc-rname,
+body.dark .zy-cl-ranges-compact .zy-cl-rc-rname,
+[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-rate-plain,
+body.dark .zy-cl-ranges-compact .zy-cl-rate-plain {
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-rate-sub,
+body.dark .zy-cl-ranges-compact .zy-cl-rate-sub {
+  color: #94a3b8;
+}
+[data-theme="dark"] .zy-cl-ranges-compact .zy-search input,
+body.dark .zy-cl-ranges-compact .zy-search input {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-act-btn.is-muted,
+body.dark .zy-cl-ranges-compact .zy-cl-act-btn.is-muted {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #94a3b8 !important;
+}
+[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-act-eye,
+body.dark .zy-cl-ranges-compact .zy-cl-act-eye {
+  background: rgba(14, 165, 233, 0.14) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+  color: #38bdf8 !important;
 }
 
 /* ═══ MY NUMBERS: STANDALONE FULL NUM / LOCAL NUM (HIDE PREFIX) SELECT ═══ */

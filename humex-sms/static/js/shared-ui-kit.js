@@ -285,6 +285,14 @@ function zy2Render(id) {
   host.innerHTML = `
     ${!hideInternalControls ? `
     <div class="zy-dt2-top">
+      ${t.showSearch ? `
+      <div class="zy-search">
+        <i class="fas fa-magnifying-glass zy-mag" aria-hidden="true"></i>
+        <input type="text" value="${String(t.search || '').replace(/"/g, '&quot;')}"
+               placeholder="${String(t.searchPlaceholder || 'Search...').replace(/"/g, '&quot;')}"
+               aria-label="Search table"
+               oninput="zy2Search('${id}', this.value)">
+      </div>` : ''}
       <div class="zy-dt2-right">
         <button type="button" class="zy-btn-pill zy-cols-btn" onclick="zy2Cols('${id}', this)"><i class="fas fa-columns"></i> Columns</button>
         <div class="zy-show">
@@ -847,7 +855,10 @@ window.zyResolveRangeActivePayterms = function(r) {
 window.zyOpenRequestNumbersModal = async function(rangeName, rangeId, passedPolicy, onDone, rangeObj) {
   const policy = passedPolicy || await window.zyFetchAllocPolicy();
   window._zyOnAllocModalDone = typeof onDone === 'function' ? onDone : null;
-  if (policy && policy.mode === 'self_allocate') {
+  const effMode = (rangeObj && (rangeObj.allocation_mode === 'self_allocate' || rangeObj.allocation_mode === 'request'))
+    ? rangeObj.allocation_mode
+    : (policy && policy.mode === 'self_allocate' ? 'self_allocate' : 'request');
+  if (effMode === 'self_allocate') {
     return window.zyOpenSelfAllocateModal(rangeName, rangeId, policy, onDone, rangeObj);
   }
   if (rangeObj && (rangeObj.has_pending_request || Number(rangeObj.pending_request_count || 0) > 0 || rangeObj.block_reason === 'pending_request')) {
@@ -966,7 +977,10 @@ window.zySubmitRangeRequest = async function(rangeName, rangeId) {
 window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy, onDone, rangeObj) {
   const policy = passedPolicy || await window.zyFetchAllocPolicy();
   window._zyOnAllocModalDone = typeof onDone === 'function' ? onDone : null;
-  if (policy && policy.mode === 'request') {
+  const effMode = (rangeObj && (rangeObj.allocation_mode === 'self_allocate' || rangeObj.allocation_mode === 'request'))
+    ? rangeObj.allocation_mode
+    : (policy && policy.mode === 'request' ? 'request' : 'self_allocate');
+  if (effMode === 'request') {
     return window.zyOpenRequestNumbersModal(rangeName, rangeId, policy, onDone, rangeObj);
   }
   const poolStock = rangeObj && (rangeObj.available != null || rangeObj.owner_free_count != null || rangeObj.free_count != null)
@@ -976,9 +990,9 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     if (typeof toast === 'function') toast(`No free numbers are currently available for "${rangeName}". Please choose another range or try again later.`, 'warning');
     return;
   }
-  const maxByDaily = Number(policy.daily_limit) > 0 ? Math.max(0, Number(policy.daily_remaining ?? 0)) : Infinity;
-  const maxByTotal = Number(policy.total_limit) > 0 ? Math.max(0, Number(policy.total_remaining ?? 0)) : Infinity;
   const isClientSelf = rangeObj && rangeObj.max_requestable_now != null;
+  const maxByDaily = (!isClientSelf && Number(policy.daily_limit) > 0) ? Math.max(0, Number(policy.daily_remaining ?? 0)) : Infinity;
+  const maxByTotal = (!isClientSelf && Number(policy.total_limit) > 0) ? Math.max(0, Number(policy.total_remaining ?? 0)) : Infinity;
   const rangeBatchSize = isClientSelf ? Math.max(1, Number(rangeObj.batch_size || 25)) : 10;
   const rangeMaxHold = isClientSelf ? Math.max(rangeBatchSize, Number(rangeObj.max_hold_limit || 25)) : 50;
   const rangeDailyAdds = isClientSelf ? Math.max(1, Number(rangeObj.daily_adds_limit || rangeObj.daily_request_limit || 1)) : 1;

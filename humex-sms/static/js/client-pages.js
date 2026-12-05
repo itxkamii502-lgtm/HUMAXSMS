@@ -11,18 +11,18 @@ async function pgSmsRanges() {
   const c = document.getElementById('page-content');
   zyCrumb(['SMS Module', 'Ranges Add']);
   c.innerHTML = `
-    <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
-        <div class="page-title" style="font-size:20px;font-weight:800;">
+        <div class="page-title" style="font-size:19px;font-weight:800;">
           <i class="fas fa-table-list" style="color:#0ea5e9;margin-right:6px;"></i> Ranges Add (PKR)
         </div>
-        <div class="page-subtitle" style="font-size:13.5px;font-weight:600;">
-          Agent-approved termination ranges priced in PKR. Daily additions and max holding limits are configured per range by your Agent.
+        <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
+          Agent-approved PKR ranges. Daily quota and limits appear inside each range popup.
         </div>
       </div>
     </div>
-    <div class="apx-card zy-theme-card zy-cl-ranges-zoom" style="border-radius:10px;overflow:hidden;">
-      <div class="apx-card-body" id="cl-ranges-table-host" style="padding:16px;"><div class="zy-loading">Loading termination ranges…</div></div>
+    <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact" style="border-radius:10px;overflow:hidden;">
+      <div class="apx-card-body" id="cl-ranges-table-host" style="padding:0;"><div class="zy-loading" style="padding:20px;">Loading termination ranges…</div></div>
     </div>`;
 
   try {
@@ -51,6 +51,18 @@ async function pgSmsRanges() {
     }
 
     const naHtml = `<span class="zy-na">N/A</span>`;
+    let hasAnyWeekly = false;
+    let hasAnyMonthly = false;
+
+    const fmtPkrRate = (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return '0.00';
+      const fixed4 = n.toFixed(4);
+      const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
+      const parts = trimmed.split('.');
+      if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
+      return trimmed;
+    };
 
     const rows = list.map((r, i) => {
       const rName = r.range_name || r.name || r.country || '—';
@@ -62,6 +74,8 @@ async function pgSmsRanges() {
       const clientRatePkr = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
       const hasWeekly = ptInfo.active.includes('Weekly') && (ptsPkr['Weekly'] != null || ptsPkr['7/3'] != null || clientRatePkr > 0);
       const hasMonthly = ptInfo.active.includes('Monthly') && (ptsPkr['Monthly'] != null || ptsPkr['30/5'] != null || clientRatePkr > 0);
+      if (hasWeekly) hasAnyWeekly = true;
+      if (hasMonthly) hasAnyMonthly = true;
       const weeklyRatePkr = hasWeekly ? Number(ptsPkr['Weekly'] ?? ptsPkr['7/3'] ?? clientRatePkr) : null;
       const monthlyRatePkr = hasMonthly ? Number(ptsPkr['Monthly'] ?? ptsPkr['30/5'] ?? clientRatePkr) : null;
 
@@ -81,108 +95,101 @@ async function pgSmsRanges() {
       const reqBlocked = isAdminReturnOnly || r.can_request_now === false || r.requested_today === true || r.can_request_today === false || maxReqNow <= 0 || hasPendingReq;
       const blockReason = r.block_reason || (isAdminReturnOnly ? 'admin_assigned_only' : (hasPendingReq ? 'pending_request' : (r.requested_today ? 'daily_limit' : '')));
 
-      let lockLabel = 'Daily Limit';
+      let lockShort = 'Limit';
       let lockTip = `Daily limit reached (${todayAddsUsed}/${dailyAddsLimit} additions today). Resets at 00:00 UTC (05:00 AM PKT).`;
       if (isAdminReturnOnly) {
-        lockLabel = 'Return Only';
-        lockTip = `These ${totalHeldCount} number(s) were assigned directly by Admin/Agent. Self-allocate is not enabled on this range, only date-wise Return is available.`;
+        lockShort = 'Return Only';
+        lockTip = `These ${totalHeldCount} number(s) were assigned directly by Admin/Agent. Only date-wise Return is available.`;
       } else if (blockReason === 'hold_limit') {
-        lockLabel = `Hold Full (${heldCount}/${maxHoldNums})`;
-        lockTip = `Maximum ${maxHoldNums} self-allocated active numbers held in this range. Return previous-day numbers to add more.`;
+        lockShort = 'Hold Full';
+        lockTip = `Maximum ${maxHoldNums} active numbers held in this range (${heldCount}/${maxHoldNums}). Return numbers to add more.`;
       } else if (blockReason === 'daily_limit') {
-        lockLabel = `Daily (${todayAddsUsed}/${dailyAddsLimit})`;
-        lockTip = `Daily limit reached for this range (${todayAddsUsed}/${dailyAddsLimit} additions · ${todayNums}/${dailyLimitNums} numbers today). Resets at 00:00 UTC (05:00 AM PKT).`;
+        lockShort = 'Daily Full';
+        lockTip = `Daily limit reached (${todayAddsUsed}/${dailyAddsLimit} adds · ${todayNums}/${dailyLimitNums} nums today). Resets at 00:00 UTC.`;
       } else if (blockReason === 'pending_request') {
-        lockLabel = 'Pending Approval';
+        lockShort = 'Pending';
         lockTip = 'You already have a pending request on this range. Please wait for your Agent to review it.';
       }
 
-      const quotaHtml = isAdminReturnOnly
-        ? `<div class="zy-quota-mini"><span class="zy-cl-rc-lock" style="background:#fef3c7;color:#92400e;border-color:#fde68a;" title="${zyEsc(lockTip)}"><i class="fas fa-user-shield"></i> Admin Assigned</span><div class="zy-quota-sub">${totalHeldCount} returnable by date</div></div>`
-        : (reqBlocked
-          ? `<div class="zy-quota-mini"><span class="zy-cl-rc-lock" title="${zyEsc(lockTip)}"><i class="fas ${blockReason === 'pending_request' ? 'fa-clock' : 'fa-lock'}"></i> ${zyEsc(lockLabel)}</span><div class="zy-quota-sub">Held ${heldCount}/${maxHoldNums} · Day ${todayAddsUsed}/${dailyAddsLimit}</div></div>`
-          : `<div class="zy-quota-mini"><span class="zy-cl-rc-ready"><i class="fas fa-check-circle"></i> Ready (${maxReqNow} / batch)</span><div class="zy-quota-sub">Held ${heldCount}/${maxHoldNums} · Day ${todayAddsUsed}/${dailyAddsLimit}</div></div>`);
-
       const isWn = ptInfo.isWn;
+      const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+        ? (r.allocation_mode === 'self_allocate')
+        : isSelfAlloc;
+
       let actionBtnHtml = '';
-      // Clients can Self-Allocate both Weekly and Whitenoise {W} ranges when Self-Allocate mode is active
       if (isAdminReturnOnly) {
-        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#92400e;border-color:#fde68a;background:#fffbeb;cursor:not-allowed;" disabled title="${zyEsc(lockTip)}"><i class="fas fa-user-shield"></i> Return Only</button>`;
-      } else if (isSelfAlloc) {
+        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(lockTip)}">Admin</button>`;
+      } else if (rowSelfAlloc) {
         if (reqBlocked) {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="${zyEsc(lockTip)}"><i class="fas fa-lock"></i> ${zyEsc(lockLabel)}</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(lockTip)}"><i class="fas fa-lock"></i> ${zyEsc(lockShort)}</button>`;
         } else if (roomCount <= 0) {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="No free numbers are currently available in this range."><i class="fas fa-ban"></i> Out of Stock</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="No free numbers are currently available in this range.">Out</button>`;
         } else {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Allocate</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
         }
       } else if (reqBlocked) {
         const isPend = blockReason === 'pending_request';
-        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="${isPend ? 'color:#b45309;border-color:#fde68a;background:#fffbeb;' : 'color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;'}cursor:not-allowed;" disabled title="${zyEsc(lockTip)}"><i class="fas ${isPend ? 'fa-clock' : 'fa-lock'}"></i> ${zyEsc(lockLabel)}</button>`;
+        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn ${isPend ? 'is-pend' : 'is-muted'}" disabled title="${zyEsc(lockTip)}"><i class="fas ${isPend ? 'fa-clock' : 'fa-lock'}"></i> ${zyEsc(lockShort)}</button>`;
       } else {
-        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenClientRateCardRequestModal(${i})" title="Request Numbers (up to ${maxReqNow} now)"><i class="fas fa-phone-volume"></i> Request</button>`;
+        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-req" onclick="zyOpenClientRateCardRequestModal(${i})" title="Request Numbers (up to ${maxReqNow} now)">Request</button>`;
       }
 
       const returnTip = isWn
         ? 'Submit Monthly Route {W} return request to your Agent'
         : (adminAssignedCount > 0
           ? `Return numbers from ${rName} by date (${heldCount} self-allocated, ${adminAssignedCount} admin-added)`
-          : `Return numbers from ${rName} by date`);
+          : `Return numbers from ${rName} by date (${totalHeldCount} held)`);
       const returnBtnHtml = totalHeldCount > 0
-        ? `<button type="button" class="apx-btn apx-btn-small zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>`
-        : `<button type="button" class="apx-btn apx-btn-small zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
+        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> ${totalHeldCount}</button>`
+        : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i></button>`;
 
-      const fmtPkrRate = (val) => {
-        const n = Number(val);
-        if (!Number.isFinite(n)) return '0.00';
-        const fixed4 = n.toFixed(4);
-        const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
-        const parts = trimmed.split('.');
-        if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
-        return trimmed;
-      };
-
-      const paytermUnits = [];
+      // Plain bold black rate cell (no box, no "Weekly (7/3)", no "/ SMS")
+      const rateLines = [];
       if (weeklyRatePkr !== null) {
-        paytermUnits.push(`
-          <div class="zy-cl-pt-combo is-weekly">
-            <span class="zy-cl-pt-tag"><i class="fas fa-calendar-week"></i> Weekly (7/3)</span>
-            <span class="zy-cl-pt-rate">${fmtPkrRate(weeklyRatePkr)} <span class="zy-cl-pt-unit">PKR / SMS</span></span>
-          </div>`);
+        rateLines.push(`<span class="zy-cl-rate-plain">${fmtPkrRate(weeklyRatePkr)} PKR</span>`);
       }
       if (monthlyRatePkr !== null) {
-        paytermUnits.push(`
-          <div class="zy-cl-pt-combo is-monthly">
-            <span class="zy-cl-pt-tag"><i class="fas fa-calendar-check"></i> Monthly (30/5) {W}</span>
-            <span class="zy-cl-pt-rate">${fmtPkrRate(monthlyRatePkr)} <span class="zy-cl-pt-unit">PKR / SMS</span></span>
-          </div>`);
+        rateLines.push(`<span class="zy-cl-rate-plain">${fmtPkrRate(monthlyRatePkr)} PKR</span>${weeklyRatePkr !== null ? '<span class="zy-cl-rate-sub">30/5</span>' : ''}`);
       }
-      const paytermCellHtml = paytermUnits.length
-        ? `<div class="zy-cl-pt-stack">${paytermUnits.join('')}</div>`
+      const paytermCellHtml = rateLines.length
+        ? `<div class="zy-cl-rate-stack">${rateLines.join('')}</div>`
         : naHtml;
-      const paytermSortVal = monthlyRatePkr !== null && weeklyRatePkr === null
-        ? `Monthly ${monthlyRatePkr}`
-        : (weeklyRatePkr !== null ? `Weekly ${weeklyRatePkr}` : '');
+      const rateSortVal = Number(weeklyRatePkr ?? monthlyRatePkr ?? 0);
 
-      const heldPoolHtml = isAdminReturnOnly
-        ? `<span class="monospace zy-cl-rc-hp" title="Admin/Agent Assigned: ${totalHeldCount} (Return Only)"><b style="color:#b45309;">${totalHeldCount} Admin</b></span>`
-        : `<span class="monospace zy-cl-rc-hp" title="Self-Allocated Held: ${heldCount}/${maxHoldNums}${adminAssignedCount > 0 ? ` · Admin Added (excluded from limit): ${adminAssignedCount}` : ''} · Available Pool: ${roomCount}"><b>${heldCount}/${maxHoldNums}</b>${adminAssignedCount > 0 ? ` <span style="font-size:10.5px;color:#b45309;font-weight:700;" title="Assigned directly by Admin/Agent — excluded from self-allocate limits">(+${adminAssignedCount} Adm)</span>` : ''} <span class="zy-cl-rc-dot">·</span> <span style="color:${roomCount > 0 ? '#10b981' : '#dc2626'};font-weight:800;">${roomCount.toLocaleString()}</span></span>`;
+      // 3 Compact Colored Badges: Qty (client active nums) · Hold (max hold limit) · Free (pool stock)
+      const qtyVal = isAdminReturnOnly ? totalHeldCount : heldCount;
+      const holdVal = isAdminReturnOnly ? 0 : maxHoldNums;
+      const freeVal = isAdminReturnOnly ? 0 : roomCount;
+      const qtyTip = isAdminReturnOnly
+        ? `Qty: ${totalHeldCount} Admin-assigned number(s) held (Return Only)`
+        : `Qty: ${heldCount} active number(s)${adminAssignedCount > 0 ? ` (+${adminAssignedCount} Admin-assigned)` : ''}`;
+      const holdTip = isAdminReturnOnly ? 'Hold Limit: Return Only' : `Max Hold Limit: ${maxHoldNums} numbers`;
+      const freeTip = `Free Pool Stock: ${freeVal.toLocaleString()} numbers available`;
+      const statsCellHtml = `
+        <div class="zy-cl-stat-pills">
+          <span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span>
+          <span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span>
+          <span class="zy-cl-stat-pill ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span>
+        </div>`;
 
       return [
-        { v: rName, h: `<strong class="zy-cl-rc-rname ${isWn ? 'zy-wn-range-name' : ''}">${zyEsc(rName)}</strong>` },
-        { v: paytermSortVal, h: paytermCellHtml },
-        heldPoolHtml,
-        { v: reqBlocked ? 'locked' : 'ready', h: quotaHtml },
-        { v: '', h: `<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;" onclick="zyViewClientRange(${i})" title="View Details"><i class="fas fa-eye"></i></button>
+        { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>` },
+        { v: rateSortVal, h: paytermCellHtml },
+        { v: freeVal, h: statsCellHtml },
+        { v: '', h: `<div class="zy-cl-act-row">
           ${actionBtnHtml}
           ${returnBtnHtml}
+          <button type="button" class="apx-btn apx-btn-icon apx-btn-small zy-cl-act-eye" onclick="zyViewClientRange(${i})" title="View Details & Daily Quota"><i class="fas fa-eye"></i></button>
         </div>` }
       ];
     });
 
+    const payColHeader = (hasAnyMonthly && !hasAnyWeekly) ? '30/5' : '7/3';
     host.innerHTML = zyDT2('dt-cl-ranges', {
-      cols: ['Range', 'Payterm', 'Held / Pool', 'Today Quota', 'Actions'],
+      cols: ['Range', payColHeader, 'Qty / Hold / Free', 'Action'],
+      sortKeys: ['range', 'rate', 'free', null],
+      showSearch: true,
+      searchPlaceholder: 'Search range name...',
       rows
     });
     zy2Render('dt-cl-ranges');
@@ -198,6 +205,9 @@ window.zyOpenClientRateCardRequestModal = function(i) {
   if (!r) return;
   const rName = r.range_name || r.name || r.country || 'Range';
   const rId = r.range_id || r.id;
+  if (r.allocation_mode === 'self_allocate' && typeof window.zyOpenSelfAllocateModal === 'function') {
+    return window.zyOpenSelfAllocateModal(rName, rId, window._zyClPolicy, pgSmsRanges, r);
+  }
   const clientRatePkr = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
   const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25) || 25));
   const dailyAddsLimit = Math.max(1, Number(r.daily_adds_limit || r.daily_request_limit || 1));
@@ -371,6 +381,9 @@ function zyViewClientRange(i) {
   const todayNums = Number(r.today_numbers || 0);
   const reqBlocked = isAdminReturnOnly || r.can_request_now === false || r.requested_today === true || r.can_request_today === false;
   const roomCount = Math.max(0, Number(r.available || 0));
+  const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+    ? (r.allocation_mode === 'self_allocate')
+    : Boolean(window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate');
   const naCell = `<span class="zy-na">N/A</span>`;
 
   zyModal(`Range Specification: ${zyEsc(rName)}`, `
@@ -396,7 +409,8 @@ function zyViewClientRange(i) {
           <div><span style="color:#64748b;">Status:</span> ${r.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-red">Inactive</span>'}</div>
           ${isAdminReturnOnly
             ? `<div><span style="color:#64748b;">Mode:</span> <b style="color:#b45309;">Admin Assigned (Return Only)</b></div>`
-            : `<div><span style="color:#64748b;">Batch Size:</span> <b>${batchSize} numbers</b></div>
+            : `<div><span style="color:#64748b;">Add Mode:</span> <b>${rowSelfAlloc ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)'}</b></div>
+               <div><span style="color:#64748b;">Batch Size:</span> <b>${batchSize} numbers</b></div>
                <div><span style="color:#64748b;">Daily Limit:</span> <b>${todayAddsUsed}/${dailyAddsLimit} adds (${todayNums}/${dailyLimitNums} nums)</b></div>
                <div><span style="color:#64748b;">Max Hold (Self-Alloc):</span> <b>${heldCount} / ${maxHoldNums} active</b></div>`}
           ${adminAssignedCount > 0 ? `<div><span style="color:#64748b;">Admin Assigned:</span> <b style="color:#b45309;">${adminAssignedCount} numbers</b> <small style="color:#64748b;">(not counted in limit)</small></div>` : ''}
@@ -428,7 +442,7 @@ function zyViewClientRange(i) {
      ${totalHeldCount > 0 ? `<button class="zy-btn-grey" style="color:#dc2626;border-color:#fecaca;" onclick="closeModal();zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>` : ''}
      ${isAdminReturnOnly
        ? ''
-       : ((window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate')
+       : (rowSelfAlloc
          ? (reqBlocked
            ? `<button class="zy-btn-grey" disabled><i class="fas fa-lock"></i> Limit Reached</button>`
            : `<button class="zy-btn-blue" onclick="closeModal();zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])"><i class="fas fa-bolt"></i> Self-Allocate Numbers</button>`)

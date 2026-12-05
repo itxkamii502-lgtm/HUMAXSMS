@@ -1648,17 +1648,18 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('all')")
   );
 
-  assertCheck('Refinement 13c: Client Ranges Add uses 10% zoomed unified Payterm+PKR/SMS column (Allowed Batch hidden), Held/Pool, Today Quota, and My Numbers Display Full/Local toggle across all panels',
-    speedClientPagesJs.includes('Weekly (7/3)') &&
+  assertCheck('Refinement 13c: Client Ranges Add uses compact 4-column layout (Range, 7/3 PKR, Qty/Hold/Free pills, Action, Search) and My Numbers Display Full/Local toggle across all panels',
     !speedClientPagesJs.includes('Biweekly (15/3)') &&
+    speedClientPagesJs.includes('Weekly (7/3)') &&
     speedClientPagesJs.includes('Monthly (30/5) {W}') &&
     speedClientPagesJs.includes('zy-wn-route-tag') &&
     speedClientPagesJs.includes('num-route-type') &&
-    speedClientPagesJs.includes('Held / Pool') &&
-    speedClientPagesJs.includes('PKR / SMS') &&
-    speedClientPagesJs.includes('zy-cl-ranges-zoom') &&
+    speedClientPagesJs.includes('Qty / Hold / Free') &&
+    speedClientPagesJs.includes('zy-cl-stat-pill') &&
+    speedClientPagesJs.includes('zy-cl-ranges-compact') &&
+    speedClientPagesJs.includes('showSearch: true') &&
     !speedClientPagesJs.includes("'Allowed Batch'") &&
-    speedClientPagesJs.includes('Today Quota') &&
+    !speedClientPagesJs.includes("'Today Quota'") &&
     speedClientPagesJs.includes('payterms_pkr') &&
     speedClientPagesJs.includes('Payterms Rate Card (PKR)') &&
     speedClientPagesJs.includes('zyRenderMyNumDisplayControl') &&

@@ -2848,6 +2848,31 @@ function resolveRangeClientLimits(acr, opts = {}) {
   };
 }
 
+function normalizeRangeAllocationMode(val) {
+  if (val === undefined || val === null) return null;
+  const clean = String(val).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!clean) return null;
+  if (clean === 'self_allocate' || clean === 'self') return 'self_allocate';
+  if (clean === 'request') return 'request';
+  return null;
+}
+
+function resolveRangeAllocationMode(acr, fallbackMode = 'request') {
+  const explicit = acr ? normalizeRangeAllocationMode(acr.allocation_mode) : null;
+  if (explicit) return explicit;
+  return fallbackMode === 'self_allocate' ? 'self_allocate' : 'request';
+}
+
+function resolveClientDefaultAllocMode(userObj) {
+  const settings = readDb('settings') || {};
+  const defaultMode = settings.client_alloc_mode === 'self_allocate' ? 'self_allocate' : 'request';
+  if (!userObj || !userObj.id) return defaultMode;
+  const clients = readDb('clients') || [];
+  const cl = clients.find(c => Number(c.id) === Number(userObj.id)) || userObj;
+  const acctMode = cl.alloc_mode === 'self_allocate' || cl.alloc_mode === 'request' ? cl.alloc_mode : null;
+  return acctMode || defaultMode;
+}
+
 function getTodayUtcDateKey() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -10549,6 +10574,8 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
   const acrList = getAgentClientRates(agentId);
   const fx = getUsdToPkrRate();
   const weeklyStats = getAgentClientWeeklyPkrStats(agentId);
+  const settings = readDb('settings') || {};
+  const defaultClientAllocMode = settings.client_alloc_mode === 'self_allocate' ? 'self_allocate' : 'request';
 
   const items = ranges.map(r => {
     const rangeName = r.range_name || r.name || r.country || 'Range';
@@ -10574,6 +10601,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     ).length;
 
     const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
+    const allocationMode = resolveRangeAllocationMode(acr, defaultClientAllocMode);
     return {
       range_id: r.id,
       range_name: rangeName,
@@ -10596,6 +10624,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
       margin_pkr: marginPkr,
       published: acr ? acr.published !== false : false,
       configured: isConfigured,
+      allocation_mode: allocationMode,
       batch_size: lim.batch_size,
       allowed_quantities: lim.allowed_quantities,
       daily_request_limit: lim.daily_request_limit,
@@ -10830,6 +10859,15 @@ function handleSaveAgentClientRates(req, res) {
     const rName = rng.range_name || rng.name || rng.country || 'Range';
 
     const existingIdx = allRates.findIndex(x => x && Number(x.agent_id) === agentId && Number(x.range_id) === Number(rng.id));
+    let effAllocMode = existingIdx !== -1 ? normalizeRangeAllocationMode(allRates[existingIdx].allocation_mode) : null;
+    if (raw.allocation_mode !== undefined && raw.allocation_mode !== null && String(raw.allocation_mode).trim() !== '') {
+      const parsedAllocMode = normalizeRangeAllocationMode(raw.allocation_mode);
+      if (!parsedAllocMode) {
+        return res.status(400).json({ error: `Invalid allocation_mode for "${rName}". Must be "request" or "self_allocate".` });
+      }
+      effAllocMode = parsedAllocMode;
+    }
+
     const rec = {
       id: existingIdx !== -1 ? allRates[existingIdx].id : nextId(allRates, 'agent_client_rates'),
       agent_id: agentId,
@@ -10842,6 +10880,7 @@ function handleSaveAgentClientRates(req, res) {
       allowed_quantities: allowedQty,
       daily_request_limit: dailyLimit,
       max_hold_limit: maxHoldLimit,
+      ...(effAllocMode ? { allocation_mode: effAllocMode } : {}),
       published,
       fx_usd_to_pkr_at_save: fx,
       updated_at: nowIso,
@@ -12186,6 +12225,9 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
   const allHistory = readDb('allocation_history') || [];
   const acrList = targetAgentId ? getAgentClientRates(targetAgentId) : [];
   const fx = getUsdToPkrRate();
+  const fallbackClientAllocMode = role === 'client'
+    ? resolveClientDefaultAllocMode(sessionUser)
+    : ((readDb('settings') || {}).client_alloc_mode === 'self_allocate' ? 'self_allocate' : 'request');
 
   const card = [];
   for (const r of ranges) {
@@ -12194,6 +12236,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     const ptInfo = resolveRangeActivePayterms(r, isWnRng);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
+    const effectiveRangeAllocMode = resolveRangeAllocationMode(acr, fallbackClientAllocMode);
     const isPublishedForClient = Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
     if (!isPublishedForClient) {
       // If Agent/Admin manually assigned numbers in an unpublished range to this Client,
@@ -12229,6 +12272,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
         rate: fallbackRatePkr,
         payout: fallbackRatePkr,
         client_rate_pkr: fallbackRatePkr,
+        allocation_mode: effectiveRangeAllocMode,
         allowed_quantities: [],
         batch_size: CLIENT_RANGE_DEFAULT_BATCH_SIZE,
         daily_request_limit: 0,
@@ -12337,6 +12381,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
       rate: baseClientPkr,
       payout: baseClientPkr,
       client_rate_pkr: baseClientPkr,
+      allocation_mode: effectiveRangeAllocMode,
       allowed_quantities: allowedQty,
       ...quota,
       requests_today: quota.today_numbers,
@@ -20584,7 +20629,7 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
     }
 
     const policy = resolveAllocationPolicy(sessionUser);
-    if (!isOwner && policy.mode !== 'self_allocate') {
+    if (!isOwner && !isClient && policy.mode !== 'self_allocate') {
       return res.status(403).json({ error: 'Self-allocate is disabled for your account. Please use Number Request instead.' });
     }
 
@@ -20637,6 +20682,12 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       const acr = clAgentId ? findAgentClientRate(clAgentId, effRid, effRname) : null;
       if (clAgentId && (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0))) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
+      }
+      const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
+      if (effectiveRangeMode !== 'self_allocate') {
+        return res.status(403).json({
+          error: `Self-allocate is disabled for "${effRname || 'this range'}". Please use Number Request instead.`
+        });
       }
       const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
       const quota = getClientRangeQuota(sessionUser.id, effRid, effRname, { numbers, agentId: clAgentId }, lim);
@@ -22174,7 +22225,7 @@ function handleCreateNumberRequest(req, res) {
     }
 
     const policy = resolveAllocationPolicy(sessionUser);
-    if (!isOwner && policy.mode !== 'request') {
+    if (!isOwner && !isClient && policy.mode !== 'request') {
       return res.status(403).json({ error: 'Number Request mode is disabled for your account. Use Self-Allocate instead.' });
     }
 
@@ -22235,6 +22286,12 @@ function handleCreateNumberRequest(req, res) {
       const acr = effectiveAgentId ? findAgentClientRate(effectiveAgentId, resolvedRangeId, resolvedRangeName) : null;
       if (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0)) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
+      }
+      const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
+      if (effectiveRangeMode !== 'request') {
+        return res.status(403).json({
+          error: `Number Request is disabled for "${resolvedRangeName}". Please use Self-Allocate instead.`
+        });
       }
       const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
       if (qty > lim.batch_size) {

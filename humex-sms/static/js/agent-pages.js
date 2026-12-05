@@ -512,12 +512,14 @@ function zyCrsGetRowDraft(r) {
   const baseBatch = Math.max(1, parseInt(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25), 10) || 25);
   const baseDaily = Math.max(1, parseInt(r.daily_request_limit, 10) || 1);
   const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 25));
+  const baseAllocMode = r.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
   return dirty || {
     client_rate_pkr: r.client_rate_pkr != null ? String(r.client_rate_pkr) : '',
     batch_size: baseBatch,
     allowed_quantities: [baseBatch],
     daily_request_limit: baseDaily,
-    max_hold_limit: baseMaxHold
+    max_hold_limit: baseMaxHold,
+    allocation_mode: baseAllocMode
   };
 }
 
@@ -529,12 +531,14 @@ function zyCrsEnsureDirty(rangeId) {
     const baseBatch = Math.max(1, parseInt(base.batch_size || (Array.isArray(base.allowed_quantities) ? base.allowed_quantities[0] : 25), 10) || 25);
     const baseDaily = Math.max(1, parseInt(base.daily_request_limit, 10) || 1);
     const baseMaxHold = Math.max(baseBatch, parseInt(base.max_hold_limit, 10) || Math.max(baseBatch, 25));
+    const baseAllocMode = base.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     st.dirty[rangeId] = {
       client_rate_pkr: base.client_rate_pkr != null ? String(base.client_rate_pkr) : '',
       batch_size: baseBatch,
       allowed_quantities: [baseBatch],
       daily_request_limit: baseDaily,
-      max_hold_limit: baseMaxHold
+      max_hold_limit: baseMaxHold,
+      allocation_mode: baseAllocMode
     };
   }
   return st.dirty[rangeId];
@@ -610,6 +614,23 @@ window.zyCrsOnMaxHoldInput = function(rangeId, inpEl) {
   zyCrsSyncSaveAllBtn();
 };
 
+window.zyCrsOnAllocModeChange = function(rangeId, val, selEl) {
+  const draft = zyCrsEnsureDirty(rangeId);
+  if (!draft) return;
+  const mode = val === 'self_allocate' ? 'self_allocate' : 'request';
+  draft.allocation_mode = mode;
+  if (selEl) {
+    selEl.classList.add('is-dirty');
+    selEl.classList.toggle('is-self', mode === 'self_allocate');
+    selEl.classList.toggle('is-request', mode !== 'self_allocate');
+  }
+  const hintEl = document.getElementById(`crs-mode-hint-${rangeId}`);
+  if (hintEl) {
+    hintEl.textContent = mode === 'self_allocate' ? 'Instant pool add' : 'Agent approval';
+  }
+  zyCrsSyncSaveAllBtn();
+};
+
 function zyCrsRenderTable() {
   const host = document.getElementById('crs-table-host');
   if (!host) return;
@@ -646,6 +667,7 @@ function zyCrsRenderTable() {
             <th>Batch Size</th>
             <th>Daily Limit</th>
             <th>Max Hold / Client</th>
+            <th>Client Mode</th>
             <th>Status</th>
             <th style="text-align:right;">Actions</th>
           </tr>
@@ -705,6 +727,18 @@ function zyCrsRenderTable() {
                          title="Maximum active numbers 1 client can hold in this range (default 25, e.g. 50 or 100)"
                          oninput="zyCrsOnMaxHoldInput(${Number(r.range_id)}, this)">
                   <div style="font-size:10.5px;color:var(--sp-text-muted);margin-top:2px;">max / client</div>
+                </td>
+                <td>
+                  <select id="crs-mode-${r.range_id}"
+                          class="zy-input zy-crs-mode-select ${draft.allocation_mode === 'self_allocate' ? 'is-self' : 'is-request'} ${isDirty ? 'is-dirty' : ''}"
+                          title="Choose whether Clients Self-Allocate instantly or submit a Request on this range"
+                          onchange="zyCrsOnAllocModeChange(${Number(r.range_id)}, this.value, this)">
+                    <option value="request" ${draft.allocation_mode !== 'self_allocate' ? 'selected' : ''}>Request</option>
+                    <option value="self_allocate" ${draft.allocation_mode === 'self_allocate' ? 'selected' : ''}>Self-Allocate</option>
+                  </select>
+                  <div id="crs-mode-hint-${r.range_id}" style="font-size:10.5px;color:var(--sp-text-muted);margin-top:2px;">
+                    ${draft.allocation_mode === 'self_allocate' ? 'Instant pool add' : 'Agent approval'}
+                  </div>
                 </td>
                 <td>
                   ${statusText}
@@ -768,6 +802,7 @@ window.zyCrsViewRangeSpec = function(rangeId) {
         </h5>
         <div style="font-size:12px;line-height:22px;">
           <div><span style="color:#64748b;">Client Visibility:</span> ${r.configured ? '<span class="badge badge-green">Published</span>' : '<span class="badge badge-yellow">Pending Setup</span>'}</div>
+          <div><span style="color:#64748b;">Client Add Mode:</span> <b>${draft.allocation_mode === 'self_allocate' ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)'}</b></div>
           <div><span style="color:#64748b;">Batch Size:</span> <b>${batchSize} numbers</b></div>
           <div><span style="color:#64748b;">Daily Limit:</span> <b>${dailyAdds} add(s) / day (${batchSize * dailyAdds} nums/day)</b></div>
           <div><span style="color:#64748b;">Max Hold / Client:</span> <b>${maxHold} active numbers</b></div>
@@ -1114,6 +1149,7 @@ window.zyCrsSaveRow = async function(rangeId) {
   const batchSize = Math.min(1000, Math.max(1, parseInt(draft.batch_size, 10) || 25));
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
   const maxHold = Math.min(5000, Math.max(batchSize, parseInt(draft.max_hold_limit, 10) || batchSize));
+  const allocMode = draft.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
   const basePayload = {
     range_id: Number(rangeId),
     client_rate_pkr: pkr,
@@ -1121,6 +1157,7 @@ window.zyCrsSaveRow = async function(rangeId) {
     allowed_quantities: [batchSize],
     daily_request_limit: dailyLimit,
     max_hold_limit: maxHold,
+    allocation_mode: allocMode,
     published: true
   };
   const alreadySet = Boolean(r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0));
@@ -1129,7 +1166,7 @@ window.zyCrsSaveRow = async function(rangeId) {
     const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
     if (!res) return false;
     delete st.dirty[rangeId];
-    toast(`Saved ${r.range_name} (Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})`, 'success');
+    toast(`Saved ${r.range_name} (Mode: ${allocMode === 'self_allocate' ? 'Self-Allocate' : 'Request'}, Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})`, 'success');
     await zyCrsReload(true);
     return true;
   };
@@ -1168,6 +1205,7 @@ window.zyCrsSaveAllModified = async function() {
     const batchSize = Math.min(1000, Math.max(1, parseInt(d.batch_size, 10) || 25));
     const dailyLimit = Math.min(50, Math.max(1, parseInt(d.daily_request_limit, 10) || 1));
     const maxHold = Math.min(5000, Math.max(batchSize, parseInt(d.max_hold_limit, 10) || batchSize));
+    const allocMode = d.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     items.push({
       range_id: rid,
       client_rate_pkr: pkr,
@@ -1175,6 +1213,7 @@ window.zyCrsSaveAllModified = async function() {
       allowed_quantities: [batchSize],
       daily_request_limit: dailyLimit,
       max_hold_limit: maxHold,
+      allocation_mode: allocMode,
       published: true
     });
   }

@@ -51,8 +51,10 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 18px;
   background-color: #0f295c;
   background-image:
     radial-gradient(circle at 18% 14%, rgba(56, 189, 248, 0.22) 0%, transparent 42%),
@@ -340,6 +342,23 @@ body {
     margin-bottom: 18px;
   }
 }
+.login-footer-blessing {
+  position: relative;
+  z-index: 1;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #0f172a;
+  text-align: center;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.78);
+  user-select: none;
+}
+@media (max-width: 640px) {
+  .login-footer-blessing {
+    margin-top: 32px;
+    padding-bottom: 10px;
+  }
+}
 </style>
 </head>
 <body>
@@ -389,6 +408,8 @@ body {
 
   </form>
 </main>
+
+<div class="login-footer-blessing">Alhumdulilah ❣️</div>
 
 <script>
 // Synchronous instant brand load (zero lag / zero flash)

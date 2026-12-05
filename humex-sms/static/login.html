@@ -383,34 +383,43 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.9);
   box-shadow: 0 8px 22px rgba(14, 165, 233, 0.38);
   will-change: transform, opacity;
-  animation: blessingBubbleFloat 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: blessingBubbleFloat 1.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 @keyframes blessingBubbleFloat {
   0% {
     opacity: 0;
-    transform: translate(-50%, -10px) scale(0.55);
+    transform: translate(-50%, -8px) scale(0.6);
   }
-  12% {
+  15% {
     opacity: 1;
-    transform: translate(-50%, -34px) scale(1.12);
+    transform: translate(-50%, -44px) scale(1.14);
   }
-  26% {
+  45% {
     opacity: 1;
-    transform: translate(calc(-50% + var(--drift, 0px)), -58px) scale(1);
+    transform: translate(calc(-50% + var(--drift, 0px)), -118px) scale(1.02);
   }
-  75% {
-    opacity: 0.92;
-    transform: translate(calc(-50% + var(--drift, 0px)), -132px) scale(0.98);
+  80% {
+    opacity: 0.85;
+    transform: translate(calc(-50% + var(--drift, 0px)), -190px) scale(0.95);
   }
   100% {
     opacity: 0;
-    transform: translate(calc(-50% + var(--drift, 0px)), -170px) scale(0.82);
+    transform: translate(calc(-50% + var(--drift, 0px)), -235px) scale(0.8);
   }
 }
 @media (max-width: 640px) {
+  body {
+    padding: 16px 12px max(10px, env(safe-area-inset-bottom));
+    justify-content: flex-start;
+    gap: 12px;
+  }
+  .login-card {
+    margin-top: auto;
+    margin-bottom: auto;
+  }
   .login-footer-blessing {
-    margin-top: 24px;
-    padding-bottom: 12px;
+    margin-top: 0;
+    padding: 8px 22px 4px;
   }
 }
 </style>
@@ -667,7 +676,7 @@ loginForm.addEventListener('submit', async (e) => {
   const tapEl = document.getElementById('blessingTapBtn');
   if (!tapEl) return;
   const RESET_MS = 5000;
-  const BUBBLE_MS = 3000;
+  const BUBBLE_MS = 1500;
   let count = 0;
   let lastTapAt = 0;
   let resetTimer = null;

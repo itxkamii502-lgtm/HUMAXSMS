@@ -120,16 +120,18 @@ async function pgSmsRanges() {
       if (isAdminReturnOnly) {
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(lockTip)}">Admin</button>`;
       } else if (rowSelfAlloc) {
-        if (reqBlocked) {
+        if (reqBlocked && (blockReason === 'hold_limit' || blockReason === 'daily_limit' || blockReason === 'pending_request')) {
           actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(lockTip)}"><i class="fas fa-lock"></i> ${zyEsc(lockShort)}</button>`;
         } else if (roomCount <= 0) {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="No free numbers are currently available in this range.">Out</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers in pool right now.">Not Available</button>`;
         } else {
           actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
         }
       } else if (reqBlocked) {
         const isPend = blockReason === 'pending_request';
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn ${isPend ? 'is-pend' : 'is-muted'}" disabled title="${zyEsc(lockTip)}"><i class="fas ${isPend ? 'fa-clock' : 'fa-lock'}"></i> ${zyEsc(lockShort)}</button>`;
+      } else if (roomCount <= 0) {
+        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers in pool right now.">Not Available</button>`;
       } else {
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-req" onclick="zyOpenClientRateCardRequestModal(${i})" title="Request Numbers (up to ${maxReqNow} now)">Request</button>`;
       }
@@ -140,8 +142,8 @@ async function pgSmsRanges() {
           ? `Return numbers from ${rName} by date (${heldCount} self-allocated, ${adminAssignedCount} admin-added)`
           : `Return numbers from ${rName} by date (${totalHeldCount} held)`);
       const returnBtnHtml = totalHeldCount > 0
-        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> ${totalHeldCount}</button>`
-        : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i></button>`;
+        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>`
+        : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
 
       // Plain bold black rate cell (no box, no "Weekly (7/3)", no "/ SMS")
       const rateLines = [];
@@ -156,7 +158,7 @@ async function pgSmsRanges() {
         : naHtml;
       const rateSortVal = Number(weeklyRatePkr ?? monthlyRatePkr ?? 0);
 
-      // 3 Compact Colored Badges: Qty (client active nums) · Hold (max hold limit) · Free (pool stock)
+      // 3 Uniform Separate Columns: Qty · Hold · Free
       const qtyVal = isAdminReturnOnly ? totalHeldCount : heldCount;
       const holdVal = isAdminReturnOnly ? 0 : maxHoldNums;
       const freeVal = isAdminReturnOnly ? 0 : roomCount;
@@ -165,29 +167,27 @@ async function pgSmsRanges() {
         : `Qty: ${heldCount} active number(s)${adminAssignedCount > 0 ? ` (+${adminAssignedCount} Admin-assigned)` : ''}`;
       const holdTip = isAdminReturnOnly ? 'Hold Limit: Return Only' : `Max Hold Limit: ${maxHoldNums} numbers`;
       const freeTip = `Free Pool Stock: ${freeVal.toLocaleString()} numbers available`;
-      const statsCellHtml = `
-        <div class="zy-cl-stat-pills">
-          <span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span>
-          <span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span>
-          <span class="zy-cl-stat-pill ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span>
-        </div>`;
+      const qtyCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span></div>`;
+      const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
+      const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
 
       return [
         { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>` },
         { v: rateSortVal, h: paytermCellHtml },
-        { v: freeVal, h: statsCellHtml },
+        { v: qtyVal, h: qtyCellHtml },
+        { v: holdVal, h: holdCellHtml },
+        { v: freeVal, h: freeCellHtml },
         { v: '', h: `<div class="zy-cl-act-row">
           ${actionBtnHtml}
           ${returnBtnHtml}
-          <button type="button" class="apx-btn apx-btn-icon apx-btn-small zy-cl-act-eye" onclick="zyViewClientRange(${i})" title="View Details & Daily Quota"><i class="fas fa-eye"></i></button>
         </div>` }
       ];
     });
 
     const payColHeader = (hasAnyMonthly && !hasAnyWeekly) ? '30/5' : '7/3';
     host.innerHTML = zyDT2('dt-cl-ranges', {
-      cols: ['Range', payColHeader, 'Qty / Hold / Free', 'Action'],
-      sortKeys: ['range', 'rate', 'free', null],
+      cols: ['Range', payColHeader, 'Qty', 'Hold', 'Free', 'Action'],
+      sortKeys: ['range', 'rate', 'qty', 'hold', 'free', null],
       showSearch: true,
       searchPlaceholder: 'Search range name...',
       rows

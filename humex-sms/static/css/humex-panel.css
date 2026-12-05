@@ -18632,14 +18632,30 @@ body.dark .zy-cl-pt-unit {
   font-size: 12px !important;
   font-weight: 800 !important;
   color: #0f172a !important;
-  padding: 9px 10px !important;
+  padding: 9px 8px !important;
+  white-space: nowrap;
+}
+.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(3),
+.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(4),
+.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(5),
+.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(3),
+.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(4),
+.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(5) {
+  text-align: center !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+  width: 66px;
+}
+.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(6),
+.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(6) {
+  width: 212px;
   white-space: nowrap;
 }
 .zy-cl-ranges-compact .zy-dt2-table tbody td {
   font-size: 13px !important;
   font-weight: 700 !important;
   color: #0f172a !important;
-  padding: 8px 10px !important;
+  padding: 8px 8px !important;
   vertical-align: middle !important;
 }
 .zy-cl-ranges-compact .zy-cl-rc-rname {
@@ -18672,19 +18688,20 @@ body.dark .zy-cl-pt-unit {
   color: #475569;
   line-height: 1;
 }
-.zy-cl-stat-pills {
-  display: inline-flex;
+.zy-cl-stat-cell {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: nowrap;
+  justify-content: center;
+  width: 100%;
 }
 .zy-cl-stat-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 24px;
-  padding: 0 7px;
+  width: 50px;
+  min-width: 50px;
+  height: 25px;
+  padding: 0 5px;
   border-radius: 6px;
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
@@ -18693,6 +18710,11 @@ body.dark .zy-cl-pt-unit {
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
+  box-sizing: border-box;
+}
+.zy-cl-stat-pill.is-free-col {
+  width: 58px;
+  min-width: 58px;
 }
 .zy-cl-stat-pill.is-qty {
   background: #2563eb;
@@ -18708,17 +18730,18 @@ body.dark .zy-cl-pt-unit {
   opacity: 0.85;
 }
 .zy-cl-act-row {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 108px 86px;
   align-items: center;
-  gap: 4px;
-  flex-wrap: nowrap;
+  gap: 6px;
   white-space: nowrap;
 }
 .zy-cl-ranges-compact .zy-cl-act-btn {
+  width: 100% !important;
   min-height: 28px !important;
   height: 28px !important;
-  padding: 0 9px !important;
-  font-size: 11.5px !important;
+  padding: 0 7px !important;
+  font-size: 11px !important;
   font-weight: 800 !important;
   border-radius: 6px !important;
   display: inline-flex;
@@ -18726,6 +18749,7 @@ body.dark .zy-cl-pt-unit {
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 .zy-cl-ranges-compact .zy-cl-act-btn.is-req {
   background: #2563eb !important;
@@ -18747,17 +18771,6 @@ body.dark .zy-cl-pt-unit {
   color: #64748b !important;
   cursor: not-allowed;
 }
-.zy-cl-ranges-compact .zy-cl-act-eye {
-  min-width: 28px !important;
-  width: 28px !important;
-  min-height: 28px !important;
-  height: 28px !important;
-  padding: 0 !important;
-  border-radius: 6px !important;
-  color: #0284c7 !important;
-  border-color: #bae6fd !important;
-  background: #f0f9ff !important;
-}
 @media (max-width: 640px) {
   .zy-cl-ranges-compact .zy-dt2-top {
     padding: 8px 10px !important;
@@ -18772,42 +18785,55 @@ body.dark .zy-cl-pt-unit {
   }
   .zy-cl-ranges-compact .zy-dt2-table thead th {
     font-size: 11px !important;
-    padding: 7px 6px !important;
+    padding: 7px 5px !important;
   }
   .zy-cl-ranges-compact .zy-dt2-table tbody td {
     font-size: 12px !important;
-    padding: 6px 6px !important;
+    padding: 6px 5px !important;
+  }
+  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(3),
+  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(4),
+  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(5),
+  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(3),
+  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(4),
+  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(5) {
+    width: 48px;
+    padding-left: 3px !important;
+    padding-right: 3px !important;
+  }
+  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(6),
+  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(6) {
+    width: 170px;
   }
   .zy-cl-ranges-compact .zy-cl-rc-rname {
     font-size: 12px !important;
-    max-width: 118px;
+    max-width: 112px;
   }
   .zy-cl-ranges-compact .zy-cl-rate-plain {
-    font-size: 11.5px;
-  }
-  .zy-cl-stat-pills {
-    gap: 2px;
+    font-size: 11px;
   }
   .zy-cl-stat-pill {
-    min-width: 22px;
-    height: 21px;
-    padding: 0 4px;
+    width: 40px;
+    min-width: 40px;
+    height: 22px;
+    padding: 0 3px;
     font-size: 10.5px;
-    border-radius: 4px;
+    border-radius: 5px;
+  }
+  .zy-cl-stat-pill.is-free-col {
+    width: 46px;
+    min-width: 46px;
+  }
+  .zy-cl-act-row {
+    grid-template-columns: 90px 72px;
+    gap: 4px;
   }
   .zy-cl-ranges-compact .zy-cl-act-btn {
     min-height: 25px !important;
     height: 25px !important;
-    padding: 0 6px !important;
-    font-size: 10.5px !important;
+    padding: 0 5px !important;
+    font-size: 10px !important;
     gap: 3px;
-  }
-  .zy-cl-ranges-compact .zy-cl-act-eye {
-    min-width: 25px !important;
-    width: 25px !important;
-    min-height: 25px !important;
-    height: 25px !important;
-    font-size: 10.5px !important;
   }
 }
 [data-theme="dark"] .zy-cl-ranges-compact .zy-dt2-table thead th,
@@ -18835,12 +18861,6 @@ body.dark .zy-cl-ranges-compact .zy-cl-act-btn.is-muted {
   background: #1e293b !important;
   border-color: #334155 !important;
   color: #94a3b8 !important;
-}
-[data-theme="dark"] .zy-cl-ranges-compact .zy-cl-act-eye,
-body.dark .zy-cl-ranges-compact .zy-cl-act-eye {
-  background: rgba(14, 165, 233, 0.14) !important;
-  border-color: rgba(56, 189, 248, 0.35) !important;
-  color: #38bdf8 !important;
 }
 
 /* ═══ MY NUMBERS: STANDALONE FULL NUM / LOCAL NUM (HIDE PREFIX) SELECT ═══ */

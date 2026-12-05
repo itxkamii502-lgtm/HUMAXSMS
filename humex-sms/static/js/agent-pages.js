@@ -22,18 +22,18 @@ async function pgSmsRanges() {
   const c = document.getElementById('page-content');
   zyCrumb(['SMS Module', 'Ranges Add']);
   c.innerHTML = `
-    <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
-        <div class="page-title" style="font-size:18px;font-weight:800;">
+        <div class="page-title" style="font-size:19px;font-weight:800;">
           <i class="fas fa-table-list" style="color:#0ea5e9;margin-right:6px;"></i> Ranges Add
         </div>
-        <div class="page-subtitle" style="font-size:12.5px;">
-          Master catalog of available termination ranges, payout rates, and real-time numbers room.
+        <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
+          Master catalog of available termination ranges, payout rates, and real-time pool stock.
         </div>
       </div>
     </div>
-    <div class="apx-card zy-theme-card" style="border-radius:10px;overflow:hidden;">
-      <div class="apx-card-body" id="agt-ranges-table-host" style="padding:14px;"><div class="zy-loading">Loading termination ranges…</div></div>
+    <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact" style="border-radius:10px;overflow:hidden;">
+      <div class="apx-card-body" id="agt-ranges-table-host" style="padding:0;"><div class="zy-loading" style="padding:20px;">Loading termination ranges…</div></div>
     </div>`;
 
   try {
@@ -49,7 +49,28 @@ async function pgSmsRanges() {
     window._zyAgtPolicy = policy || { mode: 'request' };
     const isSelfAlloc = window._zyAgtPolicy.mode === 'self_allocate';
 
+    const host = document.getElementById('agt-ranges-table-host');
+    if (!host) return;
+    if (!list.length) {
+      host.innerHTML = typeof zyEmptyState === 'function'
+        ? zyEmptyState('fa-layer-group', 'No Termination Ranges Available', 'No active termination ranges are published yet.')
+        : `<div style="padding:36px 20px;text-align:center;color:#64748b;">No termination ranges available yet.</div>`;
+      return;
+    }
+
     const naHtml = `<span class="zy-na">N/A</span>`;
+    let hasAnyWeekly = false;
+    let hasAnyMonthly = false;
+
+    const fmtAgentRate = (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return '0.00';
+      const fixed4 = n.toFixed(4);
+      const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
+      const parts = trimmed.split('.');
+      if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
+      return trimmed;
+    };
 
     const rows = list.map((r, i) => {
       const rName = r.range_name || r.name || r.country || '—';
@@ -59,6 +80,8 @@ async function pgSmsRanges() {
         : { active: [r.payterm || 'Weekly'], primary: r.payterm || 'Weekly', isWn: Boolean(r.is_whitenoise) };
       const hasWeekly = ptInfo.active.includes('Weekly');
       const hasMonthly = ptInfo.active.includes('Monthly');
+      if (hasWeekly) hasAnyWeekly = true;
+      if (hasMonthly) hasAnyMonthly = true;
       const fallbackRate = Number(r.agent_rate ?? r.payout ?? r.rate ?? 0);
       const weeklyRate = hasWeekly ? Number(pts['Weekly'] ?? pts['7/3'] ?? fallbackRate) : null;
       const monthlyRate = hasMonthly ? Number(pts['Monthly'] ?? pts['30/5'] ?? fallbackRate) : null;
@@ -80,72 +103,82 @@ async function pgSmsRanges() {
       const agLimitTip = agDailyBlocked
         ? `Daily limit reached (${Number(agPolicy.used_today || 0)}/${Number(agPolicy.daily_limit)} used today). Resets at 00:00 UTC (05:00 AM PKT).`
         : `Overall number holding limit reached (${Number(agPolicy.total_held || 0)}/${Number(agPolicy.total_limit)}). Return numbers to add more.`;
-
-      const ptBadge = ptInfo.active.map(pt =>
-        typeof zyPaytermBadge === 'function'
-          ? zyPaytermBadge(pt)
-          : `<span class="badge badge-purple" style="font-size:10.5px;">${zyEsc(pt)}</span>`
-      ).join(' ');
-      const wnRouteTag = ptInfo.isWn ? ' <span class="zy-wn-route-tag"><i class="fas fa-calendar-check"></i> {W} Monthly Route</span>' : '';
-      const safeProvider = ptInfo.isWn || String(r.provider || '').toLowerCase().includes('whitenoise')
-        ? 'Monthly Route {W}'
-        : (r.provider || 'Direct');
+      const isBlockedRange = String(r.range_status || r.status || '').toLowerCase() === 'blocked' || r.active === false;
 
       const returnBtnHtml = heldCount > 0
-        ? `<button type="button" class="apx-btn apx-btn-small zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${r.id || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="Return numbers from ${zyEsc(rName)} by date"><i class="fas fa-rotate-left"></i> Return (${heldCount})</button>`
-        : `<button type="button" class="apx-btn apx-btn-small zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
+        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${r.id || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="Return numbers from ${zyEsc(rName)} by date (${heldCount} held)"><i class="fas fa-rotate-left"></i> Return</button>`
+        : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
 
       let allocBtnHtml = '';
-      if (isSelfAlloc) {
+      if (isBlockedRange) {
+        allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="This range is currently blocked.">Blocked</button>`;
+      } else if (isSelfAlloc) {
         if (agLimitBlocked) {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="${zyEsc(agLimitTip)}"><i class="fas fa-lock"></i> Limit Reached</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(agLimitTip)}"><i class="fas fa-lock"></i> Limit</button>`;
         } else if (roomCount <= 0) {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="No free numbers are currently available in Owner pool for this range."><i class="fas fa-ban"></i> Out of Stock</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers are currently in Owner pool.">Not Available</button>`;
         } else {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${r.id || 'null'}, window._zyAgtPolicy, pgSmsRanges, ZY_AGENT_RANGE_LIST[${i}])" title="Self-Allocate from ${roomCount.toLocaleString()} free pool numbers"><i class="fas fa-bolt"></i> Self-Allocate</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${r.id || 'null'}, window._zyAgtPolicy, pgSmsRanges, ZY_AGENT_RANGE_LIST[${i}])" title="Self-Allocate from ${roomCount.toLocaleString()} free pool numbers"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
         }
       } else {
         if (hasPendingReq) {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#b45309;border-color:#fde68a;background:#fffbeb;cursor:not-allowed;" disabled title="You already have a pending request for this range. Please wait for Owner approval."><i class="fas fa-clock"></i> Pending Approval</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-pend" disabled title="You already have a pending request for this range. Please wait for Owner approval."><i class="fas fa-clock"></i> Pending</button>`;
         } else if (agLimitBlocked) {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="${zyEsc(agLimitTip)}"><i class="fas fa-lock"></i> Limit Reached</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(agLimitTip)}"><i class="fas fa-lock"></i> Limit</button>`;
         } else if (roomCount <= 0) {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small" style="color:#94a3b8;border-color:#cbd5e1;background:#f8fafc;cursor:not-allowed;" disabled title="No free numbers are currently available in Owner pool for this range."><i class="fas fa-ban"></i> Out of Stock</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers are currently in Owner pool.">Not Available</button>`;
         } else {
-          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenRequestNumbersModal('${zyEsc(rName)}', ${r.id || 'null'}, window._zyAgtPolicy, pgSmsRanges, ZY_AGENT_RANGE_LIST[${i}])" title="Request Numbers (${roomCount.toLocaleString()} free in Owner pool)"><i class="fas fa-phone-volume"></i> Request</button>`;
+          allocBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-req" onclick="zyOpenRequestNumbersModal('${zyEsc(rName)}', ${r.id || 'null'}, window._zyAgtPolicy, pgSmsRanges, ZY_AGENT_RANGE_LIST[${i}])" title="Request Numbers (${roomCount.toLocaleString()} free in Owner pool)">Request</button>`;
         }
       }
 
-      const inactDays = Math.max(0, parseInt(r.inactivity_days, 10) || 0);
-      const isBlockedRange = String(r.range_status || r.status || '').toLowerCase() === 'blocked' || r.active === false;
-      const statusHtml = isBlockedRange
-        ? `<span style="color:#dc2626;font-weight:700;"><i class="fas fa-ban"></i> Blocked</span>`
-        : `<span style="color:#10b981;font-weight:700;">Active</span>${inactDays > 0 ? `<div style="font-size:10px;color:#b45309;font-weight:700;">Auto-Block: ${inactDays}d</div>` : ''}`;
-      const prefixDisplay = r.prefix ? `+${String(r.prefix).trim().replace(/^\++/, '')}` : '—';
+      const rateLines = [];
+      if (weeklyRate !== null) {
+        rateLines.push(`<span class="zy-cl-rate-plain">${zyEsc(currSym)} ${fmtAgentRate(weeklyRate)}</span>`);
+      }
+      if (monthlyRate !== null) {
+        rateLines.push(`<span class="zy-cl-rate-plain">${zyEsc(currSym)} ${fmtAgentRate(monthlyRate)}</span>${weeklyRate !== null ? '<span class="zy-cl-rate-sub">30/5</span>' : ''}`);
+      }
+      const paytermCellHtml = rateLines.length
+        ? `<div class="zy-cl-rate-stack">${rateLines.join('')}</div>`
+        : naHtml;
+      const rateSortVal = Number(weeklyRate ?? monthlyRate ?? 0);
+
+      const qtyVal = heldCount;
+      const holdVal = Number(agPolicy.total_limit || 0) > 0 ? Number(agPolicy.total_limit) : agentFreePool;
+      const freeVal = roomCount;
+      const qtyTip = `Qty: ${heldCount} total number(s) held (${agentFreePool} unassigned in your pool)`;
+      const holdTip = Number(agPolicy.total_limit || 0) > 0
+        ? `Hold Limit: ${Number(agPolicy.total_limit)} (${agentFreePool} free in your pool)`
+        : `Hold Pool: ${agentFreePool} unassigned number(s) in your pool`;
+      const freeTip = `Free Pool Stock: ${freeVal.toLocaleString()} numbers available in Owner pool`;
+
+      const qtyCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span></div>`;
+      const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
+      const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
 
       return [
-        { v: rName, h: `<strong class="${ptInfo.isWn ? 'zy-wn-range-name' : ''}">${zyEsc(rName)}</strong>` },
-        `<span class="monospace" style="font-weight:700;color:#2563eb;">${zyEsc(prefixDisplay)}</span>`,
-        weeklyRate !== null ? `<span style="font-family:monospace;font-weight:700;color:#16a34a;">${currSym} ${zyFmtMoney(weeklyRate, 4)}</span>` : naHtml,
-        monthlyRate !== null ? `<span style="font-family:monospace;font-weight:700;color:#7c3aed;">${currSym} ${zyFmtMoney(monthlyRate, 4)}</span>` : naHtml,
-        `<span style="font-family:monospace;font-size:11.5px;" title="Your Held: ${heldCount} (${agentFreePool} free in your pool) · Owner Free Pool: ${roomCount}"><b>${heldCount.toLocaleString()}</b> / <span style="color:${roomCount > 0 ? '#10b981' : '#dc2626'};font-weight:700;">${roomCount.toLocaleString()}</span></span>`,
-        { v: isBlockedRange ? 'Blocked' : 'Active', h: statusHtml },
-        { v: '', h: `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
-          <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;" onclick="zyViewAgentRange(${i})" title="View Details"><i class="fas fa-eye"></i></button>
+        { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>${isBlockedRange ? '<span class="zy-cl-rate-sub" style="color:#dc2626;display:block;margin-top:2px;">Blocked</span>' : ''}` },
+        { v: rateSortVal, h: paytermCellHtml },
+        { v: qtyVal, h: qtyCellHtml },
+        { v: holdVal, h: holdCellHtml },
+        { v: freeVal, h: freeCellHtml },
+        { v: '', h: `<div class="zy-cl-act-row">
           ${allocBtnHtml}
           ${returnBtnHtml}
         </div>` }
       ];
     });
 
-    const host = document.getElementById('agt-ranges-table-host');
-    if (host) {
-      host.innerHTML = zyDT2('dt-ranges', {
-        cols: ['Range', 'Prefix', 'Weekly (7/3)', 'Monthly (30/5) {W}', 'Held / Free Pool', 'Status', 'Actions'],
-        rows
-      });
-      zy2Render('dt-ranges');
-    }
+    const payColHeader = (hasAnyMonthly && !hasAnyWeekly) ? '30/5' : '7/3';
+    host.innerHTML = zyDT2('dt-ranges', {
+      cols: ['Range', payColHeader, 'Qty', 'Hold', 'Free', 'Action'],
+      sortKeys: ['range', 'rate', 'qty', 'hold', 'free', null],
+      showSearch: true,
+      searchPlaceholder: 'Search range name...',
+      rows
+    });
+    zy2Render('dt-ranges');
   } catch (err) {
     console.error('Failed to load ranges:', err);
     const host = document.getElementById('agt-ranges-table-host');

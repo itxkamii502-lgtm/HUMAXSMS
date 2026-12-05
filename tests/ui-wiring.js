@@ -1648,7 +1648,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('all')")
   );
 
-  assertCheck('Refinement 13c: Client Ranges Add uses aligned columns (Range, 7/3 PKR, Qty, Hold, Free, 2-col Action without Eye button, Not Available, Search) and My Numbers Display Full/Local toggle across all panels',
+  assertCheck('Refinement 13c: Client & Agent Ranges Add use aligned columns (Range, 7/3, Qty, Hold, Free, 2-col Action without Eye button, Not Available, Search) and My Numbers Display Full/Local toggle across all panels',
     !speedClientPagesJs.includes('Biweekly (15/3)') &&
     speedClientPagesJs.includes('Weekly (7/3)') &&
     speedClientPagesJs.includes('Monthly (30/5) {W}') &&
@@ -1660,6 +1660,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedClientPagesJs.includes('Not Available') &&
     !speedClientPagesJs.includes('zy-cl-act-eye') &&
     speedClientPagesJs.includes('showSearch: true') &&
+    speedAgentPagesJs.includes("'Qty', 'Hold', 'Free'") &&
+    speedAgentPagesJs.includes('zy-cl-ranges-compact') &&
+    speedAgentPagesJs.includes('Not Available') &&
     !speedClientPagesJs.includes("'Allowed Batch'") &&
     !speedClientPagesJs.includes("'Today Quota'") &&
     speedClientPagesJs.includes('payterms_pkr') &&

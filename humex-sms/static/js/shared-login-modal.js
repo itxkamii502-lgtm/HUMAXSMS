@@ -14,6 +14,52 @@ const lpEsc = v => String(v ?? '').replace(/[<>&"]/g, ch =>
 
 let _lpSyncTimer = null;
 
+const isLpCaptchaOrCookieError = err =>
+  /recaptcha|hcaptcha|cloudflare|captcha|session cookie/i.test(String(err || ''));
+
+function buildLoginPanelTableHtml(panelsList) {
+  return buildTable(
+    ['#', 'Panel', 'Username', 'Panel Link', 'SMS / OTP Link', 'Every', 'SMS Pulled', 'Last Run', 'Status', 'Actions'],
+    panelsList.length ? panelsList.map(p => [
+      p.id,
+      `<strong>${lpEsc(p.name || '—')}</strong>${p.has_session_cookie
+        ? `<span class="badge badge-blue" style="font-size:10px;padding:2px 6px;margin-left:6px;"><i class="fas fa-cookie-bite" style="margin-right:3px;"></i>Cookie Auth</span>`
+        : ''}${p.last_error
+        ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;margin-top:3px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>${isLpCaptchaOrCookieError(p.last_error)
+          ? `<div style="margin-top:4px;"><button type="button" class="btn btn-primary btn-sm" style="padding:2px 8px;font-size:11px;" onclick="openEditLoginPanelModal(${p.id}, true)"><i class="fas fa-cookie-bite"></i> Paste Session Cookie</button></div>`
+          : ''}`
+        : ''}`,
+      `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
+      `<span class="monospace fs-11">${lpEsc(p.panel_url || '—')}</span>`,
+      `<span class="monospace fs-11">${lpEsc(p.data_url || '—')}</span>`,
+      `${p.interval || 10}s`,
+      `<strong class="text-success">${p.total_sms || 0}</strong>`,
+      p.last_run ? `<span class="fs-11">${String(p.last_run).replace('T', ' ').slice(0, 19)}</span>` : '—',
+      `<span class="status-indicator ${p.status === 'running' ? 'online' : 'offline'}"></span> ${
+        p.status === 'running' ? '<span class="badge badge-green">Running</span>'
+                               : '<span class="badge badge-red">Stopped</span>'}`,
+      `<button class="btn btn-${p.status === 'running' ? 'warning' : 'success'} btn-sm"
+               onclick="toggleLoginPanel(${p.id}, '${p.status}')">
+         <i class="fas fa-${p.status === 'running' ? 'stop' : 'play'}"></i> ${p.status === 'running' ? 'Stop' : 'Start'}
+       </button>
+       <button class="btn btn-outline btn-sm" onclick="pullLoginPanelNow(${p.id})" title="Scrape &amp; Pull latest SMS now">
+         <i class="fas fa-rotate"></i> Pull
+       </button>
+       <button class="btn btn-outline btn-sm" onclick="testLoginPanel(${p.id})" title="Test login &amp; preview rows">
+         <i class="fas fa-plug"></i> Test
+       </button>
+       <button class="btn btn-outline btn-sm" onclick="openEditLoginPanelModal(${p.id})" title="Edit">
+         <i class="fas fa-pen"></i>
+       </button>
+       ${p.status === 'running' ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLoginPanel(${p.id}, '${lpEsc(p.name || 'Login Panel')}')" title="Protected Remove (Owner Password Required)">
+         <i class="fas fa-shield-halved"></i>
+       </button>`}`
+    ]) : []
+  ) + (panelsList.length ? '' : `<div class="empty-state">
+    <i class="fas fa-right-to-bracket" style="font-size:34px;color:var(--text-muted);"></i>
+    <p>No login panels yet. Press <strong>Add Login Panel</strong> to connect one.</p></div>`);
+}
+
 async function renderLoginPanels() {
   const c = document.getElementById('page-content');
   c.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading…</p></div>`;
@@ -47,7 +93,7 @@ async function renderLoginPanels() {
       <div style="display:flex;align-items:flex-start;gap:10px;font-size:12px;color:var(--text-secondary);">
         <i class="fas fa-circle-info" style="color:var(--accent);margin-top:2px;"></i>
         <div>
-          Add the panel, press <strong>Start</strong>, and HUMAX SMS logs in (solving captcha automatically)
+          Add the panel, press <strong>Start</strong>, and HUMAX SMS logs in (solving simple captchas automatically or using a pasted <strong>Session Cookie</strong> for reCAPTCHA/Cloudflare)
           and auto-pulls the SMS CDR every <strong>10 seconds</strong>.
           The <strong>Date &amp; Time</strong>, <strong>Number</strong>, <strong>CLI</strong>, <strong>SMS</strong> and <strong>OTP</strong> are extracted live and ingested without missing codes.
         </div>
@@ -61,48 +107,13 @@ async function renderLoginPanels() {
     </div>
 
     <div class="card" id="lp-table-card">
-      ${buildTable(
-        ['#', 'Panel', 'Username', 'Panel Link', 'SMS / OTP Link', 'Every', 'SMS Pulled', 'Last Run', 'Status', 'Actions'],
-        panelsList.length ? panelsList.map(p => [
-          p.id,
-          `<strong>${lpEsc(p.name || '—')}</strong>${p.last_error
-            ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>` : ''}`,
-          `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
-          `<span class="monospace fs-11">${lpEsc(p.panel_url || '—')}</span>`,
-          `<span class="monospace fs-11">${lpEsc(p.data_url || '—')}</span>`,
-          `${p.interval || 10}s`,
-          `<strong class="text-success">${p.total_sms || 0}</strong>`,
-          p.last_run ? `<span class="fs-11">${String(p.last_run).replace('T', ' ').slice(0, 19)}</span>` : '—',
-          `<span class="status-indicator ${p.status === 'running' ? 'online' : 'offline'}"></span> ${
-            p.status === 'running' ? '<span class="badge badge-green">Running</span>'
-                                   : '<span class="badge badge-red">Stopped</span>'}`,
-          `<button class="btn btn-${p.status === 'running' ? 'warning' : 'success'} btn-sm"
-                   onclick="toggleLoginPanel(${p.id}, '${p.status}')">
-             <i class="fas fa-${p.status === 'running' ? 'stop' : 'play'}"></i> ${p.status === 'running' ? 'Stop' : 'Start'}
-           </button>
-           <button class="btn btn-outline btn-sm" onclick="pullLoginPanelNow(${p.id})" title="Scrape &amp; Pull latest SMS now">
-             <i class="fas fa-rotate"></i> Pull
-           </button>
-           <button class="btn btn-outline btn-sm" onclick="testLoginPanel(${p.id})" title="Test login &amp; preview rows">
-             <i class="fas fa-plug"></i> Test
-           </button>
-           <button class="btn btn-outline btn-sm" onclick="openEditLoginPanelModal(${p.id})" title="Edit">
-             <i class="fas fa-pen"></i>
-           </button>
-           ${p.status === 'running' ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLoginPanel(${p.id}, '${lpEsc(p.name || 'Login Panel')}')" title="Protected Remove (Owner Password Required)">
-             <i class="fas fa-shield-halved"></i>
-           </button>`}`
-        ]) : []
-      )}
-      ${panelsList.length ? '' : `<div class="empty-state">
-        <i class="fas fa-right-to-bracket" style="font-size:34px;color:var(--text-muted);"></i>
-        <p>No login panels yet. Press <strong>Add Login Panel</strong> to connect one.</p></div>`}
+      ${buildLoginPanelTableHtml(panelsList)}
     </div>`;
   }
 
   c.innerHTML = buildLoginPanelsHtml(data);
 
-  // Auto-sync login panels every 3 seconds
+  // Auto-sync login panels every 5 seconds
   _lpSyncTimer = setInterval(async () => {
     if (!document.getElementById('lp-table-card')) {
       clearInterval(_lpSyncTimer);
@@ -120,41 +131,7 @@ async function renderLoginPanels() {
           ${statCard('Running', 'fas fa-play', liveData.filter(p => p.status === 'running').length, 'green', 'Auto Pulling 10s')}
           ${statCard('SMS Pulled', 'fas fa-inbox', liveData.reduce((n, p) => n + (p.total_sms || 0), 0), 'purple', 'All time')}
         `;
-        card.innerHTML = buildTable(
-          ['#', 'Panel', 'Username', 'Panel Link', 'SMS / OTP Link', 'Every', 'SMS Pulled', 'Last Run', 'Status', 'Actions'],
-          liveData.length ? liveData.map(p => [
-            p.id,
-            `<strong>${lpEsc(p.name || '—')}</strong>${p.last_error
-              ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>` : ''}`,
-            `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
-            `<span class="monospace fs-11">${lpEsc(p.panel_url || '—')}</span>`,
-            `<span class="monospace fs-11">${lpEsc(p.data_url || '—')}</span>`,
-            `${p.interval || 10}s`,
-            `<strong class="text-success">${p.total_sms || 0}</strong>`,
-            p.last_run ? `<span class="fs-11">${String(p.last_run).replace('T', ' ').slice(0, 19)}</span>` : '—',
-            `<span class="status-indicator ${p.status === 'running' ? 'online' : 'offline'}"></span> ${
-              p.status === 'running' ? '<span class="badge badge-green">Running</span>'
-                                     : '<span class="badge badge-red">Stopped</span>'}`,
-            `<button class="btn btn-${p.status === 'running' ? 'warning' : 'success'} btn-sm"
-                     onclick="toggleLoginPanel(${p.id}, '${p.status}')">
-               <i class="fas fa-${p.status === 'running' ? 'stop' : 'play'}"></i> ${p.status === 'running' ? 'Stop' : 'Start'}
-             </button>
-             <button class="btn btn-outline btn-sm" onclick="pullLoginPanelNow(${p.id})" title="Scrape &amp; Pull latest SMS now">
-               <i class="fas fa-rotate"></i> Pull
-             </button>
-             <button class="btn btn-outline btn-sm" onclick="testLoginPanel(${p.id})" title="Test login &amp; preview rows">
-               <i class="fas fa-plug"></i> Test
-             </button>
-             <button class="btn btn-outline btn-sm" onclick="openEditLoginPanelModal(${p.id})" title="Edit">
-               <i class="fas fa-pen"></i>
-             </button>
-             ${p.status === 'running' ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLoginPanel(${p.id}, '${lpEsc(p.name || 'Login Panel')}')" title="Protected Remove (Owner Password Required)">
-               <i class="fas fa-shield-halved"></i>
-             </button>`}`
-          ]) : []
-        ) + (liveData.length ? '' : `<div class="empty-state">
-          <i class="fas fa-right-to-bracket" style="font-size:34px;color:var(--text-muted);"></i>
-          <p>No login panels yet. Press <strong>Add Login Panel</strong> to connect one.</p></div>`);
+        card.innerHTML = buildLoginPanelTableHtml(liveData);
       }
     } catch (e) {}
   }, 5000);
@@ -175,18 +152,33 @@ function fillWhitenoiseLoginPreset() {
 
 function loginPanelForm(p) {
   p = p || {};
+  const hasCookie = Boolean(p.has_session_cookie);
+  const hasPass = Boolean(p.has_password);
   return `
     ${!p.id ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;padding:8px 10px;border-radius:8px;background:rgba(79,70,229,0.08);border:1px solid rgba(79,70,229,0.2);">
       <span class="fs-12"><strong>Quick Setup:</strong> Whitenoise Panel (<code>whitenoise.one</code> + <code>/sms</code>)</span>
       <button type="button" class="btn btn-outline btn-sm" onclick="fillWhitenoiseLoginPreset()"><i class="fas fa-bolt"></i> Fill Whitenoise URLs</button>
     </div>` : ''}
     <div class="form-group">
-      <label class="form-label">Email / Username *</label>
-      <input id="lp-user" value="${lpEsc(p.username || '')}" placeholder="Whitenoise email or panel username" required>
+      <label class="form-label">Email / Username ${hasCookie ? '(Optional with Cookie)' : '*'}</label>
+      <input id="lp-user" value="${lpEsc(p.username || '')}" placeholder="Whitenoise email or panel username">
     </div>
     <div class="form-group">
-      <label class="form-label">Password *</label>
-      <input id="lp-pass" type="password" placeholder="${p.id ? 'leave blank to keep the saved password' : 'panel password'}">
+      <label class="form-label">Password ${p.id && hasPass ? '(Saved — leave blank to keep)' : '(Optional if Session Cookie used)'}</label>
+      <input id="lp-pass" type="password" placeholder="${p.id && hasPass ? 'leave blank to keep the saved password' : 'panel password'}">
+    </div>
+    <div class="form-group">
+      <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span>Session Cookie <span class="fs-11 text-muted">(Bypasses reCAPTCHA / Cloudflare)</span></span>
+        ${hasCookie ? '<span class="badge badge-blue" style="font-size:10px;padding:2px 6px;"><i class="fas fa-cookie-bite"></i> Saved Cookie Active</span>' : ''}
+      </label>
+      <input id="lp-cookie" type="password" autocomplete="off" placeholder="${hasCookie ? 'Leave blank to keep saved cookie, or paste new Cookie / PHPSESSID' : 'Paste Cookie header from browser (e.g. PHPSESSID=...)'}">
+      <div class="fs-11 text-muted" style="margin-top:4px;line-height:1.45;">
+        If this panel uses Google reCAPTCHA / hCaptcha / Cloudflare: log into the panel once in your browser, press <strong>F12 → Network → Click any request → Copy <code>Cookie</code> header</strong> (e.g. <code>PHPSESSID=...</code>) and paste it here.
+      </div>
+      ${hasCookie ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;cursor:pointer;color:var(--text-secondary);">
+        <input type="checkbox" id="lp-clear-cookie" style="width:auto;"> Clear saved session cookie (switch back to password login)
+      </label>` : ''}
     </div>
     <div class="form-group">
       <label class="form-label">Panel Link (login page) *</label>
@@ -208,7 +200,7 @@ function loginPanelForm(p) {
 
 function openAddLoginPanelModal() {
   openModal('Add Login Panel', `
-    <form onsubmit="submitLoginPanel(event)">
+    <form onsubmit="submitLoginPanel(event, 0, false, false)">
       ${loginPanelForm()}
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -217,33 +209,47 @@ function openAddLoginPanelModal() {
     </form>`);
 }
 
-async function openEditLoginPanelModal(id) {
+async function openEditLoginPanelModal(id, focusCookie = false) {
   const res = await apiFetch('/api/login-panels');
   const p = ((res && res.data) || []).find(x => x.id === id);
   if (!p) return;
   openModal('Edit Login Panel', `
-    <form onsubmit="submitLoginPanel(event, ${id})">
+    <form onsubmit="submitLoginPanel(event, ${id}, ${Boolean(p.has_password)}, ${Boolean(p.has_session_cookie)})">
       ${loginPanelForm(p)}
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk"></i> Save</button>
       </div>
     </form>`);
+  if (focusCookie) {
+    setTimeout(() => {
+      const el = document.getElementById('lp-cookie');
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+  }
 }
 
-async function submitLoginPanel(event, id) {
+async function submitLoginPanel(event, id, hasExistingPassword = false, hasExistingCookie = false) {
   event.preventDefault();
   const val = i => (document.getElementById(i) || {}).value || '';
+  const clearCookie = Boolean(document.getElementById('lp-clear-cookie')?.checked);
   const payload = {
     name: val('lp-name').trim(),
     username: val('lp-user').trim(),
     password: val('lp-pass'),
+    session_cookie: val('lp-cookie').trim(),
+    clear_session_cookie: clearCookie,
     panel_url: val('lp-url').trim(),
     data_url: val('lp-data').trim(),
     interval: parseInt(val('lp-interval')) || 20
   };
-  if (!payload.username || !payload.panel_url || !payload.data_url || (!id && !payload.password)) {
-    toast('Username, password, panel link and SMS/OTP link are required', 'error');
+  const hasCookieAfterSave = !clearCookie && (Boolean(payload.session_cookie) || Boolean(id && hasExistingCookie));
+  const hasCredsAfterSave = Boolean(payload.username) && (Boolean(payload.password) || Boolean(id && hasExistingPassword));
+  if (!payload.panel_url || !payload.data_url || (!hasCookieAfterSave && !hasCredsAfterSave)) {
+    toast('Panel link and SMS/OTP link are required, along with Username & Password or a Session Cookie.', 'error');
     return;
   }
   const res = id
@@ -300,12 +306,16 @@ async function testLoginPanel(id) {
     return;
   }
   if (!res.success) {
+    const showCookieFix = isLpCaptchaOrCookieError(res.error);
     openModal('Connection Failed', `
       <div class="card" style="background:rgba(218,54,51,0.08);border-color:rgba(218,54,51,0.25);">
         <i class="fas fa-triangle-exclamation" style="color:var(--red-light);"></i>
         ${lpEsc(res.error || 'Unknown error')}
       </div>
-      <div class="form-actions"><button class="btn btn-outline" onclick="closeModal()">Close</button></div>`);
+      <div class="form-actions">
+        ${showCookieFix ? `<button type="button" class="btn btn-primary" onclick="closeModal();openEditLoginPanelModal(${id}, true);"><i class="fas fa-cookie-bite"></i> Paste Session Cookie</button>` : ''}
+        <button class="btn btn-outline" onclick="closeModal()">Close</button>
+      </div>`);
     return;
   }
   openModal('Connection OK', `

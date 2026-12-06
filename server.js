@@ -3781,8 +3781,34 @@ function parseHtmlTagAttrs(tag) {
   return attrs;
 }
 
+function sanitizeCookieHeaderInput(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  s = s.replace(/^cookie\s*:\s*/i, '').replace(/[\r\n]+/g, '; ').trim();
+  const attrNames = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'httponly', 'secure', 'priority', 'partitioned']);
+  const jar = new Map();
+  for (const part of s.split(';')) {
+    const seg = part.trim();
+    if (!seg) continue;
+    const eqIdx = seg.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = seg.slice(0, eqIdx).trim();
+    const val = seg.slice(eqIdx + 1).trim();
+    if (!name || attrNames.has(name.toLowerCase()) || !val) continue;
+    jar.set(name, val);
+  }
+  return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
 function solveMathExprText(text) {
-  const cleaned = decodeHtmlEntities(String(text || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const withoutScripts = String(text || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  const cleaned = decodeHtmlEntities(withoutScripts.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
   const m = cleaned.match(/(\d{1,3})\s*([+\-*×x÷/])\s*(\d{1,3})\s*(?:=|\?|$|\s)/);
   if (!m) return null;
   const a = parseInt(m[1], 10);
@@ -3797,11 +3823,16 @@ function solveMathExprText(text) {
 }
 
 function detectAntiBotChallenge(html) {
-  const s = String(html || '');
+  const s = String(html || '').replace(/<!--[\s\S]*?-->/g, ' ');
   if (/cf-turnstile|challenges\.cloudflare\.com/i.test(s) || /<title>\s*Just a moment\.\.\.\s*<\/title>/i.test(s)) {
     return 'Cloudflare verification is protecting this login page.';
   }
-  if (/g-recaptcha|www\.google\.com\/recaptcha|h-captcha|js\.hcaptcha\.com/i.test(s)) {
+  const hasRecaptchaScript = /<script\b[^>]*src\s*=\s*["'][^"']*(?:google\.com|recaptcha\.net)\/recaptcha/i.test(s);
+  const hasRecaptchaWidget = /<[^>]+class\s*=\s*["'][^"']*\bg-recaptcha\b[^"']*["'][^>]*data-sitekey\s*=\s*["'][^"']+["']/i.test(s)
+    || /grecaptcha\.(?:render|execute)\s*\(/i.test(s);
+  const hasHcaptcha = /<[^>]+class\s*=\s*["'][^"']*\bh-captcha\b[^"']*["'][^>]*data-sitekey\s*=\s*["'][^"']+["']/i.test(s)
+    || /<script\b[^>]*src\s*=\s*["'][^"']*js\.hcaptcha\.com/i.test(s);
+  if (hasRecaptchaScript || hasRecaptchaWidget || hasHcaptcha) {
     return 'Google reCAPTCHA / hCaptcha is enabled on this login page and cannot be solved automatically.';
   }
   if (/<img[^>]+(?:captcha|securimage|verifycode)/i.test(s)) {
@@ -4048,13 +4079,14 @@ async function fetchWithCookieRedirects(url, { method = 'GET', headers = {}, bod
   return { status: resp ? resp.status : 0, url: currentUrl, html: text, cookies };
 }
 
-function discoverSameOriginAjaxDataUrl(html, pageUrl) {
+function discoverSameOriginAjaxConfig(html, pageUrl) {
   const s = String(html || '');
   const patterns = [
-    /(?:ajax|sAjaxSource|url)\s*:\s*["']([^"']+\.(?:json|php)[^"']*|[^"']*\/(?:sms|cdr|messages|data|ajax|fetch|list)[^"']*)["']/i,
-    /ajax\s*:\s*\{\s*url\s*:\s*["']([^"']+)["']/i,
+    /["']?(?:ajax|sAjaxSource|url)["']?\s*:\s*["']([^"']+\.(?:json|php)[^"']*|[^"']*\/(?:sms|cdr|messages|data|ajax|fetch|list|smscdr)[^"']*)["']/i,
+    /["']?ajax["']?\s*:\s*\{[^}]*?["']?\burl\b["']?\s*:\s*["']([^"']+)["']/i,
     /fetch\(\s*["']([^"']*(?:sms|cdr|messages|data|list)[^"']*)["']/i
   ];
+  let url = '';
   for (const re of patterns) {
     const m = s.match(re);
     if (m && m[1] && !/^javascript:/i.test(m[1])) {
@@ -4062,12 +4094,23 @@ function discoverSameOriginAjaxDataUrl(html, pageUrl) {
         const resolved = new URL(decodeHtmlEntities(m[1]), pageUrl);
         const base = new URL(pageUrl);
         if (resolved.origin === base.origin && resolved.href !== base.href) {
-          return assertSafeExternalUrl(resolved.toString(), 'Panel AJAX URL');
+          url = assertSafeExternalUrl(resolved.toString(), 'Panel AJAX URL');
+          break;
         }
       } catch (_) {}
     }
   }
-  return '';
+  if (!url) return null;
+  const ajaxObjMatch = s.match(/["']?ajax["']?\s*:\s*\{([\s\S]{0,400}?)\}/i);
+  const methodMatch = ajaxObjMatch && ajaxObjMatch[1].match(/["']?\b(?:type|method)\b["']?\s*:\s*["'](GET|POST)["']/i);
+  const method = methodMatch ? methodMatch[1].toUpperCase() : 'GET';
+  const isDataTable = /DataTable|dataTable|sAjaxSource|aaData/i.test(s);
+  return { url, method, isDataTable };
+}
+
+function discoverSameOriginAjaxDataUrl(html, pageUrl) {
+  const cfg = discoverSameOriginAjaxConfig(html, pageUrl);
+  return cfg ? cfg.url : '';
 }
 
 async function runNodeLoginPanelScraper(panel) {
@@ -4080,6 +4123,7 @@ async function runNodeLoginPanelScraper(panel) {
   assertSafeExternalUrl(dataUrl, 'SMS Data URL');
 
   const panelKey = Number(panel.id);
+  const savedSessionCookie = sanitizeCookieHeaderInput(panel.session_cookie || '');
   const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
   const baseHeaders = {
     'User-Agent': ua,
@@ -4118,7 +4162,17 @@ async function runNodeLoginPanelScraper(panel) {
     return parseGenericSmsHtmlTable(raw, panel.name || '');
   };
 
-  const performLogin = async () => {
+  const formatAntiBotTip = (msg, fromExpiredCookie = false) => {
+    if (fromExpiredCookie) {
+      return `Saved Session Cookie expired (${msg}) — log in via browser and update Session Cookie in Edit Panel.`;
+    }
+    return `${msg} Tip: Log in once via browser and paste Session Cookie in Edit Panel.`;
+  };
+
+  const performLogin = async (fromExpiredCookie = false) => {
+    if (!panel.password && savedSessionCookie && fromExpiredCookie) {
+      throw new Error('Saved Session Cookie expired or was rejected by remote panel. Please update Session Cookie in Edit Panel.');
+    }
     const getPage = await fetchWithCookieRedirects(loginUrl, { method: 'GET', headers: baseHeaders, timeoutMs: 20000 });
     let cookies = getPage.cookies;
     const html = getPage.html || '';
@@ -4152,10 +4206,10 @@ async function runNodeLoginPanelScraper(panel) {
     }
 
     if (formInfo.captchaField && formInfo.captchaAnswer == null && antiBotInitial) {
-      throw new Error(antiBotInitial);
+      throw new Error(formatAntiBotTip(antiBotInitial, fromExpiredCookie));
     }
     if (!formInfo.hasPasswordInput && antiBotInitial) {
-      throw new Error(antiBotInitial);
+      throw new Error(formatAntiBotTip(antiBotInitial, fromExpiredCookie));
     }
 
     const formBody = new URLSearchParams();
@@ -4194,34 +4248,43 @@ async function runNodeLoginPanelScraper(panel) {
     const badCreds = /incorrect username or password|invalid (?:username|email|password|credentials)|wrong password|authentication failed/i.test(postText);
     const badCaptcha = /invalid captcha|wrong captcha|captcha failed|captcha mismatch/i.test(postText);
     if (badCaptcha) {
-      throw new Error('Remote panel rejected captcha verification (image/dynamic captcha cannot be solved automatically).');
+      throw new Error(formatAntiBotTip('Remote panel rejected captcha verification (image/dynamic captcha cannot be solved automatically).', fromExpiredCookie));
     }
     if (badCreds) {
       throw new Error('Login failed: Incorrect username/email or password on remote panel.');
     }
     if (postRes.status >= 400) {
-      if (antiBotAfter) throw new Error(antiBotAfter);
+      if (antiBotAfter) throw new Error(formatAntiBotTip(antiBotAfter, fromExpiredCookie));
       throw new Error(`Login HTTP ${postRes.status} on ${formInfo.postUrl}`);
     }
     const postRows = parseBody(postText);
     if (isPanelLoginPageHtml(postText, postRows.length)) {
-      if (antiBotAfter) throw new Error(antiBotAfter);
+      if (antiBotAfter) throw new Error(formatAntiBotTip(antiBotAfter, fromExpiredCookie));
+      if (fromExpiredCookie) {
+        throw new Error('Saved Session Cookie expired and remote login was rejected. Please update Session Cookie in Edit Panel.');
+      }
       throw new Error('Login rejected by remote panel — please check Email/Username and Password.');
     }
     loginPanelCookieCache.set(panelKey, cookies);
     return cookies;
   };
 
+  let usedCookieSeed = false;
   let cookies = loginPanelCookieCache.get(panelKey) || '';
+  if (!cookies && savedSessionCookie) {
+    cookies = savedSessionCookie;
+    usedCookieSeed = true;
+  }
   if (!cookies) {
-    cookies = await performLogin();
+    cookies = await performLogin(false);
   }
 
-  const fetchSmsPage = async (targetUrl, ck, extraHeaders = {}) => {
+  const fetchSmsPage = async (targetUrl, ck, extraHeaders = {}, method = 'GET', body = undefined) => {
     return fetchWithCookieRedirects(targetUrl, {
-      method: 'GET',
+      method,
       cookieJar: ck,
       headers: { ...baseHeaders, 'Referer': loginUrl, ...extraHeaders },
+      body,
       timeoutMs: 25000
     });
   };
@@ -4241,7 +4304,7 @@ async function runNodeLoginPanelScraper(panel) {
 
   // Detect expired session / redirected back to login page -> auto-relogin once
   if (dataRes.status === 401 || dataRes.status === 403 || isPanelLoginPageHtml(dataRes.html, rows.length)) {
-    cookies = await performLogin();
+    cookies = await performLogin(usedCookieSeed || Boolean(savedSessionCookie));
     dataRes = await fetchSmsPage(targetFetchUrl, cookies);
     cookies = dataRes.cookies || cookies;
     rows = parseBody(dataRes.html);
@@ -4267,17 +4330,38 @@ async function runNodeLoginPanelScraper(panel) {
 
   // If HTML page had an empty table shell, try discovering a same-origin DataTables / AJAX JSON feed
   if (rows.length === 0 && !dataRes.html.trim().startsWith('{') && !dataRes.html.trim().startsWith('[')) {
-    const ajaxUrl = discoverSameOriginAjaxDataUrl(dataRes.html, dataRes.url || dataUrl);
-    if (ajaxUrl) {
+    const ajaxCfg = discoverSameOriginAjaxConfig(dataRes.html, dataRes.url || dataUrl);
+    if (ajaxCfg && ajaxCfg.url) {
+      const ajaxHeaders = {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'application/json, text/javascript, */*; q=0.01',
+        'Referer': dataRes.url || dataUrl
+      };
       try {
-        const ajaxRes = await fetchSmsPage(ajaxUrl, cookies, {
-          'X-Requested-With': 'XMLHttpRequest',
-          'Accept': 'application/json, text/javascript, */*; q=0.01',
-          'Referer': dataRes.url || dataUrl
-        });
+        const dtParams = new URLSearchParams({
+          sEcho: '1',
+          iDisplayStart: '0',
+          iDisplayLength: '200',
+          draw: '1',
+          start: '0',
+          length: '200'
+        }).toString();
+        let ajaxRes = await fetchSmsPage(
+          ajaxCfg.url,
+          cookies,
+          ajaxCfg.method === 'POST' ? { ...ajaxHeaders, 'Content-Type': 'application/x-www-form-urlencoded' } : ajaxHeaders,
+          ajaxCfg.method,
+          ajaxCfg.method === 'POST' ? dtParams : undefined
+        );
         if (ajaxRes.status >= 200 && ajaxRes.status < 300) {
-          const ajaxRows = parseBody(ajaxRes.html);
-          if (ajaxRows.length > 0) rows = ajaxRows;
+          rows = parseBody(ajaxRes.html);
+        }
+        if (rows.length === 0 && ajaxCfg.isDataTable && ajaxCfg.method === 'GET') {
+          const sep = ajaxCfg.url.includes('?') ? '&' : '?';
+          const dtRes = await fetchSmsPage(`${ajaxCfg.url}${sep}${dtParams}`, cookies, ajaxHeaders);
+          if (dtRes.status >= 200 && dtRes.status < 300) {
+            rows = parseBody(dtRes.html);
+          }
         }
       } catch (_) {}
     }
@@ -24087,8 +24171,12 @@ app.post('/api/whitenoise-connections/:id/pull', async (req, res) => {
 app.get('/api/login-panels', (req, res) => {
   const panels = readDb('login_panels') || [];
   const safe = panels.map(p => {
-    const { password, ...rest } = p;
-    return { ...rest, has_password: Boolean(password) };
+    const { password, session_cookie, ...rest } = p;
+    return {
+      ...rest,
+      has_password: Boolean(password),
+      has_session_cookie: Boolean(session_cookie)
+    };
   });
   if (req.query.page) {
     const page = parseInt(req.query.page) || 1;
@@ -24100,9 +24188,12 @@ app.get('/api/login-panels', (req, res) => {
 });
 
 app.post('/api/login-panels', (req, res) => {
-  const { name, username, password, panel_url, data_url, interval, rows, columns } = req.body || {};
-  if (!username || !panel_url || !data_url || !password) {
-    return res.status(400).json({ error: 'Username, password, panel_url, and data_url are required' });
+  const { name, username, password, session_cookie, panel_url, data_url, interval, rows, columns } = req.body || {};
+  const cleanCookie = sanitizeCookieHeaderInput(session_cookie || '');
+  const cleanUser = String(username || '').trim();
+  const cleanPass = String(password || '');
+  if (!panel_url || !data_url || (!cleanCookie && (!cleanUser || !cleanPass))) {
+    return res.status(400).json({ error: 'Panel URL and SMS Data URL are required, along with Username & Password (or a Session Cookie).' });
   }
   let safePanelUrl, safeDataUrl;
   try {
@@ -24119,8 +24210,9 @@ app.post('/api/login-panels', (req, res) => {
   const newPanel = {
     id: nextId(panels, 'login_panels'),
     name: defaultName,
-    username: String(username).trim(),
-    password: String(password),
+    username: cleanUser || 'Session Cookie',
+    password: cleanPass,
+    session_cookie: cleanCookie,
     panel_url: safePanelUrl,
     data_url: safeDataUrl,
     interval: Math.max(10, parseInt(interval) || 15),
@@ -24135,8 +24227,8 @@ app.post('/api/login-panels', (req, res) => {
   panels.push(newPanel);
   writeDb('login_panels', panels);
   logAudit('Admin', 'Add Login Panel', `Added panel '${newPanel.name}'`, 'Login Panel');
-  const { password: _, ...safe } = newPanel;
-  res.json({ ...safe, has_password: true });
+  const { password: _, session_cookie: _sc, ...safe } = newPanel;
+  res.json({ ...safe, has_password: Boolean(cleanPass), has_session_cookie: Boolean(cleanCookie) });
 });
 
 app.patch('/api/login-panels/:id', (req, res) => {
@@ -24148,6 +24240,11 @@ app.patch('/api/login-panels/:id', (req, res) => {
   if (req.body.name !== undefined) updates.name = String(req.body.name).trim() || panels[idx].name;
   if (req.body.username !== undefined) updates.username = String(req.body.username).trim() || panels[idx].username;
   if (req.body.password !== undefined && String(req.body.password).trim()) updates.password = String(req.body.password);
+  if (req.body.clear_session_cookie) {
+    updates.session_cookie = '';
+  } else if (req.body.session_cookie !== undefined && String(req.body.session_cookie).trim()) {
+    updates.session_cookie = sanitizeCookieHeaderInput(req.body.session_cookie);
+  }
   if (req.body.panel_url !== undefined) {
     try { updates.panel_url = assertSafeExternalUrl(req.body.panel_url, 'Panel URL'); }
     catch (urlErr) { return res.status(400).json({ error: urlErr.message }); }
@@ -24165,12 +24262,19 @@ app.patch('/api/login-panels/:id', (req, res) => {
     updates.status = req.body.active ? 'running' : 'stopped';
     if (updates.status === 'running') updates.last_error = '';
   }
+  if (updates.session_cookie !== undefined) {
+    updates.last_error = '';
+  }
   panels[idx] = { ...panels[idx], ...updates };
   loginPanelCookieCache.delete(id);
   loginPanelBackoff.delete(id);
   writeDb('login_panels', panels);
-  const { password: _, ...safe } = panels[idx];
-  res.json({ ...safe, has_password: Boolean(panels[idx].password) });
+  const { password: _, session_cookie: _sc, ...safe } = panels[idx];
+  res.json({
+    ...safe,
+    has_password: Boolean(panels[idx].password),
+    has_session_cookie: Boolean(panels[idx].session_cookie)
+  });
 });
 
 app.delete('/api/login-panels/:id', (req, res) => {

@@ -1648,7 +1648,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('all')")
   );
 
-  assertCheck('Refinement 13c: Client & Agent Ranges Add use aligned columns (Range, 7/3, Qty, Hold, Free, 2-col Action without Eye button, Not Available, Search) and My Numbers Display Full/Local toggle across all panels',
+  assertCheck('Refinement 13c: Client, Agent & Owner Ranges Add use aligned columns, uniform pills, search bar (Owner keeps all 13 columns visible) and My Numbers Display Full/Local toggle across all panels',
     !speedClientPagesJs.includes('Biweekly (15/3)') &&
     speedClientPagesJs.includes('Weekly (7/3)') &&
     speedClientPagesJs.includes('Monthly (30/5) {W}') &&
@@ -1663,6 +1663,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes("'Qty', 'Hold', 'Free'") &&
     speedAgentPagesJs.includes('zy-cl-ranges-compact') &&
     speedAgentPagesJs.includes('Not Available') &&
+    ownerEngineJs.includes('zy-owner-ranges-compact') &&
+    ownerEngineJs.includes("'Total', 'Free Pool', 'Held', 'Status', 'Action'") &&
+    !ownerEngineJs.slice(ownerEngineJs.indexOf('async function renderSmsRanges'), ownerEngineJs.indexOf('function zyOwnerViewRangeById')).includes('hiddenCols') &&
     !speedClientPagesJs.includes("'Allowed Batch'") &&
     !speedClientPagesJs.includes("'Today Quota'") &&
     speedClientPagesJs.includes('payterms_pkr') &&

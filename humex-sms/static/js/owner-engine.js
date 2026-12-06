@@ -2816,12 +2816,12 @@ async function renderSmsRanges() {
     const totalRanges = data.length;
 
     c.innerHTML = `
-      <div class="page-header" style="margin-bottom:14px;">
+      <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div>
-          <div class="page-title" style="font-size:18px;font-weight:800;">
-            <i class="fas fa-table-list" style="margin-right:6px;"></i> Ranges Add
+          <div class="page-title" style="font-size:19px;font-weight:800;">
+            <i class="fas fa-table-list" style="color:#0ea5e9;margin-right:6px;"></i> Ranges Add
           </div>
-          <div class="page-subtitle" style="font-size:12.5px;">
+          <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
             Unified telecom master catalog: Country prefixes, carrier costs &amp; active payterm rates — Weekly (7/3) for Standard · Monthly (30/5) {W} for Whitenoise
           </div>
         </div>
@@ -2834,7 +2834,7 @@ async function renderSmsRanges() {
 
       <!-- No-Rate Warning List (Owner Only) -->
       ${noRateList.length ? `
-      <div class="card" style="margin-bottom:16px;padding:12px 16px;border-radius:8px;">
+      <div class="card" style="margin-bottom:14px;padding:12px 16px;border-radius:8px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <strong style="font-size:13px;">
             <i class="fas fa-triangle-exclamation" style="margin-right:6px;"></i> Notice: ${noRateList.length} Range(s) Missing Cost or Payout Rate
@@ -2854,9 +2854,9 @@ async function renderSmsRanges() {
       </div>
       ` : ''}
 
-      <!-- Master Excel-style DataTable matching My Numbers -->
-      <div class="apx-card zy-panel">
-        <div class="apx-card-header zy-panel-head">
+      <!-- Master Compact DataTable (All Columns Visible) -->
+      <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact zy-owner-ranges-compact" style="border-radius:10px;overflow:hidden;">
+        <div class="apx-card-header zy-panel-head" style="padding:10px 14px;">
           <div class="apx-card-title">
             <i class="fas fa-table-list"></i> Ranges &amp; Rate Card
             <span style="margin-left:8px;font-size:11.5px;font-weight:600;">(${totalRanges.toLocaleString()} range${totalRanges === 1 ? '' : 's'})</span>
@@ -2868,6 +2868,16 @@ async function renderSmsRanges() {
 
     window._zyOwnerRangesById = {};
     data.forEach(r => { window._zyOwnerRangesById[r.id] = r; });
+
+    const fmtOwnerRate = (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return '0.00';
+      const fixed4 = n.toFixed(4);
+      const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
+      const parts = trimmed.split('.');
+      if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
+      return trimmed;
+    };
 
     const rangeRows = data.map(r => {
       const resolved = zyResolveRangePaytermRates(r);
@@ -2887,38 +2897,40 @@ async function renderSmsRanges() {
       const safeDelName = (r.range_name || r.country || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
       const fmtRateCell = (val) => val !== null
-        ? { v: val, h: `<span class="monospace fw-600">${currSym} ${zyFmtMoney(Number(val), 4)}</span>` }
-        : { v: 'N/A', h: `<span>N/A</span>` };
+        ? { v: Number(val), h: `<span class="zy-cl-rate-plain">${currSym} ${fmtOwnerRate(val)}</span>` }
+        : { v: 'N/A', h: `<span class="zy-na">N/A</span>` };
 
       const statusCellHtml = isBlockedRng
         ? `<span class="badge badge-red" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-weight:700;"><i class="fas fa-ban"></i> Blocked</span>`
-        : `<span class="badge badge-green" style="font-weight:700;">Active</span>${inactDays > 0 ? `<div style="font-size:10.5px;color:#b45309;font-weight:700;margin-top:2px;"><i class="fas fa-clock"></i> ${inactDays}d Auto-Block</div>` : ''}`;
+        : `<span class="badge badge-green" style="font-weight:700;">Active</span>${inactDays > 0 ? `<div style="font-size:10px;color:#b45309;font-weight:700;margin-top:2px;"><i class="fas fa-clock"></i> ${inactDays}d Auto-Block</div>` : ''}`;
+
+      const totalTip = blk > 0 ? `Total: ${qty.toLocaleString()} (${blk.toLocaleString()} blocked)` : `Total Numbers: ${qty.toLocaleString()}`;
+      const freeTip = `Free Pool Stock: ${free.toLocaleString()} unassigned`;
+      const heldTip = `Held by Agents/Clients: ${held.toLocaleString()}`;
 
       return [
         {
           v: rangeName,
-          h: resolved.isWn
-            ? `<div class="zy-wn-cell-accent"><span class="zy-wn-range-name">${escapeHtml(rangeName)}</span></div>`
-            : `<span class="fw-600">${escapeHtml(rangeName)}</span>`
+          h: `<span class="zy-cl-rc-rname ${resolved.isWn ? 'zy-wn-range-name' : ''}">${escapeHtml(rangeName)}</span>`
         },
-        { v: providerName, h: `<span>${escapeHtml(providerName)}</span>` },
-        { v: cleanPrefix, h: `<span class="monospace fw-600">${escapeHtml(cleanPrefix)}</span>` },
-        { v: currencyCode, h: `<span>${escapeHtml(currencyCode)}</span>` },
-        { v: paytermDisplay, h: `<span>${escapeHtml(paytermDisplay)}</span>` },
-        { v: costVal, h: `<span class="monospace fw-600">${currSym} ${zyFmtMoney(costVal, 4)}</span>` },
+        { v: providerName, h: `<span style="font-weight:700;">${escapeHtml(providerName)}</span>` },
+        { v: cleanPrefix, h: `<span class="zy-cl-rate-plain">${escapeHtml(cleanPrefix)}</span>` },
+        { v: currencyCode, h: `<span style="font-weight:700;">${escapeHtml(currencyCode)}</span>` },
+        { v: paytermDisplay, h: `<span style="font-size:12px;font-weight:700;">${escapeHtml(paytermDisplay)}</span>` },
+        { v: costVal, h: `<span class="zy-cl-rate-plain">${currSym} ${fmtOwnerRate(costVal)}</span>` },
         fmtRateCell(resolved.Weekly),
         fmtRateCell(resolved.Monthly),
-        { v: qty, h: `<span class="monospace fw-600">${qty.toLocaleString()}</span>${blk > 0 ? `<div style="font-size:10px;color:#dc2626;font-weight:700;">${blk.toLocaleString()} blocked</div>` : ''}` },
-        { v: free, h: `<span class="monospace fw-600" style="color:${free > 0 ? '#059669' : '#dc2626'};">${free.toLocaleString()}</span>` },
-        { v: held, h: `<span class="monospace fw-600" style="color:#2563eb;">${held.toLocaleString()}</span>` },
+        { v: qty, h: `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${escapeHtml(totalTip)}">${qty.toLocaleString()}</span></div>` },
+        { v: free, h: `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${free > 0 ? 'is-free' : 'is-empty'}" title="${escapeHtml(freeTip)}">${free.toLocaleString()}</span></div>` },
+        { v: held, h: `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${escapeHtml(heldTip)}">${held.toLocaleString()}</span></div>` },
         { v: isBlockedRng ? 'Blocked' : 'Active', h: statusCellHtml },
         {
           v: '',
-          h: `<div style="display:inline-flex;gap:4px;align-items:center;justify-content:center;">
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyOwnerViewRangeById(${r.id})" title="View Range Details" data-apx-tooltip="View"><i class="fas fa-eye"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyOwnerEditRangeById(${r.id})" title="Edit Rates" data-apx-tooltip="Edit"><i class="fas fa-pen"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#d97706;" onclick="adminDeleteRangeNumbersOnly(${r.id},'${safeDelName}',${qty})" title="Delete Numbers Only" data-apx-tooltip="Delete Numbers Only"><i class="fas fa-eraser"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="adminDeleteRange(${r.id},'${safeDelName}')" title="Delete Range" data-apx-tooltip="Delete"><i class="fas fa-trash"></i></button>
+          h: `<div class="zy-owner-act-row">
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;" onclick="zyOwnerViewRangeById(${r.id})" title="View Range Details" data-apx-tooltip="View"><i class="fas fa-eye"></i></button>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#2563eb;border-color:#bfdbfe;background:#eff6ff;" onclick="zyOwnerEditRangeById(${r.id})" title="Edit Rates" data-apx-tooltip="Edit"><i class="fas fa-pen"></i></button>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#d97706;border-color:#fde68a;background:#fffbeb;" onclick="adminDeleteRangeNumbersOnly(${r.id},'${safeDelName}',${qty})" title="Delete Numbers Only" data-apx-tooltip="Delete Numbers Only"><i class="fas fa-eraser"></i></button>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#dc2626;border-color:#fecaca;background:#fef2f2;" onclick="adminDeleteRange(${r.id},'${safeDelName}')" title="Delete Range" data-apx-tooltip="Delete"><i class="fas fa-trash"></i></button>
               </div>`
         }
       ];
@@ -2927,9 +2939,11 @@ async function renderSmsRanges() {
     const rangesHost = document.getElementById('owner-ranges-body');
     if (rangesHost && typeof zyDT2 === 'function') {
       rangesHost.innerHTML = zyDT2('dt-ranges', {
-        cols: ['Range', 'Provider', 'Prefix', 'Currency', 'Payterm', 'Cost', 'Weekly (7/3)', 'Monthly (30/5) {W}', 'Total', 'Free Pool', 'Held', 'Status', 'Action'],
+        cols: ['Range', 'Provider', 'Prefix', 'Currency', 'Payterm', 'Cost', '7/3', '30/5 {W}', 'Total', 'Free Pool', 'Held', 'Status', 'Action'],
+        sortKeys: ['range', 'provider', 'prefix', 'currency', 'payterm', 'cost', 'weekly', 'monthly', 'total', 'free', 'held', 'status', null],
+        showSearch: true,
+        searchPlaceholder: 'Search range name or provider...',
         rows: rangeRows,
-        hiddenCols: { 1: true },
         perPage: 25
       });
       if (typeof zy2Render === 'function') zy2Render('dt-ranges');

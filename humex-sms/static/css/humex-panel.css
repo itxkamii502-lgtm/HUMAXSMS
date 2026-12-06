@@ -18635,21 +18635,56 @@ body.dark .zy-cl-pt-unit {
   padding: 9px 8px !important;
   white-space: nowrap;
 }
-.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(3),
-.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(4),
-.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(5),
-.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(3),
-.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(4),
-.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(5) {
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(3),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(4),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(5),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(3),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(4),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(5) {
   text-align: center !important;
   padding-left: 4px !important;
   padding-right: 4px !important;
   width: 66px;
 }
-.zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(6),
-.zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(6) {
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(6),
+.zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(6) {
   width: 212px;
   white-space: nowrap;
+}
+.zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(9),
+.zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(10),
+.zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(11),
+.zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(9),
+.zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(10),
+.zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(11) {
+  text-align: center !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+  width: 68px;
+}
+.zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(13),
+.zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(13) {
+  text-align: center !important;
+  width: 138px;
+  white-space: nowrap;
+}
+.zy-owner-act-row {
+  display: grid;
+  grid-template-columns: repeat(4, 28px);
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.zy-owner-act-row .apx-btn {
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .zy-cl-ranges-compact .zy-dt2-table tbody td {
   font-size: 13px !important;
@@ -18791,19 +18826,44 @@ body.dark .zy-cl-pt-unit {
     font-size: 12px !important;
     padding: 6px 5px !important;
   }
-  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(3),
-  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(4),
-  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(5),
-  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(3),
-  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(4),
-  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(5) {
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(3),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(4),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(5),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(3),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(4),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(5) {
     width: 48px;
     padding-left: 3px !important;
     padding-right: 3px !important;
   }
-  .zy-cl-ranges-compact .zy-dt2-table thead th:nth-child(6),
-  .zy-cl-ranges-compact .zy-dt2-table tbody td:nth-child(6) {
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table thead th:nth-child(6),
+  .zy-cl-ranges-compact:not(.zy-owner-ranges-compact) .zy-dt2-table tbody td:nth-child(6) {
     width: 170px;
+  }
+  .zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(9),
+  .zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(10),
+  .zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(11),
+  .zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(9),
+  .zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(10),
+  .zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(11) {
+    width: 50px;
+    padding-left: 3px !important;
+    padding-right: 3px !important;
+  }
+  .zy-owner-ranges-compact .zy-dt2-table thead th:nth-child(13),
+  .zy-owner-ranges-compact .zy-dt2-table tbody td:nth-child(13) {
+    width: 122px;
+  }
+  .zy-owner-act-row {
+    grid-template-columns: repeat(4, 25px);
+    gap: 4px;
+  }
+  .zy-owner-act-row .apx-btn {
+    width: 25px !important;
+    min-width: 25px !important;
+    height: 25px !important;
+    min-height: 25px !important;
+    font-size: 11px !important;
   }
   .zy-cl-ranges-compact .zy-cl-rc-rname {
     font-size: 12px !important;

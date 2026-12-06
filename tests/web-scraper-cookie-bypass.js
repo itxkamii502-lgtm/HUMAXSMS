@@ -27,9 +27,12 @@ function extractServerHelpers() {
     console
   };
   const code = [
+    extractFn('parseHtmlTagAttrs'),
     extractFn('sanitizeCookieHeaderInput'),
     extractFn('solveMathExprText'),
     extractFn('detectAntiBotChallenge'),
+    extractFn('extractHtmlClientRedirect'),
+    extractFn('extractLoginFormDetails'),
     extractFn('discoverSameOriginAjaxConfig')
   ].join('\n');
   vm.runInNewContext(code, context);
@@ -45,8 +48,8 @@ async function run() {
     h.sanitizeCookieHeaderInput('"Cookie: PHPSESSID=sess123; Path=/; HttpOnly\r\n_cfuvid=cf999; SameSite=Lax; Secure"') === 'PHPSESSID=sess123; _cfuvid=cf999'
   );
   check(
-    'solveMathExprText ignores script/comment math and solves form math captcha',
-    h.solveMathExprText('<!-- 1 + 1 --><script>var x = 9 + 9;</script><label>Solve: 7 + 8 = ?</label>') === '15'
+    'solveMathExprText ignores script/comment math & dates and solves form math captcha',
+    h.solveMathExprText('<!-- 1 + 1 --><script>var x = 9 + 9;</script><span>12/06/2026</span><label>Solve: seven plus 8 = ?</label>') === '15'
   );
   check(
     'detectAntiBotChallenge ignores commented-out g-recaptcha snippet',
@@ -59,6 +62,20 @@ async function run() {
   check(
     'detectAntiBotChallenge catches Cloudflare Turnstile challenge',
     /Cloudflare/i.test(h.detectAntiBotChallenge('<div class="cf-turnstile" data-sitekey="0x4AAA"></div>'))
+  );
+  check(
+    'extractHtmlClientRedirect resolves same-origin meta/JS redirect cleanly',
+    h.extractHtmlClientRedirect('<script>window.location.href="/ints/agent/SMSCDRStats";</script>', 'https://example-panel.test/ints/login') === 'https://example-panel.test/ints/agent/SMSCDRStats'
+  );
+  const parsedForm = h.extractLoginFormDetails(
+    '<form method="POST" action="do_login.php"><p>Date 2026-12-06</p><input name="username"><input type="password" name="password"><label>Verify 4 + 9 = ?</label><input name="capt"><button type="submit" name="login_btn" value="SignIn">Login</button></form>',
+    'https://example-panel.test/ints/login',
+    'https://example-panel.test/ints/login'
+  );
+  check(
+    'extractLoginFormDetails captures submit button and exact context math captcha despite dates',
+    parsedForm.submitField === 'login_btn' && parsedForm.submitValue === 'SignIn' && parsedForm.captchaField === 'capt' && parsedForm.captchaAnswer === '13',
+    JSON.stringify(parsedForm)
   );
   const intsAjax = h.discoverSameOriginAjaxConfig(
     '<script>$("#dt").dataTable({ "bProcessing": true, "sAjaxSource": "res/data_smscdr.php" });</script>',
@@ -155,12 +172,13 @@ async function run() {
     // 3. Frontend UI wiring check
     const modalJs = fs.readFileSync(path.join(ROOT, 'humex-sms', 'static', 'js', 'shared-login-modal.js'), 'utf-8');
     check(
-      'shared-login-modal.js includes Cookie Auth badge, lp-cookie input, clear toggle, and Paste Session Cookie quick-fix buttons',
+      'shared-login-modal.js keeps primary Username/Password UI clean and tucks optional cookie into Advanced Bypass',
       modalJs.includes('isLpCaptchaOrCookieError') &&
       modalJs.includes('buildLoginPanelTableHtml') &&
+      modalJs.includes('id="lp-adv-details"') &&
       modalJs.includes('id="lp-cookie"') &&
       modalJs.includes('id="lp-clear-cookie"') &&
-      modalJs.includes('Paste Session Cookie') &&
+      modalJs.includes('Advanced Bypass') &&
       modalJs.includes('Cookie Auth')
     );
   } finally {

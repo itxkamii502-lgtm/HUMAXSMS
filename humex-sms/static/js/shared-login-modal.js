@@ -26,7 +26,7 @@ function buildLoginPanelTableHtml(panelsList) {
         ? `<span class="badge badge-blue" style="font-size:10px;padding:2px 6px;margin-left:6px;"><i class="fas fa-cookie-bite" style="margin-right:3px;"></i>Cookie Auth</span>`
         : ''}${p.last_error
         ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;margin-top:3px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>${isLpCaptchaOrCookieError(p.last_error)
-          ? `<div style="margin-top:4px;"><button type="button" class="btn btn-primary btn-sm" style="padding:2px 8px;font-size:11px;" onclick="openEditLoginPanelModal(${p.id}, true)"><i class="fas fa-cookie-bite"></i> Paste Session Cookie</button></div>`
+          ? `<div style="margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="openEditLoginPanelModal(${p.id}, true)"><i class="fas fa-sliders"></i> Advanced Bypass</button></div>`
           : ''}`
         : ''}`,
       `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
@@ -93,9 +93,8 @@ async function renderLoginPanels() {
       <div style="display:flex;align-items:flex-start;gap:10px;font-size:12px;color:var(--text-secondary);">
         <i class="fas fa-circle-info" style="color:var(--accent);margin-top:2px;"></i>
         <div>
-          Add the panel, press <strong>Start</strong>, and HUMAX SMS logs in (solving simple captchas automatically or using a pasted <strong>Session Cookie</strong> for reCAPTCHA/Cloudflare)
-          and auto-pulls the SMS CDR every <strong>10 seconds</strong>.
-          The <strong>Date &amp; Time</strong>, <strong>Number</strong>, <strong>CLI</strong>, <strong>SMS</strong> and <strong>OTP</strong> are extracted live and ingested without missing codes.
+          Just enter your <strong>Username</strong>, <strong>Password</strong>, <strong>Panel Link</strong>, and <strong>SMS / OTP Link</strong>, then press <strong>Start</strong>.
+          HUMAX SMS logs in automatically (handling math captchas, tokens, redirects &amp; DataTables feeds) and pulls live SMS/OTP every <strong>10 seconds</strong>.
         </div>
       </div>
     </div>
@@ -150,7 +149,7 @@ function fillWhitenoiseLoginPreset() {
   if (typeof toast === 'function') toast('Whitenoise Login & SMS URLs filled — ab sirf Email aur Password dalein.', 'info');
 }
 
-function loginPanelForm(p) {
+function loginPanelForm(p, openAdvanced = false) {
   p = p || {};
   const hasCookie = Boolean(p.has_session_cookie);
   const hasPass = Boolean(p.has_password);
@@ -160,42 +159,44 @@ function loginPanelForm(p) {
       <button type="button" class="btn btn-outline btn-sm" onclick="fillWhitenoiseLoginPreset()"><i class="fas fa-bolt"></i> Fill Whitenoise URLs</button>
     </div>` : ''}
     <div class="form-group">
-      <label class="form-label">Email / Username ${hasCookie ? '(Optional with Cookie)' : '*'}</label>
-      <input id="lp-user" value="${lpEsc(p.username || '')}" placeholder="Whitenoise email or panel username">
+      <label class="form-label">Email / Username *</label>
+      <input id="lp-user" value="${lpEsc(p.username || '')}" placeholder="Panel username or email">
     </div>
     <div class="form-group">
-      <label class="form-label">Password ${p.id && hasPass ? '(Saved — leave blank to keep)' : '(Optional if Session Cookie used)'}</label>
-      <input id="lp-pass" type="password" placeholder="${p.id && hasPass ? 'leave blank to keep the saved password' : 'panel password'}">
-    </div>
-    <div class="form-group">
-      <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <span>Session Cookie <span class="fs-11 text-muted">(Bypasses reCAPTCHA / Cloudflare)</span></span>
-        ${hasCookie ? '<span class="badge badge-blue" style="font-size:10px;padding:2px 6px;"><i class="fas fa-cookie-bite"></i> Saved Cookie Active</span>' : ''}
-      </label>
-      <input id="lp-cookie" type="password" autocomplete="off" placeholder="${hasCookie ? 'Leave blank to keep saved cookie, or paste new Cookie / PHPSESSID' : 'Paste Cookie header from browser (e.g. PHPSESSID=...)'}">
-      <div class="fs-11 text-muted" style="margin-top:4px;line-height:1.45;">
-        If this panel uses Google reCAPTCHA / hCaptcha / Cloudflare: log into the panel once in your browser, press <strong>F12 → Network → Click any request → Copy <code>Cookie</code> header</strong> (e.g. <code>PHPSESSID=...</code>) and paste it here.
-      </div>
-      ${hasCookie ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;cursor:pointer;color:var(--text-secondary);">
-        <input type="checkbox" id="lp-clear-cookie" style="width:auto;"> Clear saved session cookie (switch back to password login)
-      </label>` : ''}
+      <label class="form-label">Password ${p.id && hasPass ? '(Saved — leave blank to keep)' : '*'}</label>
+      <input id="lp-pass" type="password" placeholder="${p.id && hasPass ? 'Leave blank to keep saved password' : 'Panel password'}">
     </div>
     <div class="form-group">
       <label class="form-label">Panel Link (login page) *</label>
-      <input id="lp-url" value="${lpEsc(p.panel_url || '')}" placeholder="https://whitenoise.one" required>
+      <input id="lp-url" value="${lpEsc(p.panel_url || '')}" placeholder="https://example.com/login" required>
     </div>
     <div class="form-group">
       <label class="form-label">SMS / OTP Link (CDR page) *</label>
-      <input id="lp-data" value="${lpEsc(p.data_url || '')}" placeholder="https://whitenoise.one/sms" required>
+      <input id="lp-data" value="${lpEsc(p.data_url || '')}" placeholder="https://example.com/sms" required>
     </div>
     <div class="form-group">
       <label class="form-label">Panel Name</label>
-      <input id="lp-name" value="${lpEsc(p.name || '')}" placeholder="optional — e.g. Whitenoise">
+      <input id="lp-name" value="${lpEsc(p.name || '')}" placeholder="optional — e.g. CORE SMS">
     </div>
     <div class="form-group">
       <label class="form-label">Check Every (seconds) — auto-pull interval (min 10s, default 15s)</label>
       <input id="lp-interval" type="number" min="10" value="${Math.max(10, Number(p.interval) || 15)}">
-    </div>`;
+    </div>
+    <details id="lp-adv-details" ${(hasCookie || openAdvanced) ? 'open' : ''} style="margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-secondary, rgba(148,163,184,0.06));">
+      <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--text-secondary);display:flex;align-items:center;justify-content:space-between;">
+        <span><i class="fas fa-sliders" style="margin-right:6px;"></i>Optional: Manual Session Cookie (Only if reCAPTCHA blocks auto-login)</span>
+        ${hasCookie ? '<span class="badge badge-blue" style="font-size:10px;padding:2px 6px;">Saved</span>' : ''}
+      </summary>
+      <div class="form-group" style="margin-top:10px;margin-bottom:4px;">
+        <input id="lp-cookie" type="password" autocomplete="off" placeholder="${hasCookie ? 'Leave blank to keep saved cookie, or paste updated cookie' : 'Optional — leave empty for normal automatic login'}">
+        <div class="fs-11 text-muted" style="margin-top:4px;line-height:1.45;">
+          Leave this blank for automatic Username &amp; Password login. Only needed if the remote site strictly enforces a human "I'm not a robot" Google reCAPTCHA.
+        </div>
+        ${hasCookie ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;cursor:pointer;color:var(--text-secondary);">
+          <input type="checkbox" id="lp-clear-cookie" style="width:auto;"> Clear saved session cookie (use automatic login only)
+        </label>` : ''}
+      </div>
+    </details>`;
 }
 
 function openAddLoginPanelModal() {
@@ -215,7 +216,7 @@ async function openEditLoginPanelModal(id, focusCookie = false) {
   if (!p) return;
   openModal('Edit Login Panel', `
     <form onsubmit="submitLoginPanel(event, ${id}, ${Boolean(p.has_password)}, ${Boolean(p.has_session_cookie)})">
-      ${loginPanelForm(p)}
+      ${loginPanelForm(p, focusCookie)}
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk"></i> Save</button>
@@ -223,6 +224,8 @@ async function openEditLoginPanelModal(id, focusCookie = false) {
     </form>`);
   if (focusCookie) {
     setTimeout(() => {
+      const det = document.getElementById('lp-adv-details');
+      if (det) det.open = true;
       const el = document.getElementById('lp-cookie');
       if (el) {
         el.focus();
@@ -313,7 +316,7 @@ async function testLoginPanel(id) {
         ${lpEsc(res.error || 'Unknown error')}
       </div>
       <div class="form-actions">
-        ${showCookieFix ? `<button type="button" class="btn btn-primary" onclick="closeModal();openEditLoginPanelModal(${id}, true);"><i class="fas fa-cookie-bite"></i> Paste Session Cookie</button>` : ''}
+        ${showCookieFix ? `<button type="button" class="btn btn-outline" onclick="closeModal();openEditLoginPanelModal(${id}, true);"><i class="fas fa-sliders"></i> Advanced Bypass</button>` : ''}
         <button class="btn btn-outline" onclick="closeModal()">Close</button>
       </div>`);
     return;

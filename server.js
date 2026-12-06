@@ -7367,6 +7367,7 @@ app.use([
   '/api/numbers/smart-sheet-commit',
   '/api/numbers/upload',
   '/api/numbers/bulk-delete-many',
+  '/api/numbers/move-range',
   '/api/numbers/bulk-allocate',
   '/api/numbers/bulk-assign-many',
   '/api/numbers/bulk-unassign-many',
@@ -8773,7 +8774,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const API_RULES = [
   { p: /^\/(backup|login-panels|cr-api-connections|whitenoise-connections|whitenoise-excel|firewall|owner|providers|payout-rates|permissions)(\/|$)/, roles: ['owner'] },
   { p: /^\/(reports|dashboard|cli-routes)(\/|$)/, roles: ['owner'] },
-  { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
+  { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|move-range|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/numbers$/, roles: ['owner'] },
   { m: new Set(['DELETE']), p: /^\/numbers\/[^/]+$/, roles: ['owner'] },
   { p: /^\/numbers\/(bulk-allocate|allocation-history)(\/.*)?$/, roles: ['owner', 'agent'] },
@@ -19032,6 +19033,232 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
     res.json({ success: true, revoked: count, count, quotas_reset: isOwner && ownerRecalled.length > 0 });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Owner-only: Move Free Pool numbers to another Range (inherits all target range rates, schedule, provider & prefix; protected by Owner Security PIN)
+app.post('/api/numbers/move-range', requireAuth, (req, res) => {
+  try {
+    const sessionUser = req.sessionUser;
+    if (normRole(sessionUser?.role) !== 'owner') {
+      return res.status(403).json({ success: false, error: 'Forbidden. Only Owner can move Free Pool numbers between ranges.' });
+    }
+
+    const body = req.body || {};
+    const numberIds = body.number_ids || body.ids || [];
+    if (!Array.isArray(numberIds) || !numberIds.length) {
+      return res.status(400).json({ success: false, error: 'Please select at least one Free Pool number to move.' });
+    }
+
+    const targetRangeId = Number(body.target_range_id || body.range_id || 0);
+    if (!Number.isFinite(targetRangeId) || targetRangeId <= 0) {
+      return res.status(400).json({ success: false, error: 'Please select a valid destination range.' });
+    }
+
+    const ranges = readDb('sms_ranges') || [];
+    const targetRange = ranges.find(r => r && Number(r.id) === targetRangeId);
+    if (!targetRange) {
+      return res.status(404).json({ success: false, error: 'Destination range not found.' });
+    }
+
+    // Mandatory Owner Security PIN verification with rate-limiting
+    const ownerFound = findUserAnywhere(sessionUser.username);
+    if (!ownerFound || !ownerFound.user || !ownerFound.user.rate_pin_hash) {
+      return res.status(403).json({
+        success: false,
+        error: 'Please create your personal Security PIN first before moving numbers to another range.',
+        require_rate_pin_setup: true
+      });
+    }
+
+    const attemptKey = `rpin_owner_move:${ownerFound.user.id}:${req.ip || 'local'}`;
+    const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+    if (waitSec > 0) {
+      return res.status(429).json({
+        success: false,
+        error: `Too many invalid PIN attempts. Please wait ${waitSec}s and try again.`,
+        require_rate_pin: true
+      });
+    }
+
+    const submittedPin = String(body.rate_pin ?? body.pin ?? req.headers['x-rate-pin'] ?? '').trim();
+    if (!submittedPin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Security PIN is required to move numbers to another range.',
+        require_rate_pin: true
+      });
+    }
+
+    if (!verifyUserRatePinHash(submittedPin, ownerFound.user.rate_pin_hash)) {
+      checkAndRecordRatePinFailure(attemptKey, true);
+      logAudit(sessionUser.username || 'Owner', 'Move Numbers Range Blocked', `Invalid security PIN entered while attempting to move numbers to range #${targetRangeId}`, 'Numbers');
+      return res.status(403).json({
+        success: false,
+        error: 'Invalid Security PIN. Numbers were not moved.',
+        require_rate_pin: true
+      });
+    }
+    USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+
+    const targetRangeName = String(targetRange.range_name || targetRange.name || targetRange.country || `Range #${targetRange.id}`).trim();
+    const isWnTargetRng = isWhitenoiseRecord(targetRange);
+    const targetPtInfo = resolveRangeActivePayterms(targetRange, isWnTargetRng);
+    const targetPtMeta = getPaytermMeta(targetPtInfo.primary_payterm);
+    const targetCost = round6(getRangeCompanyCost(targetRange));
+    const targetPayout = round6(getRangeAgentRate(targetRange, targetPtMeta.key));
+    const targetCountry = String(targetRange.country || '').trim();
+    const targetPrefix = String(targetRange.prefix || '').trim();
+    const targetProvider = String(targetRange.provider || (isWnTargetRng ? 'Whitenoise' : 'Manual')).trim();
+    const targetOtpLimit = parseInt(targetRange.otp_limit || 0, 10) || 0;
+    const targetCurrency = String(targetRange.currency || 'USD').trim() || 'USD';
+    const targetInactivityDays = Math.max(0, parseInt(targetRange.inactivity_days, 10) || 0);
+
+    const reqIdSet = new Set(numberIds.map(v => String(v).trim()).filter(Boolean));
+    let numbers = readDb('numbers') || [];
+    const hadZeroNumbersBefore = !numbers.some(n => n && matchesRangeRef(n, targetRange.id, targetRangeName));
+    const nowIso = new Date().toISOString();
+
+    let matchedCount = 0;
+    let movedCount = 0;
+    let skippedAssigned = 0;
+    let skippedBlocked = 0;
+    let skippedSameRange = 0;
+    const matchedKeys = new Set();
+
+    numbers = numbers.map(n => {
+      if (!n) return n;
+      const byId = reqIdSet.has(String(n.id));
+      const byNum = reqIdSet.has(String(n.number));
+      if (!byId && !byNum) return n;
+
+      matchedCount++;
+      if (byId) matchedKeys.add(String(n.id));
+      if (byNum) matchedKeys.add(String(n.number));
+
+      const usrStr = String(n.user || '').trim().toLowerCase();
+      const hasAssignedUser = Boolean(n.agent_id || n.client_id || (usrStr && usrStr !== 'unassigned' && usrStr !== 'unallocated'));
+      if (hasAssignedUser) {
+        skippedAssigned++;
+        return n;
+      }
+      const stStr = String(n.status || 'active').trim().toLowerCase();
+      if (stStr === 'blocked' || n.inactivity_flagged) {
+        skippedBlocked++;
+        return n;
+      }
+      if (n.range_id != null && Number(n.range_id) === targetRangeId) {
+        skippedSameRange++;
+        return n;
+      }
+
+      const prevRangeName = String(n.range_name || n.range || n.country || (n.range_id ? `Range #${n.range_id}` : 'Master Pool')).trim();
+      const updated = {
+        ...n,
+        range_id: targetRange.id,
+        range_name: targetRangeName,
+        range_label: targetRangeName,
+        country: targetCountry,
+        prefix: targetPrefix,
+        provider: targetProvider,
+        cost: targetCost,
+        company_cost: targetCost,
+        company_rate: targetCost,
+        agent_rate: targetPayout,
+        payout: targetPayout,
+        currency: targetCurrency,
+        payterm: targetPtMeta.key,
+        client_payterm: targetPtMeta.key,
+        payout_schedule: targetPtMeta.schedule,
+        cycle_days: targetPtMeta.cycle_days,
+        hold_days: targetPtMeta.hold_days,
+        payterms: targetPtInfo.payterms,
+        active_payterms: targetPtInfo.active_payterms,
+        otp_limit: targetOtpLimit,
+        inactivity_days_limit: targetInactivityDays,
+        agent_id: null,
+        agent_name: '',
+        agent_username: '',
+        client_id: null,
+        client_name: '',
+        client_username: '',
+        user: 'unallocated',
+        status: stStr === 'inactive' ? 'inactive' : 'active',
+        updated_at: nowIso,
+        range_moved_at: nowIso,
+        range_moved_from: prevRangeName
+      };
+      if (isWnTargetRng) updated.is_whitenoise = true;
+      else delete updated.is_whitenoise;
+      delete updated.carrier_rate;
+      delete updated.custom_rate;
+      delete updated.rate;
+      delete updated.client_rate;
+      delete updated.client_payout;
+      delete updated.client_rate_pkr;
+      delete updated.range;
+
+      movedCount++;
+      return updated;
+    });
+
+    if (matchedCount === 0) {
+      return res.status(404).json({ success: false, error: 'Selected numbers were not found in the pool.' });
+    }
+    if (movedCount === 0) {
+      if (skippedSameRange > 0 && skippedAssigned === 0 && skippedBlocked === 0) {
+        return res.status(400).json({ success: false, error: `Selected number(s) are already in "${targetRangeName}".` });
+      }
+      const reasons = [];
+      if (skippedAssigned > 0) reasons.push(`${skippedAssigned} assigned`);
+      if (skippedBlocked > 0) reasons.push(`${skippedBlocked} blocked`);
+      if (skippedSameRange > 0) reasons.push(`${skippedSameRange} already in target range`);
+      return res.status(400).json({
+        success: false,
+        error: `No eligible Free Pool numbers to move (${reasons.join(', ')}). Only unallocated, non-blocked numbers can be moved.`
+      });
+    }
+
+    writeDb('numbers', numbers);
+    if (hadZeroNumbersBefore) {
+      const resetInfo = resetRangeQuotasForRange(targetRange, 'Fresh Free Pool numbers moved into empty range by Owner');
+      targetRange.numbers_reset_at = resetInfo.resetAt;
+      writeDb('sms_ranges', ranges);
+    }
+
+    const notFound = Math.max(0, reqIdSet.size - matchedKeys.size);
+    logAudit(
+      sessionUser.username || 'Owner',
+      'Move Numbers Range',
+      `PIN-verified move of ${movedCount} Free Pool number(s) into range "${targetRangeName}" (#${targetRange.id}, Cost: $${targetCost}, Payout: $${targetPayout}, ${targetPtMeta.label})`,
+      'Numbers'
+    );
+
+    res.json({
+      success: true,
+      moved: movedCount,
+      skipped_assigned: skippedAssigned,
+      skipped_blocked: skippedBlocked,
+      skipped_same_range: skippedSameRange,
+      not_found: notFound,
+      target_range_id: targetRange.id,
+      target_range_name: targetRangeName,
+      rate: {
+        cost: targetCost,
+        payout: targetPayout,
+        payterm: targetPtMeta.key,
+        schedule: targetPtMeta.schedule,
+        label: targetPtMeta.label,
+        provider: targetProvider,
+        prefix: targetPrefix,
+        country: targetCountry,
+        is_whitenoise: isWnTargetRng
+      },
+      message: `Moved ${movedCount} Free Pool number(s) to "${targetRangeName}".`
+    });
+  } catch (err) {
+    console.error('move-range error:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

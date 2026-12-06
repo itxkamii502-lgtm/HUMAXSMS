@@ -1593,6 +1593,9 @@ async function renderMyNumbers(page = 1, search = '', status = '') {
             <button type="button" class="apx-btn apx-btn-primary apx-btn-small" onclick="zyOwnerAllocateAll()" data-apx-tooltip="Allocate Selected Numbers">
               <i class="fas fa-user-plus"></i> Allocate
             </button>
+            <button type="button" class="apx-btn apx-btn-small" style="background:#0284c7;border-color:#0369a1;color:#ffffff;text-shadow:0 -1px 0 rgba(0,0,0,0.2);" onclick="zyOwnerMoveRangeSelected()" data-apx-tooltip="Move Selected Free Pool Numbers to Another Range">
+              <i class="fas fa-right-left"></i> Move
+            </button>
             <button type="button" class="apx-btn apx-btn-warning apx-btn-small" onclick="zyOwnerUnassignSelected()" data-apx-tooltip="Unallocate back to Pool">
               <i class="fas fa-rotate-left"></i> Unallocate
             </button>
@@ -1879,7 +1882,8 @@ function zyOwnerRenderNumbersTable() {
       { v: '', h: `<div style="display:inline-flex;gap:4px;align-items:center;justify-content:center;">` +
         (isAssigned
           ? `<button class="zy-rowbtn" onclick="zyOwnerUnassignOne(${n.id})" title="Unallocate back to Master Pool">${typeof zyImg === 'function' ? zyImg('btn_row_x') : '<i class="fas fa-rotate-left"></i>'}</button>`
-          : `<button class="zy-rowbtn" onclick="zyOwnerAllocateOne(${n.id})" title="Allocate to Agent">${typeof zyImg === 'function' ? zyImg('btn_alloc') : '<i class="fas fa-user-plus"></i>'}</button>`) +
+          : `<button class="zy-rowbtn" onclick="zyOwnerAllocateOne(${n.id})" title="Allocate to Agent">${typeof zyImg === 'function' ? zyImg('btn_alloc') : '<i class="fas fa-user-plus"></i>'}</button>` +
+            (!isBlockedNum ? `<button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;width:26px;height:25px;border-radius:4px;" onclick="zyOwnerMoveRangeOne(${n.id})" title="Move Free Pool Number to Another Range"><i class="fas fa-right-left"></i></button>` : '')) +
         `<button class="zy-rowbtn" onclick="zyOwnerDeleteOne(${n.id},'${cleanNumber.replace(/'/g, "\\'")}')" title="Delete Number">${typeof zyImg === 'function' ? zyImg('btn_unassign') : '<i class="fas fa-trash"></i>'}</button>` +
         `</div>` }
     ];
@@ -2192,6 +2196,465 @@ async function zyOwnerDeleteOne(numberId, numStr) {
   } catch (err) {
     console.error(err);
     toast('Failed to delete number', 'error');
+  }
+}
+
+function _zyIsOwnerFreePoolNum(n) {
+  if (!n) return false;
+  if (n.agent_id || n.client_id) return false;
+  const st = String(n.status || 'active').trim().toLowerCase();
+  if (st === 'blocked' || n.inactivity_flagged) return false;
+  const usr = String(n.user || '').trim().toLowerCase();
+  if (usr && usr !== 'unassigned' && usr !== 'unallocated') return false;
+  return true;
+}
+
+function zyOwnerMoveRangeSelected() {
+  const ids = typeof zy2Checked === 'function' ? zy2Checked('dt-numbers') : [];
+  if (!ids.length) {
+    toast('Please select Free Pool numbers from the table first', 'warning');
+    return;
+  }
+  zyOwnerOpenMoveRangeModal(ids);
+}
+
+function zyOwnerMoveRangeOne(numberId) {
+  if (numberId == null) return;
+  zyOwnerOpenMoveRangeModal([numberId]);
+}
+
+async function zyOwnerOpenMoveRangeModal(rawIds) {
+  const requestedIds = Array.from(new Set((Array.isArray(rawIds) ? rawIds : []).map(v => String(v).trim()).filter(Boolean)));
+  if (!requestedIds.length) {
+    toast('Please select Free Pool numbers first', 'warning');
+    return;
+  }
+
+  const byId = new Map((ZY_OWNER_ALL_NUMS || []).map(n => [String(n.id), n]));
+  const eligibleIds = [];
+  const eligibleNums = [];
+  let excludedNonFreeCount = 0;
+
+  requestedIds.forEach(idStr => {
+    const rec = byId.get(idStr);
+    if (!rec) {
+      eligibleIds.push(Number(idStr) || idStr);
+      return;
+    }
+    if (_zyIsOwnerFreePoolNum(rec)) {
+      eligibleIds.push(Number(rec.id) || rec.id);
+      eligibleNums.push(rec);
+    } else {
+      excludedNonFreeCount++;
+    }
+  });
+
+  if (!eligibleIds.length) {
+    toast('Only Free Pool (unallocated, non-blocked) numbers can be moved to another range.', 'warning');
+    return;
+  }
+
+  let ranges = Array.isArray(ZY_OWNER_RANGES) ? ZY_OWNER_RANGES.slice() : [];
+  let hasRatePin = false;
+  try {
+    const [rangesRes, meRes] = await Promise.all([
+      apiFetch('/api/numbers/sms-ranges', { silent: true }).catch(() => null),
+      apiFetch('/api/auth/me', { silent: true }).catch(() => null)
+    ]);
+    const freshRanges = (rangesRes && rangesRes.data) || (Array.isArray(rangesRes) ? rangesRes : null);
+    if (Array.isArray(freshRanges) && freshRanges.length) {
+      ranges = freshRanges;
+      ZY_OWNER_RANGES = freshRanges.slice().sort((a, b) => String(a.range_name || a.name || a.country || '').localeCompare(String(b.range_name || b.name || b.country || ''), undefined, { sensitivity: 'base' }));
+      ZY_OWNER_RANGE_BY_ID = {};
+      ZY_OWNER_RANGES.forEach(r => { ZY_OWNER_RANGE_BY_ID[r.id] = r; });
+    }
+    if (meRes && typeof meRes.has_rate_pin === 'boolean') {
+      hasRatePin = meRes.has_rate_pin;
+    }
+  } catch (_) {}
+
+  ranges = (ranges || []).slice().sort((a, b) => String(a.range_name || a.name || a.country || '').localeCompare(String(b.range_name || b.name || b.country || ''), undefined, { sensitivity: 'base' }));
+  if (!ranges.length) {
+    toast('No destination ranges available. Please create a range first.', 'warning');
+    return;
+  }
+
+  const currentRangeIds = new Set(eligibleNums.map(n => n.range_id != null ? String(n.range_id) : '').filter(Boolean));
+  const singleSourceRangeId = currentRangeIds.size === 1 ? Array.from(currentRangeIds)[0] : '';
+  const sourceLabels = Array.from(new Set(eligibleNums.map(n => String(n.range_name || n.range_label || n.country || (n.range_id ? `Range #${n.range_id}` : 'Pool')).trim()).filter(Boolean)));
+  const previewNumbersText = eligibleNums.slice(0, 40).map(n => escapeHtml(String(n.number || n.id))).join(', ')
+    + (eligibleNums.length > 40 ? `, +${eligibleNums.length - 40} more` : '');
+
+  window._zyMoveRangeState = {
+    ids: eligibleIds,
+    rangesById: Object.fromEntries(ranges.map(r => [String(r.id), r])),
+    hasRatePin,
+    forgotMode: false
+  };
+
+  const rangeOptionsHtml = ranges.map(r => {
+    const resolved = typeof zyResolveRangePaytermRates === 'function' ? zyResolveRangePaytermRates(r) : { isWn: Boolean(r.is_whitenoise), primaryPayterm: r.payterm || 'Weekly' };
+    const rName = r.range_name || r.name || r.country || `Range #${r.id}`;
+    const pfx = r.prefix ? ` (${r.prefix})` : '';
+    const sch = resolved.isWn ? ' [Monthly 30/5 {W}]' : ' [Weekly 7/3]';
+    const curTag = singleSourceRangeId && String(r.id) === singleSourceRangeId ? ' — Current Range' : '';
+    return `<option value="${escapeHtml(String(r.id))}">${escapeHtml(rName + pfx + sch + curTag)}</option>`;
+  }).join('');
+
+  const pinSectionHtml = hasRatePin ? `
+    <div id="zy-move-pin-verify-box" style="margin-top:12px;padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+        <label for="zy-move-range-pin" class="form-label" style="font-size:12px;font-weight:700;color:#0f172a;margin:0;">
+          <i class="fas fa-shield-halved" style="color:#0284c7;margin-right:5px;"></i>Security PIN Required *
+        </label>
+        <button type="button" class="btn btn-outline btn-xs" onclick="zyToggleMovePinForgot(true)" style="font-size:11px;padding:2px 8px;">
+          Forgot PIN?
+        </button>
+      </div>
+      <input type="password" id="zy-move-range-pin" class="form-control monospace" maxlength="12" autocomplete="off"
+             placeholder="Enter your Security PIN" style="width:100%;height:38px;font-size:15px;letter-spacing:3px;font-weight:700;">
+      <div style="font-size:11px;color:#64748b;margin-top:5px;">Select destination range, enter PIN, and press <strong>Enter</strong> to move.</div>
+    </div>
+    <div id="zy-move-pin-forgot-box" style="display:none;margin-top:12px;padding:12px;border:1px solid #fed7aa;border-radius:8px;background:#fff7ed;">
+      <div style="font-size:12px;color:#9a3412;font-weight:700;margin-bottom:8px;">
+        <i class="fas fa-key" style="margin-right:5px;"></i>Reset Forgotten Security PIN
+      </div>
+      <div class="form-group" style="margin-bottom:8px;">
+        <label class="form-label" for="zy-move-fgt-pwd" style="font-size:11px;font-weight:700;">Account Login Password *</label>
+        <input type="password" id="zy-move-fgt-pwd" class="form-control" placeholder="Enter login password" autocomplete="current-password" style="width:100%;height:34px;">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <div>
+          <label class="form-label" for="zy-move-fgt-new" style="font-size:11px;font-weight:700;">New PIN (4–12 chars) *</label>
+          <input type="password" id="zy-move-fgt-new" class="form-control monospace" minlength="4" maxlength="12" placeholder="New PIN" autocomplete="new-password" style="width:100%;height:34px;">
+        </div>
+        <div>
+          <label class="form-label" for="zy-move-fgt-conf" style="font-size:11px;font-weight:700;">Confirm PIN *</label>
+          <input type="password" id="zy-move-fgt-conf" class="form-control monospace" minlength="4" maxlength="12" placeholder="Repeat PIN" autocomplete="new-password" style="width:100%;height:34px;">
+        </div>
+      </div>
+      <button type="button" class="btn btn-outline btn-xs" onclick="zyToggleMovePinForgot(false)" style="font-size:11px;padding:2px 8px;">
+        Back to Enter PIN
+      </button>
+    </div>
+  ` : `
+    <div id="zy-move-pin-setup-box" style="margin-top:12px;padding:12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;">
+      <div style="font-size:12px;color:#1e3a8a;font-weight:700;margin-bottom:6px;">
+        <i class="fas fa-shield-halved" style="margin-right:5px;"></i>Create Your Security PIN (One-Time Setup)
+      </div>
+      <div style="font-size:11.5px;color:#1e40af;margin-bottom:10px;line-height:1.4;">
+        Moving Free Pool numbers between ranges is protected by your personal Security PIN (4–12 characters). Create it below and press <strong>Enter</strong> to save PIN &amp; move numbers.
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div>
+          <label class="form-label" for="zy-move-pin-new" style="font-size:11px;font-weight:700;">New Security PIN *</label>
+          <input type="password" id="zy-move-pin-new" class="form-control monospace" minlength="4" maxlength="12" placeholder="4–12 chars" autocomplete="new-password" style="width:100%;height:36px;">
+        </div>
+        <div>
+          <label class="form-label" for="zy-move-pin-conf" style="font-size:11px;font-weight:700;">Confirm Security PIN *</label>
+          <input type="password" id="zy-move-pin-conf" class="form-control monospace" minlength="4" maxlength="12" placeholder="Repeat PIN" autocomplete="new-password" style="width:100%;height:36px;">
+        </div>
+      </div>
+    </div>
+  `;
+
+  openModal(`Move Free Pool Numbers (${eligibleIds.length})`, `
+    <form id="zy-move-range-form" onsubmit="zyDoOwnerMoveRange(event)" autocomplete="off">
+      ${excludedNonFreeCount > 0 ? `
+        <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:#92400e;font-weight:600;">
+          <i class="fas fa-circle-info" style="margin-right:5px;"></i>
+          ${excludedNonFreeCount} assigned or blocked number(s) were excluded. Only <strong>${eligibleIds.length}</strong> Free Pool number(s) will be moved.
+        </div>
+      ` : ''}
+
+      <div style="margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+          <label class="form-label" style="font-size:11.5px;font-weight:700;margin:0;color:#334155;">
+            Selected Free Pool Numbers (${eligibleIds.length})
+          </label>
+          ${sourceLabels.length ? `<span style="font-size:11px;color:#64748b;">From: <strong>${escapeHtml(sourceLabels.slice(0, 3).join(', '))}${sourceLabels.length > 3 ? ` +${sourceLabels.length - 3}` : ''}</strong></span>` : ''}
+        </div>
+        <div style="max-height:72px;overflow-y:auto;background:#f8fafc;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-family:monospace;color:#1e293b;word-break:break-all;">
+          ${previewNumbersText || escapeHtml(eligibleIds.join(', '))}
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom:10px;">
+        <label class="form-label" for="zy-move-range-target" style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:5px;display:block;">
+          <i class="fas fa-right-left" style="color:#0284c7;margin-right:5px;"></i>Select Destination Range *
+        </label>
+        <select id="zy-move-range-target" class="form-control" required
+                onchange="zyUpdateMoveRangePreview()"
+                onkeydown="if(event.key==='Enter'){event.preventDefault();zyHandleMoveRangeEnter();}"
+                style="width:100%;height:38px;font-size:13px;border:1.5px solid #cbd5e1;border-radius:6px;background:#fff;">
+          <option value="">— Choose Destination Range —</option>
+          ${rangeOptionsHtml}
+        </select>
+      </div>
+
+      <div id="zy-move-range-preview" style="display:none;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;margin-bottom:4px;"></div>
+
+      ${pinSectionHtml}
+
+      <div id="zy-move-range-err" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:12px;font-weight:700;"></div>
+
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Cancel</button>
+        <button type="submit" id="zy-move-range-submit" class="btn btn-primary btn-sm" style="background:#0284c7;border-color:#0369a1;color:#fff;">
+          <i class="fas fa-right-left"></i> ${hasRatePin ? 'Verify PIN & Move Numbers' : 'Save PIN & Move Numbers'}
+        </button>
+      </div>
+    </form>
+  `);
+
+  setTimeout(() => {
+    const sel = document.getElementById('zy-move-range-target');
+    if (sel) sel.focus();
+  }, 50);
+}
+
+window.zyUpdateMoveRangePreview = function() {
+  const st = window._zyMoveRangeState;
+  const sel = document.getElementById('zy-move-range-target');
+  const box = document.getElementById('zy-move-range-preview');
+  if (!st || !sel || !box) return;
+  const rId = String(sel.value || '').trim();
+  const rng = rId ? st.rangesById[rId] : null;
+  if (!rng) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const resolved = typeof zyResolveRangePaytermRates === 'function' ? zyResolveRangePaytermRates(rng) : { isWn: Boolean(rng.is_whitenoise), primaryPayterm: rng.payterm || 'Weekly', payoutRate: rng.payout || 0 };
+  const rName = rng.range_name || rng.name || rng.country || `Range #${rng.id}`;
+  const costVal = Number(rng.cost ?? rng.company_cost ?? 0) || 0;
+  const payoutVal = Number(resolved.payoutRate ?? rng.payout ?? 0) || 0;
+  const schLabel = resolved.isWn ? 'Monthly (30/5) {W}' : 'Weekly (7/3)';
+  const prov = rng.provider || (resolved.isWn ? 'Whitenoise' : 'Manual');
+  const otpLim = parseInt(rng.otp_limit || 0, 10) || 0;
+
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="font-size:11.5px;font-weight:700;color:#0369a1;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+      <span><i class="fas fa-check-circle" style="margin-right:4px;"></i>Inherited Settings: ${escapeHtml(rName)}</span>
+      <span style="font-size:10.5px;background:#e0f2fe;color:#075985;padding:1px 7px;border-radius:4px;">${escapeHtml(schLabel)}</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;font-size:11.5px;color:#0f172a;">
+      <div><span style="color:#64748b;">Cost:</span> <strong>$${escapeHtml(String(costVal))}</strong></div>
+      <div><span style="color:#64748b;">Payout:</span> <strong>$${escapeHtml(String(payoutVal))}</strong></div>
+      <div><span style="color:#64748b;">Provider:</span> <strong>${escapeHtml(prov)}</strong></div>
+      <div><span style="color:#64748b;">Prefix:</span> <strong>${escapeHtml(rng.prefix || '—')}</strong></div>
+      <div><span style="color:#64748b;">Country:</span> <strong>${escapeHtml(rng.country || '—')}</strong></div>
+      <div><span style="color:#64748b;">OTP Limit:</span> <strong>${otpLim}</strong></div>
+    </div>
+  `;
+};
+
+window.zyToggleMovePinForgot = function(showForgot) {
+  const st = window._zyMoveRangeState;
+  if (st) st.forgotMode = Boolean(showForgot);
+  const vBox = document.getElementById('zy-move-pin-verify-box');
+  const fBox = document.getElementById('zy-move-pin-forgot-box');
+  const errEl = document.getElementById('zy-move-range-err');
+  const btn = document.getElementById('zy-move-range-submit');
+  if (errEl) errEl.style.display = 'none';
+  if (vBox) vBox.style.display = showForgot ? 'none' : 'block';
+  if (fBox) fBox.style.display = showForgot ? 'block' : 'none';
+  if (btn) {
+    btn.innerHTML = showForgot
+      ? '<i class="fas fa-rotate"></i> Reset PIN & Move Numbers'
+      : '<i class="fas fa-right-left"></i> Verify PIN & Move Numbers';
+  }
+  setTimeout(() => {
+    const target = document.getElementById(showForgot ? 'zy-move-fgt-pwd' : 'zy-move-range-pin');
+    if (target) target.focus();
+  }, 30);
+};
+
+window.zyHandleMoveRangeEnter = function() {
+  const st = window._zyMoveRangeState;
+  const sel = document.getElementById('zy-move-range-target');
+  const errEl = document.getElementById('zy-move-range-err');
+  if (!sel || !sel.value) {
+    if (errEl) { errEl.textContent = 'Please select a destination range first.'; errEl.style.display = 'block'; }
+    if (sel) sel.focus();
+    return;
+  }
+  if (errEl) errEl.style.display = 'none';
+  if (st && st.hasRatePin) {
+    if (st.forgotMode) {
+      const pwd = document.getElementById('zy-move-fgt-pwd');
+      const np = document.getElementById('zy-move-fgt-new');
+      const cp = document.getElementById('zy-move-fgt-conf');
+      if (pwd && np && cp && pwd.value && np.value.trim() && cp.value.trim()) {
+        zyDoOwnerMoveRange();
+      } else if (pwd) {
+        pwd.focus();
+      }
+      return;
+    }
+    const pinInp = document.getElementById('zy-move-range-pin');
+    if (pinInp && pinInp.value.trim()) {
+      zyDoOwnerMoveRange();
+    } else if (pinInp) {
+      pinInp.focus();
+    }
+  } else {
+    const np = document.getElementById('zy-move-pin-new');
+    const cp = document.getElementById('zy-move-pin-conf');
+    if (np && cp && np.value.trim() && cp.value.trim()) {
+      zyDoOwnerMoveRange();
+    } else if (np) {
+      np.focus();
+    }
+  }
+};
+
+async function zyDoOwnerMoveRange(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  const st = window._zyMoveRangeState;
+  const sel = document.getElementById('zy-move-range-target');
+  const errEl = document.getElementById('zy-move-range-err');
+  const btn = document.getElementById('zy-move-range-submit');
+
+  const showErr = (msg, focusEl) => {
+    if (errEl) {
+      errEl.textContent = msg || 'Unable to move numbers.';
+      errEl.style.display = 'block';
+    }
+    if (focusEl) focusEl.focus();
+  };
+
+  if (errEl) errEl.style.display = 'none';
+  if (!st || !Array.isArray(st.ids) || !st.ids.length) {
+    showErr('No Free Pool numbers selected.');
+    return;
+  }
+
+  const targetRangeId = Number(sel?.value || 0);
+  if (!targetRangeId) {
+    showErr('Please select a destination range.', sel);
+    return;
+  }
+
+  let effectivePin = '';
+  const setLoading = (loading, label) => {
+    if (!btn) return;
+    btn.disabled = loading;
+    btn.innerHTML = loading
+      ? `<i class="fas fa-spinner fa-spin"></i> ${label || 'Processing...'}`
+      : `<i class="fas fa-right-left"></i> ${st.hasRatePin ? (st.forgotMode ? 'Reset PIN & Move Numbers' : 'Verify PIN & Move Numbers') : 'Save PIN & Move Numbers'}`;
+  };
+
+  try {
+    if (!st.hasRatePin) {
+      const npEl = document.getElementById('zy-move-pin-new');
+      const cpEl = document.getElementById('zy-move-pin-conf');
+      const np = String(npEl?.value || '').trim();
+      const cp = String(cpEl?.value || '').trim();
+      if (np.length < 4 || np.length > 12) {
+        showErr('Security PIN must be 4 to 12 characters long.', npEl);
+        return;
+      }
+      if (np !== cp) {
+        showErr('Security PIN and confirmation do not match.', cpEl);
+        return;
+      }
+      setLoading(true, 'Creating PIN...');
+      const pinResp = await fetch('/api/user/rate-pin/create', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: np, confirm_pin: cp })
+      });
+      const pinData = await pinResp.json().catch(() => ({}));
+      if (!pinResp.ok || !pinData.success) {
+        setLoading(false);
+        showErr(pinData?.error || 'Could not create Security PIN.', npEl);
+        return;
+      }
+      st.hasRatePin = true;
+      effectivePin = np;
+    } else if (st.forgotMode) {
+      const pwdEl = document.getElementById('zy-move-fgt-pwd');
+      const npEl = document.getElementById('zy-move-fgt-new');
+      const cpEl = document.getElementById('zy-move-fgt-conf');
+      const password = String(pwdEl?.value || '');
+      const new_pin = String(npEl?.value || '').trim();
+      const confirm_pin = String(cpEl?.value || '').trim();
+      if (!password) {
+        showErr('Enter your account login password.', pwdEl);
+        return;
+      }
+      if (new_pin.length < 4 || new_pin.length > 12) {
+        showErr('New Security PIN must be 4 to 12 characters long.', npEl);
+        return;
+      }
+      if (new_pin !== confirm_pin) {
+        showErr('New PIN and confirmation do not match.', cpEl);
+        return;
+      }
+      setLoading(true, 'Resetting PIN...');
+      const fgtResp = await fetch('/api/user/rate-pin/forgot', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, new_pin, confirm_pin })
+      });
+      const fgtData = await fgtResp.json().catch(() => ({}));
+      if (!fgtResp.ok || !fgtData.success) {
+        setLoading(false);
+        showErr(fgtData?.error || 'Could not reset Security PIN.', pwdEl);
+        return;
+      }
+      st.forgotMode = false;
+      effectivePin = new_pin;
+    } else {
+      const pinEl = document.getElementById('zy-move-range-pin');
+      effectivePin = String(pinEl?.value || '').trim();
+      if (!effectivePin) {
+        showErr('Please enter your Security PIN.', pinEl);
+        return;
+      }
+    }
+
+    setLoading(true, 'Moving...');
+    const resp = await fetch(`${API}/api/numbers/move-range`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Rate-Pin': effectivePin
+      },
+      body: JSON.stringify({
+        number_ids: st.ids,
+        target_range_id: targetRangeId,
+        rate_pin: effectivePin
+      })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.success) {
+      setLoading(false);
+      if (data && data.require_rate_pin_setup) {
+        st.hasRatePin = false;
+        toast(data.error || 'Please create a Security PIN first.', 'warning');
+        zyOwnerOpenMoveRangeModal(st.ids);
+        return;
+      }
+      const pinEl = document.getElementById('zy-move-range-pin');
+      if (pinEl && resp.status === 403) pinEl.value = '';
+      showErr(data?.error || 'Failed to move numbers.', pinEl || sel);
+      return;
+    }
+
+    closeModal();
+    const rateTxt = data.rate ? ` ($${data.rate.payout} • ${data.rate.label})` : '';
+    toast(`Moved ${data.moved} Free Pool number(s) to ${data.target_range_name}${rateTxt}`, 'success');
+    zyOwnerLoadNumbers(window._zyOwnerNumPage || 1);
+  } catch (err) {
+    console.error('zyDoOwnerMoveRange error:', err);
+    setLoading(false);
+    showErr(err?.message || 'Network error while moving numbers.');
   }
 }
 

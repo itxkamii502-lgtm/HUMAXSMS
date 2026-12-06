@@ -1809,13 +1809,15 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
   assertCheck('Sidebar 17a: Owner engine removes duplicate sidebar-page hub tabs & redirects while retaining internal sub-views',
     !ownerEngineJs.includes("renderOwnerHubTabs('providers'") &&
     !ownerEngineJs.includes("renderOwnerHubTabs('finance'") &&
+    !ownerEngineJs.includes("renderOwnerHubTabs('numbers'") &&
     !sharedLoginModalJs.includes("renderOwnerHubTabs('providers'") &&
     !ownerEngineJs.includes("renderSecurityTabs('audit-logs')") &&
     !ownerEngineJs.includes("Open CDR 2 Stats") &&
     ownerEngineJs.includes("blocked-ips") &&
     ownerEngineJs.includes("firewall-events") &&
     ownerEngineJs.includes("security-settings") &&
-    ownerEngineJs.includes("bulk-allocation")
+    ownerEngineJs.includes("bulk-allocation") &&
+    speedAdminJs.includes("['Bulk Allocation', 'bulk-allocation'")
   );
 
   assertCheck('Sidebar 17b: Owner, Agent & Client dashboards wire role-based Quick Access shortcut tiles and domain-specific sidebar icons',
@@ -2058,14 +2060,14 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     brandThemeJs.includes("'payout-requests', 'my-balance', 'payment-requests'")
   );
 
-  // 25. Live Access Time-Hidden + Range+CLI Consecutive Dedupe Controls & Top-5 Pin/Auto-Shift
+  // 25. Live Access Date & Time + Range+CLI Consecutive Dedupe Controls & Top-5 Pin/Auto-Shift
   const liveAccessRenderSlice = sharedKitJs.slice(
     sharedKitJs.indexOf('window.zyRenderLiveAccessTableBody'),
     sharedKitJs.indexOf('window.zyCopyAppLinkUrl')
   );
-  assertCheck('LiveAccess 25a: Live Access hides Time column (Range|CLI|SMS), adds consecutive Range+CLI dedupe, and wires Agent Duplicate / Deactive Duplicate buttons',
-    !liveAccessRenderSlice.includes('zy-la-time') &&
-    !liveAccessRenderSlice.includes('zy-la-th-time') &&
+  assertCheck('LiveAccess 25a: Live Access includes Date & Time column (Time|Range|CLI|SMS), consecutive Range+CLI dedupe, and Agent Duplicate / Deactive Duplicate buttons',
+    liveAccessRenderSlice.includes('zy-la-time') &&
+    liveAccessRenderSlice.includes('zy-la-th-time') &&
     liveAccessRenderSlice.includes('zyLiveAccessConsecKey') &&
     liveAccessRenderSlice.includes("zyAgentSetClientDedupeMode('duplicate')") &&
     liveAccessRenderSlice.includes("zyAgentSetClientDedupeMode('deactive_duplicate')") &&

@@ -3754,6 +3754,7 @@ function ingestSms({
 }
 
 const loginPanelsInFlight = new Set();
+const loginPanelsInFlightPromises = new Map();
 const loginPanelCookieCache = new Map();
 
 function extractOtpQuick(text) {
@@ -3764,6 +3765,141 @@ function extractOtpQuick(text) {
   if (m2) return m2[1].replace(/\D/g, '');
   const m3 = s.match(/\b(\d{4,8})\b/);
   return m3 ? m3[1] : '';
+}
+
+function parseHtmlTagAttrs(tag) {
+  const attrs = {};
+  const attrRe = /([a-zA-Z_:][\w:.-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = attrRe.exec(String(tag || ''))) !== null) {
+    const key = String(m[1] || '').toLowerCase();
+    const rawVal = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : ''));
+    if (key && !key.startsWith('<')) {
+      attrs[key] = decodeHtmlEntities(rawVal);
+    }
+  }
+  return attrs;
+}
+
+function solveMathExprText(text) {
+  const cleaned = decodeHtmlEntities(String(text || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const m = cleaned.match(/(\d{1,3})\s*([+\-*×x÷/])\s*(\d{1,3})\s*(?:=|\?|$|\s)/);
+  if (!m) return null;
+  const a = parseInt(m[1], 10);
+  const op = m[2];
+  const b = parseInt(m[3], 10);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (op === '+') return String(a + b);
+  if (op === '-') return String(a - b);
+  if (op === '*' || op === '×' || op.toLowerCase() === 'x') return String(a * b);
+  if ((op === '/' || op === '÷') && b !== 0) return String(Math.floor(a / b));
+  return null;
+}
+
+function detectAntiBotChallenge(html) {
+  const s = String(html || '');
+  if (/cf-turnstile|challenges\.cloudflare\.com/i.test(s) || /<title>\s*Just a moment\.\.\.\s*<\/title>/i.test(s)) {
+    return 'Cloudflare verification is protecting this login page.';
+  }
+  if (/g-recaptcha|www\.google\.com\/recaptcha|h-captcha|js\.hcaptcha\.com/i.test(s)) {
+    return 'Google reCAPTCHA / hCaptcha is enabled on this login page and cannot be solved automatically.';
+  }
+  if (/<img[^>]+(?:captcha|securimage|verifycode)/i.test(s)) {
+    return 'Image captcha detected on login page — automatic text login is blocked by the remote panel.';
+  }
+  return '';
+}
+
+function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
+  const rawHtml = String(html || '');
+  const forms = [];
+  const formBlockRe = /<form\b[^>]*>[\s\S]*?<\/form>/gi;
+  let fm;
+  while ((fm = formBlockRe.exec(rawHtml)) !== null) {
+    forms.push(fm[0]);
+  }
+  // Pick the form containing a password input; otherwise first form with username/email; otherwise full HTML
+  let chosenForm = forms.find(f => /<input\b[^>]*type\s*=\s*["']?password/i.test(f))
+    || forms.find(f => /<input\b[^>]*name\s*=\s*["']?(?:email|user|username|login)/i.test(f))
+    || forms[0]
+    || rawHtml;
+
+  const formOpenTag = chosenForm.match(/<form\b[^>]*>/i)?.[0] || '';
+  const formAttrs = parseHtmlTagAttrs(formOpenTag);
+  const actionAttr = formAttrs.action || '';
+  const formMethod = String(formAttrs.method || 'POST').trim().toUpperCase() === 'GET' ? 'GET' : 'POST';
+  const postUrl = actionAttr ? new URL(actionAttr, pageUrl || fallbackLoginUrl).toString() : (pageUrl || fallbackLoginUrl);
+
+  const hidden = {};
+  let userField = '';
+  let passField = '';
+  let captchaField = '';
+  let captchaPlaceholder = '';
+  const textCandidates = [];
+
+  const inputRe = /<input\b[^>]*>/gi;
+  let im;
+  while ((im = inputRe.exec(chosenForm)) !== null) {
+    const attrs = parseHtmlTagAttrs(im[0]);
+    const type = String(attrs.type || 'text').toLowerCase();
+    const name = String(attrs.name || '').trim();
+    const idAttr = String(attrs.id || '').trim();
+    const placeholder = String(attrs.placeholder || '').trim();
+    const val = attrs.value != null ? String(attrs.value) : '';
+    if (!name) continue;
+    if (type === 'hidden') {
+      hidden[name] = val;
+    } else if (type === 'password' && !passField) {
+      passField = name;
+    } else if (type === 'email' || type === 'text' || type === 'tel' || type === 'number') {
+      const hint = `${name} ${idAttr} ${placeholder}`;
+      if (!captchaField && /captcha|capt|math|verify|security|answer|robot|human|sum/i.test(hint) && !/email|user|login/i.test(name)) {
+        captchaField = name;
+        captchaPlaceholder = placeholder;
+      } else if (!userField && (type === 'email' || /email|e-mail|user|uname|login|account|usr|ident|mail|phone|mobile/i.test(hint))) {
+        userField = name;
+      } else if (type !== 'number') {
+        textCandidates.push(name);
+      }
+    }
+  }
+  if (!userField && textCandidates.length > 0) {
+    userField = textCandidates[0];
+  }
+  if (!userField) userField = /whitenoise\.one/i.test(fallbackLoginUrl) ? 'email' : 'username';
+  if (!passField) passField = 'password';
+
+  // Extract Laravel/Symfony/Express meta CSRF token if form doesn't already have _token/csrf
+  const metaCsrf = rawHtml.match(/<meta\b[^>]*name\s*=\s*["'](?:csrf-token|_token)["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]
+    || rawHtml.match(/<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["'](?:csrf-token|_token)["']/i)?.[1]
+    || '';
+
+  let captchaAnswer = null;
+  if (captchaField) {
+    captchaAnswer = solveMathExprText(captchaPlaceholder) || solveMathExprText(chosenForm);
+  }
+
+  return {
+    hasPasswordInput: /<input\b[^>]*type\s*=\s*["']?password/i.test(chosenForm),
+    postUrl,
+    method: formMethod,
+    hidden,
+    userField,
+    passField,
+    captchaField,
+    captchaAnswer,
+    metaCsrf: metaCsrf ? decodeHtmlEntities(metaCsrf) : ''
+  };
+}
+
+function isPanelLoginPageHtml(html, parsedRowsCount = 0) {
+  if (parsedRowsCount > 0) return false;
+  if (!html || typeof html !== 'string') return false;
+  if (isWhitenoiseLoginHtml(html)) return true;
+  const hasPassInput = /<input\b[^>]*type\s*=\s*["']?password/i.test(html)
+    || /<input\b[^>]*name\s*=\s*["']?(?:password|pass|pwd)["']/i.test(html);
+  const hasLoginHint = /<form\b/i.test(html) && /(?:login|sign\s*in|authenticate|username|email)/i.test(html);
+  return Boolean(hasPassInput && hasLoginHint);
 }
 
 function parseGenericSmsHtmlTable(html, panelName = '') {
@@ -3794,11 +3930,20 @@ function parseGenericSmsHtmlTable(html, panelName = '') {
     while ((hm = thRe.exec(tbl)) !== null) {
       headers.push(decodeHtmlEntities(hm[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toLowerCase());
     }
-    const idxOf = (re) => headers.findIndex(h => re.test(h));
-    const iNum = idxOf(/number|dest|destination|phone|msisdn|\bto\b/);
-    const iMsg = idxOf(/message|text|sms|content|body/);
-    const iCli = idxOf(/cli|sender|source|\bfrom\b|service|origin/);
-    const iDate = idxOf(/time|date|received|sent|created/);
+    if (!headers.length) {
+      const theadMatch = tbl.match(/<thead[^>]*>([\s\S]*?)<\/thead>/i);
+      if (theadMatch) {
+        const tdHeadRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+        while ((hm = tdHeadRe.exec(theadMatch[1])) !== null) {
+          headers.push(decodeHtmlEntities(hm[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toLowerCase());
+        }
+      }
+    }
+    const idxOf = (re, excludeRe = null) => headers.findIndex(h => re.test(h) && (!excludeRe || !excludeRe.test(h)));
+    const iNum = idxOf(/number|dest|destination|phone|msisdn|mobile|\bdid\b|recipient|receiver|called|\bto\b/);
+    const iMsg = idxOf(/message|\bmsg\b|text|\bsms\b|sms[_\s-]*(?:text|body|content)|content|body|payload/, /\bsmsc\b|sms[\s_-]*count/i);
+    const iCli = idxOf(/cli|sender|\bsrc\b|source|\bfrom\b|service|origin|\bapp\b/);
+    const iDate = idxOf(/time|date|received|sent|created|timestamp|\bdt\b/, /uptime/i);
     const iRange = idxOf(/range|country|route|termination/);
     const iProv = idxOf(/provider|carrier|vendor/);
 
@@ -3814,7 +3959,8 @@ function parseGenericSmsHtmlTable(html, panelName = '') {
       while ((tdm = tdRe.exec(trm[1])) !== null) {
         cells.push(decodeHtmlEntities(tdm[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()));
       }
-      if (cells.length < 3) continue;
+      const minCols = (iNum >= 0 && iMsg >= 0) ? 2 : 3;
+      if (cells.length < minCols) continue;
       let num = iNum >= 0 ? (cells[iNum] || '') : '';
       let msg = iMsg >= 0 ? (cells[iMsg] || '') : '';
       let cli = iCli >= 0 ? (cells[iCli] || '') : '';
@@ -3822,18 +3968,26 @@ function parseGenericSmsHtmlTable(html, panelName = '') {
       let rng = iRange >= 0 ? (cells[iRange] || '') : '';
       let prov = iProv >= 0 ? (cells[iProv] || '') : '';
 
-      // Heuristic fallback if table has no <th> headers
+      // Heuristic fallback if table headers were missing or unrecognized
       if (!num) {
         const foundNum = cells.find(c => /^\+?\d[\d\s\-()]{6,18}$/.test(c.trim()));
         if (foundNum) num = foundNum.trim();
       }
+      if (!dt) {
+        const foundDt = cells.find(c => c !== num && /\b\d{4}[-/]\d{2}[-/]\d{2}\b|\b\d{2}:\d{2}(?::\d{2})?\b/.test(c));
+        if (foundDt) dt = foundDt.trim();
+      }
       if (!msg) {
-        const candidates = cells.filter(c => c !== num && c.length >= 6);
+        const candidates = cells.filter(c => c !== num && c !== dt && c.length >= 6);
         msg = candidates.sort((a, b) => b.length - a.length)[0] || '';
+      }
+      if (!cli) {
+        const foundCli = cells.find(c => c && c !== num && c !== msg && c !== dt && c.length <= 32 && !/^\d+$/.test(c));
+        if (foundCli) cli = foundCli.trim();
       }
       if (!num || !msg) continue;
       const numDigits = num.replace(/\D/g, '');
-      if (numDigits.length < 6) continue;
+      if (numDigits.length < 6 || numDigits.length > 18) continue;
       rows.push({
         date: dt || '',
         number: num.startsWith('+') ? num : '+' + numDigits,
@@ -3850,7 +4004,7 @@ function parseGenericSmsHtmlTable(html, panelName = '') {
 }
 
 async function fetchWithCookieRedirects(url, { method = 'GET', headers = {}, body, cookieJar = '', timeoutMs = 20000, maxRedirects = 5 } = {}) {
-  let currentUrl = url;
+  let currentUrl = assertSafeExternalUrl(url, 'URL');
   let currentMethod = method;
   let currentBody = body;
   let cookies = cookieJar;
@@ -3877,9 +4031,12 @@ async function fetchWithCookieRedirects(url, { method = 'GET', headers = {}, bod
       cookies = mergeCookieHeader(cookies, sc);
       const loc = resp.headers.get('location');
       if (loc && resp.status >= 300 && resp.status < 400 && hop < maxRedirects) {
-        currentUrl = new URL(loc, currentUrl).toString();
-        currentMethod = 'GET';
-        currentBody = undefined;
+        const nextUrl = new URL(loc, currentUrl).toString();
+        currentUrl = assertSafeExternalUrl(nextUrl, 'Redirect URL');
+        if (resp.status !== 307 && resp.status !== 308) {
+          currentMethod = 'GET';
+          currentBody = undefined;
+        }
         continue;
       }
       text = await resp.text();
@@ -3891,16 +4048,74 @@ async function fetchWithCookieRedirects(url, { method = 'GET', headers = {}, bod
   return { status: resp ? resp.status : 0, url: currentUrl, html: text, cookies };
 }
 
+function discoverSameOriginAjaxDataUrl(html, pageUrl) {
+  const s = String(html || '');
+  const patterns = [
+    /(?:ajax|sAjaxSource|url)\s*:\s*["']([^"']+\.(?:json|php)[^"']*|[^"']*\/(?:sms|cdr|messages|data|ajax|fetch|list)[^"']*)["']/i,
+    /ajax\s*:\s*\{\s*url\s*:\s*["']([^"']+)["']/i,
+    /fetch\(\s*["']([^"']*(?:sms|cdr|messages|data|list)[^"']*)["']/i
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m && m[1] && !/^javascript:/i.test(m[1])) {
+      try {
+        const resolved = new URL(decodeHtmlEntities(m[1]), pageUrl);
+        const base = new URL(pageUrl);
+        if (resolved.origin === base.origin && resolved.href !== base.href) {
+          return assertSafeExternalUrl(resolved.toString(), 'Panel AJAX URL');
+        }
+      } catch (_) {}
+    }
+  }
+  return '';
+}
+
 async function runNodeLoginPanelScraper(panel) {
   const loginUrl = String(panel.panel_url || '').trim();
   const dataUrl = String(panel.data_url || '').trim();
   if (!loginUrl || !dataUrl) {
     throw new Error('Both Login URL and SMS Page URL are required.');
   }
+  assertSafeExternalUrl(loginUrl, 'Panel URL');
+  assertSafeExternalUrl(dataUrl, 'SMS Data URL');
+
+  const panelKey = Number(panel.id);
   const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
   const baseHeaders = {
     'User-Agent': ua,
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8'
+  };
+
+  const parseBody = (raw) => {
+    const trimmed = String(raw || '').trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const j = JSON.parse(trimmed);
+        const nestedData = (j && j.data && !Array.isArray(j.data) && Array.isArray(j.data.data)) ? j.data.data : null;
+        const arr = Array.isArray(j)
+          ? j
+          : (j.data && Array.isArray(j.data) ? j.data : (nestedData || j.aaData || j.rows || j.records || j.sms || j.messages || j.list || j.result || []));
+        if (Array.isArray(arr)) {
+          return arr.map(r => {
+            const p = parseCrApiRow(r);
+            if (!p.num || !p.msg) return null;
+            return {
+              date: p.dt || '',
+              number: p.num,
+              cli: p.cli || panel.name || 'SMS',
+              message: p.msg,
+              otp: String((r && !Array.isArray(r) && r.otp) ? r.otp : extractOtpQuick(p.msg)),
+              provider: p.rowProvider || panel.name || '',
+              range: p.rowRange || '',
+              country: p.rowCountry || '',
+              payout: p.payoutVal,
+              ext_id: p.rowExtId || ''
+            };
+          }).filter(Boolean);
+        }
+      } catch (_) {}
+    }
+    return parseGenericSmsHtmlTable(raw, panel.name || '');
   };
 
   const performLogin = async () => {
@@ -3908,76 +4123,105 @@ async function runNodeLoginPanelScraper(panel) {
     let cookies = getPage.cookies;
     const html = getPage.html || '';
 
-    // Parse form action, input field names, and hidden inputs
-    const formTag = html.match(/<form\b[^>]*>/i)?.[0] || '';
-    const actionAttr = formTag.match(/action=["']([^"']*)["']/i)?.[1] || '';
-    const postUrl = actionAttr ? new URL(actionAttr, getPage.url || loginUrl).toString() : (getPage.url || loginUrl);
+    const antiBotInitial = detectAntiBotChallenge(html);
+    const formInfo = extractLoginFormDetails(html, getPage.url || loginUrl, loginUrl);
 
-    const hidden = {};
-    let userField = '';
-    let passField = '';
-    const inputRe = /<input\b[^>]*>/gi;
-    let im;
-    while ((im = inputRe.exec(html)) !== null) {
-      const tag = im[0];
-      const type = (tag.match(/type=["']?([^"'\s>]+)/i)?.[1] || 'text').toLowerCase();
-      const name = tag.match(/name=["']([^"']+)["']/i)?.[1] || '';
-      const val = tag.match(/value=["']([^"']*)["']/i)?.[1] ?? '';
-      if (!name) continue;
-      if (type === 'hidden') {
-        hidden[name] = val;
-      } else if (type === 'password' && !passField) {
-        passField = name;
-      } else if (!userField && (type === 'email' || type === 'text') && /email|user|login|uname|account/i.test(name)) {
-        userField = name;
+    // JSON API login fallback if the login URL returns JSON or has no HTML form and looks like an API endpoint
+    if (!formInfo.hasPasswordInput && (/\/api\//i.test(loginUrl) || html.trim().startsWith('{'))) {
+      const jsonLoginRes = await fetchWithCookieRedirects(loginUrl, {
+        method: 'POST',
+        cookieJar: cookies,
+        headers: {
+          ...baseHeaders,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json, text/plain, */*'
+        },
+        body: JSON.stringify({
+          username: String(panel.username || '').trim(),
+          email: String(panel.username || '').trim(),
+          password: String(panel.password || '')
+        }),
+        timeoutMs: 20000
+      });
+      if (jsonLoginRes.status >= 400) {
+        throw new Error(`Login HTTP ${jsonLoginRes.status} on ${loginUrl}`);
       }
+      cookies = jsonLoginRes.cookies || cookies;
+      loginPanelCookieCache.set(panelKey, cookies);
+      return cookies;
     }
-    if (!userField) userField = /whitenoise\.one/i.test(loginUrl) ? 'email' : 'username';
-    if (!passField) passField = 'password';
+
+    if (formInfo.captchaField && formInfo.captchaAnswer == null && antiBotInitial) {
+      throw new Error(antiBotInitial);
+    }
+    if (!formInfo.hasPasswordInput && antiBotInitial) {
+      throw new Error(antiBotInitial);
+    }
 
     const formBody = new URLSearchParams();
-    for (const [k, v] of Object.entries(hidden)) formBody.append(k, v);
-    formBody.append(userField, String(panel.username || '').trim());
-    formBody.append(passField, String(panel.password || ''));
+    for (const [k, v] of Object.entries(formInfo.hidden)) formBody.append(k, v);
+    formBody.append(formInfo.userField, String(panel.username || '').trim());
+    formBody.append(formInfo.passField, String(panel.password || ''));
+    if (formInfo.captchaField && formInfo.captchaAnswer != null) {
+      formBody.append(formInfo.captchaField, formInfo.captchaAnswer);
+    }
 
-    const postRes = await fetchWithCookieRedirects(postUrl, {
-      method: 'POST',
+    const postHeaders = {
+      ...baseHeaders,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Referer': getPage.url || loginUrl,
+      'Origin': new URL(formInfo.postUrl).origin
+    };
+    if (formInfo.metaCsrf) {
+      postHeaders['X-CSRF-TOKEN'] = formInfo.metaCsrf;
+    }
+
+    const targetSubmitUrl = formInfo.method === 'GET'
+      ? `${formInfo.postUrl.split('?')[0]}?${formBody.toString()}`
+      : formInfo.postUrl;
+
+    const postRes = await fetchWithCookieRedirects(targetSubmitUrl, {
+      method: formInfo.method,
       cookieJar: cookies,
-      headers: {
-        ...baseHeaders,
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Referer': getPage.url || loginUrl,
-        'Origin': new URL(postUrl).origin
-      },
-      body: formBody.toString(),
+      headers: postHeaders,
+      body: formInfo.method === 'GET' ? undefined : formBody.toString(),
       timeoutMs: 20000
     });
     cookies = postRes.cookies;
     const postText = postRes.html || '';
-    const badCreds = /incorrect username or password|invalid (username|email|password|credentials)|wrong password/i.test(postText);
+
+    const antiBotAfter = detectAntiBotChallenge(postText);
+    const badCreds = /incorrect username or password|invalid (?:username|email|password|credentials)|wrong password|authentication failed/i.test(postText);
+    const badCaptcha = /invalid captcha|wrong captcha|captcha failed|captcha mismatch/i.test(postText);
+    if (badCaptcha) {
+      throw new Error('Remote panel rejected captcha verification (image/dynamic captcha cannot be solved automatically).');
+    }
     if (badCreds) {
       throw new Error('Login failed: Incorrect username/email or password on remote panel.');
     }
     if (postRes.status >= 400) {
-      throw new Error(`Login HTTP ${postRes.status} on ${postUrl}`);
+      if (antiBotAfter) throw new Error(antiBotAfter);
+      throw new Error(`Login HTTP ${postRes.status} on ${formInfo.postUrl}`);
     }
-    if (isWhitenoiseLoginHtml(postText) && postRes.url.replace(/\/+$/, '') === loginUrl.replace(/\/+$/, '')) {
+    const postRows = parseBody(postText);
+    if (isPanelLoginPageHtml(postText, postRows.length)) {
+      if (antiBotAfter) throw new Error(antiBotAfter);
       throw new Error('Login rejected by remote panel — please check Email/Username and Password.');
     }
-    loginPanelCookieCache.set(panel.id, cookies);
+    loginPanelCookieCache.set(panelKey, cookies);
     return cookies;
   };
 
-  let cookies = loginPanelCookieCache.get(panel.id) || '';
+  let cookies = loginPanelCookieCache.get(panelKey) || '';
   if (!cookies) {
     cookies = await performLogin();
   }
 
-  const fetchSmsPage = async (targetUrl, ck) => {
+  const fetchSmsPage = async (targetUrl, ck, extraHeaders = {}) => {
     return fetchWithCookieRedirects(targetUrl, {
       method: 'GET',
       cookieJar: ck,
-      headers: { ...baseHeaders, 'Referer': loginUrl },
+      headers: { ...baseHeaders, 'Referer': loginUrl, ...extraHeaders },
       timeoutMs: 25000
     });
   };
@@ -3993,60 +4237,54 @@ async function runNodeLoginPanelScraper(panel) {
   let dataRes = await fetchSmsPage(targetFetchUrl, cookies);
   cookies = dataRes.cookies || cookies;
 
+  let rows = parseBody(dataRes.html);
+
   // Detect expired session / redirected back to login page -> auto-relogin once
-  if (dataRes.status === 401 || dataRes.status === 403 || isWhitenoiseLoginHtml(dataRes.html)) {
+  if (dataRes.status === 401 || dataRes.status === 403 || isPanelLoginPageHtml(dataRes.html, rows.length)) {
     cookies = await performLogin();
     dataRes = await fetchSmsPage(targetFetchUrl, cookies);
     cookies = dataRes.cookies || cookies;
-    if (dataRes.status === 401 || dataRes.status === 403 || isWhitenoiseLoginHtml(dataRes.html)) {
+    rows = parseBody(dataRes.html);
+    if (dataRes.status === 401 || dataRes.status === 403 || isPanelLoginPageHtml(dataRes.html, rows.length)) {
       throw new Error('Remote panel requires login — credentials rejected or session blocked.');
     }
   }
   if (dataRes.status < 200 || dataRes.status >= 300) {
     throw new Error(`SMS page HTTP ${dataRes.status} at ${targetFetchUrl}`);
   }
-  loginPanelCookieCache.set(panel.id, cookies);
+  loginPanelCookieCache.set(panelKey, cookies);
 
-  const parseBody = (raw) => {
-    const trimmed = String(raw || '').trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        const j = JSON.parse(trimmed);
-        const arr = Array.isArray(j) ? j : (j.data || j.aaData || j.rows || j.sms || j.messages || []);
-        if (Array.isArray(arr)) {
-          return arr.map(r => {
-            if (Array.isArray(r)) {
-              const dt = String(r[0] || '');
-              const num = String(r[1] || r[2] || '');
-              const cli = String(r[2] || r[1] || '');
-              const msg = String(r[3] || r[4] || '');
-              return { date: dt, number: num, cli, message: msg, otp: extractOtpQuick(msg) };
-            }
-            const msg = String(r.message ?? r.text ?? r.sms ?? r.body ?? '');
-            return {
-              date: String(r.date ?? r.time ?? r.timestamp ?? r.time_received ?? ''),
-              number: String(r.number ?? r.dst ?? r.phone ?? r.to ?? ''),
-              cli: String(r.cli ?? r.src ?? r.sender ?? r.service_name ?? panel.name ?? ''),
-              message: msg,
-              otp: String(r.otp || extractOtpQuick(msg)),
-              provider: String(r.provider || panel.name || ''),
-              range: String(r.range || r.range_name || r.service_name || '')
-            };
-          }).filter(x => x.number && x.message);
-        }
-      } catch (_) {}
-    }
-    return parseGenericSmsHtmlTable(raw, panel.name || '');
-  };
-
-  let rows = parseBody(dataRes.html);
   // If time-windowed Whitenoise query returned 0 rows, also check bare data_url (default view)
   if (rows.length === 0 && targetFetchUrl !== dataUrl) {
     const bareRes = await fetchSmsPage(dataUrl, cookies);
-    if (bareRes.status >= 200 && bareRes.status < 300 && !isWhitenoiseLoginHtml(bareRes.html)) {
-      rows = parseBody(bareRes.html);
+    if (bareRes.status >= 200 && bareRes.status < 300) {
+      const bareRows = parseBody(bareRes.html);
+      if (!isPanelLoginPageHtml(bareRes.html, bareRows.length)) {
+        rows = bareRows;
+      }
     }
   }
+
+  // If HTML page had an empty table shell, try discovering a same-origin DataTables / AJAX JSON feed
+  if (rows.length === 0 && !dataRes.html.trim().startsWith('{') && !dataRes.html.trim().startsWith('[')) {
+    const ajaxUrl = discoverSameOriginAjaxDataUrl(dataRes.html, dataRes.url || dataUrl);
+    if (ajaxUrl) {
+      try {
+        const ajaxRes = await fetchSmsPage(ajaxUrl, cookies, {
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': 'application/json, text/javascript, */*; q=0.01',
+          'Referer': dataRes.url || dataUrl
+        });
+        if (ajaxRes.status >= 200 && ajaxRes.status < 300) {
+          const ajaxRows = parseBody(ajaxRes.html);
+          if (ajaxRows.length > 0) rows = ajaxRows;
+        }
+      } catch (_) {}
+    }
+  }
+
+  const maxRows = Math.max(50, Math.min(2000, parseInt(panel.rows, 10) || 200));
+  if (rows.length > maxRows) rows = rows.slice(0, maxRows);
 
   return { success: true, rows };
 }
@@ -4086,93 +4324,107 @@ const crApiInFlight = new Set();
 const crApiBackoff = new Map(); // connId -> { errors, nextAllowedAt }
 
 async function pollSingleLoginPanel(panelId, force = false) {
+  const pid = Number(panelId);
   const panels = readDb('login_panels') || [];
-  const panel = panels.find(p => Number(p.id) === Number(panelId));
+  const panel = panels.find(p => Number(p.id) === pid);
   if (!panel || (!force && panel.status !== 'running')) return 0;
-  if (loginPanelsInFlight.has(panelId)) {
+  if (loginPanelsInFlight.has(pid)) {
+    if (force && loginPanelsInFlightPromises.has(pid)) {
+      try { return await loginPanelsInFlightPromises.get(pid); } catch (_) { return 0; }
+    }
     return 0;
   }
   if (!force) {
-    const bo = loginPanelBackoff.get(panelId);
+    const bo = loginPanelBackoff.get(pid);
     if (bo && Date.now() < bo.nextAllowedAt) return 0;
   }
-  loginPanelsInFlight.add(panelId);
-  let added = 0;
-  let lastError = '';
-  const runAt = new Date().toISOString();
+  loginPanelsInFlight.add(pid);
 
-  try {
-    assertSafeExternalUrl(panel.panel_url, 'Panel URL');
-    assertSafeExternalUrl(panel.data_url, 'SMS Data URL');
-    const result = await runNodeLoginPanelScraper(panel);
-    const isWnPanel = /whitenoise/i.test(`${panel.name || ''} ${panel.panel_url || ''} ${panel.data_url || ''}`);
+  const runPromise = (async () => {
+    let added = 0;
+    let lastError = '';
+    const runAt = new Date().toISOString();
 
-    if (result.success && Array.isArray(result.rows)) {
-      // Reverse rows so newest unshifts to the top of smsLog
-      const rowsToProcess = [...result.rows].reverse();
-      for (const row of rowsToProcess) {
-        if (!row.number || !row.message) continue;
-        const cleanDate = (row.date && !isRelativeTimestampStr(row.date)) ? String(row.date).trim() : '';
-        const normNum = normalizePhoneKey(row.number);
-        const normMsg = normalizeMsgKey(row.message);
-        const key = cleanDate
-          ? md5(`lp|${panel.id}|${normNum}|${cleanDate}|${normMsg}`)
-          : md5(`lp|${panel.id}|${normNum}|${normMsg}`);
-        const panelRate = extractCrApiRate(row);
-        const ingestRes = ingestSms({
-          sender: row.cli,
-          to_number: row.number,
-          message: row.message,
-          otp: row.otp || '',
-          timestamp: cleanDate || null,
-          range: row.range || row.range_name || '',
-          country: row.country || '',
-          provider: row.provider || (isWnPanel ? 'Whitenoise' : panel.name) || '',
-          payout: panelRate,
-          source: isWnPanel ? 'whitenoise' : 'login_panel',
-          panel_id: panel.id,
-          panel_name: panel.name,
-          ext_key: key
-        });
-        if (ingestRes && ingestRes.logged) {
-          added++;
+    try {
+      assertSafeExternalUrl(panel.panel_url, 'Panel URL');
+      assertSafeExternalUrl(panel.data_url, 'SMS Data URL');
+      const result = await runNodeLoginPanelScraper(panel);
+      const isWnPanel = /whitenoise/i.test(`${panel.name || ''} ${panel.panel_url || ''} ${panel.data_url || ''}`);
+
+      if (result.success && Array.isArray(result.rows)) {
+        // Reverse rows so newest unshifts to the top of smsLog
+        const rowsToProcess = [...result.rows].reverse();
+        for (const row of rowsToProcess) {
+          if (!row.number || !row.message) continue;
+          const cleanDate = (row.date && !isRelativeTimestampStr(row.date)) ? String(row.date).trim() : '';
+          const normNum = normalizePhoneKey(row.number);
+          const normMsg = normalizeMsgKey(row.message);
+          const key = row.ext_id
+            ? md5(`lp|${panel.id}|id|${row.ext_id}|${normNum}`)
+            : (cleanDate
+                ? md5(`lp|${panel.id}|${normNum}|${cleanDate}|${normMsg}`)
+                : md5(`lp|${panel.id}|${normNum}|${normMsg}`));
+          const panelRate = Number.isFinite(row.payout) ? row.payout : extractCrApiRate(row);
+          const ingestRes = ingestSms({
+            sender: row.cli,
+            to_number: row.number,
+            message: row.message,
+            otp: row.otp || '',
+            timestamp: cleanDate || null,
+            range: row.range || row.range_name || '',
+            country: row.country || '',
+            provider: row.provider || (isWnPanel ? 'Whitenoise' : panel.name) || '',
+            payout: panelRate,
+            source: isWnPanel ? 'whitenoise' : 'login_panel',
+            panel_id: panel.id,
+            panel_name: panel.name,
+            ext_key: key,
+            has_unique_ext_id: Boolean(row.ext_id)
+          });
+          if (ingestRes && ingestRes.logged) {
+            added++;
+          }
         }
+        lastError = '';
+        loginPanelBackoff.delete(pid);
+      } else {
+        lastError = (result && result.error) ? String(result.error).slice(0, 200) : 'Failed to parse table';
+        const prev = loginPanelBackoff.get(pid) || { errors: 0, nextAllowedAt: 0 };
+        const errs = Math.min(prev.errors + 1, 6);
+        const baseSec = Math.max(10, parseInt(panel.interval) || 15);
+        const delaySec = Math.min(180, baseSec * Math.pow(2, errs - 1));
+        loginPanelBackoff.set(pid, { errors: errs, nextAllowedAt: Date.now() + delaySec * 1000 });
       }
-      lastError = '';
-      loginPanelBackoff.delete(panelId);
-    } else {
-      lastError = (result && result.error) ? String(result.error).slice(0, 200) : 'Failed to parse table';
-      const prev = loginPanelBackoff.get(panelId) || { errors: 0, nextAllowedAt: 0 };
+    } catch (err) {
+      const errorMsg = err.name === 'AbortError' ? 'Connection timed out. Please try again.' : (err.message || 'Scraper failed');
+      lastError = String(errorMsg).slice(0, 200);
+      const prev = loginPanelBackoff.get(pid) || { errors: 0, nextAllowedAt: 0 };
       const errs = Math.min(prev.errors + 1, 6);
       const baseSec = Math.max(10, parseInt(panel.interval) || 15);
       const delaySec = Math.min(180, baseSec * Math.pow(2, errs - 1));
-      loginPanelBackoff.set(panelId, { errors: errs, nextAllowedAt: Date.now() + delaySec * 1000 });
+      loginPanelBackoff.set(pid, { errors: errs, nextAllowedAt: Date.now() + delaySec * 1000 });
+    } finally {
+      loginPanelsInFlight.delete(pid);
+      loginPanelsInFlightPromises.delete(pid);
     }
-  } catch (err) {
-    const errorMsg = err.name === 'AbortError' ? 'Connection timed out. Please try again.' : (err.message || 'Scraper failed');
-    lastError = String(errorMsg).slice(0, 200);
-    const prev = loginPanelBackoff.get(panelId) || { errors: 0, nextAllowedAt: 0 };
-    const errs = Math.min(prev.errors + 1, 6);
-    const baseSec = Math.max(10, parseInt(panel.interval) || 15);
-    const delaySec = Math.min(180, baseSec * Math.pow(2, errs - 1));
-    loginPanelBackoff.set(panelId, { errors: errs, nextAllowedAt: Date.now() + delaySec * 1000 });
-  } finally {
-    loginPanelsInFlight.delete(panelId);
-  }
 
-  // Merge ONLY runtime stats onto fresh DB record (never overwrite status/credentials changed while in-flight)
-  const allPanels = readDb('login_panels') || [];
-  const idx = allPanels.findIndex(p => Number(p.id) === Number(panelId));
-  if (idx !== -1) {
-    allPanels[idx] = {
-      ...allPanels[idx],
-      last_run: runAt,
-      last_error: lastError,
-      total_sms: (allPanels[idx].total_sms || 0) + added
-    };
-    writeDb('login_panels', allPanels);
-  }
-  return added;
+    // Merge ONLY runtime stats onto fresh DB record (never overwrite status/credentials changed while in-flight)
+    const allPanels = readDb('login_panels') || [];
+    const idx = allPanels.findIndex(p => Number(p.id) === pid);
+    if (idx !== -1) {
+      allPanels[idx] = {
+        ...allPanels[idx],
+        last_run: runAt,
+        last_error: lastError,
+        total_sms: (allPanels[idx].total_sms || 0) + added
+      };
+      writeDb('login_panels', allPanels);
+    }
+    return added;
+  })();
+
+  loginPanelsInFlightPromises.set(pid, runPromise);
+  return runPromise;
 }
 
 function looksLikeCrApiPhone(val) {
@@ -4664,16 +4916,30 @@ function normalizeWhitenoiseWebBaseUrl(rawUrl) {
 function mergeCookieHeader(existingCookie, setCookieHeaders) {
   const jar = new Map();
   const addPair = (raw) => {
-    const first = String(raw || '').split(';')[0].trim();
+    const rawStr = String(raw || '');
+    const parts = rawStr.split(';');
+    const first = (parts[0] || '').trim();
     const eq = first.indexOf('=');
     if (eq > 0) {
       const k = first.slice(0, eq).trim();
       const v = first.slice(eq + 1).trim();
-      if (k) jar.set(k, v);
+      const isDeleted = /max-age\s*=\s*0\b/i.test(rawStr) || v.toLowerCase() === 'deleted' || v === '';
+      if (k) {
+        if (isDeleted) jar.delete(k);
+        else jar.set(k, v);
+      }
     }
   };
   if (existingCookie) {
-    String(existingCookie).split(';').forEach(addPair);
+    String(existingCookie).split(';').forEach(pair => {
+      const first = pair.trim();
+      const eq = first.indexOf('=');
+      if (eq > 0) {
+        const k = first.slice(0, eq).trim();
+        const v = first.slice(eq + 1).trim();
+        if (k && v) jar.set(k, v);
+      }
+    });
   }
   const list = Array.isArray(setCookieHeaders) ? setCookieHeaders : (setCookieHeaders ? [setCookieHeaders] : []);
   list.forEach(addPair);
@@ -23665,6 +23931,13 @@ app.patch('/api/login-panels/:id', (req, res) => {
   }
   if (req.body.interval !== undefined) updates.interval = Math.max(10, parseInt(req.body.interval) || 15);
   if (req.body.rows !== undefined) updates.rows = parseInt(req.body.rows) || 200;
+  if (req.body.status !== undefined && ['running', 'stopped'].includes(String(req.body.status).toLowerCase())) {
+    updates.status = String(req.body.status).toLowerCase();
+    if (updates.status === 'running') updates.last_error = '';
+  } else if (req.body.active !== undefined) {
+    updates.status = req.body.active ? 'running' : 'stopped';
+    if (updates.status === 'running') updates.last_error = '';
+  }
   panels[idx] = { ...panels[idx], ...updates };
   loginPanelCookieCache.delete(id);
   loginPanelBackoff.delete(id);
@@ -30659,8 +30932,8 @@ app.get('/api/owner/vps-health', requireAuth, requireApiRole(['owner']), (req, r
       const crErrors = crConns.filter(c => c && c.active && (crApiBackoff.has(c.id) || /^error/i.test(String(c.last_status || '')))).length;
       const crLatestPull = crConns.map(c => c && c.last_pulled_at).filter(Boolean).sort().pop() || null;
 
-      const webActive = loginPanels.filter(p => p && p.active).length;
-      const webErrors = loginPanels.filter(p => p && p.active && /^error/i.test(String(p.last_status || ''))).length;
+      const webActive = loginPanels.filter(p => p && (p.status === 'running' || p.active)).length;
+      const webErrors = loginPanels.filter(p => p && (p.status === 'running' || p.active) && (Boolean(p.last_error) || /^error/i.test(String(p.last_status || '')))).length;
 
       const wnActive = wnConns.filter(w => w && w.active).length;
 

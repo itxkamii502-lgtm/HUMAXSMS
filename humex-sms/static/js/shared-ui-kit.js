@@ -4765,7 +4765,7 @@ window.zyPrompt = function (message, defaultValue = '', opts = {}) {
 
 /* ═══════════════════════════════════════════════════════════════════════
    LIVE ACCESS — API-ONLY MASKED OTP LIVE STREAM (Owner / Agent / Client)
-   Exact 3 Columns: Range | CLI | SMS (OTP masked as XXX server-side)
+   Exact 4 Columns: Date & Time | Range | CLI | SMS (OTP masked as XXX server-side)
    ═══════════════════════════════════════════════════════════════════════ */
 window._zyLiveAccessRows = [];
 window._zyLiveAccessIds = new Set();
@@ -4822,7 +4822,7 @@ window.zyRenderLiveAccessTableBody = function () {
   const q = qEl ? qEl.value.trim().toLowerCase() : '';
   const rows = (window._zyLiveAccessRows || []).filter(r => {
     if (!q) return true;
-    return `${r.range || ''} ${r.cli || ''} ${r.sms || ''}`.toLowerCase().includes(q);
+    return `${r.timestamp || ''} ${r.range || ''} ${r.cli || ''} ${r.sms || ''}`.toLowerCase().includes(q);
   });
   const countBadge = document.getElementById('zy-live-access-count');
   if (countBadge) {
@@ -4830,7 +4830,7 @@ window.zyRenderLiveAccessTableBody = function () {
   }
 
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
       <i class="fas fa-satellite-dish" style="font-size:20px;color:#94a3b8;display:block;margin-bottom:8px;"></i>
       No API OTP messages available on this page.
     </td></tr>`;
@@ -4839,12 +4839,21 @@ window.zyRenderLiveAccessTableBody = function () {
   }
 
   tbody.innerHTML = rows.slice(0, window._zyLiveAccessLimit || 25).map(r => {
+    const rawTs = r.timestamp || r.date || '';
+    const tzTs = (typeof window.zyFormatShortTime === 'function' && rawTs)
+      ? window.zyFormatShortTime(rawTs)
+      : '';
+    const effectiveTs = (tzTs && tzTs !== '—') ? tzTs : rawTs;
+    const dtCell = typeof window.zyFormatDateTimeStacked === 'function'
+      ? window.zyFormatDateTimeStacked(effectiveTs)
+      : { v: String(effectiveTs || '—'), h: esc(String(effectiveTs || '—')) };
     const smsText = String(r.sms || '');
     const smsHtml = typeof window.zyRenderSmsCell === 'function'
       ? window.zyRenderSmsCell(smsText, 32)
       : `<div class="zy-sms-cell">${esc(smsText)}</div>`;
     return `
     <tr>
+      <td class="zy-la-time" title="${esc(dtCell.v || rawTs || '')}">${dtCell.h || '—'}</td>
       <td class="zy-la-range" title="${esc(r.range || 'International')}">${esc(r.range || 'International')}</td>
       <td class="zy-la-cli-td">
         <span class="zy-la-cli">${esc(r.cli || 'SMS')}</span>
@@ -4980,7 +4989,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     const res = await apiFetch(`/api/live-access?${qs.toString()}`);
     if (res && res.error) {
       if (!silent) {
-        tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
       }
       return;
     }
@@ -5015,7 +5024,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
   } catch (err) {
     if (!silent) {
       const msg = (err && err.message) || 'Could not load Live Access feed';
-      tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
     }
   }
 };
@@ -5136,13 +5145,14 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
           <table class="zy-dt zy-dt2-table data-table zy-la-table">
             <thead>
               <tr>
+                <th class="zy-la-th-time">Date &amp; Time</th>
                 <th class="zy-la-th-range">Range</th>
                 <th class="zy-la-th-cli">CLI</th>
                 <th class="zy-la-th-sms">SMS</th>
               </tr>
             </thead>
             <tbody id="zy-live-access-tbody">
-              <tr><td colspan="3" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
+              <tr><td colspan="4" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
             </tbody>
           </table>
         </div>

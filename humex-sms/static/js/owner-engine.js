@@ -1581,7 +1581,6 @@ async function renderMyNumbers(page = 1, search = '', status = '') {
     if (typeof window.zyResetMyNumDisplayMode === 'function') window.zyResetMyNumDisplayMode();
 
     c.innerHTML = `
-      ${renderOwnerHubTabs('numbers', 'my-numbers')}
       <div class="zy-intro">Here you can view, filter, and manage virtual phone numbers in the Master Pool, allocate numbers to Agents or Clients, or unallocate back to pool.</div>
 
       <!-- APX Telecom-Switch My Numbers Filter & Actions Card -->
@@ -2496,7 +2495,6 @@ async function renderBulkAllocation() {
       <div class="page-header">
         <div><div class="page-title">Bulk Allocation</div><div class="page-subtitle">Transfer numbers to Agents in bulk</div></div>
       </div>
-      ${renderOwnerHubTabs('numbers', 'bulk-allocation')}
       <div class="two-col">
         <div class="card">
           <div class="card-header"><div class="card-title">Allocate Numbers</div></div>
@@ -4199,7 +4197,6 @@ async function renderBlockedNumbers() {
         <button type="button" class="btn btn-danger btn-sm" onclick="zyOwnerDeleteBlockedNumbers()"><i class="fas fa-trash"></i> Delete Selected from System</button>
       </div>
     </div>
-    ${renderOwnerHubTabs('numbers', 'blocked-numbers')}
     <div class="apx-card zy-panel">
       <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="apx-card-title" style="color:#dc2626;">
@@ -4365,7 +4362,6 @@ async function renderVerifyNumbers() {
         </button>
       </div>
     </div>
-    ${renderOwnerHubTabs('numbers', 'verify-numbers')}
 
     <div id="zy-verify-audit-banner"></div>
 

@@ -66,7 +66,7 @@ async function renderLoginPanels() {
         panelsList.length ? panelsList.map(p => [
           p.id,
           `<strong>${lpEsc(p.name || '—')}</strong>${p.last_error
-            ? `<div class="text-danger fs-11" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 42)}</div>` : ''}`,
+            ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>` : ''}`,
           `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
           `<span class="monospace fs-11">${lpEsc(p.panel_url || '—')}</span>`,
           `<span class="monospace fs-11">${lpEsc(p.data_url || '—')}</span>`,
@@ -125,7 +125,7 @@ async function renderLoginPanels() {
           liveData.length ? liveData.map(p => [
             p.id,
             `<strong>${lpEsc(p.name || '—')}</strong>${p.last_error
-              ? `<div class="text-danger fs-11" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 42)}</div>` : ''}`,
+              ? `<div class="text-danger fs-11" style="white-space:normal;word-break:break-word;max-width:260px;" title="${lpEsc(p.last_error)}">${lpEsc(p.last_error).slice(0, 140)}</div>` : ''}`,
             `<span class="monospace">${lpEsc(p.username || '—')}</span>`,
             `<span class="monospace fs-11">${lpEsc(p.panel_url || '—')}</span>`,
             `<span class="monospace fs-11">${lpEsc(p.data_url || '—')}</span>`,
@@ -284,8 +284,21 @@ async function testLoginPanel(id) {
   openModal('Testing connection…', `<div class="empty-state">
     <i class="fas fa-spinner fa-spin" style="font-size:26px;"></i>
     <p>Logging in and reading the SMS page…</p></div>`);
-  const res = await apiFetch(`/api/login-panels/${id}/test`, { method: 'POST' });
-  if (!res) return;
+  let res = null;
+  try {
+    res = await apiFetch(`/api/login-panels/${id}/test`, { method: 'POST', silent: true });
+  } catch (err) {
+    res = { success: false, error: err?.message || 'Connection test failed.' };
+  }
+  if (!res) {
+    openModal('Connection Failed', `
+      <div class="card" style="background:rgba(218,54,51,0.08);border-color:rgba(218,54,51,0.25);">
+        <i class="fas fa-triangle-exclamation" style="color:var(--red-light);"></i>
+        Request timed out or server did not respond. Please try again.
+      </div>
+      <div class="form-actions"><button class="btn btn-outline" onclick="closeModal()">Close</button></div>`);
+    return;
+  }
   if (!res.success) {
     openModal('Connection Failed', `
       <div class="card" style="background:rgba(218,54,51,0.08);border-color:rgba(218,54,51,0.25);">
@@ -296,9 +309,11 @@ async function testLoginPanel(id) {
     return;
   }
   openModal('Connection OK', `
-    <div class="card" style="background:rgba(46,160,67,0.08);border-color:rgba(46,160,67,0.25);margin-bottom:12px;">
-      <i class="fas fa-circle-check" style="color:var(--green-light);"></i>
-      Logged in and read <strong>${res.rows}</strong> row(s). This is what will be taken:
+    <div class="card" style="background:${res.rows > 0 ? 'rgba(46,160,67,0.08)' : 'rgba(245,158,11,0.10)'};border-color:${res.rows > 0 ? 'rgba(46,160,67,0.25)' : 'rgba(245,158,11,0.3)'};margin-bottom:12px;">
+      <i class="fas ${res.rows > 0 ? 'fa-circle-check' : 'fa-circle-info'}" style="color:${res.rows > 0 ? 'var(--green-light)' : '#d97706'};"></i>
+      ${res.rows > 0
+        ? `Logged in and read <strong>${res.rows}</strong> row(s). This is what will be taken:`
+        : `Logged in successfully, but <strong>0</strong> SMS rows were found on the SMS/OTP Link right now.`}
     </div>
     ${buildTable(['Date & Time', 'Number', 'CLI', 'SMS', 'OTP'],
       (res.preview || []).map(p => [

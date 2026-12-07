@@ -12,6 +12,9 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#2563eb', items: [
       ['Dashboard', 'dashboard', 'fa-gauge-high'],
   ] },
+  { t: null, c: '#f59e0b', items: [
+      ['Notifications', 'notifications', 'fa-bell'],
+  ] },
   { t: null, c: '#0284c7', items: [
       ['Apps Links', 'app-links', 'fa-link'],
   ] },
@@ -134,7 +137,8 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
       const subItems = g.items.map(([label, page, icon]) => {
         const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
         const hideSub = (page === 'cdr2');
-        return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
+        const subId = (page === 'notifications') ? 'nav-notifications-profile' : `nav-${page}`;
+        return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="${subId}" data-page="${page}" href="${href}"
               ${hideSub ? 'hidden style="display:none !important;"' : ''}
               onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
            <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>

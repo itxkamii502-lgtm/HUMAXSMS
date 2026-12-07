@@ -98,7 +98,7 @@ const ZY_CLIENT_MENU = [
   { label: 'Live Access', page: 'live-access', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)', hiddenByDefault: true },
   { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
   { label: 'Apps Method', page: 'apps-method', color: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', hiddenByDefault: true },
-  { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)', hiddenByDefault: true },
+  { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)' },
   { label: 'Top 5 Leaderboard', page: 'top-leaderboard', color: '#d97706', tint: 'rgba(217, 119, 6, 0.14)', hiddenByDefault: true },
   {
     label: 'My Profile',
@@ -497,7 +497,7 @@ pgDashboard = async function () {
         label: 'Withdraw Requested',
         amountText: fmtPkr(wtPendingReqPkr),
         tone: 'amber',
-        tagText: 'Awaiting Payment',
+        tagText: 'Pending Payment',
         action: null
       };
     }

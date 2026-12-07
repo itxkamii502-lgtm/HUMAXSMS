@@ -2188,6 +2188,8 @@
         ? `${methodTxt} · ${rawTx}`
         : methodTxt;
       const proofSrc = safeImgSrc(rec.proof_url);
+      const ownerTxt = String(rec.account_owner || '').trim();
+      const paidByTxt = String(rec.paid_by_username || '').trim();
 
       const overlay = document.createElement('div');
       overlay.id = 'zy-payout-receipt-overlay';
@@ -2203,13 +2205,22 @@
             <div class="zy-pr-icon-ring"><i class="fas fa-check"></i></div>
           </div>
           <h3 class="zy-pr-title" id="zy-pr-title">💸 Payout Sent Successfully</h3>
-          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payout is on its way! 🎉</p>
+          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payment has been approved and your payout is on its way! 🎉</p>
 
           <div class="zy-pr-details">
             <div class="zy-pr-row">
               <span class="zy-pr-lbl">💵 Amount</span>
               <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
             </div>
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">🏦 Method</span>
+              <span class="zy-pr-val">${escHtmlSafe(methodTxt)}</span>
+            </div>
+            ${ownerTxt ? `
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">👤 Account Owner</span>
+              <span class="zy-pr-val">${escHtmlSafe(ownerTxt)}</span>
+            </div>` : ''}
             <div class="zy-pr-row">
               <span class="zy-pr-lbl">👛 Wallet</span>
               <span class="zy-pr-val zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>
@@ -2218,6 +2229,11 @@
               <span class="zy-pr-lbl">🔗 Transaction</span>
               <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txDisplay)}</span>
             </div>
+            ${paidByTxt ? `
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">✅ Approved By</span>
+              <span class="zy-pr-val">${escHtmlSafe(paidByTxt)}</span>
+            </div>` : ''}
             ${proofSrc ? `
               <div class="zy-pr-proof-box">
                 <div class="zy-pr-proof-head">

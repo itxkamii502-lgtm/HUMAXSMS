@@ -15,6 +15,7 @@
       'bulk-allocation': 'SMSBulkAllocations',
       'allocation-history': 'AllocationHistory',
       'sms-ranges': 'SMSRanges',
+      'lamix-ranges': 'LamixRanges',
       'sms-rate-card': 'SMSRateCard',
       'upload-numbers': 'UploadNumbers',
       'smart-sheet-import': 'SmartSheetImport',
@@ -158,7 +159,8 @@
       appslinks: 'app-links',
       smartsheetimport: 'smart-sheet-import',
       numberverify: 'verify-numbers',
-      lamixpanels: 'lamix-panels'
+      lamixpanels: 'lamix-panels',
+      lamixranges: 'lamix-ranges'
     },
     agent: {
       profile: 'my-profile',

@@ -1672,7 +1672,7 @@ async function pgClientPaymentRequests() {
         ? (weeklyReqWindowOpen ? `Need Rs. ${zyFmtMoney(weeklyTargetPkr, 0)}` : `Opens ${zyEsc(weeklyNextWinStart)}`)
         : 'None');
 
-  const pendingSub = totalPendingReqPkr > 0 ? 'Awaiting payment' : 'No pending request';
+  const pendingSub = totalPendingReqPkr > 0 ? 'Pending Payment' : 'No pending request';
 
   const monthlySub = monthlyCanRequestNow
     ? 'Ready to withdraw'
@@ -1839,6 +1839,19 @@ window.zyUpdateClientMethodHint = function() {
   }
 };
 
+window.zyToggleClientAccountEdit = function(forceShow) {
+  const wrap = document.getElementById('cpr-account-fields-wrap');
+  const btn = document.getElementById('cpr-change-acc-btn');
+  if (!wrap) return;
+  const show = typeof forceShow === 'boolean' ? forceShow : (wrap.style.display === 'none');
+  wrap.style.display = show ? '' : 'none';
+  if (btn) btn.innerHTML = show ? '<i class="fas fa-eye-slash"></i> Hide Edit' : '<i class="fas fa-pen"></i> Change Account';
+  if (show) {
+    const o = document.getElementById('cpr-owner-name');
+    if (o) o.focus();
+  }
+};
+
 window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinPkr = null, payoutType = 'weekly') {
   const isMonthly = String(payoutType || 'weekly').toLowerCase() === 'monthly';
   if (isMonthly && !window.ZY_WHITENOISE_ACCESS) {
@@ -1860,27 +1873,45 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
   const stSaved = window._zyClientWithdrawState || {};
   let sessionSaved = {};
   try { sessionSaved = JSON.parse(sessionStorage.getItem('admin_user') || '{}'); } catch (_) {}
-  const savedMethodRaw = String(
+  let savedMethodRaw = String(
     stSaved.savedMethod ||
     (window.CLIENT_USER && (CLIENT_USER.saved_payment_method || CLIENT_USER.payment_method)) ||
     sessionSaved.saved_payment_method || sessionSaved.payment_method || ''
   ).trim();
-  const savedOwnerRaw = String(
+  let savedOwnerRaw = String(
     stSaved.savedAccountOwner ||
     (window.CLIENT_USER && (CLIENT_USER.saved_account_owner || CLIENT_USER.account_owner || CLIENT_USER.account_title)) ||
     sessionSaved.saved_account_owner || sessionSaved.account_owner || ''
   ).trim();
-  const savedDetails = String(
+  let savedDetails = String(
     stSaved.savedWallet ||
     (window.CLIENT_USER && (CLIENT_USER.saved_wallet || CLIENT_USER.wallet || CLIENT_USER.iban || CLIENT_USER.account_number)) ||
     sessionSaved.saved_wallet || sessionSaved.wallet || sessionSaved.iban || sessionSaved.account_number || ''
   ).trim();
+
+  if (!savedOwnerRaw || !savedDetails) {
+    try {
+      const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+      if (me) {
+        if (!savedMethodRaw) savedMethodRaw = String(me.saved_payment_method || me.payment_method || '').trim();
+        if (!savedOwnerRaw) savedOwnerRaw = String(me.saved_account_owner || me.account_owner || me.account_title || '').trim();
+        if (!savedDetails) savedDetails = String(me.saved_wallet || me.wallet || me.iban || me.account_number || '').trim();
+        if (window.CLIENT_USER && (savedOwnerRaw || savedDetails)) {
+          CLIENT_USER.saved_payment_method = savedMethodRaw || CLIENT_USER.saved_payment_method;
+          CLIENT_USER.saved_account_owner = savedOwnerRaw || CLIENT_USER.saved_account_owner;
+          CLIENT_USER.saved_wallet = savedDetails || CLIENT_USER.saved_wallet;
+        }
+      }
+    } catch (_) {}
+  }
+
   const baseMethods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay'];
   const matchedMethod = baseMethods.find(m => m.toLowerCase() === savedMethodRaw.toLowerCase())
     || (savedMethodRaw ? savedMethodRaw : 'Bank Transfer (IBAN)');
   const methodOptions = baseMethods.includes(matchedMethod) ? baseMethods : [matchedMethod, ...baseMethods];
   const defaultAmt = Number(currentBalPkr || 0).toFixed(2);
   const lockWeeklyCombined = !isMonthly;
+  const hasBoundAccount = Boolean(savedOwnerRaw && savedDetails);
 
   zyModal(modalTitle, `
     <div style="background:var(--sp-bg-subtle,#f8fafc);border:1px solid var(--sp-border,#e2e8f0);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;">
@@ -1897,24 +1928,36 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
       <label class="zy-lbl" style="font-weight:600;">Amount (PKR) *</label>
       <input type="number" id="cpr-amount" class="zy-input" style="width:100%;height:38px;${lockWeeklyCombined ? 'opacity:0.85;font-weight:700;cursor:not-allowed;' : ''}" step="0.01" min="${minPayoutPkr}" max="${Math.max(minPayoutPkr, currentBalPkr)}" value="${defaultAmt}" ${lockWeeklyCombined ? 'readonly' : ''}>
     </div>
-    <div class="form-group" style="margin-bottom:12px;">
-      <label class="zy-lbl" style="font-weight:600;">Payment Method *</label>
-      <select id="cpr-method" class="zy-input" style="width:100%;height:38px;" onchange="zyUpdateClientMethodHint()">
-        ${methodOptions.map(m => `<option value="${zyEsc(m)}" ${m === matchedMethod ? 'selected' : ''}>${zyEsc(m)}</option>`).join('')}
-      </select>
-    </div>
-    <div class="form-group" style="margin-bottom:12px;">
-      <label class="zy-lbl" style="font-weight:600;">Account Owner Name * <span style="font-size:11px;font-weight:500;color:#64748b;">(Account Holder / Title)</span></label>
-      <input type="text" id="cpr-owner-name" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedOwnerRaw)}" placeholder="Exact Account Owner / Holder Full Name" required>
-    </div>
-    <div class="form-group" style="margin-bottom:12px;">
-      <label class="zy-lbl" id="cpr-wallet-lbl" style="font-weight:600;">Account Number / IBAN *</label>
-      <input type="text" id="cpr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedDetails)}" placeholder="03001234567 or Bank IBAN (PK...)" required>
-      ${(savedDetails || savedOwnerRaw) ? `
-        <div class="zy-saved-acc-hint">
-          <span><i class="fas fa-circle-check"></i> Saved account loaded — click <b>Withdraw</b> or edit above to change.</span>
-          <button type="button" onclick="var o=document.getElementById('cpr-owner-name'),w=document.getElementById('cpr-wallet');if(w)w.value='';if(o){o.value='';o.focus();}">Change / Clear</button>
-        </div>` : ''}
+    ${hasBoundAccount ? `
+      <div id="cpr-bound-summary" style="background:#ecfdf5;border:1px solid #86efac;border-radius:8px;padding:11px 13px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+          <span style="font-size:12px;font-weight:800;color:#065f46;"><i class="fas fa-shield-check"></i> Bound Payout Account</span>
+          <button type="button" id="cpr-change-acc-btn" onclick="zyToggleClientAccountEdit()" style="background:#fff;border:1px solid #86efac;color:#047857;border-radius:6px;padding:3px 9px;font-size:11.5px;font-weight:700;cursor:pointer;">
+            <i class="fas fa-pen"></i> Change Account
+          </button>
+        </div>
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12.5px;color:#0f172a;">
+          <span style="color:#475569;">Method:</span><strong>${zyEsc(matchedMethod)}</strong>
+          <span style="color:#475569;">Owner Name:</span><strong>${zyEsc(savedOwnerRaw)}</strong>
+          <span style="color:#475569;">Account / IBAN:</span><strong style="font-family:monospace;word-break:break-all;">${zyEsc(savedDetails)}</strong>
+        </div>
+      </div>
+    ` : ''}
+    <div id="cpr-account-fields-wrap" style="${hasBoundAccount ? 'display:none;border:1px dashed #cbd5e1;border-radius:8px;padding:10px 12px;margin-bottom:10px;background:#f8fafc;' : ''}">
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="zy-lbl" style="font-weight:600;">Payment Method *</label>
+        <select id="cpr-method" class="zy-input" style="width:100%;height:38px;" onchange="zyUpdateClientMethodHint()">
+          ${methodOptions.map(m => `<option value="${zyEsc(m)}" ${m === matchedMethod ? 'selected' : ''}>${zyEsc(m)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="zy-lbl" style="font-weight:600;">Account Owner Name * <span style="font-size:11px;font-weight:500;color:#64748b;">(Account Holder / Title)</span></label>
+        <input type="text" id="cpr-owner-name" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedOwnerRaw)}" placeholder="Exact Account Owner / Holder Full Name" required>
+      </div>
+      <div class="form-group" style="margin-bottom:${hasBoundAccount ? '4px' : '12px'};">
+        <label class="zy-lbl" id="cpr-wallet-lbl" style="font-weight:600;">Account Number / IBAN *</label>
+        <input type="text" id="cpr-wallet" class="zy-input" style="width:100%;height:38px;" value="${zyEsc(savedDetails)}" placeholder="03001234567 or Bank IBAN (PK...)" required>
+      </div>
     </div>
     <div class="form-group" style="margin-bottom:8px;">
       <label class="zy-lbl" style="font-weight:600;">Notes (Optional)</label>

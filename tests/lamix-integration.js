@@ -110,6 +110,11 @@ async function main() {
     }
 
     if (pathName === '/api/v1/messages') {
+      const lim = Number(u.searchParams.get('limit') || 0);
+      if (lim > 500) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'limit_exceeds_500' }));
+      }
       const nowIso = new Date().toISOString();
       return res.end(JSON.stringify({
         count: 2,
@@ -137,6 +142,48 @@ async function main() {
           }
         ]
       }));
+    }
+
+    if (pathName === '/api/v1/clients' && req.method === 'GET') {
+      return res.end(JSON.stringify({
+        clients: [
+          { id: 'cl-lx-1', name: 'AlphaClient', username: 'alpha_lx', numbers: 2, status: 'active' }
+        ]
+      }));
+    }
+
+    if (pathName === '/api/v1/clients' && req.method === 'POST') {
+      let body = '';
+      req.on('data', d => { body += d; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}');
+        res.end(JSON.stringify({ id: 'cl-lx-2', name: parsed.name, username: parsed.username || parsed.name, status: 'active' }));
+      });
+      return;
+    }
+
+    if (pathName === '/api/v1/numbers/assign' && req.method === 'POST') {
+      let body = '';
+      req.on('data', d => { body += d; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}');
+        if (parsed.clientPayoutRate === undefined) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'missing_clientPayoutRate' }));
+        }
+        res.end(JSON.stringify({ assigned: (parsed.numbers || []).length, reassigned: 1 }));
+      });
+      return;
+    }
+
+    if (pathName === '/api/v1/numbers/unassign' && req.method === 'POST') {
+      let body = '';
+      req.on('data', d => { body += d; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}');
+        res.end(JSON.stringify({ unassigned: (parsed.numbers || []).length }));
+      });
+      return;
     }
 
     return res.end(JSON.stringify({}));
@@ -390,6 +437,33 @@ async function main() {
       nRestored.reclaimed_by_lamix === false &&
       nRestored.status === 'active' &&
       numsRestored.filter(n => String(n.number).includes('923001112201')).length === 1
+    );
+
+    // 10b. Test Lamix /clients (GET & POST) + /numbers/assign + /numbers/unassign
+    await sleep(1150);
+    const getClRes = await srv.api('GET', `/api/lamix-connections/${connId}/clients`, { cookie: owner.cookie });
+    check('GET /api/v1/clients loads Lamix sub-clients cleanly', getClRes.status === 200 && getClRes.data?.success && (getClRes.data?.clients || []).length === 1);
+
+    const createClRes = await srv.api('POST', `/api/lamix-connections/${connId}/clients`, {
+      cookie: owner.cookie,
+      body: { name: 'BetaClient', username: 'beta_lx' }
+    });
+    check('POST /api/v1/clients creates Lamix sub-client cleanly', createClRes.status === 200 && createClRes.data?.success && createClRes.data?.result?.id === 'cl-lx-2');
+
+    const assignLxRes = await srv.api('POST', `/api/lamix-connections/${connId}/numbers/assign`, {
+      cookie: owner.cookie,
+      body: { clientId: 'cl-lx-1', numbers: ['+923001112201', '+923451112202'] }
+    });
+    check('POST /api/v1/numbers/assign sends clientPayoutRate (default 0) & returns reassigned count',
+      assignLxRes.status === 200 && assignLxRes.data?.success && assignLxRes.data?.assigned === 2 && assignLxRes.data?.reassigned === 1
+    );
+
+    const unassignLxRes = await srv.api('POST', `/api/lamix-connections/${connId}/numbers/unassign`, {
+      cookie: owner.cookie,
+      body: { numbers: ['+923001112201'] }
+    });
+    check('POST /api/v1/numbers/unassign takes back numbers cleanly',
+      unassignLxRes.status === 200 && unassignLxRes.data?.success && unassignLxRes.data?.unassigned === 1
     );
 
     // 11. Protected Delete requires Stopped + Owner password

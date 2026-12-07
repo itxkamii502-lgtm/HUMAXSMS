@@ -580,6 +580,7 @@ function loadPage(page) {
     'bulk-allocation': renderBulkAllocation,
     'allocation-history': renderAllocationHistory,
     'sms-ranges': renderSmsRanges,
+    'lamix-ranges': renderLamixRanges,
     'sms-rate-card': renderSmsRanges,
     'live-access': () => { if (typeof window.zyRenderLiveAccessPage === 'function') window.zyRenderLiveAccessPage({ role: 'owner' }); },
     'upload-numbers': () => renderUploadNumbers('existing'),
@@ -1061,6 +1062,7 @@ function buildLamixTableHtml(connections) {
           <button class="btn btn-outline btn-sm" onclick="pullLamixSmsNow(${cn.id}, true)" title="24h SMS Backfill (uses /cdrs if Extended API enabled)"><i class="fas fa-clock-rotate-left"></i> 24h</button>
           <button class="btn btn-primary btn-sm" onclick="openLamixCombineModal(${cn.id})" title="Combine 2-5+ Lamix sub-ranges into 1 HUMAX range & map Owner vs Agent rates"><i class="fas fa-object-group"></i> Combine Ranges</button>
           <button class="btn btn-outline btn-sm" onclick="openLamixSyncModal(${cn.id})" title="Sync Ranges & Numbers from Lamix (/numbers) with Safe Reclaim"><i class="fas fa-cloud-arrow-down"></i> Sync Pool</button>
+          <button class="btn btn-outline btn-sm" onclick="openLamixClientsAssignModal(${cn.id})" title="Manage Lamix Sub-Clients & Remote Assign / Unassign Numbers"><i class="fas fa-users-gear"></i> Clients &amp; Assign</button>
           <button class="btn btn-outline btn-sm" onclick="openEditLamixModal(${cn.id})" title="Edit connection settings"><i class="fas fa-sliders"></i></button>
           <button class="btn btn-${cn.active ? 'warning' : 'success'} btn-sm" onclick="toggleLamixConn(${cn.id}, ${!cn.active})" title="${cn.active ? 'Pause polling' : 'Resume polling'}"><i class="fas fa-${cn.active ? 'stop' : 'play'}"></i></button>
           ${cn.active ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLamixConn(${cn.id}, '${escapeHtml(String(cn.panel_name || 'Lamix Connection')).replace(/'/g, "\\'")}')" title="Protected Remove (Owner Password Required)"><i class="fas fa-shield-halved"></i></button>`}
@@ -1086,15 +1088,27 @@ async function renderLamixPanels() {
           <span class="badge badge-blue" style="font-size:11px;padding:5px 9px;">
             <i class="fas fa-shield-halved" style="margin-right:4px;"></i> Owner-Only API Rates
           </span>
+          <button class="btn btn-success btn-sm" onclick="loadPage('lamix-ranges')"><i class="fas fa-layer-group"></i> Lamix Ranges Add</button>
           <button class="btn btn-primary btn-sm" onclick="openAddLamixModal()"><i class="fas fa-plus"></i> Add Lamix Connection</button>
         </div>
       </div>
 
       <div class="card" style="padding:12px 16px;margin-bottom:14px;background:#f8fafc;border:1px solid #cbd5e1;">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:12px;margin-bottom:10px;">
           <div><i class="fas fa-lock" style="color:#0f766e;"></i> <b>Rate Isolation:</b> Lamix API payout sirf <b>Owner</b> buy cost hai. Agents &amp; Clients sirf aapka custom <b>Agent Rate</b> dekhte hain.</div>
           <div><i class="fas fa-object-group" style="color:#2563eb;"></i> <b>Combine Ranges:</b> Same country ki 2–5+ Lamix sub-ranges ko ek hi unified HUMAX range me combine karein.</div>
           <div><i class="fas fa-user-shield" style="color:#dc2626;"></i> <b>Safe Reclaim:</b> Lamix unused number wapas le to sirf Agent/Client pool se withdraw hoga — <b>SMS history &amp; payouts 100% safe</b> rehte hain.</div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid #e2e8f0;padding-top:8px;font-size:11px;">
+          <b>Supported Lamix v1 Endpoints (8/8):</b>
+          <span class="badge badge-blue">GET /ranges</span>
+          <span class="badge badge-blue">GET /numbers (500/pg)</span>
+          <span class="badge badge-blue">GET /cdrs (500/pg)</span>
+          <span class="badge badge-blue">GET /messages (500/pg)</span>
+          <span class="badge badge-purple">POST /numbers/assign (1000/call)</span>
+          <span class="badge badge-purple">POST /numbers/unassign</span>
+          <span class="badge badge-green">GET /clients</span>
+          <span class="badge badge-green">POST /clients</span>
         </div>
       </div>
 
@@ -1662,6 +1676,902 @@ async function deleteLamixConn(id, name) {
       await renderLamixPanels();
     }
   });
+}
+
+async function openLamixClientsAssignModal(id) {
+  const cn = (window._lamixConnsCache || []).find(x => Number(x.id) === Number(id));
+  if (!cn) { toast('Lamix connection not found', 'error'); return; }
+
+  const modalEl = document.getElementById('modal');
+  if (modalEl) modalEl.classList.add('modal-xl');
+
+  const cachedClients = Array.isArray(cn.cached_lamix_clients) ? cn.cached_lamix_clients : [];
+  const renderClientsOpts = (list) => (list || []).map(cl =>
+    `<option value="${escapeHtml(cl.id)}">${escapeHtml(cl.name || cl.username || cl.id)} (${Number(cl.numbers || 0)} nums · ${escapeHtml(cl.status || 'active')})</option>`
+  ).join('');
+
+  const renderClientsTable = (list) => {
+    if (!list || !list.length) {
+      return `<tr><td colspan="4" style="text-align:center;padding:18px;color:#64748b;">Click <b>"Load Clients"</b> to fetch from <code>GET /api/v1/clients</code> (requires Clients permission on Lamix).</td></tr>`;
+    }
+    return list.map(cl => `
+      <tr>
+        <td class="monospace fs-11">${escapeHtml(cl.id || '—')}</td>
+        <td><b>${escapeHtml(cl.name || '—')}</b><div class="fs-11 text-muted">${escapeHtml(cl.username || '')}</div></td>
+        <td class="monospace">${Number(cl.numbers || 0).toLocaleString()}</td>
+        <td>${statusBadge(String(cl.status || 'active').toLowerCase())}</td>
+      </tr>
+    `).join('');
+  };
+
+  openModal(`Lamix Clients &amp; Number Assign/Unassign — ${escapeHtml(cn.panel_name || '')}`, `
+    <div style="display:grid;grid-template-columns:1fr 1.15fr;gap:14px;align-items:start;">
+      <!-- Left: GET /clients + POST /clients -->
+      <div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">
+        <div style="background:#f8fafc;padding:10px 12px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <b style="font-size:13px;"><i class="fas fa-users" style="color:#0284c7;"></i> Lamix Sub-Clients</b>
+            <div class="fs-11 text-muted"><code>GET</code> &amp; <code>POST /api/v1/clients</code></div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="lamix-cl-refresh-btn" onclick="zyLamixRefreshClients(${Number(id)})"><i class="fas fa-rotate"></i> Load Clients</button>
+        </div>
+        <div style="max-height:220px;overflow:auto;">
+          <table class="table" style="margin:0;font-size:12px;">
+            <thead><tr><th>ID</th><th>Client</th><th>Nums</th><th>Status</th></tr></thead>
+            <tbody id="lamix-cl-tbody">${renderClientsTable(cachedClients)}</tbody>
+          </table>
+        </div>
+        <form onsubmit="submitCreateLamixClient(event, ${Number(id)})" style="padding:12px;background:#f8fafc;border-top:1px solid #e2e8f0;">
+          <div style="font-weight:700;font-size:12px;margin-bottom:8px;">Create Lamix Client (<code>POST /api/v1/clients</code>)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input id="lamix-newcl-name" placeholder="Client Name *" required style="height:32px;font-size:12px;">
+            <input id="lamix-newcl-user" placeholder="Username (optional)" style="height:32px;font-size:12px;">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:8px;">
+            <input id="lamix-newcl-pass" type="password" placeholder="Password (optional)" autocomplete="new-password" style="height:32px;font-size:12px;">
+            <button type="submit" class="btn btn-primary btn-sm" id="lamix-newcl-btn"><i class="fas fa-user-plus"></i> Create</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Right: POST /numbers/assign & POST /numbers/unassign -->
+      <div style="border:1px solid #cbd5e1;border-radius:8px;padding:14px;background:#f8fafc;">
+        <div style="font-weight:700;font-size:13px;margin-bottom:4px;"><i class="fas fa-right-left" style="color:#7c3aed;"></i> Assign / Unassign Numbers on Lamix</div>
+        <div class="fs-11 text-muted" style="margin-bottom:10px;">Supports up to 1,000+ numbers/call (auto-batched). Always sends <code>clientPayoutRate</code> (default <code>0</code>).</div>
+
+        <div class="form-group" style="margin-bottom:8px;">
+          <label class="form-label">Target Lamix Client (for Assign)</label>
+          <select id="lamix-assign-client-sel" style="width:100%;height:34px;font-size:12px;" onchange="const inp=document.getElementById('lamix-assign-client-id');if(inp&&this.value)inp.value=this.value;">
+            <option value="">-- Select Loaded Client or Enter ID Below --</option>
+            ${renderClientsOpts(cachedClients)}
+          </select>
+          <input id="lamix-assign-client-id" placeholder="Or paste Lamix Client ID directly..." style="margin-top:6px;height:32px;font-size:12px;">
+        </div>
+
+        <div class="form-group" style="margin-bottom:8px;">
+          <label class="form-label"><code>clientPayoutRate</code> (Required by Lamix, 0 = earn nothing)</label>
+          <input id="lamix-assign-rate" type="number" step="0.0001" min="0" value="0" style="height:32px;font-size:12px;">
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label">Numbers List (1 per line or comma-separated)</label>
+          <textarea id="lamix-assign-numbers" rows="5" placeholder="+923001112201&#10;+923001112202" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+          <button type="button" class="btn btn-warning btn-sm" id="lamix-unassign-btn" onclick="submitLamixRemoteUnassign(${Number(id)})"><i class="fas fa-arrow-rotate-left"></i> Take Back (Unassign)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="lamix-assign-btn" onclick="submitLamixRemoteAssign(${Number(id)})"><i class="fas fa-share"></i> Assign on Lamix</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  zyLamixRefreshClients(id, true);
+}
+
+async function zyLamixRefreshClients(id, silent = false) {
+  const btn = document.getElementById('lamix-cl-refresh-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/clients`);
+    const list = Array.isArray(res?.clients) ? res.clients : [];
+    const tbody = document.getElementById('lamix-cl-tbody');
+    if (tbody) {
+      tbody.innerHTML = list.length
+        ? list.map(cl => `
+            <tr>
+              <td class="monospace fs-11">${escapeHtml(cl.id || '—')}</td>
+              <td><b>${escapeHtml(cl.name || '—')}</b><div class="fs-11 text-muted">${escapeHtml(cl.username || '')}</div></td>
+              <td class="monospace">${Number(cl.numbers || 0).toLocaleString()}</td>
+              <td>${statusBadge(String(cl.status || 'active').toLowerCase())}</td>
+            </tr>
+          `).join('')
+        : `<tr><td colspan="4" style="text-align:center;padding:16px;color:#64748b;">${escapeHtml(res?.error || 'No clients found on this Lamix account')}</td></tr>`;
+    }
+    const sel = document.getElementById('lamix-assign-client-sel');
+    if (sel && list.length) {
+      sel.innerHTML = '<option value="">-- Select Loaded Client --</option>' + list.map(cl =>
+        `<option value="${escapeHtml(cl.id)}">${escapeHtml(cl.name || cl.username || cl.id)} (${Number(cl.numbers || 0)} nums · ${escapeHtml(cl.status || 'active')})</option>`
+      ).join('');
+    }
+    if (!silent) {
+      toast(res?.success ? `Loaded ${list.length} Lamix client(s)` : (res?.error || 'Clients permission disabled on Lamix'), res?.success ? 'success' : 'warning');
+    }
+  } catch (err) {
+    if (!silent) toast('Clients fetch failed: ' + (err?.message || 'error'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function submitCreateLamixClient(event, id) {
+  event.preventDefault();
+  const name = document.getElementById('lamix-newcl-name')?.value.trim();
+  const username = document.getElementById('lamix-newcl-user')?.value.trim();
+  const password = document.getElementById('lamix-newcl-pass')?.value.trim();
+  if (!name && !username) { toast('Enter client name', 'warning'); return; }
+  const btn = document.getElementById('lamix-newcl-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/clients`, {
+      method: 'POST',
+      body: JSON.stringify({ name, username, password })
+    });
+    if (res && res.success) {
+      toast(`Lamix client "${name || username}" created!`, 'success');
+      if (document.getElementById('lamix-newcl-name')) document.getElementById('lamix-newcl-name').value = '';
+      if (document.getElementById('lamix-newcl-user')) document.getElementById('lamix-newcl-user').value = '';
+      if (document.getElementById('lamix-newcl-pass')) document.getElementById('lamix-newcl-pass').value = '';
+      await zyLamixRefreshClients(id, true);
+    } else {
+      toast(res?.error || 'Could not create Lamix client (check 403 permission)', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Create client failed', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function submitLamixRemoteAssign(id) {
+  const clientId = (document.getElementById('lamix-assign-client-id')?.value || document.getElementById('lamix-assign-client-sel')?.value || '').trim();
+  const clientPayoutRate = Math.max(0, Number(document.getElementById('lamix-assign-rate')?.value || 0) || 0);
+  const numbers = document.getElementById('lamix-assign-numbers')?.value || '';
+  if (!clientId) { toast('Select or paste Target Lamix Client ID', 'warning'); return; }
+  if (!numbers.trim()) { toast('Paste at least 1 number to assign', 'warning'); return; }
+  const btn = document.getElementById('lamix-assign-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/numbers/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId, numbers, clientPayoutRate })
+    });
+    if (res && res.success) {
+      toast(`Assigned ${res.assigned || res.total_sent} number(s) (reassigned/moved: ${res.reassigned || 0})`, 'success');
+      await zyLamixRefreshClients(id, true);
+    } else {
+      toast(res?.error || 'Lamix assign failed', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Assign failed', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function submitLamixRemoteUnassign(id) {
+  const clientId = (document.getElementById('lamix-assign-client-id')?.value || document.getElementById('lamix-assign-client-sel')?.value || '').trim();
+  const numbers = document.getElementById('lamix-assign-numbers')?.value || '';
+  if (!numbers.trim()) { toast('Paste at least 1 number to take back (unassign)', 'warning'); return; }
+  const btn = document.getElementById('lamix-unassign-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/numbers/unassign`, {
+      method: 'POST',
+      body: JSON.stringify({ ...(clientId ? { clientId } : {}), numbers })
+    });
+    if (res && res.success) {
+      toast(`Unassigned ${res.unassigned || res.total_sent} number(s) back from client on Lamix`, 'success');
+      await zyLamixRefreshClients(id, true);
+    } else {
+      toast(res?.error || 'Lamix unassign failed', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Unassign failed', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  UNIFIED LAMIX RANGES ADD & CROSS-API COMBINE STUDIO
+// ════════════════════════════════════════════════════════════════════
+window._zyLamixStudio = window._zyLamixStudio || {
+  connId: null,
+  filter: 'all',
+  search: '',
+  actionMode: 'combine_new',
+  selectedKeys: new Set()
+};
+
+function zyLamixResolveRangeStatus(conn, lr, humexById) {
+  const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+  const skippedSet = new Set(Array.isArray(conn?.skipped_ranges) ? conn.skipped_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
+  const lrId = String(lr?.id || '').trim();
+  const lrName = String(lr?.name || '').trim();
+  const key = lrId || (lrName ? `name:${lrName.toLowerCase()}` : '');
+  const nameKey = lrName ? `name:${lrName.toLowerCase()}` : '';
+
+  const mappedId = (lrId && mappings[lrId]) ? Number(mappings[lrId]) : ((nameKey && mappings[nameKey]) ? Number(mappings[nameKey]) : 0);
+  const mappedRng = mappedId ? (humexById.get(mappedId) || null) : null;
+  const isSkipped = Boolean((lrId && skippedSet.has(lrId.toLowerCase())) || (nameKey && skippedSet.has(nameKey)));
+
+  let state = 'new';
+  if (mappedRng) state = 'mapped';
+  else if (isSkipped) state = 'skipped';
+
+  return { key, lrId, lrName, nameKey, mappedId, mappedRng, isSkipped, state };
+}
+
+async function renderLamixRanges(preferredConnId = null) {
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
+  try {
+    const [rawConns, rawRanges] = await Promise.all([
+      apiFetch('/api/lamix-connections').catch(() => []),
+      apiFetch('/api/numbers/sms-ranges').catch(() => [])
+    ]);
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
+
+    const conns = Array.isArray(rawConns) ? rawConns : (rawConns?.data || []);
+    const humexRanges = Array.isArray(rawRanges) ? rawRanges : [];
+    const st = window._zyLamixStudio;
+    st.conns = conns;
+    st.humexRanges = humexRanges;
+
+    if (preferredConnId != null && conns.some(x => Number(x.id) === Number(preferredConnId))) {
+      if (Number(st.connId) !== Number(preferredConnId)) st.selectedKeys = new Set();
+      st.connId = Number(preferredConnId);
+    } else if (!conns.some(x => Number(x.id) === Number(st.connId))) {
+      st.connId = conns.length ? Number(conns[0].id) : null;
+      st.selectedKeys = new Set();
+    }
+
+    const c = document.getElementById('page-content');
+    if (!c) return;
+
+    if (!conns.length) {
+      c.innerHTML = `
+        <div class="page-header">
+          <div>
+            <div class="page-title"><i class="fas fa-layer-group" style="color:#0284c7;"></i> Lamix Ranges Add</div>
+            <div class="page-subtitle">Fetch, skip, add, and combine ranges across all connected Lamix API panels in one place.</div>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-primary btn-sm" onclick="loadPage('lamix-panels')"><i class="fas fa-bolt"></i> Add Lamix API Connection</button>
+          </div>
+        </div>
+        <div class="card" style="padding:28px;text-align:center;">
+          <div style="font-size:32px;color:#0284c7;margin-bottom:10px;"><i class="fas fa-plug-circle-plus"></i></div>
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No Lamix API Connections Added Yet</div>
+          <p class="fs-13 text-muted" style="max-width:460px;margin:0 auto 14px auto;">
+            Add your first Lamix REST API connection (API 1, API 2, etc.) inside <b>Providers &rarr; Lamix REST API</b> to fetch and combine ranges here.
+          </p>
+          <button class="btn btn-primary" onclick="loadPage('lamix-panels')"><i class="fas fa-bolt"></i> Go to Lamix REST API</button>
+        </div>
+      `;
+      return;
+    }
+
+    const activeConn = conns.find(x => Number(x.id) === Number(st.connId)) || conns[0];
+    const humexById = new Map(humexRanges.map(r => [Number(r.id), r]));
+    const cached = Array.isArray(activeConn.cached_lamix_ranges) ? activeConn.cached_lamix_ranges : [];
+
+    let newCount = 0, mappedCount = 0, skippedCount = 0;
+    const enriched = cached.map(lr => {
+      const info = zyLamixResolveRangeStatus(activeConn, lr, humexById);
+      if (info.state === 'mapped') mappedCount++;
+      else if (info.state === 'skipped') skippedCount++;
+      else newCount++;
+      return { lr, info };
+    });
+
+    const q = String(st.search || '').trim().toLowerCase();
+    const visible = enriched.filter(({ lr, info }) => {
+      if (st.filter !== 'all' && info.state !== st.filter) return false;
+      if (q) {
+        const hay = `${lr.name || ''} ${lr.prefix || ''} ${info.mappedRng?.range_name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const apiTabsHtml = conns.map((cn, idx) => {
+      const isActive = Number(cn.id) === Number(activeConn.id);
+      const cnt = Array.isArray(cn.cached_lamix_ranges) ? cn.cached_lamix_ranges.length : 0;
+      const extBadge = cn.extended_api_enabled === true
+        ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;margin-right:4px;"></span>'
+        : '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#f59e0b;margin-right:4px;"></span>';
+      return `
+        <button type="button"
+          class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm"
+          style="display:inline-flex;align-items:center;gap:6px;font-weight:700;"
+          onclick="zyLamixStudioSwitchConn(${Number(cn.id)})">
+          ${extBadge}
+          <span>API ${idx + 1}: ${escapeHtml(cn.panel_name || ('Lamix #' + cn.id))}</span>
+          <span class="badge ${isActive ? 'badge-blue' : 'badge-gray'}" style="font-size:10px;padding:1px 6px;">${cnt}</span>
+        </button>
+      `;
+    }).join('');
+
+    const humexOptionsHtml = humexRanges.map(r => {
+      const srcCnt = Array.isArray(r.lamix_source_ranges) ? r.lamix_source_ranges.length : 0;
+      const combTag = srcCnt > 0 ? ` · [${srcCnt} Lamix src]` : '';
+      const rName = r.range_name || r.name || ('Range #' + r.id);
+      return `<option value="${Number(r.id)}">#${Number(r.id)} — ${escapeHtml(rName)} (Agent $${Number(r.payout || 0).toFixed(4)} · ${escapeHtml(r.payterm || 'Weekly')}${escapeHtml(combTag)})</option>`;
+    }).join('');
+
+    const selectedList = enriched.filter(x => st.selectedKeys.has(x.info.key));
+    const selCosts = selectedList.map(x => Number(x.lr.owner_payout_usd || 0)).filter(v => v > 0);
+    const selCostText = selCosts.length
+      ? (Math.min(...selCosts) === Math.max(...selCosts)
+          ? `$${Math.min(...selCosts).toFixed(4)}`
+          : `$${Math.min(...selCosts).toFixed(4)} – $${Math.max(...selCosts).toFixed(4)}`)
+      : '—';
+    const autoPrefix = selectedList.map(x => String(x.lr.prefix || '').trim()).find(Boolean) || '';
+
+    const rowsHtml = visible.length
+      ? visible.map(({ lr, info }) => {
+          const checked = st.selectedKeys.has(info.key) ? 'checked' : '';
+          const costStr = Number(lr.owner_payout_usd || 0) > 0
+            ? `$${Number(lr.owner_payout_usd).toFixed(4)}`
+            : '<span class="text-muted">—</span>';
+          const numFree = lr.unassignedNumbers != null ? `${Number(lr.unassignedNumbers).toLocaleString()} free` : '';
+          const numText = `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
+
+          let statusHtml = `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
+          if (info.state === 'mapped' && info.mappedRng) {
+            const srcCount = Array.isArray(info.mappedRng.lamix_source_ranges) ? info.mappedRng.lamix_source_ranges.length : 0;
+            const srcApis = new Set((info.mappedRng.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
+            statusHtml = `
+              <span class="badge badge-green" title="Mapped to HUMAX Range #${info.mappedRng.id}">
+                <i class="fas fa-link"></i> ${escapeHtml(info.mappedRng.range_name || info.mappedRng.name)}
+              </span>
+              ${srcCount > 1 ? `<div class="fs-11 text-muted" style="margin-top:2px;">Combined (${srcCount} ranges${srcApis.size > 1 ? ` · ${srcApis.size} APIs` : ''})</div>` : ''}
+            `;
+          } else if (info.state === 'skipped') {
+            statusHtml = `<span class="badge badge-gray"><i class="fas fa-ban"></i> Skipped</span>`;
+          }
+
+          const safeKeyAttr = escapeHtml(info.key);
+          let actionsHtml = '';
+          if (info.state === 'mapped') {
+            actionsHtml = `
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioUnmapSingle('${safeKeyAttr}')" title="Unmap from HUMAX range"><i class="fas fa-unlink"></i> Unmap</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSkipSingle('${safeKeyAttr}', true)" title="Skip this range"><i class="fas fa-ban"></i></button>
+            `;
+          } else if (info.state === 'skipped') {
+            actionsHtml = `
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSkipSingle('${safeKeyAttr}', false)" title="Restore range"><i class="fas fa-rotate-left"></i> Unskip</button>
+              <button type="button" class="btn btn-primary btn-xs" onclick="zyLamixStudioQuickAddSingle('${safeKeyAttr}')" title="Add as HUMAX range"><i class="fas fa-plus"></i> Add</button>
+            `;
+          } else {
+            actionsHtml = `
+              <button type="button" class="btn btn-primary btn-xs" onclick="zyLamixStudioQuickAddSingle('${safeKeyAttr}')" title="Add this range to HUMAX"><i class="fas fa-plus"></i> Add</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSkipSingle('${safeKeyAttr}', true)" title="Skip this range"><i class="fas fa-ban"></i> Skip</button>
+            `;
+          }
+
+          return `
+            <tr>
+              <td style="width:30px;text-align:center;">
+                <input type="checkbox" class="zy-lmx-st-chk" value="${safeKeyAttr}" ${checked} onchange="zyLamixStudioToggleKey('${safeKeyAttr}', this.checked)">
+              </td>
+              <td>
+                <div style="font-weight:700;font-size:12.5px;">${escapeHtml(lr.name || lr.id || 'Unnamed')}</div>
+                <div class="fs-11 text-muted monospace">
+                  Pfx: ${escapeHtml(lr.prefix || '—')} · ${escapeHtml(lr.currency || 'USD')}
+                  ${lr.active === false ? ' · <span style="color:#dc2626;font-weight:700;">Paused</span>' : ''}
+                </div>
+              </td>
+              <td class="monospace" style="color:#0f766e;font-weight:700;">${costStr}</td>
+              <td class="monospace">${numText}</td>
+              <td>${statusHtml}</td>
+              <td style="white-space:nowrap;display:flex;gap:4px;align-items:center;">${actionsHtml}</td>
+            </tr>
+          `;
+        }).join('')
+      : `<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">
+          ${cached.length
+            ? 'No ranges match your current filter/search.'
+            : 'No cached Lamix ranges for this API yet. Click <b>"Get Live Ranges"</b> above to load from <code>GET /api/v1/ranges</code>.'}
+        </td></tr>`;
+
+    c.innerHTML = `
+      <div class="page-header" style="margin-bottom:12px;">
+        <div>
+          <div class="page-title"><i class="fas fa-layer-group" style="color:#0284c7;"></i> Lamix Ranges Add &amp; Combine Studio</div>
+          <div class="page-subtitle">Switch between API 1, API 2, etc. — Get live ranges, skip unwanted ranges, add new ranges, or combine ranges across multiple APIs into 1 unified HUMAX range.</div>
+        </div>
+        <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-outline btn-sm" onclick="loadPage('sms-ranges')"><i class="fas fa-table-list"></i> Ranges Catalog</button>
+          <button class="btn btn-outline btn-sm" onclick="loadPage('lamix-panels')"><i class="fas fa-bolt"></i> Lamix APIs</button>
+        </div>
+      </div>
+
+      <!-- Connected API Switcher + Fetch Toolbar -->
+      <div class="card" style="padding:12px 14px;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="fs-12" style="font-weight:700;color:#475569;"><i class="fas fa-server"></i> Select Lamix API:</span>
+            ${apiTabsHtml}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-primary btn-sm" id="zy-lmx-fetch-btn" onclick="zyLamixStudioFetchRanges(${Number(activeConn.id)})">
+              <i class="fas fa-cloud-arrow-down"></i> Get Live Ranges
+            </button>
+            <button type="button" class="btn btn-success btn-sm" id="zy-lmx-sync-btn" onclick="zyLamixStudioSyncNumbers(${Number(activeConn.id)})">
+              <i class="fas fa-rotate"></i> Sync Numbers
+            </button>
+          </div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px solid #e2e8f0;font-size:12px;align-items:center;">
+          <span><b>Selected Panel:</b> ${escapeHtml(activeConn.panel_name || '')}</span>
+          <span><b>Extended API:</b> ${activeConn.extended_api_enabled === true ? '<span class="badge badge-green">Enabled</span>' : (activeConn.extended_api_enabled === false ? '<span class="badge badge-amber">Disabled</span>' : '<span class="badge badge-gray">Click Get Live Ranges</span>')}</span>
+          <span><b>Total:</b> <span class="badge badge-blue">${cached.length}</span></span>
+          <span><b>New:</b> <span class="badge badge-amber">${newCount}</span></span>
+          <span><b>Added / Combined:</b> <span class="badge badge-green">${mappedCount}</span></span>
+          <span><b>Skipped:</b> <span class="badge badge-gray">${skippedCount}</span></span>
+        </div>
+      </div>
+
+      <!-- Main Split Studio -->
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;">
+        <!-- Left: Live Ranges List -->
+        <div class="card" style="flex:1.55 1 540px;min-width:0;overflow:hidden;">
+          <div style="padding:10px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${[
+                ['all', `All (${cached.length})`],
+                ['new', `New (${newCount})`],
+                ['mapped', `Added / Combined (${mappedCount})`],
+                ['skipped', `Skipped (${skippedCount})`]
+              ].map(([fk, flbl]) => `<button type="button" class="btn ${st.filter === fk ? 'btn-primary' : 'btn-outline'} btn-xs" onclick="zyLamixStudioSetFilter('${fk}')">${flbl}</button>`).join('')}
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <input id="zy-lmx-st-search" placeholder="Search name or prefix..." value="${escapeHtml(st.search || '')}" oninput="zyLamixStudioSetSearch(this.value)" style="height:30px;font-size:12px;width:185px;">
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('new')">Select New</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('visible')">Select Visible</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('clear')">Clear</button>
+            </div>
+          </div>
+          <div style="max-height:540px;overflow:auto;">
+            <table class="table" style="margin:0;font-size:12px;">
+              <thead>
+                <tr>
+                  <th style="width:30px;text-align:center;"><input type="checkbox" onchange="zyLamixStudioSelectBulk(this.checked ? 'visible' : 'clear')"></th>
+                  <th>Lamix Range</th>
+                  <th>Owner Buy $</th>
+                  <th>Numbers</th>
+                  <th>HUMAX Mapping</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Add / Combine / Skip Workbench -->
+        <div class="card" style="flex:1 1 330px;min-width:290px;padding:14px;position:sticky;top:12px;border:1px solid #cbd5e1;background:#f8fafc;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div style="font-weight:800;font-size:14px;"><i class="fas fa-sliders" style="color:#0284c7;"></i> Add / Combine Workbench</div>
+            <span class="badge badge-blue" id="zy-lmx-st-sel-badge">${st.selectedKeys.size} selected</span>
+          </div>
+
+          <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:8px 10px;font-size:11.5px;margin-bottom:12px;">
+            <div><b>Owner Lamix Cost (Owner Only):</b> <span id="zy-lmx-st-cost" class="monospace">${selCostText}</span></div>
+            <div class="text-muted">Agents &amp; Clients only see your custom Agent Rate below.</div>
+          </div>
+
+          <form onsubmit="zyLamixStudioExecute(event)">
+            <div class="form-group" style="margin-bottom:10px;">
+              <label class="form-label">Action Mode</label>
+              <select id="zy-lmx-st-mode" onchange="zyLamixStudioOnModeChange(this.value)" style="width:100%;height:34px;font-size:12.5px;font-weight:600;">
+                <option value="combine_new" ${st.actionMode === 'combine_new' ? 'selected' : ''}>Combine Selected into 1 New HUMAX Range</option>
+                <option value="combine_existing" ${st.actionMode === 'combine_existing' ? 'selected' : ''}>Combine into Existing HUMAX Range (Cross-API)</option>
+                <option value="add_individual" ${st.actionMode === 'add_individual' ? 'selected' : ''}>Add Each Selected Range Separately</option>
+                <option value="skip_selected" ${st.actionMode === 'skip_selected' ? 'selected' : ''}>Skip Selected Ranges</option>
+                <option value="unskip_selected" ${st.actionMode === 'unskip_selected' ? 'selected' : ''}>Unskip / Restore Selected Ranges</option>
+              </select>
+            </div>
+
+            <div id="zy-lmx-st-existing-box" style="display:${st.actionMode === 'combine_existing' ? '' : 'none'};margin-bottom:10px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Target Existing HUMAX Range *</label>
+                <select id="zy-lmx-st-target-id" style="width:100%;height:34px;font-size:12px;">
+                  <option value="">-- Select HUMAX Range (works across API 1 &amp; API 2) --</option>
+                  ${humexOptionsHtml}
+                </select>
+              </div>
+              <div class="fs-11 text-muted">
+                Tip: Pick any range created from API 1, then switch to API 2 and combine API 2's ranges into this same HUMAX range.
+              </div>
+            </div>
+
+            <div id="zy-lmx-st-create-fields" style="display:${(st.actionMode === 'combine_new' || st.actionMode === 'add_individual') ? '' : 'none'};">
+              <div id="zy-lmx-st-name-wrap" class="form-group" style="margin-bottom:8px;display:${st.actionMode === 'combine_new' ? '' : 'none'};">
+                <label class="form-label">Combined HUMAX Range Name *</label>
+                <input id="zy-lmx-st-new-name" placeholder="e.g. Pakistan_Unified_All" style="height:34px;font-size:12.5px;">
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Country</label>
+                  <input id="zy-lmx-st-country" placeholder="e.g. Pakistan" style="height:32px;font-size:12px;">
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Provider Label</label>
+                  <input id="zy-lmx-st-provider" value="${escapeHtml(activeConn.panel_name || 'Lamix')}" style="height:32px;font-size:12px;">
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div class="form-group" id="zy-lmx-st-pfx-wrap" style="margin-bottom:8px;display:${st.actionMode === 'combine_new' ? '' : 'none'};">
+                  <label class="form-label">Prefix (optional)</label>
+                  <input id="zy-lmx-st-prefix" value="${escapeHtml(autoPrefix)}" placeholder="auto from selected" style="height:32px;font-size:12px;">
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Owner's Custom Agent Rate ($) *</label>
+                  <input id="zy-lmx-st-payout" type="number" step="0.0001" min="0" value="0.0100" style="height:32px;font-size:12px;" required>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Payterm</label>
+                  <select id="zy-lmx-st-payterm" style="height:32px;font-size:12px;">
+                    <option value="Weekly" selected>Weekly (7/3)</option>
+                    <option value="Monthly30_5">Monthly (30/5)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Max OTP / Day</label>
+                  <input id="zy-lmx-st-otplimit" type="number" min="0" value="0" style="height:32px;font-size:12px;">
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label class="form-label">Inactivity Days</label>
+                  <input id="zy-lmx-st-inactivity" type="number" min="0" max="365" value="0" style="height:32px;font-size:12px;">
+                </div>
+              </div>
+            </div>
+
+            <label id="zy-lmx-st-apply-wrap" style="display:${(st.actionMode === 'combine_new' || st.actionMode === 'combine_existing' || st.actionMode === 'add_individual') ? 'flex' : 'none'};align-items:center;gap:8px;font-size:12px;margin:8px 0 12px 0;cursor:pointer;">
+              <input type="checkbox" id="zy-lmx-st-apply-existing" checked>
+              <span>Move already-imported numbers &amp; route live SMS immediately</span>
+            </label>
+
+            <button type="submit" class="btn btn-primary" id="zy-lmx-st-submit-btn" style="width:100%;">
+              <i class="fas fa-check-double"></i> Apply Action to Selected
+            </button>
+          </form>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    console.error('renderLamixRanges error:', err);
+    toast('Failed to load Lamix Ranges Studio', 'error');
+  }
+}
+
+function zyLamixStudioSwitchConn(connId) {
+  window._zyLamixStudio.selectedKeys = new Set();
+  renderLamixRanges(Number(connId));
+}
+
+function zyLamixStudioSetFilter(filter) {
+  window._zyLamixStudio.filter = filter;
+  renderLamixRanges(window._zyLamixStudio.connId);
+}
+
+function zyLamixStudioSetSearch(val) {
+  window._zyLamixStudio.search = val;
+  clearTimeout(window._zyLamixStudioSearchTimer);
+  window._zyLamixStudioSearchTimer = setTimeout(() => renderLamixRanges(window._zyLamixStudio.connId), 160);
+}
+
+function zyLamixStudioOnModeChange(mode) {
+  window._zyLamixStudio.actionMode = mode;
+  const exBox = document.getElementById('zy-lmx-st-existing-box');
+  const crBox = document.getElementById('zy-lmx-st-create-fields');
+  const nmWrap = document.getElementById('zy-lmx-st-name-wrap');
+  const pfxWrap = document.getElementById('zy-lmx-st-pfx-wrap');
+  const appWrap = document.getElementById('zy-lmx-st-apply-wrap');
+  if (exBox) exBox.style.display = mode === 'combine_existing' ? '' : 'none';
+  if (crBox) crBox.style.display = (mode === 'combine_new' || mode === 'add_individual') ? '' : 'none';
+  if (nmWrap) nmWrap.style.display = mode === 'combine_new' ? '' : 'none';
+  if (pfxWrap) pfxWrap.style.display = mode === 'combine_new' ? '' : 'none';
+  if (appWrap) appWrap.style.display = (mode === 'combine_new' || mode === 'combine_existing' || mode === 'add_individual') ? 'flex' : 'none';
+}
+
+function zyLamixStudioUpdateSelMeta() {
+  const st = window._zyLamixStudio;
+  const conn = (st.conns || []).find(x => Number(x.id) === Number(st.connId));
+  const cached = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  const humexById = new Map((st.humexRanges || []).map(r => [Number(r.id), r]));
+  const selected = cached.filter(lr => st.selectedKeys.has(zyLamixResolveRangeStatus(conn, lr, humexById).key));
+
+  const badge = document.getElementById('zy-lmx-st-sel-badge');
+  if (badge) badge.textContent = `${st.selectedKeys.size} selected`;
+  const costs = selected.map(x => Number(x.owner_payout_usd || 0)).filter(v => v > 0);
+  const costEl = document.getElementById('zy-lmx-st-cost');
+  if (costEl) {
+    costEl.textContent = costs.length
+      ? (Math.min(...costs) === Math.max(...costs)
+          ? `$${Math.min(...costs).toFixed(4)}`
+          : `$${Math.min(...costs).toFixed(4)} – $${Math.max(...costs).toFixed(4)}`)
+      : '—';
+  }
+  const pfxEl = document.getElementById('zy-lmx-st-prefix');
+  if (pfxEl && !pfxEl.value.trim() && selected.length) {
+    const fp = selected.map(x => String(x.prefix || '').trim()).find(Boolean);
+    if (fp) pfxEl.value = fp;
+  }
+}
+
+function zyLamixStudioToggleKey(key, checked) {
+  if (!key) return;
+  if (checked) window._zyLamixStudio.selectedKeys.add(key);
+  else window._zyLamixStudio.selectedKeys.delete(key);
+  zyLamixStudioUpdateSelMeta();
+}
+
+function zyLamixStudioSelectBulk(kind) {
+  const st = window._zyLamixStudio;
+  if (kind === 'clear') {
+    st.selectedKeys = new Set();
+    document.querySelectorAll('.zy-lmx-st-chk').forEach(ch => { ch.checked = false; });
+    zyLamixStudioUpdateSelMeta();
+    return;
+  }
+  if (kind === 'visible') {
+    document.querySelectorAll('.zy-lmx-st-chk').forEach(ch => {
+      ch.checked = true;
+      if (ch.value) st.selectedKeys.add(ch.value);
+    });
+    zyLamixStudioUpdateSelMeta();
+    return;
+  }
+  if (kind === 'new') {
+    const conn = (st.conns || []).find(x => Number(x.id) === Number(st.connId));
+    const cached = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+    const humexById = new Map((st.humexRanges || []).map(r => [Number(r.id), r]));
+    st.selectedKeys = new Set();
+    for (const lr of cached) {
+      const info = zyLamixResolveRangeStatus(conn, lr, humexById);
+      if (info.state === 'new' && info.key) st.selectedKeys.add(info.key);
+    }
+    document.querySelectorAll('.zy-lmx-st-chk').forEach(ch => {
+      ch.checked = st.selectedKeys.has(ch.value);
+    });
+    zyLamixStudioUpdateSelMeta();
+  }
+}
+
+async function zyLamixStudioFetchRanges(connId) {
+  const btn = document.getElementById('zy-lmx-fetch-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Fetching...'; }
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${connId}/fetch-ranges`, { method: 'POST', body: JSON.stringify({}) });
+    if (res && res.success) {
+      toast(`Loaded ${res.total || 0} live Lamix range(s)`, 'success');
+    } else {
+      toast(res?.error || 'Could not load ranges from Lamix', 'warning');
+    }
+    await renderLamixRanges(connId);
+  } catch (err) {
+    toast('Fetch failed: ' + (err?.message || 'error'), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down"></i> Get Live Ranges'; }
+  }
+}
+
+async function zyLamixStudioSyncNumbers(connId) {
+  const btn = document.getElementById('zy-lmx-sync-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Syncing...'; }
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${connId}/sync-inventory`, {
+      method: 'POST',
+      body: JSON.stringify({ auto_create_unmapped: false, sync_mapping_to_existing: true })
+    });
+    if (res && res.success !== false) {
+      toast(`Sync complete! Imported: ${res.imported ?? 0}, Restored: ${res.restored ?? 0}, Reclaimed: ${res.reclaimed ?? 0}, Skipped: ${res.unmapped_skipped ?? 0}`, 'success');
+    } else {
+      toast(res?.error || res?.status || 'Sync returned warning', 'warning');
+    }
+    await renderLamixRanges(connId);
+  } catch (err) {
+    toast('Sync failed: ' + (err?.message || 'error'), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate"></i> Sync Numbers'; }
+  }
+}
+
+async function zyLamixStudioSkipSingle(key, skipped) {
+  const connId = window._zyLamixStudio.connId;
+  if (!connId || !key) return;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${connId}/skip-ranges`, {
+      method: 'POST',
+      body: JSON.stringify({ lamix_range_keys: [key], skipped })
+    });
+    if (res && res.success) {
+      toast(skipped ? 'Range marked Skipped' : 'Range restored from Skipped', 'info');
+      window._zyLamixStudio.selectedKeys.delete(key);
+      await renderLamixRanges(connId);
+    } else {
+      toast(res?.error || 'Skip update failed', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to update skip status', 'error');
+  }
+}
+
+async function zyLamixStudioUnmapSingle(key) {
+  const connId = window._zyLamixStudio.connId;
+  if (!connId || !key) return;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${connId}/unmap-ranges`, {
+      method: 'POST',
+      body: JSON.stringify({ lamix_range_keys: [key] })
+    });
+    if (res && res.success) {
+      toast('Range unmapped (HUMAX range catalog preserved)', 'info');
+      await renderLamixRanges(connId);
+    } else {
+      toast(res?.error || 'Unmap failed', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to unmap range', 'error');
+  }
+}
+
+async function zyLamixStudioQuickAddSingle(key) {
+  const connId = window._zyLamixStudio.connId;
+  if (!connId || !key) return;
+  const pt = document.getElementById('zy-lmx-st-payterm')?.value || 'Weekly';
+  const payout = Math.max(0, Number(document.getElementById('zy-lmx-st-payout')?.value || 0) || 0);
+  const country = document.getElementById('zy-lmx-st-country')?.value.trim() || '';
+  const provider = document.getElementById('zy-lmx-st-provider')?.value.trim() || '';
+  const otpLimit = parseInt(document.getElementById('zy-lmx-st-otplimit')?.value || '0', 10) || 0;
+  const inactDays = parseInt(document.getElementById('zy-lmx-st-inactivity')?.value || '0', 10) || 0;
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${connId}/add-individual-ranges`, {
+      method: 'POST',
+      body: JSON.stringify({
+        lamix_range_keys: [key],
+        payout,
+        payterm: pt,
+        payterms: { [pt]: payout },
+        country,
+        provider,
+        otp_limit: otpLimit,
+        inactivity_days: inactDays,
+        apply_to_existing_numbers: true
+      })
+    });
+    if (res && res.success) {
+      toast(`Range added! Created: ${res.created_count || 0}, Linked: ${res.linked_count || 0}, Numbers moved: ${res.moved_numbers || 0}`, 'success');
+      window._zyLamixStudio.selectedKeys.delete(key);
+      await renderLamixRanges(connId);
+    } else {
+      toast(res?.error || 'Could not add range', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Add range failed', 'error');
+  }
+}
+
+async function zyLamixStudioExecute(event) {
+  event.preventDefault();
+  const st = window._zyLamixStudio;
+  const connId = st.connId;
+  const keys = Array.from(st.selectedKeys || []).filter(Boolean);
+  if (!connId) return;
+  if (!keys.length) { toast('Please check at least 1 Lamix range from the table first', 'warning'); return; }
+
+  const mode = document.getElementById('zy-lmx-st-mode')?.value || st.actionMode || 'combine_new';
+  const applyExisting = Boolean(document.getElementById('zy-lmx-st-apply-existing')?.checked);
+  const btn = document.getElementById('zy-lmx-st-submit-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...'; }
+
+  try {
+    if (mode === 'skip_selected' || mode === 'unskip_selected') {
+      const skipped = mode === 'skip_selected';
+      const res = await apiFetch(`/api/lamix-connections/${connId}/skip-ranges`, {
+        method: 'POST',
+        body: JSON.stringify({ lamix_range_keys: keys, skipped })
+      });
+      if (res && res.success) {
+        toast(`${skipped ? 'Skipped' : 'Restored'} ${keys.length} Lamix range(s)`, 'success');
+        st.selectedKeys = new Set();
+        await renderLamixRanges(connId);
+      } else {
+        toast(res?.error || 'Failed to update skip list', 'error');
+      }
+      return;
+    }
+
+    const pt = document.getElementById('zy-lmx-st-payterm')?.value || 'Weekly';
+    const agentRate = Math.max(0, Number(document.getElementById('zy-lmx-st-payout')?.value || 0) || 0);
+    const country = document.getElementById('zy-lmx-st-country')?.value.trim() || '';
+    const provider = document.getElementById('zy-lmx-st-provider')?.value.trim() || '';
+    const otpLimit = parseInt(document.getElementById('zy-lmx-st-otplimit')?.value || '0', 10) || 0;
+    const inactivityDays = parseInt(document.getElementById('zy-lmx-st-inactivity')?.value || '0', 10) || 0;
+
+    if (mode === 'add_individual') {
+      const res = await apiFetch(`/api/lamix-connections/${connId}/add-individual-ranges`, {
+        method: 'POST',
+        body: JSON.stringify({
+          lamix_range_keys: keys,
+          country,
+          provider,
+          payout: agentRate,
+          payterm: pt,
+          payterms: { [pt]: agentRate },
+          otp_limit: otpLimit,
+          inactivity_days: inactivityDays,
+          apply_to_existing_numbers: applyExisting
+        })
+      });
+      if (res && res.success) {
+        toast(`Added ${res.created_count || 0} new & linked ${res.linked_count || 0} existing HUMAX range(s) (moved ${res.moved_numbers || 0} numbers)`, 'success');
+        st.selectedKeys = new Set();
+        await renderLamixRanges(connId);
+      } else {
+        toast(res?.error || 'Failed adding individual ranges', 'error');
+      }
+      return;
+    }
+
+    const payload = {
+      lamix_range_keys: keys,
+      mode: mode === 'combine_existing' ? 'existing' : 'create',
+      apply_to_existing_numbers: applyExisting
+    };
+    if (mode === 'combine_existing') {
+      const tid = Number(document.getElementById('zy-lmx-st-target-id')?.value || 0);
+      if (!tid) { toast('Select a target existing HUMAX range', 'warning'); return; }
+      payload.target_range_id = tid;
+    } else {
+      const rName = document.getElementById('zy-lmx-st-new-name')?.value.trim();
+      if (!rName) { toast('Enter a Combined HUMAX Range Name', 'warning'); return; }
+      payload.new_range = {
+        range_name: rName,
+        country,
+        provider: provider || 'Lamix',
+        prefix: document.getElementById('zy-lmx-st-prefix')?.value.trim() || '',
+        payout: agentRate,
+        payterm: pt,
+        payterms: { [pt]: agentRate },
+        otp_limit: otpLimit,
+        inactivity_days: inactivityDays
+      };
+    }
+
+    const res = await apiFetch(`/api/lamix-connections/${connId}/combine-ranges`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (res && res.success) {
+      toast(`Combined ${res.mapped_count || keys.length} Lamix range(s) into "${res.target_range?.range_name || 'HUMAX Range'}" (moved ${res.moved_numbers || 0} numbers)`, 'success');
+      st.selectedKeys = new Set();
+      await renderLamixRanges(connId);
+    } else {
+      toast(res?.error || 'Combine failed', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Action failed', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-double"></i> Apply Action to Selected'; }
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -3903,7 +4813,10 @@ async function renderSmsRanges() {
             Unified telecom master catalog: Country prefixes, carrier costs &amp; active payterm rates — Weekly (7/3) for Standard · Monthly (30/5) {W} for Whitenoise
           </div>
         </div>
-        <div class="page-actions" style="display:flex;gap:8px;">
+        <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-outline btn-sm" onclick="loadPage('lamix-ranges')">
+            <i class="fas fa-layer-group" style="color:#0284c7;"></i> Lamix Ranges Add
+          </button>
           <button class="btn btn-primary btn-sm" onclick="openAddRangeModal()">
             <i class="fas fa-plus"></i> Add Range &amp; Rates
           </button>

@@ -5,7 +5,7 @@ const PORT = 4721;
 
 const dir = makeFixture({
   users: [
-    { id: 1, username: 'Kamran_Bhatti', password: 'ownerpass1', role: 'Owner', status: 'active', balance: 500 }
+    { id: 1, username: 'HUMAX#SMS', password: 'ownerpass1', role: 'Owner', status: 'active', balance: 500 }
   ],
   agents: [
     { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50 },
@@ -44,10 +44,10 @@ const srv = await startServer(dir, PORT);
 
 try {
   // 1. Captcha-free direct login + login response hides token + no ?token= URL bypass
-  const badCreds = await srv.api('POST', '/api/auth/login', { body: { username: 'Kamran_Bhatti', password: 'wrongpassword' } });
+  const badCreds = await srv.api('POST', '/api/auth/login', { body: { username: 'HUMAX#SMS', password: 'wrongpassword' } });
   check('Security: login rejected with invalid password (401)', badCreds.status === 401);
 
-  const ownerLogin = await srv.login('Kamran_Bhatti', 'ownerpass1');
+  const ownerLogin = await srv.login('HUMAX#SMS', 'ownerpass1');
   check('Security: owner cookie login succeeds without captcha', ownerLogin.ok);
   check('Security: token & session_token omitted from login JSON body', !ownerLogin.res.data?.token && !ownerLogin.res.data?.session_token);
 
@@ -87,7 +87,7 @@ try {
   check('Security: credit-note PDF escapes <script> tags', cnPdf.status === 200 && typeof cnPdf.data === 'string' && !cnPdf.data.includes('<script>alert(1)</script>') && cnPdf.data.includes('&lt;script&gt;'));
 
   // 5. Ticket PATCH & Client self-status/2FA PATCH blocked
-  const ticketPatch = await srv.api('PATCH', '/api/support-tickets/201', { cookie: ag1Login.cookie, body: { status: 'closed', assigned_to: 'Kamran_Bhatti' } });
+  const ticketPatch = await srv.api('PATCH', '/api/support-tickets/201', { cookie: ag1Login.cookie, body: { status: 'closed', assigned_to: 'HUMAX#SMS' } });
   check('Security: non-owner cannot tamper ticket status via PATCH', ticketPatch.status === 403 || ticketPatch.data?.status !== 'closed');
   const clientStatusPatch = await srv.api('PATCH', '/api/clients/1', { cookie: cl1Login.cookie, body: { status: 'suspended', two_fa_enabled: false } });
   check('Security: client cannot self-disable 2FA/status via PATCH', clientStatusPatch.status === 403);

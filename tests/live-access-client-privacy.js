@@ -21,7 +21,7 @@ async function main() {
   let wsC1 = null;
   let wsC2 = null;
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agent1 = await srv.login('agent_one', 'agentpass1');
     const agent2 = await srv.login('agent_direct', 'agentpass2');
     const c1 = await srv.login('client_one', 'clientpass1');

@@ -97,7 +97,7 @@ async function main() {
   let ws7 = null;
 
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agent1 = await srv.login('agent_one', 'agentpass1');
     const c1 = await srv.login('alpha_top_secret_name', 'clientpass1');
     const c6 = await srv.login('foxtrot_sixth_user', 'clientpass6');

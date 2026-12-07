@@ -898,13 +898,8 @@ function migratePlaintextPasswords() {
 function bootstrapFreshDataDir() {
   try {
     const usersPath = path.join(DATA_DIR, 'users.json');
-    let needOwnerSeed = !fs.existsSync(usersPath);
-    if (!needOwnerSeed) {
-      const existingUsers = readDb('users');
-      if (!Array.isArray(existingUsers) || existingUsers.length === 0) {
-        needOwnerSeed = true;
-      }
-    }
+    let existingUsers = fs.existsSync(usersPath) ? readDb('users') : null;
+    let needOwnerSeed = !fs.existsSync(usersPath) || !Array.isArray(existingUsers) || existingUsers.length === 0;
     if (needOwnerSeed) {
       const envPass = String(process.env.OWNER_INITIAL_PASSWORD || '').trim();
       const initialPass = envPass.length >= 6 ? envPass : crypto.randomBytes(12).toString('base64url');
@@ -912,7 +907,7 @@ function bootstrapFreshDataDir() {
       writeDb('users', [
         {
           id: 1,
-          username: 'Kamran_Bhatti',
+          username: 'HUMAX#SMS',
           password: hashPassword(initialPass),
           role: 'Owner',
           email: '',
@@ -925,14 +920,31 @@ function bootstrapFreshDataDir() {
         }
       ]);
       if (envPass.length >= 6) {
-        console.log('[BOOTSTRAP] Initialized fresh users.json for Owner (Kamran_Bhatti) using OWNER_INITIAL_PASSWORD.');
+        console.log('[BOOTSTRAP] Initialized fresh users.json for Owner (HUMAX#SMS) using OWNER_INITIAL_PASSWORD.');
       } else {
         console.log('====================================================================');
         console.log('[BOOTSTRAP] Fresh database initialized!');
-        console.log('[BOOTSTRAP] Owner Username: Kamran_Bhatti');
+        console.log('[BOOTSTRAP] Owner Username: HUMAX#SMS');
         console.log(`[BOOTSTRAP] Generated One-Time Password: ${initialPass}`);
         console.log('[BOOTSTRAP] Or change anytime via: node reset-owner-password.js "NewPass"');
         console.log('====================================================================');
+      }
+    } else {
+      // Safe VPS migration: rename legacy Owner username (Kamran_Bhatti) -> HUMAX#SMS while keeping existing password, 2FA, and profile 100% intact
+      let usersChanged = false;
+      for (const u of existingUsers) {
+        if (!u) continue;
+        const isOwnerRec = Number(u.id) === 1 || String(u.role || '').trim().toLowerCase() === 'owner' || String(u.username || '').trim().toLowerCase() === 'kamran_bhatti';
+        if (isOwnerRec && String(u.username || '').trim() !== 'HUMAX#SMS') {
+          u.username = 'HUMAX#SMS';
+          u.role = 'Owner';
+          u.updated_at = new Date().toISOString();
+          usersChanged = true;
+        }
+      }
+      if (usersChanged) {
+        writeDb('users', existingUsers);
+        console.log('[MIGRATION] Updated Owner username to HUMAX#SMS (existing VPS password & 2FA preserved).');
       }
     }
 
@@ -8496,6 +8508,10 @@ function loadPersistedSessions() {
         const isDisabled = dbUser && (dbUser.status === 'suspended' || dbUser.status === 'inactive' || dbUser.status === 'deactivated' || dbUser.status === 'disabled');
         if (withinWindow && dbUser && !isDisabled) {
           sess.id = dbUser.id;
+          if (dbUser.username && sess.username !== dbUser.username) {
+            sess.username = dbUser.username;
+            pruned = true;
+          }
           activeSessions.set(hashedToken, sess);
         } else {
           pruned = true;
@@ -8655,6 +8671,7 @@ function getSessionUser(req, opts = {}) {
     }
 
     session.id = dbUser.id;
+    if (dbUser.username && session.username !== dbUser.username) session.username = dbUser.username;
     if (touch) session.lastActive = now;
     return session;
   }
@@ -8829,7 +8846,7 @@ function isUsernameTaken(newUsername, excludeId = null, currentTable = null) {
   // Protect Owner & Admin fixed handles across entire system
   const isEditingOwner = (excludeId === 1 || String(excludeId) === '1') && currentTable === 'users';
   if (!isEditingOwner) {
-    if (clean === 'kamran_bhatti' || pure === 'kamranbhatti' || clean === 'owner' || clean === 'admin') {
+    if (clean === 'humax#sms' || pure === 'humaxsms' || clean === 'kamran_bhatti' || pure === 'kamranbhatti' || clean === 'owner' || clean === 'admin') {
       return true;
     }
   }
@@ -8941,7 +8958,7 @@ function findUserAnywhere(identifier) {
       if (!x) return false;
       const u = String(x.username || '').trim().toLowerCase();
       const e = String(x.email || '').trim().toLowerCase();
-      return u === q || e === q || (u === 'kamran_bhatti' && (q === 'kamran' || q === 'owner'));
+      return u === q || e === q || (u === 'humax#sms' && (q === 'owner' || q === 'admin'));
     });
     if (found) {
       const defaultRole = tbl === 'agents' ? 'Agent' : tbl === 'clients' ? 'Client' : 'Owner';
@@ -9189,7 +9206,7 @@ app.post('/api/auth/login', (req, res) => {
     if (!x || !x.username) return false;
     const name = String(x.username).trim().toLowerCase();
     return name === cleanU || name.replace(/_/g, '') === cleanU.replace(/_/g, '') ||
-           (name === 'kamran_bhatti' && (cleanU === 'kamran' || cleanU === 'kamran_bhatti' || cleanU === 'owner' || cleanU === 'admin'));
+           (name === 'humax#sms' && (cleanU === 'humax#sms' || cleanU === 'owner' || cleanU === 'admin'));
   });
   let source = 'users';
 
@@ -9208,7 +9225,7 @@ app.post('/api/auth/login', (req, res) => {
   // Lockout keys: IP+user and global per-account lockout (not bypassable by IP spoofing)
   const isOwnerOrAdmin = user && (
     (source === 'users' && (String(user.role || '').toLowerCase() === 'owner' || String(user.role || '').toLowerCase() === 'admin' || user.id === 1)) ||
-    cleanU === 'kamran_bhatti' || cleanU === 'kamran' || cleanU === 'owner' || cleanU === 'admin'
+    cleanU === 'humax#sms' || cleanU === 'owner' || cleanU === 'admin'
   );
 
   const userLockKey = user
@@ -17188,7 +17205,7 @@ app.get('/api/hierarchy', requireAuth, (req, res) => {
   }
 
   // Strict Owner Privacy Wall: Owner sees ONLY Direct Agents (NEVER Agent's private Clients)
-  const ownerRec = users.find(u => (u.role || '').toLowerCase() === 'owner' || u.username === 'Kamran_Bhatti') || { id: 1, username: 'Kamran_Bhatti', role: 'Owner', status: 'active' };
+  const ownerRec = users.find(u => (u.role || '').toLowerCase() === 'owner' || u.username === 'HUMAX#SMS') || { id: 1, username: 'HUMAX#SMS', role: 'Owner', status: 'active' };
   const agentNodes = agents.map(ag => ({
     ...safeUser(ag)
   }));
@@ -18133,7 +18150,7 @@ function registerPaginatedCrud(routePath, tableName) {
     if (tableName === 'users') {
       const reqRole = (req.body && req.body.role ? String(req.body.role).trim().toLowerCase() : '');
       if (reqRole === 'owner' || reqRole === 'admin') {
-        return res.status(400).json({ error: 'New Owner cannot be created. Kamran_Bhatti is the fixed Owner of the project.' });
+        return res.status(400).json({ error: 'New Owner cannot be created. HUMAX#SMS is the fixed Owner of the project.' });
       }
       if (reqRole === 'agent') {
         const existingAgents = readDb('agents') || [];
@@ -18750,11 +18767,11 @@ function registerPaginatedCrud(routePath, tableName) {
       }
     }
 
-    // Owner protection: Fixed Kamran_Bhatti, cannot promote others to Owner
+    // Owner protection: Fixed HUMAX#SMS, cannot promote others to Owner
     if (tableName === 'users') {
-      if (existing && (existing.username === 'Kamran_Bhatti' || existing.id === 1 || existing.role === 'Owner')) {
-        if (req.body.username && req.body.username !== 'Kamran_Bhatti') {
-          return res.status(400).json({ error: 'Owner username is fixed (Kamran_Bhatti) and cannot be changed.' });
+      if (existing && (existing.username === 'HUMAX#SMS' || existing.id === 1 || existing.role === 'Owner')) {
+        if (req.body.username && req.body.username !== 'HUMAX#SMS') {
+          return res.status(400).json({ error: 'Owner username is fixed (HUMAX#SMS) and cannot be changed.' });
         }
         if (req.body.role && req.body.role !== 'Owner') {
           return res.status(400).json({ error: 'Owner role cannot be changed.' });
@@ -18765,7 +18782,7 @@ function registerPaginatedCrud(routePath, tableName) {
       } else {
         const reqRole = (req.body && req.body.role ? String(req.body.role).trim().toLowerCase() : '');
         if (reqRole === 'owner' || reqRole === 'admin') {
-          return res.status(400).json({ error: 'Cannot promote user to Owner. Kamran_Bhatti is the fixed Owner.' });
+          return res.status(400).json({ error: 'Cannot promote user to Owner. HUMAX#SMS is the fixed Owner.' });
         }
       }
     }
@@ -19129,7 +19146,7 @@ function registerPaginatedCrud(routePath, tableName) {
 
       // Owner protection: Cannot delete Owner
       if (tableName === 'users') {
-        if (target.username === 'Kamran_Bhatti' || target.id === 1 || (target.role || '').toLowerCase() === 'owner') {
+        if (target.username === 'HUMAX#SMS' || target.id === 1 || (target.role || '').toLowerCase() === 'owner') {
           return res.status(400).json({ error: 'Owner account is fixed and cannot be deleted.' });
         }
       }
@@ -20928,7 +20945,7 @@ app.post('/api/numbers/:id/assign', requireAuth, (req, res) => {
         range_id: n.range_id,
         range_name: rngLabel,
         actor_role: 'Owner',
-        actor_name: 'Kamran_Bhatti'
+        actor_name: 'HUMAX#SMS'
       });
     }
 
@@ -21264,7 +21281,7 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
           count: updatedCount,
           range_name: rngLabel,
           actor_role: 'Owner',
-          actor_name: 'Kamran_Bhatti'
+          actor_name: 'HUMAX#SMS'
         });
       }
     }
@@ -21947,7 +21964,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
         range_id: rangeId,
         range_name: rngLabel,
         actor_role: 'Owner',
-        actor_name: 'Kamran_Bhatti'
+        actor_name: 'HUMAX#SMS'
       });
     }
 
@@ -22218,7 +22235,7 @@ app.post('/api/announcements', requireAuth, (req, res) => {
   try {
     const sRole = normRole(req.sessionUser && req.sessionUser.role);
     if (sRole !== 'owner') {
-      return res.status(403).json({ error: 'Only the System Owner (Kamran_Bhatti) can send broadcasts and announcements.' });
+      return res.status(403).json({ error: 'Only the System Owner (HUMAX#SMS) can send broadcasts and announcements.' });
     }
     let announcements = readDb('announcements');
     if (!Array.isArray(announcements)) announcements = [];
@@ -22242,7 +22259,7 @@ app.post('/api/announcements', requireAuth, (req, res) => {
       is_popup: isPopup,
       is_broadcast: true,
       sender_role: 'Owner',
-      sender_name: 'Kamran_Bhatti (Owner)',
+      sender_name: 'HUMAX#SMS (Owner)',
       created: now,
       created_at: now
     };
@@ -22258,7 +22275,7 @@ app.post('/api/announcements', requireAuth, (req, res) => {
       message: entry.body,
       type: entry.type === 'warning' ? 'warning' : 'announcement',
       actor_role: 'Owner',
-      actor_name: 'Kamran_Bhatti',
+      actor_name: 'HUMAX#SMS',
       metadata: {
         is_popup: isPopup,
         announcement_id: entry.id

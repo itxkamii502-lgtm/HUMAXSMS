@@ -115,7 +115,7 @@ async function run() {
 
   let srv = await startServer(dir, PORT);
   const reloginAll = async () => {
-    const owLogin = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owLogin = await srv.login('HUMAX#SMS', 'ownerpass1');
     const ag1Login = await srv.login('agent_one', 'agentpass1');
     return {
       ow: (m, u, b) => srv.api(m, u, { cookie: owLogin.cookie, body: b }),

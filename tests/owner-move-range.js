@@ -122,7 +122,7 @@ async function main() {
 
   const srv = await startServer(dir, 3529);
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agent = await srv.login('agent_one', 'agentpass1');
     const client = await srv.login('client_one', 'clientpass1');
     check('Logins succeeded', owner.ok && agent.ok && client.ok);

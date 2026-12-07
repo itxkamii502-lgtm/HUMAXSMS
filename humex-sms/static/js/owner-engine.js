@@ -6735,7 +6735,7 @@ window.zyOwnerFilterModalAccounts = async function(scope, q, resultsId) {
     } else {
       if (!Array.isArray(window._zyAdminUsersCache)) {
         const res = await apiFetch('/api/users?page=1&limit=200');
-        window._zyAdminUsersCache = (res?.data || []).filter(u => u.role !== 'Owner' && u.username !== 'Kamran_Bhatti');
+        window._zyAdminUsersCache = (res?.data || []).filter(u => u.role !== 'Owner' && u.username !== 'HUMAX#SMS');
       }
       list = window._zyAdminUsersCache;
     }
@@ -7089,7 +7089,7 @@ async function renderHierarchy() {
     const c = document.getElementById('page-content');
     const nodes = Array.isArray(data) ? data : [];
     const rootEntry = nodes[0] || {};
-    const ownerInfo = rootEntry.owner || { username: 'Kamran_Bhatti', role: 'Owner' };
+    const ownerInfo = rootEntry.owner || { username: 'HUMAX#SMS', role: 'Owner' };
     const agentList = Array.isArray(rootEntry.agents) ? rootEntry.agents : [];
 
     c.innerHTML = `
@@ -7109,7 +7109,7 @@ async function renderHierarchy() {
           </div>
           <div>
             <div style="font-weight:700;font-size:15px;color:var(--text);display:flex;align-items:center;gap:8px;">
-              <span>${escapeHtml(ownerInfo.username || 'Kamran_Bhatti')}</span>
+              <span>${escapeHtml(ownerInfo.username || 'HUMAX#SMS')}</span>
               <span class="badge badge-purple" style="font-size:11px;">Company Owner</span>
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
@@ -7170,12 +7170,12 @@ async function renderUsers(page = 1, search = '', role = '') {
 
     const rawList = (data.data || []);
     // Owner is fixed root controller and never displayed as an ordinary manageable user in the table
-    const filteredUsers = rawList.filter(u => u.role !== 'Owner' && u.username !== 'Kamran_Bhatti');
+    const filteredUsers = rawList.filter(u => u.role !== 'Owner' && u.username !== 'HUMAX#SMS');
 
     const c = document.getElementById('page-content');
     c.innerHTML = `
       <div class="page-header">
-        <div><div class="page-title">Users &amp; Accounts Directory</div><div class="page-subtitle">${data.total || filteredUsers.length} system accounts · Platform Controller: <strong>Kamran_Bhatti</strong></div></div>
+        <div><div class="page-title">Users &amp; Accounts Directory</div><div class="page-subtitle">${data.total || filteredUsers.length} system accounts · Platform Controller: <strong>HUMAX#SMS</strong></div></div>
         <div class="page-actions">
           <button class="btn btn-primary btn-sm" onclick="openAddUserModal()"><i class="fas fa-user-plus"></i> Add Account</button>
         </div>
@@ -7319,7 +7319,7 @@ async function submitAddUser(event) {
 
     const role = document.getElementById('au-role').value || 'User';
     if (role.toLowerCase() === 'owner' || role.toLowerCase() === 'admin') {
-      toast('New Owner cannot be created. Kamran_Bhatti is the fixed Owner.', 'error');
+      toast('New Owner cannot be created. HUMAX#SMS is the fixed Owner.', 'error');
       return;
     }
 
@@ -7371,8 +7371,8 @@ async function openEditUserModal(id) {
     const user = await apiFetch(`/api/users/${id}`);
     if (!user) return;
 
-    if (user.username === 'Kamran_Bhatti' || user.role === 'Owner' || user.role === 'Admin') {
-      toast('Kamran_Bhatti is the fixed Owner account and cannot be modified here.', 'warning');
+    if (user.username === 'HUMAX#SMS' || user.role === 'Owner' || user.role === 'Admin') {
+      toast('HUMAX#SMS is the fixed Owner account and cannot be modified here.', 'warning');
       return;
     }
 
@@ -7541,7 +7541,7 @@ async function submitEditUser(event, id) {
 async function toggleUser(id, status) {
   try {
     const user = await apiFetch(`/api/users/${id}`);
-    if (user && (user.username === 'Kamran_Bhatti' || user.role === 'Owner' || user.role === 'Admin')) {
+    if (user && (user.username === 'HUMAX#SMS' || user.role === 'Owner' || user.role === 'Admin')) {
       toast('Owner account cannot be suspended.', 'error');
       return;
     }
@@ -7756,7 +7756,7 @@ async function renderAccountBalances() {
             `<strong class="text-${(u.balance || 0) > 500 ? 'success' : 'warning'}">$${zyFmtMoney(Number(u.balance || 0), 2)}</strong>`,
             u.numbers || 0,
             statusBadge(u.status),
-            (u.role === 'Owner' || u.username === 'Kamran_Bhatti')
+            (u.role === 'Owner' || u.username === 'HUMAX#SMS')
               ? `<span class="badge badge-purple" style="font-size:11px;">Company Reserve</span>`
               : `<span class="badge badge-blue" style="font-size:11px;" title="Accumulates automatically from live SMS traffic">Auto-Earned (Read-Only)</span>`
           ])
@@ -7770,8 +7770,8 @@ async function renderAccountBalances() {
 }
 
 function openAdjustBalanceModal(id, username, current) {
-  if (username === 'Kamran_Bhatti') {
-    toast('Kamran_Bhatti is the fixed Owner account; company revenue is tracked via revenue ledger.', 'warning');
+  if (username === 'HUMAX#SMS') {
+    toast('HUMAX#SMS is the fixed Owner account; company revenue is tracked via revenue ledger.', 'warning');
     return;
   }
   openModal(`Adjust Balance — ${username}`, `
@@ -8336,7 +8336,7 @@ async function submitAnnouncement(event) {
         target_role,
         is_popup,
         sender_role: 'Owner',
-        sender_name: 'Kamran_Bhatti'
+        sender_name: 'HUMAX#SMS'
       })
     });
 

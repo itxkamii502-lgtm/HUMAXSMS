@@ -6,7 +6,7 @@ export async function stageA() {
   const srv = await startServer(dir, 3911);
   const { api, login } = srv;
   try {
-    const owner = await login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await login('HUMAX#SMS', 'ownerpass1');
     const agent = await login('agent_one', 'agentpass1');
     const client = await login('client_one', 'clientpass1');
     check('A0 all three 3-tier roles (Owner, Agent, Client) can log in', owner.ok && agent.ok && client.ok, JSON.stringify([owner.ok, agent.ok, client.ok]));

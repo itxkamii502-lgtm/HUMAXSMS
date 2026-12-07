@@ -13,7 +13,7 @@ async function main() {
 
   const srv = await startServer(dir, 3299);
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     const ag1 = await srv.login('agent_one', 'agentpass1');
     const ag2 = await srv.login('agent_direct', 'agentpass2');
     check('Owner & Agents logged in', owner.ok && ag1.ok && ag2.ok);

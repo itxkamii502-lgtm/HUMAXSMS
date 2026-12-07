@@ -27,7 +27,7 @@ async function run() {
 
   const srv = await startServer(dir, PORT);
   try {
-    const owLogin = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owLogin = await srv.login('HUMAX#SMS', 'ownerpass1');
     const ag1Login = await srv.login('agent_one', 'agentpass1');
     const cl1Login = await srv.login('client_one', 'clientpass1');
     check('1. Actors logged in cleanly', owLogin.ok && ag1Login.ok && cl1Login.ok);

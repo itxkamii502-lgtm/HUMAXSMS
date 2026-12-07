@@ -8,7 +8,7 @@ export async function stagePayterms() {
 
   try {
     // 1. Logins
-    const ow = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const ow = await srv.login('HUMAX#SMS', 'ownerpass1');
     check('Owner logs in', ow.ok);
 
     const ag = await srv.login('agent_one', 'agentpass1');

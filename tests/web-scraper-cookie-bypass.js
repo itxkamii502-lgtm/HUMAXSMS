@@ -100,7 +100,7 @@ async function run() {
   const dir = makeFixture();
   const srv = await startServer(dir, 3917);
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     check('Owner login succeeds', owner.ok);
 
     // Reject panel without password or cookie

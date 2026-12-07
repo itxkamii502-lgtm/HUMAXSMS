@@ -16,7 +16,7 @@ async function run() {
   const srv = await startServer(dir, port);
 
   try {
-    const loginRes = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const loginRes = await srv.login('HUMAX#SMS', 'ownerpass1');
     assert.strictEqual(loginRes.ok, true, 'Owner login via cookie failed');
     const cookie = loginRes.cookie;
 

@@ -135,7 +135,7 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
         client_rate_pkr: 4.2,
         fx_usd_to_pkr: 280,
         action: 'assigned',
-        actor: 'Kamran_Bhatti',
+        actor: 'HUMAX#SMS',
         created_at: '2026-11-15T05:00:00.000Z'
       },
       {
@@ -204,7 +204,7 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
   const port = 3461;
   const srv = await startServer(dir, port);
   try {
-    const owner = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agent = await srv.login('agent_one', 'agentpass1');
     const client1 = await srv.login('client_one', 'clientpass1');
     const client2 = await srv.login('client_two', 'clientpass2');

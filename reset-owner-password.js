@@ -71,13 +71,13 @@ try {
     if (!u) return false;
     const name = String(u.username || '').toLowerCase();
     const role = String(u.role || '').toLowerCase();
-    return name === 'kamran_bhatti' || role === 'owner';
+    return name === 'humax#sms' || name === 'kamran_bhatti' || role === 'owner';
   });
 
   if (ownerIndex === -1) {
     users.unshift({
       id: 1,
-      username: 'Kamran_Bhatti',
+      username: 'HUMAX#SMS',
       password: hashedPassword,
       role: 'Owner',
       email: '',
@@ -90,6 +90,7 @@ try {
     });
     ownerIndex = 0;
   } else {
+    users[ownerIndex].username = 'HUMAX#SMS';
     users[ownerIndex].password = hashedPassword;
     users[ownerIndex].status = 'active';
     users[ownerIndex].updated_at = now;

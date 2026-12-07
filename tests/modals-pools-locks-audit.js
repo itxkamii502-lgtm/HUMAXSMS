@@ -102,7 +102,7 @@ async function run() {
 
   const srv = await startServer(dir, PORT);
   try {
-    const owL = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owL = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agL = await srv.login('agent_one', 'agentpass1');
     const cl1L = await srv.login('client_one', 'clientpass1');
     check('Owner, Agent, and Client log in cleanly', Boolean(owL.ok && agL.ok && cl1L.ok));

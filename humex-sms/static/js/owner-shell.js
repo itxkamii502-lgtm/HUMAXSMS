@@ -190,6 +190,21 @@ if (typeof window.Chart === 'undefined') {
   if (typeof apiFetch === 'function') {
     apiFetch('/api/auth/me', { silent: true })
       .then(me => {
+        if (me && me.username) {
+          if (sideUserEl) sideUserEl.textContent = me.username;
+          const topEl = document.getElementById('topbar-user');
+          if (topEl) topEl.textContent = me.username;
+          try {
+            const au = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
+            if (au.username !== me.username) {
+              au.username = me.username;
+              sessionStorage.setItem('admin_user', JSON.stringify(au));
+              if (window.HumexAuth && typeof window.HumexAuth.setSession === 'function') {
+                window.HumexAuth.setSession({ ...au, id: me.id || au.id || 1, username: me.username, role: me.role || au.role || 'Owner' });
+              }
+            }
+          } catch (_) {}
+        }
         if (me && window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
           window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
         }

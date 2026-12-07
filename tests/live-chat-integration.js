@@ -47,7 +47,7 @@ async function main() {
   const sockets = [];
   try {
     // 1. Login Owner, Agent A (id=1), Agent B (id=2), Client 1 (agent_id=1), Client 3 (agent_id=2)
-    const ownerLogin = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const ownerLogin = await srv.login('HUMAX#SMS', 'ownerpass1');
     assert(ownerLogin.ok, `Owner login failed: ${JSON.stringify(ownerLogin.res.data)}`);
     const ownerCookie = ownerLogin.cookie;
 

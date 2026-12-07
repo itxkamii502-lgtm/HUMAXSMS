@@ -7,7 +7,7 @@ export async function stageD() {
   const { api, login } = srv;
 
   try {
-    const owner = await login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await login('HUMAX#SMS', 'ownerpass1');
     const agent1 = await login('agent_one', 'agentpass1');
     const client1 = await login('client_one', 'clientpass1');
     const client2 = await login('client_two', 'clientpass2');

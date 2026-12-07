@@ -121,7 +121,7 @@ In lines ko check/update karein (save karne ke liye `Ctrl+O`, `Enter`, aur bahar
 
 ---
 
-## Step 4: Owner Password Set Karein (`Kamran_Bhatti`)
+## Step 4: Owner Password Set Karein (`HUMAX#SMS`)
 
 ```bash
 cd /var/www/humexsms

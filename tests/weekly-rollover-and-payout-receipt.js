@@ -159,7 +159,7 @@ async function main() {
 
   const srv = await startServer(dir, 3917);
   try {
-    const ownerAuth = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const ownerAuth = await srv.login('HUMAX#SMS', 'ownerpass1');
     const agentAuth = await srv.login('agent_one', 'agentpass1');
     const c1Auth = await srv.login('client_one', 'clientpass1');
     const c2Auth = await srv.login('client_two', 'clientpass2');

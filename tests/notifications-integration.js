@@ -75,7 +75,7 @@ async function waitForEvent(events, pred, timeoutMs = 2000) {
 
 const sockets = [];
 try {
-  const own = await srv.login('Kamran_Bhatti', 'ownerpass1');
+  const own = await srv.login('HUMAX#SMS', 'ownerpass1');
   const ag = await srv.login('agent_one', 'agentpass1');
   const cl = await srv.login('client_one', 'clientpass1');
   const cl2 = await srv.login('client_two', 'clientpass2');

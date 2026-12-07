@@ -68,7 +68,7 @@ const srv = await startServer(dir, TEST_PORT);
 
 try {
   // 1. Login as Owner and create Whitenoise connection
-  const own = await srv.login('Kamran_Bhatti', 'ownerpass1');
+  const own = await srv.login('HUMAX#SMS', 'ownerpass1');
   check('Owner login succeeds', own.ok);
 
   const wnSecretKey = 'wn_secret_key_123456';

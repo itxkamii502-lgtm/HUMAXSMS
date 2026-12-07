@@ -36,7 +36,7 @@ async function run() {
 
   const srv = await startServer(dir, PORT);
   try {
-    const owLogin = await srv.login('Kamran_Bhatti', 'ownerpass1');
+    const owLogin = await srv.login('HUMAX#SMS', 'ownerpass1');
     const ag1Login = await srv.login('agent_one', 'agentpass1');
     const ag2Login = await srv.login('agent_direct', 'agentpass2');
     const cl1Login = await srv.login('client_one', 'clientpass1');

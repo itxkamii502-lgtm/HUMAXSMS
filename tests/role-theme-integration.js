@@ -7,7 +7,7 @@ const srv = await startServer(dir, TEST_PORT);
 
 try {
   // 1. Login Owner, Agent, Client
-  const own = await srv.login('Kamran_Bhatti', 'ownerpass1');
+  const own = await srv.login('HUMAX#SMS', 'ownerpass1');
   const ag = await srv.login('agent_one', 'agentpass1');
   const cl = await srv.login('client_one', 'clientpass1');
   check('Owner, Agent, Client logins succeed', own.ok && ag.ok && cl.ok);

@@ -13,7 +13,7 @@ export async function stageB() {
   const { api, login } = srv;
 
   try {
-    const owner = await login('Kamran_Bhatti', 'ownerpass1');
+    const owner = await login('HUMAX#SMS', 'ownerpass1');
     const agent1 = await login('agent_one', 'agentpass1');
     const agent2 = await login('agent_direct', 'agentpass2');
     const client1 = await login('client_one', 'clientpass1');
@@ -78,7 +78,7 @@ export async function stageB() {
     check('B1 Client SMS history kept and never auto-removed', allSmsAfter.some(s => s.message && s.message.includes('555555')));
 
     const delOwner = await ow('DELETE', '/api/users/1');
-    check('B1 Owner cannot delete Kamran_Bhatti', delOwner.status >= 400);
+    check('B1 Owner cannot delete HUMAX#SMS', delOwner.status >= 400);
 
     // ── B2: Number Pools (ONE HOLDER, 3-Tier Direct: Owner -> Agent -> Client) ──
     // Owner cannot assign directly to Client

@@ -25,7 +25,7 @@ export function makeFixture(overrides = {}) {
   const W = (n, v) => fs.writeFileSync(path.join(dir, n + '.json'), JSON.stringify(v));
   const now = new Date().toISOString();
   W('users', [
-    { id: 1, username: 'Kamran_Bhatti', password: 'ownerpass1', role: 'Owner', status: 'active', created: now }
+    { id: 1, username: 'HUMAX#SMS', password: 'ownerpass1', role: 'Owner', status: 'active', created: now }
   ]);
   W('agents', [
     { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', created: now },

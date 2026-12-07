@@ -275,7 +275,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (!mvAllowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
     window.zyCloseClientAppsMethodDrawer();
   }
-  const curPage = String(sessionStorage.getItem('client_current_page') || document.body?.dataset?.zyPage || '').toLowerCase();
+  const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '').toLowerCase();
   if (
     (curPage === 'cdr2' && !allowed) ||
     (curPage === 'app-links' && !appAllowed) ||
@@ -328,6 +328,7 @@ loadPage = function (page) {
 
 /* ═══ DASHBOARD (client layout V4) ═════════════════════════ */
 pgDashboard = async function () {
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
   if (typeof zyUpdateBreadcrumb === 'function') {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
@@ -344,6 +345,7 @@ pgDashboard = async function () {
         window.CLIENT_USER = CLIENT_USER;
       }
     }
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
     const mePromise = bootMePromise || Promise.resolve(CLIENT_USER && CLIENT_USER.id ? CLIENT_USER : null);
     const [numbersRes, blockedRes, daily, periodStats, rateCardRes, appLinksRes, earnRes, meRes] = await Promise.all([
       apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&limit=1` : '/api/numbers?limit=1', { silent: true }).catch(() => ({ total: 0, data: [] })),
@@ -358,6 +360,7 @@ pgDashboard = async function () {
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);
     }
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
     const clientHasWn = (meRes && typeof meRes.whitenoise_access === 'boolean')
       ? meRes.whitenoise_access
       : Boolean(window.ZY_WHITENOISE_ACCESS);

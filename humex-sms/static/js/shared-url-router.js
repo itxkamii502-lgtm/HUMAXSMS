@@ -387,12 +387,18 @@
 
       syncBodyPageClass(page);
 
-      // 1. Show smooth skeleton state before async fetch starts
+      // 1. Abort prior page's in-flight fetches & isolate DOM container so slow prior pages never bounce back
+      if (window.ZyNavCtrl) {
+        window.ZyNavCtrl.begin(page);
+        window.ZyNavCtrl.mountFreshHost('page-content');
+      }
+
+      // 2. Show smooth skeleton state matching current theme before async fetch starts
       if (typeof window.zyShowSkeleton === 'function') {
         window.zyShowSkeleton(page);
       }
 
-      // 2. Delegate to real page renderer
+      // 3. Delegate to real page renderer
       prev(page);
 
       // 3. Push browser history entries for real in-app navigation so Back button steps back through pages
@@ -465,6 +471,10 @@
         }
         activeRouterPage = page;
         syncBodyPageClass(page);
+        if (window.ZyNavCtrl) {
+          window.ZyNavCtrl.begin(page);
+          window.ZyNavCtrl.mountFreshHost('page-content');
+        }
         if (typeof window.zyShowSkeleton === 'function') {
           window.zyShowSkeleton(page);
         }

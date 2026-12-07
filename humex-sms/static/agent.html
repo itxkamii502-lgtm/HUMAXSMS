@@ -14,22 +14,18 @@
       if (c) s = JSON.parse(c);
     }
     var ut = window.__USER_THEME__ || {};
-    var now = new Date();
-    var todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-    var effectiveMode = (now.getHours() >= 6 && now.getHours() < 18) ? 'light' : 'dark';
-    try {
-      var ovRaw = localStorage.getItem('theme_manual_override');
-      if (ovRaw) {
-        var ov = JSON.parse(ovRaw);
-        if (ov && ov.date === todayStr && (ov.mode === 'dark' || ov.mode === 'light')) {
-          effectiveMode = ov.mode;
-        } else {
-          localStorage.removeItem('theme_manual_override');
+    var storedMode = '';
+    try { storedMode = String(localStorage.getItem('theme') || '').trim().toLowerCase(); } catch(_tErr) {}
+    if (storedMode !== 'dark' && storedMode !== 'light') {
+      try {
+        var ovRaw = localStorage.getItem('theme_manual_override');
+        if (ovRaw) {
+          var ov = JSON.parse(ovRaw);
+          if (ov && (ov.mode === 'dark' || ov.mode === 'light')) storedMode = ov.mode;
         }
-      }
-    } catch(_ovErr) {}
+      } catch(_ovErr) {}
+    }
     var r = document.documentElement;
-    r.setAttribute('data-theme', effectiveMode);
     var cat = (s && Array.isArray(s.theme_catalog)) ? s.theme_catalog : [];
     var pickKey = (ut.theme_key && cat.some(function(t){ return t.key === ut.theme_key; }))
       ? ut.theme_key
@@ -39,6 +35,11 @@
       if (cat[i] && cat[i].key === pickKey) { th = cat[i]; break; }
     }
     if (!th && cat.length) th = cat[0];
+    var userPrefMode = (ut.theme_mode === 'dark' || ut.theme_mode === 'light') ? ut.theme_mode : '';
+    var effectiveMode = (storedMode === 'dark' || storedMode === 'light')
+      ? storedMode
+      : (userPrefMode || (th && th.structure_tone === 'dark' ? 'dark' : 'light'));
+    r.setAttribute('data-theme', effectiveMode);
     if (th) {
       r.setAttribute('data-chrome-tone', th.structure_tone || 'light');
       r.setAttribute('data-role-theme', th.key || 'cobalt_emerald');

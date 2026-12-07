@@ -11561,7 +11561,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       week_total_usd: 0,
       week_sms_count: 0,
       last_sms_at: null,
-      later_weeks_map: new Map()
+      later_weeks_map: new Map(),
+      prior_weeks_map: new Map()
     });
   }
 
@@ -11611,7 +11612,13 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       }
       continue;
     }
-    if (tsYmd < weekStartYmd) continue;
+    if (tsYmd < weekStartYmd) {
+      const priorMon = getUtcWeekMondayYmd(tsYmd);
+      if (priorMon && amtPkr > 0) {
+        bucket.prior_weeks_map.set(priorMon, (bucket.prior_weeks_map.get(priorMon) || 0) + amtPkr);
+      }
+      continue;
+    }
     const dIdx = dayIndexByYmd.get(tsYmd);
     if (dIdx === undefined) continue;
 
@@ -11723,23 +11730,67 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
 
     const dayOffsetNow = (now.getUTCDay() + 6) % 7;
     const isReqWindowOpenNow = (dayOffsetNow === 0 || dayOffsetNow === 1);
-    const carriedOverPkr = isCurrentWeek ? round2(Number(ww.carried_over_pkr || 0)) : 0;
-    const carriedWeeksCnt = isCurrentWeek ? Number(ww.carried_weeks_count || 0) : 0;
-    const combinedWeeksCnt = isCurrentWeek ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1)) : 1;
-    const effectiveWeekTotalPkr = isCurrentWeek ? round2(weekTotalPkr + carriedOverPkr) : weekTotalPkr;
     const prevWeeksFreePkr = Math.max(0, round2(weeklyBalancePkr - weekTotalPkr - weeklyPendingPkr));
-    const prevWeeksReadyPkr = (isCurrentWeek && isReqWindowOpenNow && prevWeeksFreePkr > 0 && (targetPkr <= 0 || prevWeeksFreePkr + 1e-6 >= targetPkr))
+
+    const countPriorUnpaidWeeks = (priorAmt) => {
+      if (!priorAmt || priorAmt <= 0.01 || !bucket.prior_weeks_map || bucket.prior_weeks_map.size === 0) return 0;
+      const sortedPrior = Array.from(bucket.prior_weeks_map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+      let acc = 0;
+      let cnt = 0;
+      for (const [, pAmt] of sortedPrior) {
+        acc += Number(pAmt || 0);
+        cnt += 1;
+        if (acc + 0.01 >= priorAmt) break;
+      }
+      return Math.max(1, cnt);
+    };
+
+    const archiveWeekSelfUnpaid = Math.max(0, round2(weekTotalPkr - weekPaidPkr));
+    const archivePriorUnpaidPkr = (!isCurrentWeek && !settledByPriorCombined)
+      ? Math.max(0, round2(upToThisWeekUnpaidPkr - archiveWeekSelfUnpaid))
+      : 0;
+
+    const priorUnpaidPkr = isCurrentWeek ? prevWeeksFreePkr : archivePriorUnpaidPkr;
+    const priorWeeksCount = isCurrentWeek
+      ? (priorUnpaidPkr > 0.01 ? Math.max(1, Number(ww.carried_weeks_count || countPriorUnpaidWeeks(priorUnpaidPkr))) : 0)
+      : countPriorUnpaidWeeks(priorUnpaidPkr);
+
+    const carriedOverPkr = isCurrentWeek
+      ? round2(Number(ww.carried_over_pkr || 0))
+      : archivePriorUnpaidPkr;
+    const carriedWeeksCnt = isCurrentWeek
+      ? Number(ww.carried_weeks_count || 0)
+      : (archivePriorUnpaidPkr > 0.01 ? priorWeeksCount : 0);
+    const combinedWeeksCnt = isCurrentWeek
+      ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : (priorUnpaidPkr > 0.01 ? priorWeeksCount + 1 : 1)))
+      : (archivePriorUnpaidPkr > 0.01 ? carriedWeeksCnt + 1 : 1);
+
+    const effectiveWeekTotalPkr = isCurrentWeek
+      ? round2(weekTotalPkr + carriedOverPkr)
+      : round2(weekTotalPkr + archivePriorUnpaidPkr);
+
+    const prevWeeksReadyPkr = (isCurrentWeek && prevWeeksFreePkr > 0 && (targetPkr <= 0 || prevWeeksFreePkr + 1e-6 >= targetPkr))
       ? prevWeeksFreePkr
       : 0;
 
-    const targetReached = targetPkr > 0 ? (effectiveWeekTotalPkr + 1e-6 >= targetPkr) : (effectiveWeekTotalPkr > 0);
-    const remainingToTargetPkr = targetPkr > 0 ? Math.max(0, round2(targetPkr - effectiveWeekTotalPkr)) : 0;
-    const overTargetPkr = targetPkr > 0 ? Math.max(0, round2(effectiveWeekTotalPkr - targetPkr)) : 0;
-    const progressPct = targetPkr > 0
-      ? Math.round((effectiveWeekTotalPkr / targetPkr) * 1000) / 10
-      : (effectiveWeekTotalPkr > 0 ? 100 : 0);
+    const priorTargetReached = isCurrentWeek
+      ? (targetPkr > 0 ? (prevWeeksFreePkr + 1e-6 >= targetPkr) : (prevWeeksFreePkr > 0))
+      : false;
+    const weekTargetReached = targetPkr > 0 ? (effectiveWeekTotalPkr + 1e-6 >= targetPkr) : (effectiveWeekTotalPkr > 0);
+    const targetReached = weekTargetReached || priorTargetReached;
 
-    // Remaining unpaid amount attributable strictly to this viewed cycle (archive weeks exclude later live-week earnings!)
+    const remainingToTargetPkr = targetReached
+      ? 0
+      : (targetPkr > 0 ? Math.max(0, round2(targetPkr - effectiveWeekTotalPkr)) : 0);
+    const effectiveDisplayTotalPkr = isCurrentWeek && priorTargetReached && carriedOverPkr <= 0.01
+      ? round2(weekTotalPkr + prevWeeksFreePkr)
+      : effectiveWeekTotalPkr;
+    const overTargetPkr = targetPkr > 0 ? Math.max(0, round2(effectiveDisplayTotalPkr - targetPkr)) : 0;
+    const progressPct = targetPkr > 0
+      ? Math.round((effectiveDisplayTotalPkr / targetPkr) * 1000) / 10
+      : (effectiveDisplayTotalPkr > 0 ? 100 : 0);
+
+    // Remaining unpaid amount attributable strictly to this viewed cycle + unpaid prior carry-in
     const unpaidCapForWeek = isCurrentWeek ? weeklyUnpaidPayablePkr : upToThisWeekUnpaidPkr;
     const weekRemainingUnpaidPkr = (!isCurrentWeek && settledByPriorCombined && upToThisWeekUnpaidPkr <= 0.01)
       ? 0
@@ -11761,9 +11812,9 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
         status = weekRemainingUnpaidPkr > 0.01 ? 'ready' : 'paid';
       }
     } else {
-      if (effectiveWeekTotalPkr > 0 && ((weekPaidPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && carriedOverPkr <= 0.01) || (weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && weekPaidPkr >= effectiveWeekTotalPkr - 0.01))) {
+      if (effectiveDisplayTotalPkr > 0 && weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && (weekPaidPkr > 0 || weekPaidPkr >= effectiveWeekTotalPkr - 0.01)) {
         status = 'paid';
-      } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
+      } else if (weekPaidPkr > 0 && weeklyUnpaidPayablePkr > 0.01) {
         status = 'partial';
       } else if (pendingRequests.length > 0) {
         status = 'pending_request';
@@ -11780,11 +11831,15 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       days_pkr: dayPkrRounded,
       days_sms: bucket.day_sms,
       this_week_only_pkr: weekTotalPkr,
+      prior_unpaid_pkr: priorUnpaidPkr,
+      prior_weeks_count: priorWeeksCount,
+      prior_target_reached: priorTargetReached,
       carried_over_pkr: carriedOverPkr,
       carried_weeks_count: carriedWeeksCnt,
       combined_weeks_count: combinedWeeksCnt,
       prev_weeks_ready_pkr: prevWeeksReadyPkr,
       week_total_pkr: effectiveWeekTotalPkr,
+      combined_display_total_pkr: effectiveDisplayTotalPkr,
       week_total_usd: weekTotalUsd,
       week_sms_count: bucket.week_sms_count,
       last_sms_at: bucket.last_sms_at,
@@ -11820,7 +11875,10 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       const aPaid = a.status === 'paid' ? 1 : 0;
       const bPaid = b.status === 'paid' ? 1 : 0;
       if (aPaid !== bPaid) return aPaid - bPaid;
-      if (b.week_total_pkr !== a.week_total_pkr) return b.week_total_pkr - a.week_total_pkr;
+      const aPayable = Number(a.weekly_unpaid_payable_pkr || 0);
+      const bPayable = Number(b.weekly_unpaid_payable_pkr || 0);
+      if (bPayable !== aPayable) return bPayable - aPayable;
+      if (b.combined_display_total_pkr !== a.combined_display_total_pkr) return b.combined_display_total_pkr - a.combined_display_total_pkr;
       return a.username.localeCompare(b.username);
     });
 
@@ -11835,6 +11893,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     const dayTotals = [0, 0, 0, 0, 0, 0, 0];
     const daySms = [0, 0, 0, 0, 0, 0, 0];
     let weekPkr = 0;
+    let priorUnpaidPkr = 0;
     let weekSms = 0;
     let weekPaidPkr = 0;
     let weekRemainingUnpaidPkr = 0;
@@ -11845,6 +11904,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
         daySms[i] += Number(r.days_sms[i] || 0);
       }
       weekPkr += Number(r.week_total_pkr || 0);
+      priorUnpaidPkr += Number(r.prior_unpaid_pkr || 0);
       weekSms += Number(r.week_sms_count || 0);
       weekPaidPkr += Number(r.week_paid_pkr || 0);
       weekRemainingUnpaidPkr += Number(r.week_remaining_unpaid_pkr || 0);
@@ -11855,6 +11915,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       day_totals_pkr: dayTotals.map(v => round2(v)),
       day_totals_sms: daySms,
       week_total_pkr: round2(weekPkr),
+      prior_unpaid_pkr: round2(priorUnpaidPkr),
       week_sms_count: weekSms,
       week_paid_pkr: round2(weekPaidPkr),
       week_remaining_unpaid_pkr: round2(weekRemainingUnpaidPkr),
@@ -12120,13 +12181,13 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     Math.max(0, Number(ww.balance_pkr || 0) - Number(ww.pending_pkr || 0))
   )));
 
-  if (weekStartYmd < curLiveWeekMon) {
-    const trackerSnap = computeAgentClientPaymentTracker(agentId, weekStartYmd);
-    const trackerRow = [...(trackerSnap?.reached_clients || []), ...(trackerSnap?.tracking_clients || [])]
-      .find(x => Number(x.client_id) === clientId);
-    if (trackerRow) {
-      maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(maxWeeklyApiPayablePkr, Number(trackerRow.week_remaining_unpaid_pkr || 0))));
-    }
+  const liveTrackerSnap = computeAgentClientPaymentTracker(agentId, weekStartYmd);
+  const liveTrackerRow = [...(liveTrackerSnap?.reached_clients || []), ...(liveTrackerSnap?.tracking_clients || [])]
+    .find(x => Number(x.client_id) === clientId);
+  const trackerPriorUnpaid = Number(liveTrackerRow?.prior_unpaid_pkr || 0);
+
+  if (weekStartYmd < curLiveWeekMon && liveTrackerRow) {
+    maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(maxWeeklyApiPayablePkr, Number(liveTrackerRow.week_remaining_unpaid_pkr || 0))));
   }
 
   if (maxWeeklyApiPayablePkr <= 0.01) {
@@ -12147,6 +12208,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
 
   const finalPkrAmt = round2(Math.min(reqAmountPkr, maxWeeklyApiPayablePkr));
   const finalUsdAmt = round6(finalPkrAmt / fx);
+  const coversPriorWeeks = trackerPriorUnpaid > 0.01 || finalPkrAmt >= maxWeeklyApiPayablePkr - 0.01;
 
   clients[cIdx].balance_pkr = Math.max(0, round2(currentBalPkr - finalPkrAmt));
   clients[cIdx].balance = Math.max(0, Math.round((currentBal - finalUsdAmt) * 1000000) / 1000000);
@@ -12168,6 +12230,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     source: 'agent_weekly_tracker',
     tracked_week_start: weekStartYmd,
     tracked_week_end: weekEndYmd,
+    settled_prior_weeks: coversPriorWeeks,
     currency: 'PKR',
     amount: finalPkrAmt,
     amount_pkr: finalPkrAmt,

@@ -4606,7 +4606,7 @@ async function zyCptFetchAndRender(weekStart = null, silent = false) {
   window._zyCptState.loading = true;
   try {
     const qs = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : '';
-    const data = await apiFetch(`/api/agent/client-payment-tracker${qs}`);
+    const data = await apiFetch(`/api/agent/client-payment-tracker${qs}`, { silent });
     if (!data || data.error) {
       if (!silent) {
         root.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:var(--sp-danger);">${zyEsc(data?.error || 'Failed to load live payment tracker.')}</div></div>`;
@@ -4668,7 +4668,7 @@ function zyCptRender(preserveFocus = false) {
     if (!isArchiveWeek || showPaidArchive) return true;
     if (r.status === 'paid') return false;
     const hasPending = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
-    if (Number(r.week_total_pkr || 0) <= 0.01 && Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
+    if (Number(r.week_total_pkr || 0) <= 0.01 && Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && Number(r.prior_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
     return true;
   };
   const hiddenArchiveCnt = isArchiveWeek
@@ -4676,12 +4676,12 @@ function zyCptRender(preserveFocus = false) {
     : 0;
 
   const reached = reachedAll.filter(r => matchSearch(r) && isArchiveVisible(r));
-  const tracking = trackingAll.filter(r => matchSearch(r) && isArchiveVisible(r) && (!hideZero || Number(r.week_total_pkr || 0) > 0 || Number(r.week_remaining_unpaid_pkr || 0) > 0));
+  const tracking = trackingAll.filter(r => matchSearch(r) && isArchiveVisible(r) && (!hideZero || Number(r.week_total_pkr || 0) > 0 || Number(r.week_remaining_unpaid_pkr || 0) > 0 || Number(r.prior_unpaid_pkr || 0) > 0.01 || Number(r.weekly_unpaid_payable_pkr || 0) > 0.01));
 
   const sumR = d.summary?.reached || {};
   const sumT = d.summary?.tracking || {};
   const sumO = d.summary?.overall || {};
-  const visibleReachedUnpaid = Math.round(reached.reduce((acc, r) => acc + Number(r.week_remaining_unpaid_pkr || 0), 0) * 100) / 100;
+  const visibleReachedUnpaid = Math.round(reached.reduce((acc, r) => acc + Number((isArchiveWeek ? r.week_remaining_unpaid_pkr : r.weekly_unpaid_payable_pkr) || 0), 0) * 100) / 100;
 
   const weekOptions = (d.available_weeks || []).map(w =>
     `<option value="${zyEsc(w.week_start)}" ${w.week_start === d.week_start ? 'selected' : ''}>${zyEsc(w.label)}</option>`
@@ -4773,8 +4773,11 @@ function zyCptRender(preserveFocus = false) {
       }
     }
 
-    const carriedTag = Number(r.carried_over_pkr || 0) > 0
-      ? `<div class="zy-cpt-sub-note" style="color:#4338ca;font-weight:700;">Carried +${zyCptFmtPkr(r.carried_over_pkr)} · ${Number(r.combined_weeks_count || 2)} wks combined</div>`
+    const priorAmt = Number(r.prior_unpaid_pkr || 0);
+    const priorWks = Number(r.prior_weeks_count || 0);
+    const displayTotalAmt = Number(r.combined_display_total_pkr != null ? r.combined_display_total_pkr : r.week_total_pkr || 0);
+    const carriedTag = priorAmt > 0.01
+      ? `<div class="zy-cpt-sub-note" style="color:${r.prior_target_reached ? '#b45309' : '#4338ca'};font-weight:700;">${r.prior_target_reached ? 'Old Pending' : 'Carried'} +${zyCptFmtPkr(priorAmt)}${priorWks > 0 ? ` · ${priorWks} old wk${priorWks > 1 ? 's' : ''}` : ''}</div>`
       : '';
     const totalSubHtml = isTopBox
       ? (r.over_target_pkr > 0
@@ -4803,7 +4806,7 @@ function zyCptRender(preserveFocus = false) {
         </td>
         ${daysCells}
         <td class="zy-cpt-td-total">
-          <div class="zy-cpt-total-amt ${isTopBox ? 'is-green' : ''}">${zyCptFmtPkr(r.week_total_pkr)}</div>
+          <div class="zy-cpt-total-amt ${isTopBox ? 'is-green' : ''}">${zyCptFmtPkr(displayTotalAmt)}</div>
           ${totalSubHtml}
         </td>
         <td class="zy-cpt-td-status">${statusHtml}</td>
@@ -4816,19 +4819,21 @@ function zyCptRender(preserveFocus = false) {
     let totPkr = 0;
     let totSms = 0;
     let totUnpaid = 0;
+    let totPrior = 0;
     for (const r of list) {
       for (let i = 0; i < 7; i++) daySums[i] += Number(r.days_pkr?.[i] || 0);
-      totPkr += Number(r.week_total_pkr || 0);
+      totPkr += Number(r.combined_display_total_pkr != null ? r.combined_display_total_pkr : r.week_total_pkr || 0);
       totSms += Number(r.week_sms_count || 0);
-      totUnpaid += Number(r.week_remaining_unpaid_pkr || 0);
+      totUnpaid += Number((isArchiveWeek ? r.week_remaining_unpaid_pkr : r.weekly_unpaid_payable_pkr) || 0);
+      totPrior += Number(r.prior_unpaid_pkr || 0);
     }
     return `
       <tfoot>
         <tr class="zy-cpt-tfoot-row">
           <td class="zy-cpt-td-client"><strong>${zyEsc(label)} (${list.length})</strong></td>
           ${daySums.map((v, i) => `<td class="zy-cpt-td-day ${days[i]?.is_today ? 'is-today' : ''}"><strong>${v > 0 ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong></td>`).join('')}
-          <td class="zy-cpt-td-total"><strong>${zyCptFmtPkr(totPkr)}</strong><div class="zy-cpt-day-sms">${totSms.toLocaleString()} SMS</div></td>
-          <td class="zy-cpt-td-status">${showUnpaid ? `<span class="zy-cpt-sub-note">Week Unpaid: <strong>${zyCptFmtPkr(totUnpaid)}</strong></span>` : ''}</td>
+          <td class="zy-cpt-td-total"><strong>${zyCptFmtPkr(totPkr)}</strong><div class="zy-cpt-day-sms">${totSms.toLocaleString()} SMS${totPrior > 0.01 ? ` · Old: ${zyCptFmtPkr(totPrior)}` : ''}</div></td>
+          <td class="zy-cpt-td-status">${showUnpaid ? `<span class="zy-cpt-sub-note">Combined Unpaid: <strong>${zyCptFmtPkr(totUnpaid)}</strong></span>` : ''}</td>
           <td class="zy-cpt-td-act"></td>
         </tr>
       </tfoot>`;
@@ -4916,8 +4921,8 @@ function zyCptRender(preserveFocus = false) {
       </div>
       <div class="zy-cpt-kpi is-amber">
         <div class="zy-cpt-kpi-lbl">Top Box Unpaid Ready</div>
-        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.week_remaining_unpaid_pkr)}</div>
-        <div class="zy-cpt-kpi-sub">Total API Unpaid: ${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.total_unpaid_payable_pkr)}</div>
+        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(visibleReachedUnpaid)}</div>
+        <div class="zy-cpt-kpi-sub">Total API Unpaid: ${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumO.total_unpaid_payable_pkr)}${Number(sumO.prior_unpaid_pkr || 0) > 0.01 ? ` · Old: ${zyCptFmtPkr(sumO.prior_unpaid_pkr)}` : ''}</div>
       </div>
       <div class="zy-cpt-kpi is-teal">
         <div class="zy-cpt-kpi-lbl">Settled for This Week</div>
@@ -4936,12 +4941,12 @@ function zyCptRender(preserveFocus = false) {
               Target Reached (${target > 0 ? '≥ ' + zyCptFmtPkr(target) : 'Active'}) — Ready for Payout
               <span class="zy-cpt-count-badge is-green">${reached.length}</span>
             </div>
-            <div class="zy-cpt-box-sub">${isArchiveWeek && !showPaidArchive ? 'Unpaid archive records · Marked-paid lines are automatically cleared into history' : 'Auto-promoted members · Live Mon–Sun API counting stays active until Sunday · Pay directly even without a client request'}</div>
+            <div class="zy-cpt-box-sub">${isArchiveWeek && !showPaidArchive ? 'Includes combined unpaid prior weeks · Marked-paid lines automatically clear into history' : 'Includes completed prior unpaid weeks &amp; live Mon–Sun target hits · Pay combined balance directly even without a client request'}</div>
           </div>
         </div>
         <div class="zy-cpt-box-totals">
-          <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(sumR.week_total_pkr)}</strong></div>
-          <div class="zy-cpt-box-stat"><span>Unpaid Ready</span><strong style="color:#059669;">${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumR.week_remaining_unpaid_pkr)}</strong></div>
+          <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(Number(sumR.week_total_pkr || 0) + Number(sumR.prior_unpaid_pkr || 0))}</strong></div>
+          <div class="zy-cpt-box-stat"><span>Unpaid Ready</span><strong style="color:#059669;">${zyCptFmtPkr(visibleReachedUnpaid)}</strong></div>
         </div>
       </div>
       <div class="zy-cpt-box-body">
@@ -5110,8 +5115,10 @@ window.zyCptOpenPayModal = function(clientId) {
   const pendingReqs = Array.isArray(r.pending_requests) ? r.pending_requests : [];
   const firstPending = pendingReqs[0] || null;
   const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
+  const priorUnpaid = Number(r.prior_unpaid_pkr || 0);
+  const thisWeekOnly = Number(r.this_week_only_pkr || 0);
   const maxDirect = isArchiveWeek ? weekUnpaid : Number(r.weekly_unpaid_payable_pkr || 0);
-  const defaultAmt = weekUnpaid > 0.01 ? weekUnpaid : maxDirect;
+  const defaultAmt = maxDirect > 0.01 ? maxDirect : weekUnpaid;
 
   const methods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay', 'Cash / Direct'];
   const savedMethod = methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)';
@@ -5149,11 +5156,11 @@ window.zyCptOpenPayModal = function(clientId) {
         <strong>${zyEsc(d.week_start)} → ${zyEsc(d.week_end)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>Week Earned (API)</span>
-        <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
+        <span>${priorUnpaid > 0.01 ? 'This Week + Old Pending' : 'Week Earned (API)'}</span>
+        <strong style="color:#059669;">${zyCptFmtPkr(thisWeekOnly)}${priorUnpaid > 0.01 ? ` + ${zyCptFmtPkr(priorUnpaid)}` : ''}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>${isArchiveWeek ? 'Week Unpaid' : 'Unpaid API Balance'}</span>
+        <span>${isArchiveWeek ? 'Combined Unpaid' : 'Unpaid API Balance'}</span>
         <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect)}</strong>
       </div>
     </div>
@@ -5163,8 +5170,9 @@ window.zyCptOpenPayModal = function(clientId) {
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
         <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;">
         <div class="zy-cpt-quick-fills">
-          ${weekUnpaid > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${weekUnpaid}'">This Week Unpaid (${zyCptFmtPkr(weekUnpaid)})</button>` : ''}
-          ${maxDirect > 0.01 && Math.abs(maxDirect - weekUnpaid) > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">Full Unpaid API (${zyCptFmtPkr(maxDirect)})</button>` : ''}
+          ${priorUnpaid > 0.01 && priorUnpaid <= maxDirect + 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${priorUnpaid}'">Old Pending (${zyCptFmtPkr(priorUnpaid)})</button>` : ''}
+          ${thisWeekOnly > 0.01 && Math.abs(thisWeekOnly - maxDirect) > 0.01 && thisWeekOnly <= maxDirect + 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${thisWeekOnly}'">This Week Only (${zyCptFmtPkr(thisWeekOnly)})</button>` : ''}
+          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">All Unpaid Combined (${zyCptFmtPkr(maxDirect)})</button>` : ''}
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">

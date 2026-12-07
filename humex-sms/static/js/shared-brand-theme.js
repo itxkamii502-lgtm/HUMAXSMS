@@ -299,7 +299,7 @@
     };
   }
 
-  /* ── Universal Dark / Light Auto Schedule Controller (6 AM Light / 6 PM Dark) ── */
+  /* ── Universal Light / Dark Controller (Respects User Choice & Role Theme — No Forced 6 PM Black Flip) ── */
   (function initHumexTheme() {
     const OVERRIDE_KEY = 'theme_manual_override';
 
@@ -309,23 +309,28 @@
     }
 
     function getScheduledAutoTheme() {
-      const h = new Date().getHours();
-      if (!Number.isFinite(h)) {
-        return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-      }
-      return (h >= 6 && h < 18) ? 'light' : 'dark';
+      try {
+        const s = window.__BRAND_SETTINGS__ || JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
+        const ut = window.__USER_THEME__ || {};
+        if (ut.theme_mode === 'dark' || ut.theme_mode === 'light') return ut.theme_mode;
+        const cat = Array.isArray(s.theme_catalog) ? s.theme_catalog : [];
+        const pickKey = ut.theme_key || s.default_theme_key || 'cobalt_emerald';
+        const th = cat.find(t => t && t.key === pickKey) || null;
+        if (th && th.structure_tone === 'dark') return 'dark';
+      } catch (_) {}
+      return 'light';
     }
 
     function getValidManualThemeOverride() {
       try {
+        const stored = String(localStorage.getItem('theme') || '').trim().toLowerCase();
+        if (stored === 'dark' || stored === 'light') return stored;
         const raw = localStorage.getItem(OVERRIDE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.date === getLocalDateStamp() && (parsed.mode === 'dark' || parsed.mode === 'light')) {
+        if (parsed && (parsed.mode === 'dark' || parsed.mode === 'light')) {
           return parsed.mode;
         }
-        // Expired (next calendar day) — clear so Auto 6 AM / 6 PM resumes automatically
-        localStorage.removeItem(OVERRIDE_KEY);
       } catch (e) {}
       return null;
     }
@@ -343,14 +348,17 @@
     }
 
     function getThemePref() {
-      const manualToday = getValidManualThemeOverride();
-      if (manualToday) return manualToday;
+      const manual = getValidManualThemeOverride();
+      if (manual) return manual;
       return getScheduledAutoTheme();
     }
 
     function applyTheme(pref) {
       let choice = pref;
-      if (!choice || choice === 'system' || choice === 'auto') {
+      if (choice === 'system') {
+        const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        choice = prefersDark ? 'dark' : 'light';
+      } else if (!choice || choice === 'auto') {
         choice = getThemePref();
       }
       const effective = choice === 'dark' ? 'dark' : 'light';
@@ -399,21 +407,6 @@
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => applyTheme());
     }
-
-    // Background 60s check: auto-switches at 6:00 AM (Light) / 6:00 PM (Dark)
-    // and auto-resets any previous day's manual override at midnight
-    try {
-      setInterval(() => {
-        const expected = getThemePref();
-        const cur = document.documentElement && document.documentElement.getAttribute('data-theme');
-        if (cur !== expected) {
-          applyTheme(expected);
-          if (window.HumexI18n && typeof window.HumexI18n.syncThemeToggleUi === 'function') {
-            window.HumexI18n.syncThemeToggleUi();
-          }
-        }
-      }, 60 * 1000);
-    } catch (e) {}
   })();
 
   const DEFAULT_PRIMARY_SETTINGS = {
@@ -1115,6 +1108,7 @@
       let everConnected = false;
       let reconnectTimer = null;
       let pongWatchTimer = null;
+      let offlineGraceTimer = null;
       let lastActivityAt = 0;
       let stopped = false;
 
@@ -1187,6 +1181,7 @@
           const sock = new WebSocket(proto + '//' + location.host + '/ws');
           ws = sock;
           sock.onopen = function () {
+            if (offlineGraceTimer) { clearTimeout(offlineGraceTimer); offlineGraceTimer = null; }
             const wasReconnect = everConnected || attempts > 0;
             connected = true;
             everConnected = true;
@@ -1209,11 +1204,19 @@
             connected = false;
             clearPongWatch();
             if (ws === sock) ws = null;
-            notifyStatus(false, false);
+            // Grace period (3.5s) before flipping Live indicator to Reconnecting so brief net blips don't flash red dots
+            if (!offlineGraceTimer) {
+              offlineGraceTimer = setTimeout(() => {
+                offlineGraceTimer = null;
+                if (!connected) notifyStatus(false, false);
+              }, 3500);
+            }
             if (stopped || window.__AUTH_BLOCKED__ || isLoginPage()) return;
             // Stop reconnect storm if session is unauthorized/expired (1008) and auto-logout immediately
             if (ev && ev.code === 1008) {
               stopped = true;
+              if (offlineGraceTimer) { clearTimeout(offlineGraceTimer); offlineGraceTimer = null; }
+              notifyStatus(false, false);
               if (window.HumexAuth && typeof window.HumexAuth.verifySessionAlive === 'function') {
                 window.HumexAuth.verifySessionAlive();
               }
@@ -1595,6 +1598,315 @@
 
     return text;
   }
+
+  /* ── Shared SPA Navigation Guard + AbortController + SWR Cache + Resilient Fetch ── */
+  const ZyNavCtrl = (function () {
+    let seq = 0;
+    let activePage = '';
+    let activeController = null;
+
+    function begin(page) {
+      seq += 1;
+      activePage = String(page || '');
+      if (activeController) {
+        try { activeController.abort('navigated'); } catch (_) {}
+      }
+      activeController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      return seq;
+    }
+
+    function getSeq() { return seq; }
+    function getPage() { return activePage; }
+    function getSignal() { return activeController ? activeController.signal : undefined; }
+    function isStale(checkSeq) { return checkSeq != null && Number(checkSeq) !== seq; }
+
+    function mountFreshHost(targetId = 'page-content') {
+      const host = document.getElementById(targetId);
+      if (!host || !host.parentNode) return host;
+      const fresh = host.cloneNode(false);
+      fresh.dataset.zyNavSeq = String(seq);
+      host.parentNode.replaceChild(fresh, host);
+      return fresh;
+    }
+
+    return { begin, getSeq, getPage, getSignal, isStale, mountFreshHost };
+  })();
+  window.ZyNavCtrl = ZyNavCtrl;
+  window.zyGetNavSeq = () => ZyNavCtrl.getSeq();
+  window.zyIsNavStale = (s) => ZyNavCtrl.isStale(s);
+  window.zyGetActiveNavSignal = () => ZyNavCtrl.getSignal();
+
+  const ZyApiCache = (function () {
+    const store = new Map();
+    const revalidating = new Set();
+    const FRESH_TTL_MS = 10000;   // Instant sub-millisecond return when < 10s old
+    const STALE_FALLBACK_MS = 90000; // Serve recent stale snapshot if network blips
+    const CACHEABLE_PREFIXES = [
+      '/api/numbers/sms-ranges',
+      '/api/numbers/no-rate-ranges',
+      '/api/client/rate-card',
+      '/api/agent/client-rates',
+      '/api/dashboard/stats',
+      '/api/sms/daily-stats',
+      '/api/sms/period-stats',
+      '/api/agents',
+      '/api/clients',
+      '/api/app-links',
+      '/api/numbers/allocation-policy',
+      '/api/settings',
+      '/api/agent/client-payment-tracker'
+    ];
+
+    function isCacheable(path) {
+      const clean = String(path || '').split('?')[0];
+      if (/^\/api\/(agent|client)\/\d+\/earnings$/.test(clean)) return true;
+      return CACHEABLE_PREFIXES.some(p => clean === p || clean.startsWith(p + '/'));
+    }
+
+    function cloneVal(val) {
+      try { return val === undefined ? null : JSON.parse(JSON.stringify(val)); } catch (_) { return val; }
+    }
+
+    function getFresh(key) {
+      const entry = store.get(key);
+      if (!entry) return null;
+      const age = Date.now() - entry.ts;
+      if (age <= FRESH_TTL_MS) {
+        return { data: cloneVal(entry.data), needsRevalidate: age > 3500 };
+      }
+      return null;
+    }
+
+    function getStaleFallback(key) {
+      const entry = store.get(key);
+      if (!entry) return null;
+      if ((Date.now() - entry.ts) <= STALE_FALLBACK_MS) {
+        return cloneVal(entry.data);
+      }
+      return null;
+    }
+
+    function set(key, data) {
+      if (data == null) return;
+      if (store.size > 60) {
+        const firstKey = store.keys().next().value;
+        if (firstKey !== undefined) store.delete(firstKey);
+      }
+      store.set(key, { ts: Date.now(), data: cloneVal(data) });
+    }
+
+    function invalidateAll() {
+      store.clear();
+      revalidating.clear();
+    }
+
+    return { isCacheable, getFresh, getStaleFallback, set, invalidateAll, revalidating };
+  })();
+  window.ZyApiCache = ZyApiCache;
+
+  const _zyRecentToasts = new Map();
+  window.zyShowToast = function (msg, type = 'info') {
+    const cleanText = String(msg == null ? '' : msg).trim();
+    if (!cleanText) return;
+    const now = Date.now();
+    const key = `${type}::${cleanText}`;
+    const lastTs = _zyRecentToasts.get(key) || 0;
+    if (now - lastTs < 4500) return;
+    _zyRecentToasts.set(key, now);
+    if (_zyRecentToasts.size > 40) {
+      for (const [k, ts] of _zyRecentToasts.entries()) {
+        if (now - ts > 10000) _zyRecentToasts.delete(k);
+      }
+    }
+
+    const icons = {
+      success: 'fa-circle-check',
+      error: 'fa-circle-xmark',
+      warning: 'fa-triangle-exclamation',
+      info: 'fa-circle-info'
+    };
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    while (container.children.length >= 3) {
+      container.removeChild(container.firstElementChild);
+    }
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.innerHTML = `<i class="fas ${icons[type] || icons.info}"></i><span>${cleanText}</span>`;
+    container.appendChild(el);
+    setTimeout(() => { if (el.parentNode) el.remove(); }, 4000);
+  };
+
+  window.zyCoreApiFetch = async function (apiPrefix, extraHeaders, path, opts = {}, retriesOverride = null) {
+    const options = opts || {};
+    const method = String(options.method || 'GET').toUpperCase();
+    const isGet = method === 'GET' || method === 'HEAD';
+    const isAuthPath = path.includes('/auth/login') || path.includes('/auth/me');
+    const isNoNavAbort = Boolean(options.noNavAbort || options.silent || !isGet || isAuthPath || options.signal);
+    const reqNavSeq = ZyNavCtrl.getSeq();
+    const cacheKey = `${apiPrefix || ''}${path}`;
+    const canCache = isGet && !options.noCache && !options.fresh && !options.signal && ZyApiCache.isCacheable(path);
+
+    let retries = retriesOverride != null
+      ? Number(retriesOverride)
+      : (options.retries != null ? Number(options.retries) : (isGet ? 2 : 0));
+
+    if (canCache) {
+      const hit = ZyApiCache.getFresh(cacheKey);
+      if (hit) {
+        if (hit.needsRevalidate && !ZyApiCache.revalidating.has(cacheKey)) {
+          ZyApiCache.revalidating.add(cacheKey);
+          window.zyCoreApiFetch(apiPrefix, extraHeaders, path, { ...options, fresh: true, silent: true, noNavAbort: true }, 0)
+            .catch(() => null)
+            .finally(() => ZyApiCache.revalidating.delete(cacheKey));
+        }
+        return hit.data;
+      }
+    }
+
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (isGet ? 18000 : 35000);
+
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      if (!isNoNavAbort && ZyNavCtrl.isStale(reqNavSeq)) {
+        return null;
+      }
+
+      const attemptCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timedOut = false;
+      let navAborted = false;
+      let timerId = null;
+      const cleanupCallbacks = [];
+
+      if (attemptCtrl) {
+        if (timeoutMs > 0) {
+          timerId = setTimeout(() => {
+            timedOut = true;
+            try { attemptCtrl.abort('timeout'); } catch (_) {}
+          }, timeoutMs);
+        }
+        const bindExternal = (extSig, markNav) => {
+          if (!extSig) return;
+          if (extSig.aborted) {
+            if (markNav || extSig.reason === 'navigated') navAborted = true;
+            try { attemptCtrl.abort(extSig.reason || 'aborted'); } catch (_) {}
+            return;
+          }
+          const fn = () => {
+            if (markNav || extSig.reason === 'navigated') navAborted = true;
+            try { attemptCtrl.abort(extSig.reason || 'aborted'); } catch (_) {}
+          };
+          extSig.addEventListener('abort', fn, { once: true });
+          cleanupCallbacks.push(() => extSig.removeEventListener('abort', fn));
+        };
+        bindExternal(options.signal, false);
+        if (!isNoNavAbort) {
+          bindExternal(ZyNavCtrl.getSignal(), true);
+        }
+      }
+
+      try {
+        const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+        const headers = {
+          ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(extraHeaders || {}),
+          ...(options.headers || {})
+        };
+        if (isFormData) {
+          delete headers['Content-Type'];
+          delete headers['content-type'];
+        }
+        const { headers: _h, silent: _s, noCache: _nc, fresh: _fr, noNavAbort: _nna, timeoutMs: _tm, retries: _rt, ...restOpts } = options;
+        const response = await fetch((apiPrefix || '') + path, {
+          credentials: 'include',
+          ...restOpts,
+          ...(attemptCtrl ? { signal: attemptCtrl.signal } : {}),
+          headers
+        });
+
+        if (response.status === 401) {
+          if (typeof window !== 'undefined' && !isAuthPath) {
+            try {
+              sessionStorage.removeItem('admin_logged_in');
+              sessionStorage.removeItem('admin_user');
+              sessionStorage.removeItem('session_token');
+              localStorage.removeItem('admin_logged_in');
+              localStorage.removeItem('session_token');
+              localStorage.removeItem('active_session_active');
+            } catch (_) {}
+            if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
+              window.HumexAuth.clearSession();
+            } else {
+              window.location.replace('/ints/login');
+            }
+          }
+          return null;
+        }
+
+        if (!response.ok) {
+          if (isGet && [502, 503, 504].includes(response.status) && attempt < retries && (isNoNavAbort || !ZyNavCtrl.isStale(reqNavSeq))) {
+            await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+            continue;
+          }
+          const errorText = await response.text();
+          let detail = errorText;
+          try {
+            const parsed = JSON.parse(errorText);
+            detail = parsed.error || parsed.detail || parsed.message || errorText;
+          } catch (_) {}
+          const cleanMsg = zyHumanizeError(detail, response.status);
+          throw new Error(cleanMsg);
+        }
+
+        const data = await response.json();
+        if (data && data.error && !('success' in data)) {
+          throw new Error(zyHumanizeError(data.error));
+        }
+
+        if (!isGet) {
+          ZyApiCache.invalidateAll();
+        } else if (canCache || (!options.noCache && !options.signal && ZyApiCache.isCacheable(path))) {
+          ZyApiCache.set(cacheKey, data);
+        }
+        return data;
+      } catch (err) {
+        const isAbortErr = Boolean(err && err.name === 'AbortError');
+        if (navAborted || (!isNoNavAbort && ZyNavCtrl.isStale(reqNavSeq))) {
+          return null;
+        }
+        if (isAbortErr && !timedOut) {
+          return null;
+        }
+        const msgLow = String(err && err.message || '').toLowerCase();
+        const isTransient = timedOut ||
+          (err && err.name === 'TypeError') ||
+          msgLow.includes('failed to fetch') ||
+          msgLow.includes('networkerror') ||
+          msgLow.includes('load failed');
+
+        if (isGet && isTransient && attempt < retries) {
+          await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+          continue;
+        }
+        if (canCache) {
+          const fallback = ZyApiCache.getStaleFallback(cacheKey);
+          if (fallback !== null) return fallback;
+        }
+        if (!options.silent && (isNoNavAbort || !ZyNavCtrl.isStale(reqNavSeq))) {
+          const cleanMsg = timedOut
+            ? 'Connection is taking longer than expected. Please try again.'
+            : zyHumanizeError((err && err.message) || err);
+          console.warn(`apiFetch [${path}]:`, (err && err.message) || err);
+          window.zyShowToast(cleanMsg, 'error');
+        }
+        return null;
+      } finally {
+        if (timerId) clearTimeout(timerId);
+        cleanupCallbacks.forEach(fn => { try { fn(); } catch (_) {} });
+      }
+    }
+    return null;
+  };
 
   function zyNudgeModal(targetEl) {
     const el = targetEl || document.getElementById('modal');

@@ -58,7 +58,10 @@ function getAuthToken() {
 }
 
 // ── API Helpers ──────────────────────────────────────────────────
-async function apiFetch(path, opts = {}, retries = 2) {
+async function apiFetch(path, opts = {}, retries = null) {
+  if (typeof window !== 'undefined' && typeof window.zyCoreApiFetch === 'function') {
+    return window.zyCoreApiFetch(API, { 'X-Agent-ID': AGENT_ID || '' }, path, opts, retries);
+  }
   try {
     const isFormData = typeof FormData !== 'undefined' && opts && opts.body instanceof FormData;
     const headers = {
@@ -71,89 +74,35 @@ async function apiFetch(path, opts = {}, retries = 2) {
       delete headers['content-type'];
     }
     const { headers: _h, ...restOpts } = opts || {};
-    const response = await fetch(API + path, {
-      credentials: 'include',
-      ...restOpts,
-      headers
-    });
-    
+    const response = await fetch(API + path, { credentials: 'include', ...restOpts, headers });
     if (response.status === 401) {
-      console.warn(`[AUTH] 401 Unauthorized for ${path}. Redirecting to login.`);
-      if (typeof window !== 'undefined' && !path.includes('/auth/login') && !path.includes('/auth/me')) {
-        try {
-          sessionStorage.removeItem('admin_logged_in');
-          sessionStorage.removeItem('admin_user');
-          sessionStorage.removeItem('session_token');
-          localStorage.removeItem('admin_logged_in');
-          localStorage.removeItem('session_token');
-          localStorage.removeItem('active_session_active');
-        } catch (_) {}
-        if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
-          window.HumexAuth.clearSession();
-        } else {
-          window.location.replace('/ints/login');
-        }
-      }
+      if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') window.HumexAuth.clearSession();
+      else window.location.replace('/ints/login');
       return null;
     }
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      let detail = errorText;
-      try {
-        const parsed = JSON.parse(errorText);
-        detail = parsed.error || parsed.detail || parsed.message || errorText;
-      } catch (e) {}
-      const cleanMsg = typeof window.zyHumanizeError === 'function'
-        ? window.zyHumanizeError(detail, response.status)
-        : detail;
-      throw new Error(cleanMsg);
-    }
-    
-    const data = await response.json();
-    if (data && data.error && !('success' in data)) {
-      const cleanMsg = typeof window.zyHumanizeError === 'function'
-        ? window.zyHumanizeError(data.error)
-        : data.error;
-      throw new Error(cleanMsg);
-    }
-    return data;
+    if (!response.ok) throw new Error(await response.text());
+    return await response.json();
   } catch (err) {
     if (err && err.name === 'AbortError') return null;
-    if (retries > 0 && (err.name === 'TypeError' || String(err.message).toLowerCase().includes('failed to fetch'))) {
-      await new Promise(r => setTimeout(r, 350));
-      return apiFetch(path, opts, retries - 1);
-    }
-    if (!opts.silent) {
-      const cleanMsg = typeof window.zyHumanizeError === 'function'
-        ? window.zyHumanizeError(err.message || err)
-        : (err.message || 'Connection error. Please try again.');
-      console.warn(`apiFetch [${path}]:`, err.message || err);
-      toast(cleanMsg, 'error');
-    }
+    if (!opts.silent) toast(err.message || 'Connection error. Please try again.', 'error');
     return null;
   }
 }
 
 // ── Toast System ──────────────────────────────────────────────────
 function toast(msg, type = 'info') {
-  const icons = {
-    success: 'fa-circle-check',
-    error: 'fa-circle-xmark',
-    warning: 'fa-triangle-exclamation',
-    info: 'fa-circle-info'
-  };
+  if (typeof window !== 'undefined' && typeof window.zyShowToast === 'function') {
+    window.zyShowToast(msg, type);
+    return;
+  }
+  const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation', info: 'fa-circle-info' };
   const container = document.getElementById('toast-container');
   if (!container) return;
-
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   el.innerHTML = `<i class="fas ${icons[type] || icons.info}"></i><span>${msg}</span>`;
   container.appendChild(el);
-  
-  setTimeout(() => {
-    if (el.parentNode) el.remove();
-  }, 4000);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 4000);
 }
 
 // ── Modal System (Explicit Close Only — Never Dismisses on Outside Click) ──

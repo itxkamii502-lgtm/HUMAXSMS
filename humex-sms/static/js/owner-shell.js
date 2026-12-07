@@ -312,6 +312,7 @@ renderDashboard = async function () {
   if (typeof window !== 'undefined' && (window.__AUTH_BLOCKED__ || (window.HumexAuth && !window.HumexAuth.isLoggedIn()))) {
     return;
   }
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
   if (typeof zyUpdateBreadcrumb === 'function') {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
@@ -325,6 +326,7 @@ renderDashboard = async function () {
       apiFetch('/api/agents?limit=200').catch(() => ({ data: [] })),
       apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] }))
     ]);
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
     const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
     if (!stats && !daily && !ranges && !agents) {
       if (c) {

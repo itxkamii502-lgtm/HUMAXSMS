@@ -120,7 +120,8 @@ async function renderLoginPanels() {
       return;
     }
     try {
-      const liveRes = await apiFetch('/api/login-panels');
+      const liveRes = await apiFetch('/api/login-panels', { silent: true });
+      if (!liveRes) return;
       const liveData = Array.isArray(liveRes) ? liveRes : ((liveRes && liveRes.data) || []);
       const card = document.getElementById('lp-table-card');
       const statGrid = document.getElementById('lp-stats-grid');

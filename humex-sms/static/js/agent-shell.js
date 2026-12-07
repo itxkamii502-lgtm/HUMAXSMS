@@ -222,7 +222,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
   }
-  const curPage = String(sessionStorage.getItem('agent_current_page') || document.body?.dataset?.zyPage || '').toLowerCase();
+  const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || '').toLowerCase();
   if (
     (curPage === 'cdr2' && !allowed) ||
     (curPage === 'app-links' && !appAllowed) ||
@@ -269,6 +269,7 @@ loadPage = function (page) {
 
 /* ═══ DASHBOARD (agent layout V4) ══════════════════════════ */
 pgDashboard = async function () {
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
   if (typeof zyUpdateBreadcrumb === 'function') {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
@@ -290,6 +291,7 @@ pgDashboard = async function () {
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);
     }
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
     const agentHasWn = Boolean((meRes && meRes.whitenoise_access) || window.ZY_WHITENOISE_ACCESS);
     const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
 

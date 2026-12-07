@@ -2146,7 +2146,7 @@
       const cur = String(rec.currency || 'PKR').toUpperCase();
       if (cur === 'PKR') {
         const val = Number(rec.amount_pkr ?? rec.amount ?? 0);
-        return `PKR ${val.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+        return `${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} pkr`;
       }
       const usd = Number(rec.amount || 0);
       return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur === 'USD' ? 'USDT' : cur}`;
@@ -2178,18 +2178,21 @@
       const existing = document.getElementById('zy-payout-receipt-overlay');
       if (existing) existing.remove();
 
-      const siteName = rec.brand_name || (_currentSettings && _currentSettings.site_name) || 'HUMAX SMS';
+      const siteName = rec.brand_name || (_currentSettings && _currentSettings.site_name) || 'HUMAXSMS';
       const uname = rec.recipient_username || 'User';
       const amtDisp = formatPayoutAmtDisplay(rec);
       const walletTxt = formatWalletDisplay(rec.wallet);
+      const dateRangeTxt = String(
+        rec.date_range ||
+        ((rec.date_from && rec.date_to) ? `${rec.date_from} to ${rec.date_to}` : '') ||
+        (rec.paid_at ? String(rec.paid_at).slice(0, 10) : '')
+      ).trim() || '—';
       const methodTxt = String(rec.method || 'Direct Transfer').trim() || 'Direct Transfer';
       const rawTx = String(rec.txid || '').trim();
       const txDisplay = (rawTx && rawTx.toLowerCase() !== 'settled' && rawTx !== '—')
         ? `${methodTxt} · ${rawTx}`
         : methodTxt;
       const proofSrc = safeImgSrc(rec.proof_url);
-      const ownerTxt = String(rec.account_owner || '').trim();
-      const paidByTxt = String(rec.paid_by_username || '').trim();
 
       const overlay = document.createElement('div');
       overlay.id = 'zy-payout-receipt-overlay';
@@ -2205,22 +2208,17 @@
             <div class="zy-pr-icon-ring"><i class="fas fa-check"></i></div>
           </div>
           <h3 class="zy-pr-title" id="zy-pr-title">💸 Payout Sent Successfully</h3>
-          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payment has been approved and your payout is on its way! 🎉</p>
+          <p class="zy-pr-sub">Hi <strong>${escHtmlSafe(uname)}</strong>, your payout is on its way! 🎉</p>
 
           <div class="zy-pr-details">
+            <div class="zy-pr-row">
+              <span class="zy-pr-lbl">📅 Date to Date</span>
+              <span class="zy-pr-val">${escHtmlSafe(dateRangeTxt)}</span>
+            </div>
             <div class="zy-pr-row">
               <span class="zy-pr-lbl">💵 Amount</span>
               <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
             </div>
-            <div class="zy-pr-row">
-              <span class="zy-pr-lbl">🏦 Method</span>
-              <span class="zy-pr-val">${escHtmlSafe(methodTxt)}</span>
-            </div>
-            ${ownerTxt ? `
-            <div class="zy-pr-row">
-              <span class="zy-pr-lbl">👤 Account Owner</span>
-              <span class="zy-pr-val">${escHtmlSafe(ownerTxt)}</span>
-            </div>` : ''}
             <div class="zy-pr-row">
               <span class="zy-pr-lbl">👛 Wallet</span>
               <span class="zy-pr-val zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>
@@ -2229,11 +2227,6 @@
               <span class="zy-pr-lbl">🔗 Transaction</span>
               <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txDisplay)}</span>
             </div>
-            ${paidByTxt ? `
-            <div class="zy-pr-row">
-              <span class="zy-pr-lbl">✅ Approved By</span>
-              <span class="zy-pr-val">${escHtmlSafe(paidByTxt)}</span>
-            </div>` : ''}
             ${proofSrc ? `
               <div class="zy-pr-proof-box">
                 <div class="zy-pr-proof-head">
@@ -2245,7 +2238,7 @@
             ` : ''}
           </div>
 
-          <div class="zy-pr-thanks">Thank you for working with <strong>${escHtmlSafe(siteName)}</strong>! 💙</div>
+          <div class="zy-pr-thanks">Thank you for working with <strong>${escHtmlSafe(siteName === 'HUMAX SMS' ? 'HUMAXSMS' : siteName)}</strong>! 💙</div>
 
           <div class="zy-pr-actions">
             <button type="button" class="zy-pr-close-btn" id="zy-pr-mark-read-btn"><i class="fas fa-check-double"></i> Mark as Read</button>

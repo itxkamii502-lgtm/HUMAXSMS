@@ -23209,6 +23209,31 @@ function buildPayoutReceiptPayload(payoutRec) {
   const recipientId = recRole === 'client'
     ? (payoutRec.client_id || payoutRec.user_id || null)
     : (recRole === 'agent' ? (payoutRec.agent_id || payoutRec.user_id || null) : (payoutRec.user_id || null));
+
+  let dFrom = String(payoutRec.tracked_week_start || payoutRec.period_start || payoutRec.week_start || payoutRec.cycle_start || payoutRec.date_from || '').trim().slice(0, 10);
+  let dTo = String(payoutRec.tracked_week_end || payoutRec.period_end || payoutRec.week_end || payoutRec.cycle_end || payoutRec.date_to || '').trim().slice(0, 10);
+  if ((!dFrom || !dTo) && getPayoutRequestType(payoutRec) === 'monthly') {
+    const mc = getMonthlyCycleConfig();
+    if (mc && mc.start_date && mc.end_date) {
+      dFrom = dFrom || String(mc.start_date).slice(0, 10);
+      dTo = dTo || String(mc.end_date).slice(0, 10);
+    }
+  }
+  if (!dFrom || !dTo) {
+    const refTs = payoutRec.timestamp || payoutRec.created || payoutRec.paid_at || new Date().toISOString();
+    const refMon = getUtcWeekMondayYmd(refTs);
+    if (getPayoutRequestType(payoutRec) === 'weekly') {
+      const priorMon = addDaysYmd(refMon, -7);
+      dFrom = dFrom || priorMon;
+      dTo = dTo || addDaysYmd(priorMon, 6);
+    } else {
+      const fallbackDay = String(payoutRec.paid_at || payoutRec.timestamp || payoutRec.created || '').slice(0, 10);
+      dFrom = dFrom || fallbackDay;
+      dTo = dTo || fallbackDay;
+    }
+  }
+  const dateRange = (dFrom && dTo) ? `${dFrom} to ${dTo}` : (dFrom || dTo || '');
+
   return {
     id: Number(payoutRec.id),
     payout_id: Number(payoutRec.id),
@@ -23219,6 +23244,9 @@ function buildPayoutReceiptPayload(payoutRec) {
     amount_pkr: pkrAmt,
     currency: cur,
     amount_display: displayAmt,
+    date_from: dFrom,
+    date_to: dTo,
+    date_range: dateRange,
     method: String(payoutRec.method || payoutRec.mode || 'Direct Transfer').trim(),
     account_owner: String(payoutRec.account_owner || payoutRec.account_title || '').trim(),
     wallet: String(payoutRec.wallet || payoutRec.account || payoutRec.address || '').trim(),

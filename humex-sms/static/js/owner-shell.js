@@ -28,6 +28,7 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "PROVIDERS", i: 'fa-plug', c: '#0284c7', items: [
       ['CR API Panels', 'cr-api-panels', 'fa-link'],
+      ['Lamix REST API', 'lamix-panels', 'fa-bolt'],
       ['Web Scraping Panels', 'login-panels', 'fa-globe'],
       ['Whitenoise Excel Reports', 'whitenoise-panels', 'fa-file-excel'],
   ] },
@@ -264,6 +265,7 @@ const ZY_ADMIN_LABELS = {
   'business-reports': 'Business Reports',
   'login-panels': 'Web Scraping Panels',
   'cr-api-panels': 'CR API Panels',
+  'lamix-panels': 'Lamix REST API',
   'whitenoise-panels': 'Whitenoise Excel Reports',
   'number-requests': 'Number Requests',
   'my-payouts': 'My Payouts',

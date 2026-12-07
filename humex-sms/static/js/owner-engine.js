@@ -599,6 +599,7 @@ function loadPage(page) {
     'live-traffic': renderLiveTraffic,
     'login-panels': renderLoginPanels,
     'cr-api-panels': renderCrApiPanels,
+    'lamix-panels': renderLamixPanels,
     'whitenoise-panels': renderWhitenoisePanels,
     'registration-requests': renderRegistrationRequests,
     'payout-requests': renderPayoutRequests,
@@ -995,6 +996,670 @@ async function deleteCrApiConn(id, name) {
     onDone: async () => {
       toast('CR API connection permanently removed.', 'warning');
       await renderCrApiPanels();
+    }
+  });
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  LAMIX REST API v1 (Bearer Auth · Extended Sync · Combine Ranges)
+// ════════════════════════════════════════════════════════════════════
+
+function buildLamixTableHtml(connections) {
+  window._lamixConnsCache = Array.isArray(connections) ? connections : [];
+  if (!connections.length) {
+    return `<div class="empty-state">
+      <i class="fas fa-bolt" style="color:#0284c7;"></i>
+      <p>No Lamix REST API connections yet — click <b>"Add Lamix Connection"</b> and paste your Lamix Bearer API Token.</p>
+    </div>`;
+  }
+  return buildTable(
+    ['#', 'Panel & Rules', 'Token', 'Extended API', 'Last SMS Poll', 'Pool Sync & Reclaim', 'Totals', 'Status', 'Actions'],
+    connections.map(cn => {
+      const smsErr = String(cn.last_sms_status || '').startsWith('Error');
+      const syncErr = String(cn.last_inventory_status || '').startsWith('Error');
+      const cachedCount = Array.isArray(cn.cached_lamix_ranges) ? cn.cached_lamix_ranges.length : 0;
+      const mappedCount = cn.range_mappings ? Object.keys(cn.range_mappings).filter(k => !k.startsWith('name:')).length : 0;
+      const extBadge = cn.extended_api_enabled === true
+        ? `<span class="badge badge-green">Extended ON (${cachedCount} ranges)</span>`
+        : (cn.extended_api_enabled === false
+          ? `<span class="badge badge-yellow">Basic (/messages only)</span>`
+          : `<span class="badge badge-gray">Not Tested</span>`);
+      const syncIntLbl = Number(cn.sync_interval_min || 0) > 0 ? `Sync ${Number(cn.sync_interval_min)}m` : 'Manual Sync';
+      const watchCnt = Number(cn.pending_reclaim_watch_count || 0);
+      return [
+        cn.id,
+        `<div>
+          <strong>${escapeHtml(cn.panel_name || 'Lamix')}</strong>
+          <div class="fs-11 text-muted">${escapeHtml(cn.panel_url || 'https://panel.lamix.org')}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;">
+            <span class="badge badge-blue" style="font-size:10px;"><i class="fas fa-bolt"></i> ${Number(cn.poll_interval_sec) || 10}s SMS</span>
+            <span class="badge badge-cyan" style="font-size:10px;">${syncIntLbl}</span>
+            ${cn.auto_reclaim_numbers !== false ? `<span class="badge badge-purple" style="font-size:10px;">2-Pass Safe Reclaim</span>` : `<span class="badge badge-gray" style="font-size:10px;">Reclaim OFF</span>`}
+          </div>
+        </div>`,
+        `<span class="monospace">${escapeHtml(cn.token_masked || '—')}</span>`,
+        `<div>
+          ${extBadge}
+          <div class="fs-11 text-muted" style="margin-top:3px;">Mapped: <b>${mappedCount}</b> range(s)</div>
+        </div>`,
+        `<div>
+          <div class="fs-12 ${smsErr ? 'text-danger' : 'text-success'}">${escapeHtml(cn.last_sms_status || '—')}</div>
+          <div class="fs-11 text-muted">${cn.last_sms_pulled_at ? fmtShort(cn.last_sms_pulled_at) : 'Not polled yet'}</div>
+        </div>`,
+        `<div>
+          <div class="fs-12 ${syncErr ? 'text-danger' : 'text-muted'}">${escapeHtml(cn.last_inventory_status || 'Not synced yet')}</div>
+          <div class="fs-11 text-muted">${cn.last_inventory_sync_at ? fmtShort(cn.last_inventory_sync_at) : '—'}${watchCnt > 0 ? ` · <span style="color:#b45309;font-weight:700;">Watch: ${watchCnt}</span>` : ''}</div>
+        </div>`,
+        `<div class="fs-12">
+          <div>SMS: <b>${Number(cn.total_sms_pulled || 0).toLocaleString()}</b></div>
+          <div>Nums: <b>+${Number(cn.total_numbers_imported || 0).toLocaleString()}</b> / <span style="color:#dc2626;">-${Number(cn.total_numbers_reclaimed || 0).toLocaleString()}</span></div>
+        </div>`,
+        statusBadge(cn.active ? 'active' : 'paused'),
+        `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:340px;">
+          <button class="btn btn-outline btn-sm" onclick="testLamixConnNow(${cn.id})" title="Test Bearer Token & Extended API (/messages + /ranges)"><i class="fas fa-vial"></i> Test</button>
+          <button class="btn btn-outline btn-sm" onclick="pullLamixSmsNow(${cn.id}, false)" title="Pull latest SMS now"><i class="fas fa-rotate"></i> Pull SMS</button>
+          <button class="btn btn-outline btn-sm" onclick="pullLamixSmsNow(${cn.id}, true)" title="24h SMS Backfill (uses /cdrs if Extended API enabled)"><i class="fas fa-clock-rotate-left"></i> 24h</button>
+          <button class="btn btn-primary btn-sm" onclick="openLamixCombineModal(${cn.id})" title="Combine 2-5+ Lamix sub-ranges into 1 HUMAX range & map Owner vs Agent rates"><i class="fas fa-object-group"></i> Combine Ranges</button>
+          <button class="btn btn-outline btn-sm" onclick="openLamixSyncModal(${cn.id})" title="Sync Ranges & Numbers from Lamix (/numbers) with Safe Reclaim"><i class="fas fa-cloud-arrow-down"></i> Sync Pool</button>
+          <button class="btn btn-outline btn-sm" onclick="openEditLamixModal(${cn.id})" title="Edit connection settings"><i class="fas fa-sliders"></i></button>
+          <button class="btn btn-${cn.active ? 'warning' : 'success'} btn-sm" onclick="toggleLamixConn(${cn.id}, ${!cn.active})" title="${cn.active ? 'Pause polling' : 'Resume polling'}"><i class="fas fa-${cn.active ? 'stop' : 'play'}"></i></button>
+          ${cn.active ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLamixConn(${cn.id}, '${escapeHtml(String(cn.panel_name || 'Lamix Connection')).replace(/'/g, "\\'")}')" title="Protected Remove (Owner Password Required)"><i class="fas fa-shield-halved"></i></button>`}
+        </div>`
+      ];
+    })
+  );
+}
+
+async function renderLamixPanels() {
+  try {
+    const raw = await apiFetch('/api/lamix-connections');
+    const connections = Array.isArray(raw) ? raw : (raw?.data || []);
+
+    const c = document.getElementById('page-content');
+    c.innerHTML = `
+      <div class="page-header">
+        <div>
+          <div class="page-title"><i class="fas fa-bolt" style="color:#0284c7;"></i> Lamix REST API v1 Connector</div>
+          <div class="page-subtitle">Direct Bearer Token integration with safe per-endpoint rate limiting, multi-range combine, Owner-only buy rate isolation, and 2-pass pool reclaim (all SMS history stays saved).</div>
+        </div>
+        <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-blue" style="font-size:11px;padding:5px 9px;">
+            <i class="fas fa-shield-halved" style="margin-right:4px;"></i> Owner-Only API Rates
+          </span>
+          <button class="btn btn-primary btn-sm" onclick="openAddLamixModal()"><i class="fas fa-plus"></i> Add Lamix Connection</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:12px 16px;margin-bottom:14px;background:#f8fafc;border:1px solid #cbd5e1;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;font-size:12px;">
+          <div><i class="fas fa-lock" style="color:#0f766e;"></i> <b>Rate Isolation:</b> Lamix API payout sirf <b>Owner</b> buy cost hai. Agents &amp; Clients sirf aapka custom <b>Agent Rate</b> dekhte hain.</div>
+          <div><i class="fas fa-object-group" style="color:#2563eb;"></i> <b>Combine Ranges:</b> Same country ki 2–5+ Lamix sub-ranges ko ek hi unified HUMAX range me combine karein.</div>
+          <div><i class="fas fa-user-shield" style="color:#dc2626;"></i> <b>Safe Reclaim:</b> Lamix unused number wapas le to sirf Agent/Client pool se withdraw hoga — <b>SMS history &amp; payouts 100% safe</b> rehte hain.</div>
+        </div>
+      </div>
+
+      <div class="card" id="lamix-table-card">
+        ${buildLamixTableHtml(connections)}
+      </div>
+    `;
+
+    const lamixPoller = setInterval(async () => {
+      const card = document.getElementById('lamix-table-card');
+      if (!card || currentPage !== 'lamix-panels') {
+        clearInterval(lamixPoller);
+        return;
+      }
+      try {
+        const liveRaw = await apiFetch('/api/lamix-connections', { silent: true });
+        const liveConns = Array.isArray(liveRaw) ? liveRaw : (liveRaw?.data || []);
+        const target = document.getElementById('lamix-table-card');
+        if (target && currentPage === 'lamix-panels') {
+          target.innerHTML = buildLamixTableHtml(liveConns);
+        }
+      } catch (_) {}
+    }, 5000);
+    activePollers.push(lamixPoller);
+  } catch (err) {
+    console.error('Lamix panels error:', err);
+    toast('Failed to load Lamix connections', 'error');
+  }
+}
+
+function openAddLamixModal() {
+  openModal('Add Lamix REST API Connection', `
+    <form onsubmit="submitAddLamixConn(event)">
+      <p class="fs-12 text-muted" style="margin-bottom:12px;">
+        Paste your Lamix Bearer API Token. Idle or paused connections create <b>0% VPS load</b> and respect Lamix's 40 req/min rate limit automatically.
+      </p>
+      <div class="form-group">
+        <label class="form-label">Provider / Panel Name *</label>
+        <input id="lamix-add-name" value="Lamix" placeholder="e.g. Lamix Main" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Lamix Base URL *</label>
+        <input id="lamix-add-url" value="https://panel.lamix.org" placeholder="https://panel.lamix.org" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Bearer API Token *</label>
+        <input id="lamix-add-token" type="password" placeholder="Paste your $TOKEN from Lamix profile" required autocomplete="off">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-group">
+          <label class="form-label">SMS Pull Interval (sec, min 5s)</label>
+          <input id="lamix-add-poll" type="number" min="5" max="300" value="10">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Pool Auto-Sync (min, 0 = Manual)</label>
+          <input id="lamix-add-sync" type="number" min="0" max="1440" value="15">
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin:10px 0 14px 0;font-size:12.5px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-add-autosync" checked>
+          <span>Auto-import new numbers &amp; restore returned numbers (when Extended API is enabled)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-add-reclaim" checked>
+          <span>Safe Reclaim: withdraw reclaimed numbers from Agent &amp; Client pools after 2 consecutive missing syncs (keeps all SMS history)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-add-cdrs" checked>
+          <span>Use <code>/api/v1/cdrs</code> for 24h backfill when Extended API is active</span>
+        </label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="lamix-add-submit"><i class="fas fa-bolt"></i> Save &amp; Connect</button>
+      </div>
+    </form>
+  `);
+}
+
+async function submitAddLamixConn(event) {
+  event.preventDefault();
+  const payload = {
+    panel_name: document.getElementById('lamix-add-name')?.value.trim() || 'Lamix',
+    panel_url: document.getElementById('lamix-add-url')?.value.trim() || 'https://panel.lamix.org',
+    token: document.getElementById('lamix-add-token')?.value.trim(),
+    poll_interval_sec: Math.max(5, parseInt(document.getElementById('lamix-add-poll')?.value, 10) || 10),
+    sync_interval_min: Math.max(0, parseInt(document.getElementById('lamix-add-sync')?.value, 10) || 0),
+    auto_sync_numbers: Boolean(document.getElementById('lamix-add-autosync')?.checked),
+    auto_reclaim_numbers: Boolean(document.getElementById('lamix-add-reclaim')?.checked),
+    use_cdrs_fallback: Boolean(document.getElementById('lamix-add-cdrs')?.checked)
+  };
+  if (!payload.token) { toast('Bearer API Token is required', 'error'); return; }
+  const btn = document.getElementById('lamix-add-submit');
+  if (btn) { btn.disabled = true; btn.textContent = 'Connecting...'; }
+  try {
+    await apiFetch('/api/lamix-connections', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal();
+    toast('Lamix connection added! Click "Test" or "Combine Ranges" next.', 'success');
+    await renderLamixPanels();
+  } catch (err) {
+    toast(err?.message || 'Failed to add Lamix connection', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-bolt"></i> Save & Connect'; }
+  }
+}
+
+function openEditLamixModal(id) {
+  const cn = (window._lamixConnsCache || []).find(x => Number(x.id) === Number(id));
+  if (!cn) { toast('Lamix connection not found', 'error'); return; }
+  openModal(`Edit Lamix — ${escapeHtml(cn.panel_name || '')}`, `
+    <form onsubmit="submitEditLamixConn(event, ${Number(cn.id)})">
+      <div class="form-group">
+        <label class="form-label">Provider / Panel Name *</label>
+        <input id="lamix-edit-name" value="${escapeHtml(cn.panel_name || 'Lamix')}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Lamix Base URL *</label>
+        <input id="lamix-edit-url" value="${escapeHtml(cn.panel_url || 'https://panel.lamix.org')}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Bearer API Token (leave blank to keep existing)</label>
+        <input id="lamix-edit-token" type="password" placeholder="Keep existing token (${escapeHtml(cn.token_masked || '••••')})" autocomplete="off">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-group">
+          <label class="form-label">SMS Pull Interval (sec, min 5s)</label>
+          <input id="lamix-edit-poll" type="number" min="5" max="300" value="${Number(cn.poll_interval_sec) || 10}">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Pool Auto-Sync (min, 0 = Manual)</label>
+          <input id="lamix-edit-sync" type="number" min="0" max="1440" value="${cn.sync_interval_min != null ? Number(cn.sync_interval_min) : 15}">
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin:10px 0 14px 0;font-size:12.5px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-edit-autosync" ${cn.auto_sync_numbers !== false ? 'checked' : ''}>
+          <span>Auto-import new numbers &amp; restore returned numbers</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-edit-reclaim" ${cn.auto_reclaim_numbers !== false ? 'checked' : ''}>
+          <span>Auto-Reclaim missing Lamix numbers from Agent &amp; Client pools (2-pass check)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="lamix-edit-cdrs" ${cn.use_cdrs_fallback !== false ? 'checked' : ''}>
+          <span>Use <code>/api/v1/cdrs</code> for 24h backfill</span>
+        </label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-check"></i> Save Changes</button>
+      </div>
+    </form>
+  `);
+}
+
+async function submitEditLamixConn(event, id) {
+  event.preventDefault();
+  const tok = document.getElementById('lamix-edit-token')?.value.trim();
+  const payload = {
+    panel_name: document.getElementById('lamix-edit-name')?.value.trim(),
+    panel_url: document.getElementById('lamix-edit-url')?.value.trim(),
+    poll_interval_sec: Math.max(5, parseInt(document.getElementById('lamix-edit-poll')?.value, 10) || 10),
+    sync_interval_min: Math.max(0, parseInt(document.getElementById('lamix-edit-sync')?.value, 10) || 0),
+    auto_sync_numbers: Boolean(document.getElementById('lamix-edit-autosync')?.checked),
+    auto_reclaim_numbers: Boolean(document.getElementById('lamix-edit-reclaim')?.checked),
+    use_cdrs_fallback: Boolean(document.getElementById('lamix-edit-cdrs')?.checked),
+    ...(tok ? { token: tok } : {})
+  };
+  try {
+    await apiFetch(`/api/lamix-connections/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    closeModal();
+    toast('Lamix settings saved', 'success');
+    await renderLamixPanels();
+  } catch (err) {
+    toast(err?.message || 'Failed to save Lamix settings', 'error');
+  }
+}
+
+async function testLamixConnNow(id) {
+  toast('Testing Lamix Bearer token & Extended API (/messages + /ranges)...', 'info');
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/test`, { method: 'POST', body: JSON.stringify({}) });
+    if (res && res.success) {
+      toast(res.message || 'Lamix connection verified!', res.extended_api_enabled ? 'success' : 'warning');
+    } else {
+      toast(res?.error || 'Lamix connection test failed', 'error');
+    }
+    await renderLamixPanels();
+  } catch (err) {
+    toast('Test error: ' + (err?.message || 'failed'), 'error');
+  }
+}
+
+async function pullLamixSmsNow(id, backfill = false) {
+  toast(backfill ? 'Pulling last 24h Lamix SMS / CDRs...' : 'Pulling latest Lamix SMS...', 'info');
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/pull-sms`, {
+      method: 'POST',
+      body: JSON.stringify({ backfill: Boolean(backfill), use_cdrs: Boolean(backfill) })
+    });
+    if (res && res.success) {
+      toast(`Lamix ${backfill ? '24h Backfill' : 'Pull'}: +${res.pulled || 0} new SMS (fetched ${res.fetched || 0}, dup ${res.dupSkipped || 0})`, 'success');
+    } else {
+      toast(res?.error || res?.status || 'Lamix SMS pull failed', 'error');
+    }
+    await renderLamixPanels();
+  } catch (err) {
+    toast('Pull error: ' + (err?.message || 'failed'), 'error');
+  }
+}
+
+function openLamixSyncModal(id) {
+  const cn = (window._lamixConnsCache || []).find(x => Number(x.id) === Number(id));
+  if (!cn) { toast('Lamix connection not found', 'error'); return; }
+  openModal(`Sync Lamix Ranges & Numbers — ${escapeHtml(cn.panel_name || '')}`, `
+    <div style="font-size:12.5px;color:#334155;line-height:1.5;margin-bottom:14px;">
+      This pulls your active ranges &amp; assigned numbers from Lamix (<code>/api/v1/ranges</code> + <code>/api/v1/numbers</code>), routes them into your mapped or combined HUMAX ranges, restores any re-added numbers, and checks reclaimed numbers.
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px;margin-bottom:14px;font-size:12.5px;">
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
+        <input type="checkbox" id="lamix-sync-autocreate">
+        <span><b>Auto-create missing HUMAX ranges</b> (starts Agent Rate at <code>$0</code> so you set Agent payout manually; API cost remains Owner-only)</span>
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
+        <input type="checkbox" id="lamix-sync-immediate-reclaim">
+        <span><b>Immediate 1-Pass Reclaim:</b> Withdraw numbers missing from Lamix right now from Agent &amp; Client pools (otherwise waits for 2 consecutive sync misses). <i>All SMS logs &amp; earnings always stay saved.</i></span>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-primary" id="lamix-run-sync-btn" onclick="runLamixInventorySync(${Number(id)})"><i class="fas fa-cloud-arrow-down"></i> Run Pool Sync Now</button>
+    </div>
+  `);
+}
+
+async function runLamixInventorySync(id) {
+  const autoCreate = Boolean(document.getElementById('lamix-sync-autocreate')?.checked);
+  const immediateReclaim = Boolean(document.getElementById('lamix-sync-immediate-reclaim')?.checked);
+  const btn = document.getElementById('lamix-run-sync-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Syncing with Lamix...'; }
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/sync-inventory`, {
+      method: 'POST',
+      body: JSON.stringify({
+        auto_create_unmapped: autoCreate,
+        immediate_reclaim: immediateReclaim,
+        sync_mapping_to_existing: true
+      })
+    });
+    if (res && res.success) {
+      closeModal();
+      toast(`Sync OK: +${res.imported || 0} imported, ${res.restored || 0} restored, ${res.reclaimed || 0} reclaimed from Agent/Client pools`, 'success');
+      await renderLamixPanels();
+    } else {
+      toast(res?.status || res?.error || 'Extended API not available on this Lamix account', 'warning');
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down"></i> Run Pool Sync Now'; }
+    }
+  } catch (err) {
+    toast('Sync error: ' + (err?.message || 'failed'), 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down"></i> Run Pool Sync Now'; }
+  }
+}
+
+window._lamixCombineState = { connId: null, conn: null, humexRanges: [] };
+
+async function openLamixCombineModal(id) {
+  try {
+    const [connsRes, rangesRes] = await Promise.all([
+      apiFetch('/api/lamix-connections'),
+      apiFetch('/api/numbers/sms-ranges')
+    ]);
+    const conns = Array.isArray(connsRes) ? connsRes : (connsRes?.data || []);
+    const conn = conns.find(c => Number(c.id) === Number(id));
+    if (!conn) { toast('Lamix connection not found', 'error'); return; }
+    const humexRanges = Array.isArray(rangesRes) ? rangesRes : (rangesRes?.data || []);
+    window._lamixCombineState = { connId: Number(id), conn, humexRanges };
+
+    const modalEl = document.getElementById('modal');
+    if (modalEl) modalEl.classList.add('modal-xl');
+
+    const cached = Array.isArray(conn.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+    const mappings = conn.range_mappings || {};
+    const humexById = new Map(humexRanges.map(r => [Number(r.id), r]));
+
+    const lamixRowsHtml = cached.length
+      ? cached.map((lr, idx) => {
+          const mapKey = lr.id || `name:${String(lr.name || '').toLowerCase()}`;
+          const mappedTid = mappings[mapKey] ?? (lr.name ? mappings[`name:${String(lr.name).toLowerCase()}`] : null);
+          const mappedRng = mappedTid ? humexById.get(Number(mappedTid)) : null;
+          const ownerUsd = Number(lr.owner_payout_usd || 0);
+          return `
+            <tr class="lamix-comb-row" data-name="${escapeHtml(String(lr.name || '').toLowerCase())}" data-mapped="${mappedRng ? '1' : '0'}">
+              <td><input type="checkbox" class="lamix-comb-chk" value="${escapeHtml(mapKey)}" data-prefix="${escapeHtml(lr.prefix || '')}" data-cost="${ownerUsd}" onchange="zyLamixOnCombSelectionChange()"></td>
+              <td>
+                <b>${escapeHtml(lr.name || 'Unnamed')}</b>
+                <div class="fs-11 text-muted">Prefix: <code>${escapeHtml(lr.prefix || '—')}</code> · ${lr.active === false ? '<span style="color:#dc2626;">Inactive</span>' : '<span style="color:#16a34a;">Active</span>'}</div>
+              </td>
+              <td class="monospace">${Number(lr.numbers || 0).toLocaleString()}</td>
+              <td class="monospace" style="color:#0f766e;font-weight:700;">$${ownerUsd.toFixed(4)} <span class="fs-10 text-muted">(Owner)</span></td>
+              <td>${mappedRng ? `<span class="badge badge-blue">${escapeHtml(mappedRng.range_name || mappedRng.name)}</span>` : `<span class="badge badge-gray">Unmapped</span>`}</td>
+            </tr>
+          `;
+        }).join('')
+      : `<tr><td colspan="5" style="text-align:center;padding:24px;color:#64748b;">No cached Lamix ranges yet. Click <b>"Fetch Ranges from Lamix"</b> below first (requires Extended API enabled).</td></tr>`;
+
+    const existingRangeOpts = humexRanges.map(r => {
+      const rName = r.range_name || r.name || `Range #${r.id}`;
+      const agRate = Number(r.payout ?? r.rate ?? 0);
+      return `<option value="${Number(r.id)}">${escapeHtml(rName)} (${escapeHtml(r.country || '—')} · Agent Rate $${agRate.toFixed(4)})</option>`;
+    }).join('');
+
+    openModal(`Combine & Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `
+      <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start;">
+        <!-- Left: Lamix Sub-Ranges List -->
+        <div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">
+          <div style="background:#f8fafc;padding:10px 12px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <b style="font-size:13px;">Lamix Ranges (${cached.length})</b>
+              <div class="fs-11 text-muted">Check 1, 2, 3, 4, 5+ ranges to combine into 1 HUMAX range</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="zyLamixRefreshRangesInModal(${Number(id)})"><i class="fas fa-rotate"></i> Fetch Ranges</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="zyLamixSelectUnmappedComb()">Select Unmapped</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="zyLamixClearComb()">Clear</button>
+            </div>
+          </div>
+          <div style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">
+            <input type="text" id="lamix-comb-search" class="form-control" placeholder="Search Lamix range name..." oninput="zyLamixFilterCombRows()" style="height:30px;font-size:12px;">
+          </div>
+          <div style="max-height:360px;overflow:auto;">
+            <table class="table" style="margin:0;font-size:12px;">
+              <thead><tr><th style="width:30px;"></th><th>Lamix Range</th><th>Nums</th><th>API Rate (Owner)</th><th>Mapped To</th></tr></thead>
+              <tbody>${lamixRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Target Unified HUMAX Range Form -->
+        <form onsubmit="submitLamixCombineRanges(event, ${Number(id)})" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <b style="font-size:13.5px;color:#1e293b;"><i class="fas fa-object-group" style="color:#2563eb;"></i> Unified HUMAX Target Range</b>
+            <span id="lamix-comb-sel-badge" class="badge badge-blue">0 selected</span>
+          </div>
+
+          <div id="lamix-comb-owner-rate-box" style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:6px;padding:8px 10px;font-size:11.5px;margin-bottom:12px;">
+            <i class="fas fa-lock"></i> Selected Owner API Rate: <b id="lamix-comb-owner-cost-val">—</b> · Agents/Clients will ONLY see your custom Agent Rate below.
+          </div>
+
+          <div style="display:flex;gap:8px;margin-bottom:12px;">
+            <label style="flex:1;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #cbd5e1;padding:7px 9px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;">
+              <input type="radio" name="lamix_comb_mode" value="create" checked onchange="zyLamixToggleCombMode()"> Create 1 New Range
+            </label>
+            <label style="flex:1;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #cbd5e1;padding:7px 9px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;">
+              <input type="radio" name="lamix_comb_mode" value="existing" onchange="zyLamixToggleCombMode()"> Existing Range
+            </label>
+          </div>
+
+          <div id="lamix-comb-existing-box" style="display:none;margin-bottom:12px;">
+            <div class="form-group">
+              <label class="form-label">Select Target HUMAX Range *</label>
+              <select id="lamix-comb-target" style="width:100%;">
+                <option value="">-- Choose Existing Range --</option>
+                ${existingRangeOpts}
+              </select>
+            </div>
+          </div>
+
+          <div id="lamix-comb-create-box">
+            <div class="form-group" style="margin-bottom:8px;">
+              <label class="form-label">Combined HUMAX Range Name *</label>
+              <input id="lamix-comb-new-name" placeholder="e.g. Pakistan_All_Combined">
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Country</label>
+                <input id="lamix-comb-new-country" placeholder="e.g. Pakistan">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Provider Name</label>
+                <input id="lamix-comb-new-provider" value="${escapeHtml(conn.panel_name || 'Lamix')}">
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Prefix (auto or custom)</label>
+                <input id="lamix-comb-new-prefix" placeholder="e.g. 923">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Owner's Custom Agent Rate ($) *</label>
+                <input id="lamix-comb-new-payout" type="number" step="0.0001" min="0" value="0.0100" required>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Payterm</label>
+                <select id="lamix-comb-new-payterm">
+                  <option value="Weekly" selected>Weekly (7/3)</option>
+                  <option value="Monthly30_5">Monthly (30/5)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Max OTP / Day</label>
+                <input id="lamix-comb-new-otplimit" type="number" min="0" value="0">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label class="form-label">Inactivity Days</label>
+                <input id="lamix-comb-new-inactivity" type="number" min="0" max="365" value="0">
+              </div>
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:8px 0 12px 0;cursor:pointer;">
+            <input type="checkbox" id="lamix-comb-apply-existing" checked>
+            <span>Move already-imported numbers &amp; route live SMS into this single range</span>
+          </label>
+
+          <div class="form-actions" style="margin-top:6px;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+            <button type="submit" class="btn btn-primary" id="lamix-comb-submit-btn"><i class="fas fa-check"></i> Combine &amp; Map Selected</button>
+          </div>
+        </form>
+      </div>
+    `);
+    zyLamixToggleCombMode();
+  } catch (err) {
+    toast('Failed to open Combine Ranges: ' + (err?.message || 'error'), 'error');
+  }
+}
+
+function zyLamixToggleCombMode() {
+  const mode = document.querySelector('input[name="lamix_comb_mode"]:checked')?.value || 'create';
+  const createBox = document.getElementById('lamix-comb-create-box');
+  const existBox = document.getElementById('lamix-comb-existing-box');
+  if (createBox) createBox.style.display = mode === 'create' ? '' : 'none';
+  if (existBox) existBox.style.display = mode === 'existing' ? '' : 'none';
+}
+
+function zyLamixFilterCombRows() {
+  const q = (document.getElementById('lamix-comb-search')?.value || '').trim().toLowerCase();
+  document.querySelectorAll('.lamix-comb-row').forEach(row => {
+    const nm = row.getAttribute('data-name') || '';
+    row.style.display = !q || nm.includes(q) ? '' : 'none';
+  });
+}
+
+function zyLamixSelectUnmappedComb() {
+  document.querySelectorAll('.lamix-comb-row').forEach(row => {
+    if (row.style.display === 'none') return;
+    const chk = row.querySelector('.lamix-comb-chk');
+    if (chk && row.getAttribute('data-mapped') === '0') chk.checked = true;
+  });
+  zyLamixOnCombSelectionChange();
+}
+
+function zyLamixClearComb() {
+  document.querySelectorAll('.lamix-comb-chk').forEach(chk => { chk.checked = false; });
+  zyLamixOnCombSelectionChange();
+}
+
+function zyLamixOnCombSelectionChange() {
+  const chks = Array.from(document.querySelectorAll('.lamix-comb-chk:checked'));
+  const badgeEl = document.getElementById('lamix-comb-sel-badge');
+  if (badgeEl) badgeEl.textContent = `${chks.length} selected`;
+  const costs = chks.map(c => Number(c.getAttribute('data-cost') || 0)).filter(v => v > 0);
+  const costEl = document.getElementById('lamix-comb-owner-cost-val');
+  if (costEl) {
+    costEl.textContent = costs.length ? `$${Math.min(...costs).toFixed(4)} – $${Math.max(...costs).toFixed(4)}` : '—';
+  }
+  const pfxEl = document.getElementById('lamix-comb-new-prefix');
+  if (pfxEl && !pfxEl.value.trim() && chks.length) {
+    const firstPfx = chks.map(c => c.getAttribute('data-prefix') || '').find(Boolean);
+    if (firstPfx) pfxEl.value = firstPfx;
+  }
+}
+
+async function zyLamixRefreshRangesInModal(id) {
+  toast('Fetching latest ranges from Lamix...', 'info');
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/test`, { method: 'POST', body: JSON.stringify({}) });
+    if (res && res.extended_api_enabled) {
+      await openLamixCombineModal(id);
+      toast(`Loaded ${res.ranges_count || 0} Lamix ranges`, 'success');
+    } else {
+      toast(res?.message || res?.error || 'Extended API is not enabled on this Lamix account yet', 'warning');
+    }
+  } catch (err) {
+    toast('Failed to fetch Lamix ranges: ' + (err?.message || 'error'), 'error');
+  }
+}
+
+async function submitLamixCombineRanges(event, id) {
+  event.preventDefault();
+  const keys = Array.from(document.querySelectorAll('.lamix-comb-chk:checked')).map(c => c.value).filter(Boolean);
+  if (!keys.length) { toast('Please check at least 1 Lamix range on the left first', 'warning'); return; }
+
+  const mode = document.querySelector('input[name="lamix_comb_mode"]:checked')?.value || 'create';
+  const applyExisting = Boolean(document.getElementById('lamix-comb-apply-existing')?.checked);
+  const payload = {
+    lamix_range_keys: keys,
+    mode,
+    apply_to_existing_numbers: applyExisting
+  };
+
+  if (mode === 'existing') {
+    const tid = Number(document.getElementById('lamix-comb-target')?.value || 0);
+    if (!tid) { toast('Select a target HUMAX range', 'warning'); return; }
+    payload.target_range_id = tid;
+  } else {
+    const rName = document.getElementById('lamix-comb-new-name')?.value.trim();
+    if (!rName) { toast('Enter a Combined HUMAX Range Name', 'warning'); return; }
+    const pt = document.getElementById('lamix-comb-new-payterm')?.value || 'Weekly';
+    const agentRate = Math.max(0, Number(document.getElementById('lamix-comb-new-payout')?.value || 0) || 0);
+    payload.new_range = {
+      range_name: rName,
+      country: document.getElementById('lamix-comb-new-country')?.value.trim() || '',
+      provider: document.getElementById('lamix-comb-new-provider')?.value.trim() || 'Lamix',
+      prefix: document.getElementById('lamix-comb-new-prefix')?.value.trim() || '',
+      payout: agentRate,
+      payterm: pt,
+      payterms: { [pt]: agentRate },
+      otp_limit: parseInt(document.getElementById('lamix-comb-new-otplimit')?.value || '0', 10) || 0,
+      inactivity_days: parseInt(document.getElementById('lamix-comb-new-inactivity')?.value || '0', 10) || 0
+    };
+  }
+
+  const btn = document.getElementById('lamix-comb-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const res = await apiFetch(`/api/lamix-connections/${id}/combine-ranges`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (res && res.success) {
+      toast(`Combined ${res.mapped_count} Lamix range(s) into "${res.target_range?.range_name || 'Target'}" (moved ${res.moved_numbers || 0} numbers)`, 'success');
+      await openLamixCombineModal(id);
+      await renderLamixPanels();
+    } else {
+      toast(res?.error || 'Could not combine ranges', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Combine ranges failed', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Combine & Map Selected'; }
+  }
+}
+
+async function toggleLamixConn(id, active) {
+  try {
+    await apiFetch(`/api/lamix-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+    toast(active ? 'Lamix connection resumed' : 'Lamix connection paused (0% idle load)', 'info');
+    await renderLamixPanels();
+  } catch (err) {
+    toast('Failed to update Lamix connection', 'error');
+  }
+}
+
+async function deleteLamixConn(id, name) {
+  window.openProtectedConnDeleteModal({
+    title: 'Protected Remove: Lamix Connection',
+    label: name || `Lamix Connection #${id}`,
+    endpoint: `/api/lamix-connections/${id}`,
+    onDone: async () => {
+      toast('Lamix connection permanently removed.', 'warning');
+      await renderLamixPanels();
     }
   });
 }
@@ -4662,7 +5327,7 @@ window.zyOwnerRenderBlockedTable = function () {
       { v: cleanNum, h: `<span style="font-family:monospace;font-weight:800;color:#dc2626;background:#fef2f2;padding:3px 7px;border-radius:6px;border:1px solid #fecaca;"><i class="fas fa-ban" style="margin-right:4px;font-size:10.5px;"></i>${escapeHtml(cleanNum)}</span>` },
       { v: n.range_name || '—', h: `<span style="font-weight:700;color:#dc2626;">${escapeHtml(n.range_name || '—')}</span>` },
       { v: n.agent_username || 'Unassigned', h: n.agent_username && n.agent_username !== 'Unassigned' ? `<span class="fw-600">${escapeHtml(n.agent_username)}</span>` : '<span style="color:#94a3b8;">Master Pool</span>' },
-      { v: n.inactivity_days_limit || 0, h: n.inactivity_days_limit ? `<span class="badge badge-red">${n.inactivity_days_limit}d Auto-Block</span>` : (String(n.blocked_reason || '').toLowerCase().includes('provider') ? '<span class="badge badge-red">Provider Verify</span>' : '<span class="badge badge-red">Manual</span>') },
+      { v: n.inactivity_days_limit || 0, h: (n.reclaimed_by_lamix || String(n.blocked_reason || '').toLowerCase().includes('lamix')) ? '<span class="badge badge-red"><i class="fas fa-bolt" style="margin-right:3px;"></i>Lamix Reclaimed</span>' : (n.inactivity_days_limit ? `<span class="badge badge-red">${n.inactivity_days_limit}d Auto-Block</span>` : (String(n.blocked_reason || '').toLowerCase().includes('provider') ? '<span class="badge badge-red">Provider Verify</span>' : '<span class="badge badge-red">Manual</span>')) },
       { v: n.last_sms_at || '', h: `<span style="font-size:11.5px;color:#64748b;">${n.last_sms_at ? escapeHtml(String(n.last_sms_at).slice(0, 16).replace('T', ' ')) : 'No SMS received'}</span>` },
       { v: n.blocked_reason || 'Blocked', h: `<span style="color:#dc2626;font-weight:700;font-size:12px;">${escapeHtml(n.blocked_reason || 'Blocked')}</span>` }
     ];

@@ -2217,6 +2217,18 @@ function sanitizeNumberForRole(numObj, isOwner = false, wnTags = null) {
   if (copy.panel_name && (isWhitenoiseText(copy.panel_name) || tags.has(String(copy.panel_name).trim().toLowerCase()))) {
     copy.panel_name = 'Carrier 2';
   }
+  // Never leak upstream Lamix cost/provider IDs or Owner wholesale cost to Agent or Client
+  delete copy.lamix_cost;
+  delete copy.lamix_payout;
+  delete copy.lamix_range_id;
+  delete copy.lamix_range_name;
+  delete copy.lamix_conn_id;
+  delete copy.lamix_raw_status;
+  delete copy.cost;
+  delete copy.company_cost;
+  delete copy.company_rate;
+  delete copy.buy_rate;
+  delete copy.carrier_rate;
   return copy;
 }
 
@@ -3366,7 +3378,10 @@ function ingestSms({
   conversion_sent = false,
   conversion_at = null,
   has_unique_ext_id = false,
-  require_panel_number = true
+  require_panel_number = true,
+  zero_earning = false,
+  upstream_status = '',
+  custom_range_id = null
 }) {
   try {
     const cleanTo = String(to_number || '').trim();
@@ -3405,6 +3420,9 @@ function ingestSms({
     if (numberRec && numberRec.range_id != null) {
       rng = ranges.find(r => Number(r.id) === Number(numberRec.range_id));
     }
+    if (!rng && custom_range_id != null) {
+      rng = ranges.find(r => Number(r.id) === Number(custom_range_id));
+    }
     // 2. Fallback to range_name
     if (!rng && numberRec && numberRec.range_name) {
       const rn = normalizeRangeNameKey(numberRec.range_name);
@@ -3419,7 +3437,7 @@ function ingestSms({
     const detectedCountry = detectCountry(cleanTo);
     const cleanCustomCountry = cleanSmsMetaVal(customCountry);
     const country = (rng && rng.country) || (numberRec && numberRec.country) || (cleanCustomCountry && cleanCustomCountry !== 'International' ? cleanCustomCountry : '') || detectedCountry;
-    const panelFallbackProvider = (source === 'cr_api' || source === 'login_panel') ? (panel_name || company) : '';
+    const panelFallbackProvider = (source === 'cr_api' || source === 'login_panel' || source === 'lamix_api') ? (panel_name || company) : '';
     const rawProvider = (rng && rng.provider) || (numberRec && numberRec.provider) || customProvider || panelFallbackProvider || '';
     const provider = cleanSmsMetaVal(rawProvider);
     const rawRange = (rng && (rng.range_name || rng.name)) || (numberRec && (numberRec.range_name || numberRec.range)) || cleanSmsMetaVal(customRange);
@@ -3427,33 +3445,35 @@ function ingestSms({
     const rangeLabel = rawRange || fallbackRange;
 
     // ── STAGE C: Precise Ledger Stamping & Rate Calculations ──
-    // 1. Company Rate (Owner buy cost: custom override -> live CR API/panel rate -> number override -> range -> rate card -> custom payout fallback)
+    // 1. Company Rate (Owner buy cost: custom override -> live CR API/Lamix/panel rate -> number override -> range -> rate card -> custom payout fallback)
     let company_rate = 0;
     const parsedCustomCompanyRate = parseRateValue(customCompanyRate);
     const parsedCustomPayout = parseRateValue(customPayout);
-    if (parsedCustomCompanyRate != null && parsedCustomCompanyRate > 0) {
-      company_rate = round6(parsedCustomCompanyRate);
+    if (!zero_earning) {
+      if (parsedCustomCompanyRate != null && parsedCustomCompanyRate > 0) {
+        company_rate = round6(parsedCustomCompanyRate);
+      }
+      if (!company_rate && (source === 'cr_api' || source === 'login_panel' || source === 'lamix_api') && parsedCustomPayout != null && parsedCustomPayout > 0) {
+        company_rate = round6(parsedCustomPayout);
+      }
     }
-    if (!company_rate && (source === 'cr_api' || source === 'login_panel') && parsedCustomPayout != null && parsedCustomPayout > 0) {
-      company_rate = round6(parsedCustomPayout);
-    }
-    if (!company_rate && numberRec) {
+    if (!zero_earning && !company_rate && numberRec) {
       const numCost = parseRateValue(numberRec.company_rate) ?? parseRateValue(numberRec.company_cost) ?? parseRateValue(numberRec.cost) ?? parseRateValue(numberRec.carrier_rate);
       if (numCost != null && numCost > 0) {
         company_rate = round6(numCost);
       }
     }
-    if (!company_rate && rng) {
+    if (!zero_earning && !company_rate && rng) {
       company_rate = round6(getRangeCompanyCost(rng));
     }
-    if (!company_rate) {
+    if (!zero_earning && !company_rate) {
       const rc = rateCard.find(c => c && c.active && (
         (country && c.country && String(c.country).toLowerCase() === String(country).toLowerCase()) ||
         (provider && c.provider && String(c.provider).toLowerCase() === String(provider).toLowerCase())
       ));
       if (rc && rc.buy_rate != null) company_rate = round6(parseRateValue(rc.buy_rate) || 0);
     }
-    if (!company_rate && parsedCustomPayout != null && parsedCustomPayout > 0) {
+    if (!zero_earning && !company_rate && parsedCustomPayout != null && parsedCustomPayout > 0) {
       company_rate = round6(parsedCustomPayout);
     }
 
@@ -3465,21 +3485,23 @@ function ingestSms({
     const payterm = isWnTraffic ? 'Monthly' : migrateLegacyPayterm((numberRec && (numberRec.payterm || numberRec.payterms)) || 'Weekly');
     const ptMeta = getPaytermMeta(payterm);
     let agent_rate = 0;
-    if (customAgentRate !== undefined && customAgentRate !== null && !isNaN(Number(customAgentRate)) && Number(customAgentRate) > 0) {
-      agent_rate = round6(customAgentRate);
-    }
-    if (!agent_rate && numberRec && numberRec.agent_rate != null && Number(numberRec.agent_rate) > 0) {
-      agent_rate = round6(numberRec.agent_rate);
-    }
-    if (!agent_rate && rng) {
-      agent_rate = round6(getRangeAgentRate(rng, payterm));
-    }
-    if (!agent_rate) {
-      const rc = rateCard.find(c => c && c.active && (
-        (country && c.country && String(c.country).toLowerCase() === String(country).toLowerCase()) ||
-        (provider && c.provider && String(c.provider).toLowerCase() === String(provider).toLowerCase())
-      ));
-      if (rc && rc.sell_rate != null) agent_rate = round6(rc.sell_rate);
+    if (!zero_earning) {
+      if (customAgentRate !== undefined && customAgentRate !== null && !isNaN(Number(customAgentRate)) && Number(customAgentRate) > 0) {
+        agent_rate = round6(customAgentRate);
+      }
+      if (!agent_rate && numberRec && numberRec.agent_rate != null && Number(numberRec.agent_rate) > 0) {
+        agent_rate = round6(numberRec.agent_rate);
+      }
+      if (!agent_rate && rng) {
+        agent_rate = round6(getRangeAgentRate(rng, payterm));
+      }
+      if (!agent_rate) {
+        const rc = rateCard.find(c => c && c.active && (
+          (country && c.country && String(c.country).toLowerCase() === String(country).toLowerCase()) ||
+          (provider && c.provider && String(c.provider).toLowerCase() === String(provider).toLowerCase())
+        ));
+        if (rc && rc.sell_rate != null) agent_rate = round6(rc.sell_rate);
+      }
     }
 
     let resolvedAgentId = numberRec && numberRec.agent_id;
@@ -3517,7 +3539,7 @@ function ingestSms({
       : null;
     let client_rate = 0;
     let client_rate_pkr = 0;
-    if (hasClient) {
+    if (hasClient && !zero_earning) {
       const hasExplicitNumUsd = numberRec && (numberRec.client_rate != null || numberRec.client_payout != null) && Number(numberRec.client_rate ?? numberRec.client_payout) > 0;
       const numFromAcr = numberRec && numberRec.rate_source === 'agent_client_rates';
       if (hasExplicitNumUsd && !numFromAcr) {
@@ -3554,10 +3576,10 @@ function ingestSms({
 
     // 4. STRICT 3-TIER LEDGER AMOUNTS (Owner -> Agent -> Client)
     // Invariant: company_rate === owner_amount + agent_amount + client_amount
-    const client_amount = hasClient ? round6(client_rate) : 0;
-    const client_amount_pkr = hasClient ? round2(client_rate_pkr) : 0;
-    const agent_amount = hasAgent ? (hasClient ? round6(agent_rate - client_rate) : round6(agent_rate)) : 0;
-    const owner_amount = hasAgent ? Math.max(0, round6(company_rate - agent_rate)) : round6(company_rate);
+    const client_amount = (!zero_earning && hasClient) ? round6(client_rate) : 0;
+    const client_amount_pkr = (!zero_earning && hasClient) ? round2(client_rate_pkr) : 0;
+    const agent_amount = (!zero_earning && hasAgent) ? (hasClient ? round6(agent_rate - client_rate) : round6(agent_rate)) : 0;
+    const owner_amount = zero_earning ? 0 : (hasAgent ? Math.max(0, round6(company_rate - agent_rate)) : round6(company_rate));
 
     const finalTimestamp = (source === 'whitenoise' ? parseWhitenoiseTimestamp(timestamp) : null) || normalizeIsoTimestamp(timestamp);
     const datePart = finalTimestamp.slice(0, 10);
@@ -3603,8 +3625,8 @@ function ingestSms({
       range_id: rng ? rng.id : null,
       app: appName,
       type: smsType,
-      status: 'delivered',
-      cause: 'Success',
+      status: zero_earning ? 'unpaid' : 'delivered',
+      cause: zero_earning ? (upstream_status ? `Zero Earning (${upstream_status})` : 'Zero Earning') : 'Success',
       currency: (rng && rng.currency) || cleanSmsMetaVal(customCurrency) || 'USD',
       company_rate: company_rate,
       agent_rate: agent_rate,
@@ -3702,7 +3724,7 @@ function ingestSms({
       if (owner_amount > 0) {
         const oIdx = allUsers.findIndex(u => u && (
           (u.role || '').toLowerCase() === 'owner' ||
-          String(u.username || '').toLowerCase() === 'kamran_bhatti'
+          String(u.username || '').toLowerCase() === 'humax#sms'
         ));
         if (oIdx !== -1) {
           const curBal = Number(allUsers[oIdx].balance || 0);
@@ -5065,6 +5087,781 @@ setInterval(async () => {
     console.error('CR API poller loop error:', e);
   }
 }, 2500);
+
+// ── Lamix REST API v1 Adapter (Bearer Auth · Extended Sync · Combine Ranges · Safe Reclaim) ──
+const lamixSmsInFlight = new Set();
+const lamixSyncInFlight = new Set();
+const lamixBackoff = new Map(); // key: `${connId}:${kind}` -> { errors, nextAllowedAt }
+const lamixEndpointThrottle = new Map(); // key: `${connId}:${endpointKey}` -> { nextAllowedAt, timestamps: number[] }
+const LAMIX_NON_EARNING_STATUSES = new Set([
+  'inactive', 'cli_blocked', 'cli_limit', 'range_limit',
+  'number_daily', 'number_weekly',
+  'sender_limit_reached', 'number_limit_reached', 'range_limit_reached'
+]);
+
+function sleepMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+}
+
+function getLamixThrottleKey(connId, endpointKey) {
+  return `${Number(connId) || 0}:${String(endpointKey || 'default')}`;
+}
+
+async function waitLamixEndpointBudget(connId, endpointKey) {
+  const key = getLamixThrottleKey(connId, endpointKey);
+  const now = Date.now();
+  let st = lamixEndpointThrottle.get(key);
+  if (!st) {
+    st = { nextAllowedAt: 0, timestamps: [] };
+    lamixEndpointThrottle.set(key, st);
+  }
+  st.timestamps = st.timestamps.filter(ts => now - ts < 60000);
+  // Respect Lamix per-endpoint limit: 1 req/sec & <= 40 req/min (cap at 36/min safety margin)
+  let waitUntil = Math.max(now, st.nextAllowedAt || 0);
+  if (st.timestamps.length >= 36) {
+    const oldest = st.timestamps[0];
+    waitUntil = Math.max(waitUntil, oldest + 60500);
+  }
+  const waitDuration = waitUntil - Date.now();
+  if (waitDuration > 0) {
+    await sleepMs(waitDuration);
+  }
+  const firedAt = Date.now();
+  st.timestamps = st.timestamps.filter(ts => firedAt - ts < 60000);
+  st.timestamps.push(firedAt);
+  st.nextAllowedAt = firedAt + 1100; // >= 1.1s between consecutive hits on same endpoint
+}
+
+function noteLamix429(connId, endpointKey, retryAfterSeconds) {
+  const sec = Math.max(2, Math.min(300, Number(retryAfterSeconds) || 30));
+  const until = Date.now() + sec * 1000;
+  const key = getLamixThrottleKey(connId, endpointKey);
+  const st = lamixEndpointThrottle.get(key) || { nextAllowedAt: 0, timestamps: [] };
+  st.nextAllowedAt = Math.max(st.nextAllowedAt || 0, until);
+  lamixEndpointThrottle.set(key, st);
+  return sec;
+}
+
+async function fetchLamixApi(conn, apiPath, endpointKey = 'messages', queryObj = {}, opts = {}) {
+  const baseUrl = assertSafeExternalUrl(conn.panel_url || 'https://panel.lamix.org', 'Lamix Panel URL').replace(/\/+$/, '');
+  const cleanToken = String(conn.token || '').trim();
+  if (!cleanToken) throw new Error('Lamix API token is missing');
+
+  await waitLamixEndpointBudget(conn.id, endpointKey);
+
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(queryObj || {})) {
+    if (v !== undefined && v !== null && String(v) !== '') {
+      qs.set(k, String(v));
+    }
+  }
+  const qStr = qs.toString();
+  const fullUrl = `${baseUrl}${apiPath}${qStr ? '?' + qStr : ''}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), Number(opts.timeoutMs) || 25000);
+  let resp;
+  let bodyText = '';
+  try {
+    resp = await fetch(fullUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'Authorization': `Bearer ${cleanToken}`,
+        'Accept': 'application/json',
+        'User-Agent': 'HUMEX-SMS/1.0'
+      }
+    });
+    bodyText = await resp.text();
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  let data = null;
+  try {
+    data = bodyText ? JSON.parse(bodyText) : {};
+  } catch (_) {
+    data = null;
+  }
+
+  if (resp.status === 429) {
+    const hdrRetry = Number(resp.headers.get('retry-after') || 0);
+    const bodyRetry = Number((data && data.retryAfterSeconds) || 0);
+    const waitSec = noteLamix429(conn.id, endpointKey, bodyRetry || hdrRetry || 30);
+    const err = new Error(`Lamix rate_limited (retry in ${waitSec}s)`);
+    err.code = 'rate_limited';
+    err.status = 429;
+    err.retryAfterSeconds = waitSec;
+    throw err;
+  }
+
+  if (!resp.ok) {
+    const code = (data && data.error) ? String(data.error) : `http_${resp.status}`;
+    const err = new Error(
+      code === 'invalid_token' || code === 'missing_token'
+        ? `Lamix token rejected (${code})`
+        : code === 'extended_api_disabled' || code === 'module_disabled'
+          ? `Lamix Extended API disabled (${code})`
+          : `Lamix API error (${resp.status}: ${code})`
+    );
+    err.code = code;
+    err.status = resp.status;
+    err.isExtendedDisabled = (resp.status === 403 && (code === 'extended_api_disabled' || code === 'module_disabled'));
+    throw err;
+  }
+
+  return data || {};
+}
+
+function getLamixRangePrimaryOwnerRate(lamixRng) {
+  if (!lamixRng || !Array.isArray(lamixRng.rates) || !lamixRng.rates.length) return 0;
+  // Prefer Weekly (7d) or highest non-zero payoutRate for Owner buy-rate display (never exposed to Agent/Client)
+  const weekly = lamixRng.rates.find(r => Number(r?.invoiceCycleDays) === 7 && Number(r?.payoutRate) > 0);
+  if (weekly) return round6(Number(weekly.payoutRate));
+  const positive = lamixRng.rates
+    .map(r => Number(r?.payoutRate || 0))
+    .filter(v => Number.isFinite(v) && v > 0);
+  if (!positive.length) return 0;
+  return round6(Math.max(...positive));
+}
+
+function resolveLamixTargetRange(conn, { lamixRangeId = '', lamixRangeName = '', digits = '' } = {}, rangesList = null) {
+  const ranges = Array.isArray(rangesList) ? rangesList : (readDb('sms_ranges') || []);
+  const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+
+  // 1. Explicit Many-to-1 Combine / Range Mapping by Lamix range UUID or name
+  const idKey = lamixRangeId ? String(lamixRangeId).trim() : '';
+  const nameRaw = lamixRangeName ? String(lamixRangeName).trim() : '';
+  const nameMapKey = nameRaw ? `name:${nameRaw.toLowerCase()}` : '';
+  const mappedId = (idKey && mappings[idKey] != null)
+    ? Number(mappings[idKey])
+    : ((nameMapKey && mappings[nameMapKey] != null) ? Number(mappings[nameMapKey]) : null);
+  if (mappedId && Number.isFinite(mappedId)) {
+    const byMap = ranges.find(r => r && Number(r.id) === mappedId);
+    if (byMap) return byMap;
+  }
+
+  // 2. Exact normalized HUMAX range name match
+  if (nameRaw) {
+    const nk = normalizeRangeNameKey(nameRaw);
+    const byName = ranges.find(r => r && (normalizeRangeNameKey(r.range_name) === nk || normalizeRangeNameKey(r.name) === nk));
+    if (byName) return byName;
+  }
+
+  // 3. Unique longest-prefix match ONLY if unambiguously 1 active range owns that prefix
+  const cleanDigits = String(digits || '').replace(/\D/g, '');
+  if (cleanDigits) {
+    let bestLen = 0;
+    let matches = [];
+    for (const r of ranges) {
+      if (!r || r.active === false) continue;
+      const pfx = String(r.prefix || r.dial_code || '').replace(/\D/g, '');
+      if (pfx && cleanDigits.startsWith(pfx)) {
+        if (pfx.length > bestLen) {
+          bestLen = pfx.length;
+          matches = [r];
+        } else if (pfx.length === bestLen) {
+          matches.push(r);
+        }
+      }
+    }
+    if (matches.length === 1) return matches[0];
+  }
+
+  return null;
+}
+
+async function pollSingleLamixMessages(connId, force = false, options = {}) {
+  const conns = readDb('lamix_connections') || [];
+  const conn = conns.find(c => Number(c.id) === Number(connId));
+  if (!conn || (!force && !conn.active)) return { pulled: 0 };
+  if (lamixSmsInFlight.has(Number(connId))) return { pulled: 0 };
+
+  const boKey = `${connId}:sms`;
+  if (!force) {
+    const bo = lamixBackoff.get(boKey);
+    if (bo && Date.now() < bo.nextAllowedAt) return { pulled: 0 };
+  }
+
+  lamixSmsInFlight.add(Number(connId));
+  const useCdrs = Boolean(options.useCdrs) || (Boolean(conn.use_cdrs_fallback) && conn.extended_api_enabled === true && Boolean(options.backfill));
+  const lookbackHours = options.backfill ? 24 : 2;
+  const fromIso = options.fromIso || (conn.last_sms_cursor_iso && !options.backfill
+    ? new Date(Math.max(Date.now() - 48 * 3600000, Date.parse(conn.last_sms_cursor_iso) - 5 * 60000)).toISOString()
+    : new Date(Date.now() - lookbackHours * 3600000).toISOString());
+
+  let fetched = 0;
+  let pulled = 0;
+  let dupSkipped = 0;
+  let unregisteredSkipped = 0;
+  let zeroEarningCount = 0;
+  let newestMsgTs = conn.last_sms_cursor_iso || '';
+  let lastStatus = '';
+  const pulledAt = new Date().toISOString();
+
+  try {
+    let payload = null;
+    let usedEndpoint = 'messages';
+    if (useCdrs) {
+      try {
+        payload = await fetchLamixApi(conn, '/api/v1/cdrs', 'cdrs', { from: fromIso, limit: 500 });
+        usedEndpoint = 'cdrs';
+      } catch (cdrErr) {
+        if (!cdrErr.isExtendedDisabled) throw cdrErr;
+      }
+    }
+    if (!payload) {
+      payload = await fetchLamixApi(conn, '/api/v1/messages', 'messages', {
+        from: fromIso,
+        limit: 1000
+      });
+      usedEndpoint = 'messages';
+    }
+
+    const records = Array.isArray(payload.records) ? payload.records : [];
+    fetched = records.length;
+    const ranges = readDb('sms_ranges') || [];
+    const batchOccMap = new Map();
+
+    // Process oldest -> newest so newest appears at top of sms_log
+    const ordered = [...records].sort((a, b) => Date.parse(a?.time || '') - Date.parse(b?.time || ''));
+    for (const row of ordered) {
+      if (!row) continue;
+      const num = String(row.number || '').trim();
+      const msg = String(row.content || '').trim();
+      const cli = String(row.cli || '').trim();
+      const rowTime = String(row.time || '').trim();
+      const rowRange = String(row.range || '').trim();
+      const rowStatus = String(row.status || 'pending').trim().toLowerCase();
+      if (!num || !msg) continue;
+
+      if (rowTime && (!newestMsgTs || Date.parse(rowTime) > Date.parse(newestMsgTs))) {
+        newestMsgTs = rowTime;
+      }
+
+      const normNum = normalizePhoneKey(num);
+      const normMsg = normalizeMsgKey(msg);
+      const occKey = `${rowTime}|${normNum}|${cli}|${normMsg}`;
+      const occ = batchOccMap.get(occKey) || 0;
+      batchOccMap.set(occKey, occ + 1);
+
+      const smsId = occ === 0
+        ? `lamix-${conn.id}-${md5(`${rowTime}|${normNum}|${cli}|${normMsg}`).slice(0, 16)}`
+        : `lamix-${conn.id}-${md5(`${rowTime}|${normNum}|${cli}|${normMsg}|#${occ}`).slice(0, 16)}`;
+
+      const isEarningStatus = rowStatus === 'pending' || rowStatus === 'cleared';
+      if (!isEarningStatus) zeroEarningCount++;
+
+      const apiOwnerPayout = isEarningStatus ? (parseRateValue(row.payout) ?? 0) : 0;
+      const targetRng = resolveLamixTargetRange(conn, { lamixRangeName: rowRange, digits: normNum }, ranges);
+
+      // Owner-only API rate passes as `payout` -> company_rate. Agent rate comes strictly from Owner's target range.
+      const ingestRes = ingestSms({
+        sender: cli,
+        to_number: num,
+        message: msg,
+        sms_id: smsId,
+        company: conn.panel_name || 'Lamix',
+        provider: conn.panel_name || 'Lamix',
+        range: targetRng ? (targetRng.range_name || targetRng.name) : rowRange,
+        custom_range_id: targetRng ? targetRng.id : null,
+        currency: String(row.currency || (targetRng && targetRng.currency) || 'USD'),
+        source: 'lamix_api',
+        panel_id: conn.id,
+        panel_name: conn.panel_name || 'Lamix',
+        timestamp: rowTime || null,
+        payout: apiOwnerPayout,
+        has_unique_ext_id: occ > 0,
+        zero_earning: !isEarningStatus,
+        upstream_status: rowStatus
+      });
+
+      if (ingestRes && ingestRes.logged) {
+        pulled++;
+      } else if (ingestRes && ingestRes.duplicate) {
+        dupSkipped++;
+      } else if (ingestRes && ingestRes.skipped_unregistered) {
+        unregisteredSkipped++;
+      }
+    }
+
+    const parts = [];
+    if (fetched > 0) parts.push(`${usedEndpoint}: ${fetched}`);
+    if (unregisteredSkipped > 0) parts.push(`${unregisteredSkipped} not in panel`);
+    if (dupSkipped > 0) parts.push(`${dupSkipped} dup`);
+    if (zeroEarningCount > 0) parts.push(`${zeroEarningCount} $0`);
+    const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+    lastStatus = pulled > 0
+      ? `OK — +${pulled} new${suffix}`
+      : `Active — Up to date${suffix}`;
+    lamixBackoff.delete(boKey);
+  } catch (err) {
+    lastStatus = `Error — ${String(err.message || err).slice(0, 180)}`;
+    const prev = lamixBackoff.get(boKey) || { errors: 0, nextAllowedAt: 0 };
+    const errs = Math.min(prev.errors + 1, 5);
+    const delaySec = err.status === 429 && err.retryAfterSeconds
+      ? Number(err.retryAfterSeconds)
+      : Math.min(60, Math.max(5, parseInt(conn.poll_interval_sec, 10) || 10) * Math.pow(2, errs - 1));
+    lamixBackoff.set(boKey, { errors: errs, nextAllowedAt: Date.now() + delaySec * 1000 });
+  } finally {
+    lamixSmsInFlight.delete(Number(connId));
+  }
+
+  const freshConns = readDb('lamix_connections') || [];
+  const idx = freshConns.findIndex(c => Number(c.id) === Number(connId));
+  if (idx !== -1) {
+    freshConns[idx] = {
+      ...freshConns[idx],
+      last_sms_pulled_at: pulledAt,
+      last_sms_status: lastStatus,
+      last_sms_fetched: fetched,
+      last_sms_new: pulled,
+      last_sms_cursor_iso: newestMsgTs || freshConns[idx].last_sms_cursor_iso || '',
+      total_sms_pulled: Number(freshConns[idx].total_sms_pulled || 0) + pulled
+    };
+    writeDb('lamix_connections', freshConns);
+  }
+  return { pulled, fetched, dupSkipped, unregisteredSkipped, status: lastStatus };
+}
+
+async function syncLamixExtendedInventory(connId, options = {}) {
+  const conns = readDb('lamix_connections') || [];
+  const conn = conns.find(c => Number(c.id) === Number(connId));
+  if (!conn) throw new Error('Lamix connection not found');
+  if (lamixSyncInFlight.has(Number(connId))) {
+    return { skipped: true, reason: 'Sync already in progress' };
+  }
+  lamixSyncInFlight.add(Number(connId));
+
+  const immediateReclaim = Boolean(options.immediateReclaim);
+  const autoCreateUnmapped = Boolean(options.autoCreateUnmapped);
+  const syncMappingToExisting = options.syncMappingToExisting !== false;
+  const nowIso = new Date().toISOString();
+
+  let rangesFetched = 0;
+  let numbersFetched = 0;
+  let numbersImported = 0;
+  let numbersUpdated = 0;
+  let numbersUnmappedSkipped = 0;
+  let numbersRestored = 0;
+  let numbersReclaimed = 0;
+  let completedFullSync = false;
+  let extendedEnabled = conn.extended_api_enabled;
+  let cachedRanges = Array.isArray(conn.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  let updatedMissTracker = { ...(conn.reclaim_miss_tracker || {}) };
+  let lastStatus = '';
+
+  try {
+    // Step 1: Fetch /api/v1/ranges (detects Extended API availability + Owner payoutRates)
+    let rangesRes;
+    try {
+      rangesRes = await fetchLamixApi(conn, '/api/v1/ranges', 'ranges', {});
+      extendedEnabled = true;
+    } catch (rngErr) {
+      if (rngErr.isExtendedDisabled) {
+        extendedEnabled = false;
+        lastStatus = 'Extended API Disabled (Messages-Only Mode)';
+        const freshConns = readDb('lamix_connections') || [];
+        const idx = freshConns.findIndex(c => Number(c.id) === Number(connId));
+        if (idx !== -1) {
+          freshConns[idx] = {
+            ...freshConns[idx],
+            extended_api_enabled: false,
+            last_inventory_sync_at: nowIso,
+            last_inventory_status: lastStatus
+          };
+          writeDb('lamix_connections', freshConns);
+        }
+        return { success: false, extended_api_enabled: false, status: lastStatus };
+      }
+      throw rngErr;
+    }
+
+    const lamixRanges = Array.isArray(rangesRes.ranges) ? rangesRes.ranges : [];
+    rangesFetched = lamixRanges.length;
+    const lamixRangeById = new Map();
+    const lamixRangeByName = new Map();
+    cachedRanges = lamixRanges.map(r => {
+      const ownerPayout = getLamixRangePrimaryOwnerRate(r);
+      const item = {
+        id: String(r.id || ''),
+        name: String(r.name || ''),
+        prefix: String(r.prefix || ''),
+        currency: String(r.currency || 'USD'),
+        active: r.active !== false,
+        numbers: Number(r.numbers || 0),
+        unassignedNumbers: r.unassignedNumbers != null ? Number(r.unassignedNumbers) : null,
+        owner_payout_usd: ownerPayout,
+        rates: Array.isArray(r.rates) ? r.rates : [],
+        fetched_at: nowIso
+      };
+      if (item.id) lamixRangeById.set(item.id, item);
+      if (item.name) lamixRangeByName.set(item.name.toLowerCase(), item);
+      return item;
+    });
+
+    // Step 2: Keyset-paginate /api/v1/numbers?limit=500&after=... cleanly paced
+    const liveNumbers = [];
+    let afterCursor = null;
+    let safetyPages = 0;
+    while (safetyPages < 200) {
+      safetyPages++;
+      const numRes = await fetchLamixApi(conn, '/api/v1/numbers', 'numbers', {
+        limit: 500,
+        ...(afterCursor ? { after: afterCursor } : {})
+      });
+      const batch = Array.isArray(numRes.records) ? numRes.records : [];
+      for (const rec of batch) liveNumbers.push(rec);
+      const nextCur = numRes.nextCursor || null;
+      if (!nextCur || batch.length === 0) {
+        completedFullSync = true;
+        break;
+      }
+      afterCursor = nextCur;
+    }
+    numbersFetched = liveNumbers.length;
+
+    // Step 3: Import & Update numbers in HUMAX SMS respecting Many-to-1 mappings & Owner-only API rates
+    const humexRanges = readDb('sms_ranges') || [];
+    const numbers = readDb('numbers') || [];
+    const numByDigits = new Map();
+    for (const n of numbers) {
+      if (!n || !n.number) continue;
+      const dg = normalizePhoneDigits(n.number);
+      if (dg && !numByDigits.has(dg)) numByDigits.set(dg, n);
+    }
+
+    const updatedConnMappings = { ...(conn.range_mappings || {}) };
+    const liveDigitsSet = new Set();
+    let maxNumId = numbers.reduce((mx, x) => Math.max(mx, Number(x?.id) || 0), 0);
+    let numbersMutated = false;
+
+    for (const ln of liveNumbers) {
+      if (!ln || !ln.number) continue;
+      const rawNum = String(ln.number).trim();
+      const dg = normalizePhoneDigits(rawNum);
+      if (!dg) continue;
+      liveDigitsSet.add(dg);
+
+      const lrId = String(ln.rangeId || '').trim();
+      const lrName = String(ln.range || '').trim();
+      const lrInfo = (lrId && lamixRangeById.get(lrId)) || (lrName && lamixRangeByName.get(lrName.toLowerCase())) || null;
+      const lamixOwnerCost = (lrInfo && Number(lrInfo.owner_payout_usd) > 0)
+        ? Number(lrInfo.owner_payout_usd)
+        : (parseRateValue(ln.payoutRate) || 0);
+
+      let targetRng = resolveLamixTargetRange(
+        { ...conn, range_mappings: updatedConnMappings },
+        { lamixRangeId: lrId, lamixRangeName: lrName, digits: dg },
+        humexRanges
+      );
+
+      // Auto-create HUMAX range ONLY if explicitly requested; Agent rate starts at 0 (Owner sets Agent rate separately!)
+      if (!targetRng && autoCreateUnmapped && lrName) {
+        const cleanName = lrName.replace(/\s+/g, ' ').trim();
+        const dup = findDuplicateSmsRange(cleanName, null, humexRanges);
+        if (dup) {
+          targetRng = dup;
+        } else {
+          const prefixVal = (lrInfo && lrInfo.prefix) ? String(lrInfo.prefix) : '';
+          const detCountry = detectCountry(rawNum);
+          const ptMeta = getPaytermMeta('Weekly');
+          targetRng = {
+            id: nextId(humexRanges, 'sms_ranges'),
+            range_name: cleanName,
+            name: cleanName,
+            country: detCountry && detCountry !== 'International' ? detCountry : '',
+            provider: conn.panel_name || 'Lamix',
+            prefix: prefixVal,
+            cost: lamixOwnerCost,
+            company_cost: lamixOwnerCost,
+            payout: 0, // Strict rule: Owner sets Agent rate separately!
+            payterm: ptMeta.key,
+            active_payterms: [ptMeta.key],
+            payterms: { [ptMeta.key]: 0 },
+            payout_schedule: ptMeta.schedule,
+            cycle_days: ptMeta.cycle_days,
+            hold_days: ptMeta.hold_days,
+            otp_limit: 0,
+            inactivity_days: 0,
+            active: lrInfo ? lrInfo.active !== false : true,
+            range_status: (lrInfo && lrInfo.active === false) ? 'blocked' : 'active',
+            status: (lrInfo && lrInfo.active === false) ? 'blocked' : 'active',
+            lamix_conn_id: Number(conn.id),
+            lamix_source_ranges: lrId ? [{ id: lrId, name: lrName, prefix: prefixVal }] : [],
+            created: nowIso
+          };
+          humexRanges.unshift(targetRng);
+          writeDb('sms_ranges', humexRanges);
+        }
+        if (lrId && targetRng) updatedConnMappings[lrId] = targetRng.id;
+      }
+
+      if (!targetRng) {
+        numbersUnmappedSkipped++;
+        continue;
+      }
+
+      const existingNum = numByDigits.get(dg);
+      const targetPt = targetRng.payterm || 'Weekly';
+      const ownerConfiguredAgentRate = getRangeAgentRate(targetRng, targetPt) || 0;
+
+      if (!existingNum) {
+        maxNumId++;
+        const formattedNum = rawNum.startsWith('+') ? rawNum : dg;
+        const newEntry = {
+          id: maxNumId,
+          number: formattedNum,
+          country: targetRng.country || detectCountry(formattedNum) || 'International',
+          provider: targetRng.provider || conn.panel_name || 'Lamix',
+          range_id: targetRng.id,
+          range_name: targetRng.range_name || targetRng.name,
+          prefix: targetRng.prefix || (lrInfo && lrInfo.prefix) || '',
+          cost: lamixOwnerCost,
+          company_cost: lamixOwnerCost,
+          payout: ownerConfiguredAgentRate,
+          agent_rate: ownerConfiguredAgentRate,
+          payterm: targetPt,
+          otp_limit: Number(targetRng.otp_limit || 0),
+          currency: targetRng.currency || 'USD',
+          status: 'active',
+          agent_id: null,
+          client_id: null,
+          user: '',
+          lamix_conn_id: Number(conn.id),
+          lamix_range_id: lrId,
+          lamix_range_name: lrName,
+          lamix_cost: lamixOwnerCost,
+          lamix_raw_status: String(ln.status || 'active'),
+          created: nowIso,
+          created_at: nowIso
+        };
+        numbers.push(newEntry);
+        numByDigits.set(dg, newEntry);
+        numbersImported++;
+        numbersMutated = true;
+      } else {
+        let touched = false;
+        if (Number(existingNum.lamix_conn_id) !== Number(conn.id)) {
+          existingNum.lamix_conn_id = Number(conn.id);
+          touched = true;
+        }
+        if (lrId && existingNum.lamix_range_id !== lrId) {
+          existingNum.lamix_range_id = lrId;
+          existingNum.lamix_range_name = lrName;
+          touched = true;
+        }
+        if (lamixOwnerCost > 0 && Number(existingNum.lamix_cost || 0) !== lamixOwnerCost) {
+          existingNum.lamix_cost = lamixOwnerCost;
+          existingNum.cost = lamixOwnerCost;
+          existingNum.company_cost = lamixOwnerCost;
+          touched = true;
+        }
+        // If previously reclaimed by Lamix and now back on Lamix -> restore to Owner Free Pool cleanly
+        if (existingNum.reclaimed_by_lamix) {
+          existingNum.reclaimed_by_lamix = false;
+          existingNum.reclaimed_at = null;
+          existingNum.inactivity_flagged = false;
+          existingNum.blocked_at = null;
+          existingNum.blocked_reason = '';
+          existingNum.status = (existingNum.agent_id || existingNum.client_id) ? 'assigned' : 'active';
+          existingNum.updated_at = nowIso;
+          numbersRestored++;
+          touched = true;
+        }
+        if (syncMappingToExisting && Number(existingNum.range_id) !== Number(targetRng.id)) {
+          existingNum.range_id = targetRng.id;
+          existingNum.range_name = targetRng.range_name || targetRng.name;
+          if (!existingNum.agent_id && !existingNum.client_id) {
+            existingNum.payout = ownerConfiguredAgentRate;
+            existingNum.agent_rate = ownerConfiguredAgentRate;
+            existingNum.payterm = targetPt;
+          }
+          touched = true;
+        }
+        if (touched) {
+          numbersUpdated++;
+          numbersMutated = true;
+        }
+      }
+      // Number confirmed alive on Lamix -> clear any previous reclaim miss streak
+      if (updatedMissTracker[dg]) delete updatedMissTracker[dg];
+    }
+
+    // Step 4: Safe Reclaim Check ONLY on complete non-truncated sync
+    // Strict Rule: Withdraw ONLY from Client & Agent pools, preserve ALL SMS history & payouts!
+    const reclaimedSummary = [];
+    if (completedFullSync && conn.auto_reclaim_numbers !== false) {
+      const missThreshold = immediateReclaim ? 1 : 2;
+      for (const n of numbers) {
+        if (!n || Number(n.lamix_conn_id) !== Number(conn.id)) continue;
+        if (n.reclaimed_by_lamix || String(n.status || '').toLowerCase() === 'blocked') continue;
+        const dg = normalizePhoneDigits(n.number);
+        if (!dg) continue;
+        if (liveDigitsSet.has(dg)) {
+          delete updatedMissTracker[dg];
+          continue;
+        }
+        const missCount = (Number(updatedMissTracker[dg]) || 0) + 1;
+        updatedMissTracker[dg] = missCount;
+        if (missCount >= missThreshold) {
+          const prevAgId = n.agent_id || null;
+          const prevAgName = n.agent_username || n.agent_name || '';
+          const prevClId = n.client_id || null;
+          const prevClName = n.client_username || n.client_name || '';
+
+          n.reclaimed_from_agent_id = prevAgId;
+          n.reclaimed_from_agent_username = prevAgName;
+          n.reclaimed_from_client_id = prevClId;
+          n.reclaimed_from_client_username = prevClName;
+
+          // Withdraw from Agent & Client pools while keeping sms_log history 100% untouched
+          n.agent_id = null;
+          n.agent_name = '';
+          n.agent_username = '';
+          n.client_id = null;
+          n.client_name = '';
+          n.client_username = '';
+          n.user = '';
+          n.return_pending = false;
+          n.return_request_id = null;
+
+          n.status = 'blocked';
+          n.inactivity_flagged = true;
+          n.reclaimed_by_lamix = true;
+          n.reclaimed_at = nowIso;
+          n.blocked_at = nowIso;
+          n.blocked_reason = 'Reclaimed by Lamix Provider';
+          n.updated_at = nowIso;
+
+          delete updatedMissTracker[dg];
+          numbersReclaimed++;
+          numbersMutated = true;
+          reclaimedSummary.push({ number: n.number, prevAgent: prevAgName, prevClient: prevClName });
+        }
+      }
+    }
+
+    if (numbersMutated) {
+      writeDb('numbers', numbers, { actor: 'Lamix Sync', action: 'lamix_sync' });
+    }
+
+    if (numbersReclaimed > 0) {
+      logAudit('System', 'Lamix Reclaim Sync', `Reclaimed ${numbersReclaimed} number(s) removed by Lamix (withdrawn from Agent/Client pools; SMS history preserved).`, 'Lamix API');
+      try {
+        sendInstantNotification({
+          recipient_role: 'owner',
+          title: `Lamix Reclaimed ${numbersReclaimed} Number(s)`,
+          message: `${numbersReclaimed} unused number(s) were returned by Lamix and safely withdrawn from Agent/Client pools (all SMS & payout history preserved).`,
+          type: 'warning',
+          category: 'numbers',
+          actor_role: 'System',
+          actor_name: 'Lamix Sync'
+        });
+      } catch (_) {}
+    }
+
+    // Update cached Owner cost on mapped HUMAX ranges where needed (never touches Agent payout!)
+    let rangesMutated = false;
+    for (const [key, humexId] of Object.entries(updatedConnMappings)) {
+      const lr = lamixRangeById.get(key) || (key.startsWith('name:') ? lamixRangeByName.get(key.slice(5)) : null);
+      if (!lr) continue;
+      const hIdx = humexRanges.findIndex(r => Number(r.id) === Number(humexId));
+      if (hIdx !== -1 && lr.owner_payout_usd > 0) {
+        if (Number(humexRanges[hIdx].cost || 0) !== lr.owner_payout_usd) {
+          humexRanges[hIdx].cost = lr.owner_payout_usd;
+          humexRanges[hIdx].company_cost = lr.owner_payout_usd;
+          rangesMutated = true;
+        }
+      }
+    }
+    if (rangesMutated) writeDb('sms_ranges', humexRanges);
+
+    lastStatus = `Synced (${rangesFetched} ranges, ${numbersFetched} held · +${numbersImported} added, ${numbersReclaimed} reclaimed${numbersUnmappedSkipped ? `, ${numbersUnmappedSkipped} unmapped` : ''})`;
+
+    const freshConns = readDb('lamix_connections') || [];
+    const idx = freshConns.findIndex(c => Number(c.id) === Number(connId));
+    if (idx !== -1) {
+      freshConns[idx] = {
+        ...freshConns[idx],
+        extended_api_enabled: extendedEnabled,
+        cached_lamix_ranges: cachedRanges,
+        range_mappings: updatedConnMappings,
+        reclaim_miss_tracker: updatedMissTracker,
+        last_inventory_sync_at: nowIso,
+        last_inventory_status: lastStatus,
+        total_numbers_imported: Number(freshConns[idx].total_numbers_imported || 0) + numbersImported,
+        total_numbers_reclaimed: Number(freshConns[idx].total_numbers_reclaimed || 0) + numbersReclaimed
+      };
+      writeDb('lamix_connections', freshConns);
+    }
+
+    return {
+      success: true,
+      extended_api_enabled: extendedEnabled,
+      ranges_fetched: rangesFetched,
+      numbers_fetched: numbersFetched,
+      imported: numbersImported,
+      updated: numbersUpdated,
+      restored: numbersRestored,
+      reclaimed: numbersReclaimed,
+      unmapped_skipped: numbersUnmappedSkipped,
+      completed_full_sync: completedFullSync,
+      status: lastStatus,
+      reclaimed_details: reclaimedSummary.slice(0, 50)
+    };
+  } catch (err) {
+    lastStatus = `Sync Error — ${String(err.message || err).slice(0, 180)}`;
+    const freshConns = readDb('lamix_connections') || [];
+    const idx = freshConns.findIndex(c => Number(c.id) === Number(connId));
+    if (idx !== -1) {
+      freshConns[idx] = {
+        ...freshConns[idx],
+        last_inventory_sync_at: nowIso,
+        last_inventory_status: lastStatus
+      };
+      writeDb('lamix_connections', freshConns);
+    }
+    throw err;
+  } finally {
+    lamixSyncInFlight.delete(Number(connId));
+  }
+}
+
+// Dormant background poller: zero work when lamix_connections is empty or paused
+setInterval(async () => {
+  try {
+    const conns = readDb('lamix_connections') || [];
+    if (!Array.isArray(conns) || conns.length === 0) return;
+    const now = Date.now();
+    for (const c of conns) {
+      if (!c || !c.active) continue;
+      // 1. Live SMS poll (/api/v1/messages)
+      if (!lamixSmsInFlight.has(Number(c.id))) {
+        const bo = lamixBackoff.get(`${c.id}:sms`);
+        if (!bo || now >= bo.nextAllowedAt) {
+          const intervalSec = Math.max(5, parseInt(c.poll_interval_sec, 10) || 10);
+          const lastSmsMs = c.last_sms_pulled_at ? Date.parse(c.last_sms_pulled_at) : 0;
+          if (!lastSmsMs || (now - lastSmsMs) >= intervalSec * 1000) {
+            pollSingleLamixMessages(c.id, false)
+              .catch(e => console.error('Lamix SMS poller error:', e.message));
+          }
+        }
+      }
+      // 2. Periodic Extended API inventory & reclaim sync (/ranges + /numbers)
+      const syncMin = parseInt(c.sync_interval_min, 10);
+      if (Number.isFinite(syncMin) && syncMin >= 5 && c.extended_api_enabled !== false && !lamixSyncInFlight.has(Number(c.id))) {
+        const lastSyncMs = c.last_inventory_sync_at ? Date.parse(c.last_inventory_sync_at) : 0;
+        if (!lastSyncMs || (now - lastSyncMs) >= syncMin * 60000) {
+          syncLamixExtendedInventory(c.id, { manual: false })
+            .catch(e => console.error('Lamix inventory sync error:', e.message));
+        }
+      }
+    }
+  } catch (e) {
+    console.error('Lamix poller loop error:', e.message);
+  }
+}, 5000);
 
 // ── Whitenoise Pure-Node Provider Adapter (Mode A API + Mode B Web Feed Hybrid) ──
 const whitenoiseInFlight = new Set();
@@ -9009,7 +9806,7 @@ function normRole(r) { r = String(r || '').toLowerCase(); return r === 'admin' ?
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // First matching rule wins. Roles are lower-case; 'owner' includes the legacy 'admin'.
 const API_RULES = [
-  { p: /^\/(backup|login-panels|cr-api-connections|whitenoise-connections|whitenoise-excel|firewall|owner|providers|payout-rates|permissions)(\/|$)/, roles: ['owner'] },
+  { p: /^\/(backup|login-panels|cr-api-connections|lamix-connections|whitenoise-connections|whitenoise-excel|firewall|owner|providers|payout-rates|permissions)(\/|$)/, roles: ['owner'] },
   { p: /^\/(reports|dashboard|cli-routes)(\/|$)/, roles: ['owner'] },
   { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|move-range|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/numbers$/, roles: ['owner'] },
@@ -10985,7 +11782,7 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
     } else {
       // Agent sees Owner's real free pool + Agent's own held/free breakdown & pending status
       // (never leaks owner buy_rate or internal margins)
-      const { cost, buy_rate, carrier_rate, company_rate, company_cost, ...rest } = base;
+      const { cost, buy_rate, carrier_rate, company_rate, company_cost, lamix_conn_id, lamix_source_ranges, lamix_cost, ...rest } = base;
       let agentExtras = {};
       if (isAgent && _viewer && _viewer.id != null) {
         const aid = Number(_viewer.id);
@@ -24383,6 +25180,396 @@ app.post('/api/whitenoise-connections/:id/pull', async (req, res) => {
   }
 });
 
+// ── Lamix REST API v1 Connections (Owner Only) ──────────────────
+function sanitizeLamixConn(c) {
+  if (!c || typeof c !== 'object') return c;
+  const { token, reclaim_miss_tracker, ...rest } = c;
+  const tokStr = String(token || '').trim();
+  const pendingMissCount = reclaim_miss_tracker
+    ? Object.values(reclaim_miss_tracker).filter(v => Number(v) > 0).length
+    : 0;
+  return {
+    ...rest,
+    has_token: Boolean(tokStr),
+    token_masked: tokStr.length > 8 ? `${tokStr.slice(0, 4)}…${tokStr.slice(-4)}` : (tokStr ? '••••••••' : '—'),
+    pending_reclaim_watch_count: pendingMissCount
+  };
+}
+
+app.get('/api/lamix-connections', (req, res) => {
+  const conns = readDb('lamix_connections') || [];
+  res.json({ data: conns.map(sanitizeLamixConn), total: conns.length });
+});
+
+app.post('/api/lamix-connections', (req, res) => {
+  const data = readDb('lamix_connections') || [];
+  const b = req.body || {};
+  const panelName = String(b.panel_name || 'Lamix Panel').trim();
+  const panelUrlRaw = String(b.panel_url || 'https://panel.lamix.org').trim();
+  const cleanToken = String(b.token || '').trim();
+  if (!cleanToken) {
+    return res.status(400).json({ error: 'Bearer API token is required' });
+  }
+  let cleanUrl;
+  try {
+    cleanUrl = assertSafeExternalUrl(panelUrlRaw, 'Lamix Panel URL').replace(/\/+$/, '');
+  } catch (urlErr) {
+    return res.status(400).json({ error: urlErr.message });
+  }
+
+  const dupTok = data.find(c => String(c.token || '').trim() === cleanToken);
+  if (dupTok) {
+    return res.status(409).json({ error: `Lamix connection with this token already exists ("${dupTok.panel_name}").` });
+  }
+
+  const item = {
+    id: nextId(data, 'lamix_connections'),
+    panel_name: panelName,
+    panel_url: cleanUrl,
+    token: cleanToken,
+    poll_interval_sec: Math.max(5, Math.min(300, parseInt(b.poll_interval_sec, 10) || 10)),
+    sync_interval_min: b.sync_interval_min === 0 || b.sync_interval_min === '0' ? 0 : Math.max(5, Math.min(1440, parseInt(b.sync_interval_min, 10) || 15)),
+    auto_sync_numbers: b.auto_sync_numbers !== false,
+    auto_reclaim_numbers: b.auto_reclaim_numbers !== false,
+    use_cdrs_fallback: b.use_cdrs_fallback !== false,
+    active: b.active !== undefined ? Boolean(b.active) : true,
+    extended_api_enabled: null,
+    range_mappings: {},
+    cached_lamix_ranges: [],
+    reclaim_miss_tracker: {},
+    last_sms_pulled_at: null,
+    last_sms_status: 'Pending initial check...',
+    last_sms_cursor_iso: '',
+    last_inventory_sync_at: null,
+    last_inventory_status: 'Not synced yet',
+    total_sms_pulled: 0,
+    total_numbers_imported: 0,
+    total_numbers_reclaimed: 0,
+    created: new Date().toISOString()
+  };
+
+  data.push(item);
+  writeDb('lamix_connections', data);
+  logAudit(req.sessionUser?.username || 'Owner', 'Add Lamix Connection', `Added Lamix REST API connection "${item.panel_name}"`, 'Lamix API');
+  if (item.active) {
+    pollSingleLamixMessages(item.id, true, { backfill: true }).catch(() => {});
+  }
+  res.json(sanitizeLamixConn(item));
+});
+
+app.patch('/api/lamix-connections/:id', (req, res) => {
+  const data = readDb('lamix_connections') || [];
+  const id = Number(req.params.id);
+  const idx = data.findIndex(c => Number(c.id) === id);
+  if (idx === -1) return res.status(404).json({ error: 'Lamix connection not found' });
+
+  const b = req.body || {};
+  const updates = {};
+  if (b.panel_name !== undefined) updates.panel_name = String(b.panel_name).trim() || data[idx].panel_name;
+  if (b.panel_url !== undefined) {
+    try {
+      updates.panel_url = assertSafeExternalUrl(b.panel_url, 'Lamix Panel URL').replace(/\/+$/, '');
+    } catch (urlErr) {
+      return res.status(400).json({ error: urlErr.message });
+    }
+  }
+  if (b.token !== undefined && String(b.token).trim()) updates.token = String(b.token).trim();
+  if (b.poll_interval_sec !== undefined) updates.poll_interval_sec = Math.max(5, Math.min(300, parseInt(b.poll_interval_sec, 10) || 10));
+  if (b.sync_interval_min !== undefined) {
+    updates.sync_interval_min = (b.sync_interval_min === 0 || b.sync_interval_min === '0')
+      ? 0
+      : Math.max(5, Math.min(1440, parseInt(b.sync_interval_min, 10) || 15));
+  }
+  if (b.auto_sync_numbers !== undefined) updates.auto_sync_numbers = Boolean(b.auto_sync_numbers);
+  if (b.auto_reclaim_numbers !== undefined) updates.auto_reclaim_numbers = Boolean(b.auto_reclaim_numbers);
+  if (b.use_cdrs_fallback !== undefined) updates.use_cdrs_fallback = Boolean(b.use_cdrs_fallback);
+  if (b.active !== undefined) {
+    updates.active = Boolean(b.active);
+    if (updates.active) lamixBackoff.delete(`${id}:sms`);
+  }
+
+  data[idx] = { ...data[idx], ...updates, updated_at: new Date().toISOString() };
+  writeDb('lamix_connections', data);
+  res.json(sanitizeLamixConn(data[idx]));
+});
+
+app.delete('/api/lamix-connections/:id', (req, res) => {
+  const data = readDb('lamix_connections') || [];
+  const id = Number(req.params.id);
+  const existing = data.find(c => Number(c.id) === id);
+  if (!existing) return res.status(404).json({ error: 'Lamix connection not found' });
+  if (existing.active !== false) {
+    return res.status(400).json({ error: 'Please pause/stop this Lamix connection before deleting.' });
+  }
+  if (!verifyOwnerConnectionDeleteAuth(req, res)) return;
+  lamixBackoff.delete(`${id}:sms`);
+  writeDb('lamix_connections', data.filter(c => Number(c.id) !== id));
+  logAudit(req.sessionUser?.username || 'Owner', 'Delete Lamix Connection', `Removed stopped Lamix connection #${id} (${existing.panel_name})`, 'Lamix API');
+  res.json({ success: true });
+});
+
+app.post('/api/lamix-connections/:id/test', async (req, res) => {
+  const id = Number(req.params.id);
+  const conns = readDb('lamix_connections') || [];
+  const conn = conns.find(c => Number(c.id) === id);
+  if (!conn) return res.status(404).json({ error: 'Lamix connection not found' });
+
+  let messagesOk = false;
+  let messagesCount = 0;
+  let extendedOk = false;
+  let rangesCount = 0;
+  let cachedRanges = Array.isArray(conn.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  let extendedMsg = '';
+
+  try {
+    const msgRes = await fetchLamixApi(conn, '/api/v1/messages', 'messages', { limit: 1 });
+    messagesOk = true;
+    messagesCount = Number(msgRes.count || (Array.isArray(msgRes.records) ? msgRes.records.length : 0));
+
+    try {
+      const rngRes = await fetchLamixApi(conn, '/api/v1/ranges', 'ranges', {});
+      extendedOk = true;
+      const list = Array.isArray(rngRes.ranges) ? rngRes.ranges : [];
+      rangesCount = list.length;
+      const nowIso = new Date().toISOString();
+      cachedRanges = list.map(r => ({
+        id: String(r.id || ''),
+        name: String(r.name || ''),
+        prefix: String(r.prefix || ''),
+        currency: String(r.currency || 'USD'),
+        active: r.active !== false,
+        numbers: Number(r.numbers || 0),
+        unassignedNumbers: r.unassignedNumbers != null ? Number(r.unassignedNumbers) : null,
+        owner_payout_usd: getLamixRangePrimaryOwnerRate(r),
+        rates: Array.isArray(r.rates) ? r.rates : [],
+        fetched_at: nowIso
+      }));
+      extendedMsg = `Extended API Active (${rangesCount} range(s) loaded)`;
+    } catch (extErr) {
+      extendedOk = false;
+      extendedMsg = extErr.isExtendedDisabled ? 'Extended API disabled on Lamix account (Basic /messages only)' : extErr.message;
+    }
+
+    const freshConns = readDb('lamix_connections') || [];
+    const idx = freshConns.findIndex(c => Number(c.id) === id);
+    if (idx !== -1) {
+      freshConns[idx] = {
+        ...freshConns[idx],
+        extended_api_enabled: extendedOk,
+        cached_lamix_ranges: cachedRanges,
+        last_sms_status: `Verified — Messages API OK (${extendedMsg})`
+      };
+      writeDb('lamix_connections', freshConns);
+    }
+
+    res.json({
+      success: true,
+      messages_ok: messagesOk,
+      messages_count: messagesCount,
+      extended_api_enabled: extendedOk,
+      ranges_count: rangesCount,
+      message: extendedOk
+        ? `Connected! Basic + Extended API active (${rangesCount} ranges found).`
+        : `Basic /messages API connected! Note: ${extendedMsg}`
+    });
+  } catch (err) {
+    res.status(err.status === 401 ? 400 : 200).json({
+      success: false,
+      messages_ok: messagesOk,
+      extended_api_enabled: extendedOk,
+      error: err.message
+    });
+  }
+});
+
+app.post('/api/lamix-connections/:id/pull-sms', async (req, res) => {
+  const id = Number(req.params.id);
+  const conns = readDb('lamix_connections') || [];
+  if (!conns.find(c => Number(c.id) === id)) return res.status(404).json({ error: 'Lamix connection not found' });
+  const backfill = Boolean(req.body?.backfill);
+  const useCdrs = Boolean(req.body?.use_cdrs);
+  lamixBackoff.delete(`${id}:sms`);
+  const result = await pollSingleLamixMessages(id, true, { backfill, useCdrs });
+  res.json({ success: !String(result.status || '').startsWith('Error'), ...result });
+});
+
+app.post('/api/lamix-connections/:id/sync-inventory', async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    const result = await syncLamixExtendedInventory(id, {
+      manual: true,
+      immediateReclaim: Boolean(req.body?.immediate_reclaim),
+      autoCreateUnmapped: Boolean(req.body?.auto_create_unmapped),
+      syncMappingToExisting: req.body?.sync_mapping_to_existing !== false
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status === 401 ? 400 : 200).json({ success: false, error: err.message });
+  }
+});
+
+// Combine 2, 3, 4, 5+ Lamix ranges into ONE unified HUMAX SMS range (existing or newly created)
+app.post('/api/lamix-connections/:id/combine-ranges', (req, res) => {
+  const id = Number(req.params.id);
+  const conns = readDb('lamix_connections') || [];
+  const cIdx = conns.findIndex(c => Number(c.id) === id);
+  if (cIdx === -1) return res.status(404).json({ error: 'Lamix connection not found' });
+
+  const b = req.body || {};
+  const lamixKeys = Array.isArray(b.lamix_range_keys) ? b.lamix_range_keys.map(v => String(v || '').trim()).filter(Boolean) : [];
+  if (!lamixKeys.length) {
+    return res.status(400).json({ error: 'Please select at least 1 Lamix range to map or combine.' });
+  }
+
+  const mode = String(b.mode || 'existing').trim().toLowerCase();
+  const humexRanges = readDb('sms_ranges') || [];
+  const conn = conns[cIdx];
+  const cachedByKey = new Map();
+  for (const cr of (conn.cached_lamix_ranges || [])) {
+    if (cr.id) cachedByKey.set(String(cr.id), cr);
+    if (cr.name) cachedByKey.set(`name:${String(cr.name).toLowerCase()}`, cr);
+  }
+
+  const selectedLamixObjs = lamixKeys.map(k => cachedByKey.get(k) || { id: k.startsWith('name:') ? '' : k, name: k.startsWith('name:') ? k.slice(5) : k });
+  const ownerCosts = selectedLamixObjs.map(x => Number(x.owner_payout_usd || 0)).filter(v => v > 0);
+  const representativeOwnerCost = ownerCosts.length ? Math.min(...ownerCosts) : 0;
+
+  let targetRange = null;
+  if (mode === 'create') {
+    const nr = b.new_range || {};
+    const requestedName = String(nr.range_name || nr.name || '').trim().replace(/\s+/g, ' ');
+    if (!requestedName) {
+      return res.status(400).json({ error: 'Please enter a Range Name for the new combined range.' });
+    }
+    const dup = findDuplicateSmsRange(requestedName, null, humexRanges);
+    if (dup) {
+      return res.status(409).json({
+        error: `Range name "${requestedName}" already exists (#${dup.id}). Select "Use Existing Range" to combine into it.`
+      });
+    }
+    const ptInfo = resolveRangeActivePayterms(nr, false);
+    const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
+    const agentPayout = Math.max(0, Number(nr.payout || 0) || 0);
+    const otpLimit = Math.max(0, parseInt(nr.otp_limit, 10) || 0);
+    const inactivityDays = Math.max(0, Math.min(365, parseInt(nr.inactivity_days, 10) || 0));
+    const prefixes = selectedLamixObjs.map(x => String(x.prefix || '').trim()).filter(Boolean);
+    const firstPrefix = String(nr.prefix || prefixes[0] || '').trim();
+
+    targetRange = {
+      id: nextId(humexRanges, 'sms_ranges'),
+      range_name: requestedName,
+      name: requestedName,
+      country: String(nr.country || '').trim(),
+      provider: String(nr.provider || conn.panel_name || 'Lamix').trim(),
+      prefix: firstPrefix,
+      cost: representativeOwnerCost,
+      company_cost: representativeOwnerCost,
+      payout: agentPayout, // Owner's custom Agent rate (completely separate from Lamix API cost!)
+      payterm: ptMeta.key,
+      active_payterms: ptInfo.active_payterms,
+      payterms: Object.keys(ptInfo.payterms || {}).length ? ptInfo.payterms : { [ptMeta.key]: agentPayout },
+      payout_schedule: ptMeta.schedule,
+      cycle_days: ptMeta.cycle_days,
+      hold_days: ptMeta.hold_days,
+      otp_limit: otpLimit,
+      inactivity_days: inactivityDays,
+      active: true,
+      range_status: 'active',
+      status: 'active',
+      is_combined_lamix: lamixKeys.length > 1,
+      lamix_conn_id: id,
+      lamix_source_ranges: selectedLamixObjs.map(x => ({ id: x.id, name: x.name, prefix: x.prefix || '' })),
+      created: new Date().toISOString()
+    };
+    humexRanges.unshift(targetRange);
+    writeDb('sms_ranges', humexRanges);
+  } else {
+    const tid = Number(b.target_range_id);
+    targetRange = humexRanges.find(r => Number(r.id) === tid);
+    if (!targetRange) {
+      return res.status(404).json({ error: 'Selected target HUMAX range not found.' });
+    }
+    const existingSources = Array.isArray(targetRange.lamix_source_ranges) ? targetRange.lamix_source_ranges : [];
+    const mergedSourcesMap = new Map(existingSources.map(s => [String(s.id || s.name), s]));
+    for (const obj of selectedLamixObjs) {
+      mergedSourcesMap.set(String(obj.id || obj.name), { id: obj.id, name: obj.name, prefix: obj.prefix || '' });
+    }
+    targetRange.lamix_source_ranges = Array.from(mergedSourcesMap.values());
+    targetRange.is_combined_lamix = targetRange.lamix_source_ranges.length > 1;
+    if (representativeOwnerCost > 0 && !Number(targetRange.cost)) {
+      targetRange.cost = representativeOwnerCost;
+      targetRange.company_cost = representativeOwnerCost;
+    }
+    writeDb('sms_ranges', humexRanges);
+  }
+
+  const nextMappings = { ...(conn.range_mappings || {}) };
+  for (const key of lamixKeys) {
+    nextMappings[key] = targetRange.id;
+    const lrObj = cachedByKey.get(key);
+    if (lrObj && lrObj.name) {
+      nextMappings[`name:${String(lrObj.name).toLowerCase()}`] = targetRange.id;
+    }
+  }
+  conns[cIdx] = { ...conn, range_mappings: nextMappings, updated_at: new Date().toISOString() };
+  writeDb('lamix_connections', conns);
+
+  // Move any already-imported Lamix numbers belonging to these mapped Lamix ranges into the unified targetRange
+  let movedNumbers = 0;
+  if (b.apply_to_existing_numbers !== false) {
+    const numbers = readDb('numbers') || [];
+    const targetName = targetRange.range_name || targetRange.name;
+    const keySet = new Set(lamixKeys.map(k => k.toLowerCase()));
+    const targetAgentRate = getRangeAgentRate(targetRange, targetRange.payterm || 'Weekly');
+    for (const n of numbers) {
+      if (!n || Number(n.lamix_conn_id) !== id) continue;
+      const lrId = String(n.lamix_range_id || '').toLowerCase();
+      const lrNameKey = n.lamix_range_name ? `name:${String(n.lamix_range_name).toLowerCase()}` : '';
+      if ((lrId && keySet.has(lrId)) || (lrNameKey && keySet.has(lrNameKey))) {
+        if (Number(n.range_id) !== Number(targetRange.id)) {
+          n.range_id = targetRange.id;
+          n.range_name = targetName;
+          if (!n.agent_id && !n.client_id) {
+            n.payout = targetAgentRate;
+            n.agent_rate = targetAgentRate;
+            n.payterm = targetRange.payterm || 'Weekly';
+          }
+          movedNumbers++;
+        }
+      }
+    }
+    if (movedNumbers > 0) writeDb('numbers', numbers);
+  }
+
+  logAudit(req.sessionUser?.username || 'Owner', 'Combine Lamix Ranges', `Mapped ${lamixKeys.length} Lamix range(s) into "${targetRange.range_name}" (#${targetRange.id}); moved ${movedNumbers} numbers.`, 'Lamix API');
+  res.json({
+    success: true,
+    target_range: targetRange,
+    mapped_count: lamixKeys.length,
+    moved_numbers: movedNumbers,
+    connection: sanitizeLamixConn(conns[cIdx])
+  });
+});
+
+app.post('/api/lamix-connections/:id/map-ranges', (req, res) => {
+  const id = Number(req.params.id);
+  const conns = readDb('lamix_connections') || [];
+  const idx = conns.findIndex(c => Number(c.id) === id);
+  if (idx === -1) return res.status(404).json({ error: 'Lamix connection not found' });
+
+  const incoming = (req.body && req.body.range_mappings && typeof req.body.range_mappings === 'object') ? req.body.range_mappings : {};
+  const cleaned = {};
+  for (const [k, v] of Object.entries(incoming)) {
+    const rid = Number(v);
+    if (k && Number.isFinite(rid) && rid > 0) {
+      cleaned[String(k).trim()] = rid;
+    }
+  }
+  conns[idx] = { ...conns[idx], range_mappings: cleaned, updated_at: new Date().toISOString() };
+  writeDb('lamix_connections', conns);
+  res.json({ success: true, connection: sanitizeLamixConn(conns[idx]) });
+});
+
 // Login Panels (Web Scraping)
 app.get('/api/login-panels', (req, res) => {
   const panels = readDb('login_panels') || [];
@@ -26450,6 +27637,10 @@ function scanInactiveNumbers() {
 
     for (const n of numbers) {
       if (!n) continue;
+      if (n.reclaimed_by_lamix) {
+        if (String(n.status || '').toLowerCase() === 'blocked') totalFlagged++;
+        continue;
+      }
       const rule = (n.range_id != null && activeRules.get(Number(n.range_id)))
         || activeRulesByName.get(String(n.range_name || n.range_label || '').trim().toLowerCase())
         || null;
@@ -26572,6 +27763,8 @@ app.get('/api/numbers/blocked', requireAuth, (req, res) => {
       inactive_days_elapsed: Number(n.inactive_days_elapsed || 0),
       blocked_at: n.blocked_at || n.inactivity_flagged_at || n.updated_at || '',
       blocked_reason: n.blocked_reason || (n.inactivity_flagged ? `Inactive (${n.inactivity_days_limit || 0}d limit)` : 'Blocked'),
+      reclaimed_by_lamix: Boolean(n.reclaimed_by_lamix),
+      reclaimed_at: n.reclaimed_at || null,
       last_sms_at: n.last_sms_at || null,
       assigned_at: n.assigned_at || n.created_at || n.created || '',
       agent_id: effAgId,
@@ -28287,7 +29480,7 @@ const ALLOWED_BACKUP_TABLES = new Set([
   'chat_conversations.json', 'chat_messages.json', 'settings.json', 'permissions.json',
   'services.json', 'app_links.json', 'agent_app_links.json', 'cli_routes.json', 'blacklist.json', 'blocked_ips.json',
   'firewall_events.json', 'rate_limits.json', 'audit_logs.json', 'login_activity.json',
-  'registration_requests.json', 'cr_api_connections.json', 'login_panels.json',
+  'registration_requests.json', 'cr_api_connections.json', 'lamix_connections.json', 'login_panels.json',
   'whitenoise_connections.json', 'meta.json'
 ]);
 

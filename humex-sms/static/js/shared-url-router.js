@@ -32,6 +32,7 @@
       'live-traffic': 'LiveTraffic',
       'login-panels': 'LoginPanels',
       'cr-api-panels': 'CRAPIPanels',
+      'lamix-panels': 'LamixPanels',
       'whitenoise-panels': 'WhitenoiseReports',
       'registration-requests': 'RegistrationRequests',
       'agent-requests': 'NumberRequests',
@@ -156,7 +157,8 @@
       notifications: 'notifications',
       appslinks: 'app-links',
       smartsheetimport: 'smart-sheet-import',
-      numberverify: 'verify-numbers'
+      numberverify: 'verify-numbers',
+      lamixpanels: 'lamix-panels'
     },
     agent: {
       profile: 'my-profile',

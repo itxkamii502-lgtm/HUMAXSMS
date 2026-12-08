@@ -9024,8 +9024,9 @@ input#cdr2-search,
   font-size: 12px;
   line-height: 1.42;
   color: var(--sp-text-secondary, #475569);
+  white-space: pre-line;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -9147,7 +9148,7 @@ input#cdr2-search,
 .zy-nlt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
 .zy-nlt-title { font-size: 13px; font-weight: 700; color: var(--sp-text-primary, #0f172a); }
 .zy-nlt-time { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #16a34a; }
-.zy-nlt-msg { font-size: 12px; line-height: 1.42; color: var(--sp-text-secondary, #475569); }
+.zy-nlt-msg { font-size: 12px; line-height: 1.42; color: var(--sp-text-secondary, #475569); white-space: pre-line; }
 .zy-nlt-close {
   border: none;
   background: transparent;
@@ -9324,7 +9325,7 @@ input#cdr2-search,
 .zy-notif-cat-tag.tone-danger { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
 .zy-notif-cat-tag.tone-neutral { background: rgba(100, 116, 139, 0.12); color: #475569; }
 .zy-notif-row-time { font-size: 11.5px; color: var(--sp-text-muted, #64748b); white-space: nowrap; }
-.zy-notif-row-msg { font-size: 13px; line-height: 1.5; color: var(--sp-text-secondary, #334155); }
+.zy-notif-row-msg { font-size: 13px; line-height: 1.5; color: var(--sp-text-secondary, #334155); white-space: pre-line; }
 .zy-notif-row-foot {
   display: flex;
   align-items: center;
@@ -20533,6 +20534,40 @@ body.dark-mode .zy-wn-preview-tbl tbody td,
   font-size: 12.5px !important;
   font-weight: 600;
   padding: 0 10px !important;
+}
+.zy-cpt-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--sp-bg-surface, #f8fafc);
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 3px;
+}
+.zy-cpt-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.zy-cpt-mode-btn:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.05);
+}
+.zy-cpt-mode-btn.active {
+  background: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
 }
 
 .zy-cpt-live-chip {

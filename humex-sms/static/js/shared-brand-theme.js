@@ -1212,14 +1212,28 @@
               }, 3500);
             }
             if (stopped || window.__AUTH_BLOCKED__ || isLoginPage()) return;
-            // Stop reconnect storm if session is unauthorized/expired (1008) and auto-logout immediately
+            // Verify session validity before permanently stopping on 1008 (prevents permanent WS death on transient race/proxy hiccups)
             if (ev && ev.code === 1008) {
-              stopped = true;
               if (offlineGraceTimer) { clearTimeout(offlineGraceTimer); offlineGraceTimer = null; }
               notifyStatus(false, false);
-              if (window.HumexAuth && typeof window.HumexAuth.verifySessionAlive === 'function') {
-                window.HumexAuth.verifySessionAlive();
-              }
+              fetch('/api/auth/me?peek=1', { credentials: 'include' })
+                .then(res => {
+                  if (res && (res.status === 401 || res.status === 403)) {
+                    stopped = true;
+                    if (window.HumexAuth && typeof window.HumexAuth.verifySessionAlive === 'function') {
+                      window.HumexAuth.verifySessionAlive();
+                    }
+                    return;
+                  }
+                  const delay = Math.min(5000, 900 * Math.pow(1.6, Math.min(attempts++, 4)));
+                  clearTimeout(reconnectTimer);
+                  reconnectTimer = setTimeout(connect, delay);
+                })
+                .catch(() => {
+                  const delay = Math.min(5000, 1200 * Math.pow(1.6, Math.min(attempts++, 4)));
+                  clearTimeout(reconnectTimer);
+                  reconnectTimer = setTimeout(connect, delay);
+                });
               return;
             }
             const delay = Math.min(5000, 600 * Math.pow(1.6, Math.min(attempts++, 5)));
@@ -2327,7 +2341,7 @@
       if (!document.hidden && !window.__AUTH_BLOCKED__ && !isLoginPage()) {
         checkUnseenOnBoot();
       }
-    }, 15000);
+    }, 10000);
   })();
 
   window.zySyncCopyText = function (text, anchorEl) {

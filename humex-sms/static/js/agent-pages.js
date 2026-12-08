@@ -4190,11 +4190,22 @@ async function pgPaymentRequestsLoad() {
 }
 
 /* ═══ CLIENT PAYMENT REQUESTS (Agent -> Client PKR Queue + Weekly Target) ═══ */
-window._zyAgtCprTab = 'all';
+window._zyAgtCprTab = 'pending';
+window._zyAgtCprCustomDate = false;
 window._zyAgtClientPayoutsCache = [];
 
-async function pgClientPaymentRequests(activeTab = 'all') {
-  window._zyAgtCprTab = activeTab || 'all';
+function zyAgtCprCurWeekBounds() {
+  const now = new Date();
+  const off = (now.getUTCDay() + 6) % 7;
+  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
+  const sun = new Date(mon.getTime() + 6 * 86400000);
+  return { from: mon.toISOString().slice(0, 10), to: sun.toISOString().slice(0, 10) };
+}
+
+async function pgClientPaymentRequests(activeTab = 'pending') {
+  const safeTab = (activeTab === 'paid') ? 'paid' : 'pending';
+  window._zyAgtCprTab = safeTab;
+  window._zyAgtCprCustomDate = false;
   const c = document.getElementById('page-content');
   zyCrumb(['PAYMENTS', 'Client Payment Requests']);
 
@@ -4227,10 +4238,17 @@ async function pgClientPaymentRequests(activeTab = 'all') {
       const isPkr = String(r.currency || 'PKR').toUpperCase() === 'PKR';
       return isPkr ? Number(r.amount_pkr != null ? r.amount_pkr : (r.amount || 0)) : (Number(r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
     };
+    const wkBounds = zyAgtCprCurWeekBounds();
     const pendingList = clientRequests.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
-    const paidList = clientRequests.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
+    const allPaidList = clientRequests.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
+    const curWeekPaidList = allPaidList.filter(r => {
+      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
+      if (tw) return tw >= wkBounds.from && tw <= wkBounds.to;
+      const effTs = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
+      return effTs >= wkBounds.from && effTs <= wkBounds.to;
+    });
     const pendingSumPkr = pendingList.reduce((acc, r) => acc + pkrAmt(r), 0);
-    const paidSumPkr = paidList.reduce((acc, r) => acc + pkrAmt(r), 0);
+    const paidSumPkr = curWeekPaidList.reduce((acc, r) => acc + pkrAmt(r), 0);
 
     const clientsArr = zyList(clientsRes);
     const clientOpts = clientsArr.map(cl => `<option value="${zyEsc(cl.username)}">${zyEsc(cl.username)}</option>`).join('');
@@ -4239,22 +4257,22 @@ async function pgClientPaymentRequests(activeTab = 'all') {
       <div class="page-header" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
         <div>
           <div class="page-title"><i class="fas fa-hand-holding-dollar" style="color:#10b981;"></i> Client Payment Requests (PKR)</div>
-          <div class="page-subtitle">Downline Client PKR payout approvals, receipt vouchers &amp; weekly PKR payout budget · FX: 1 USD = Rs. ${zyFmtMoney(fx, 2)} PKR</div>
+          <div class="page-subtitle">Pending &amp; Paid downline Client PKR queues (Mon–Sun weekly order) · FX: 1 USD = Rs. ${zyFmtMoney(fx, 2)} PKR</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-success btn-sm" onclick="loadPage('client-payment-tracker')">
             <i class="fas fa-bullseye"></i> Live Payment Tracker
           </button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="pgClientPaymentRequests('${zyEsc(activeTab)}')">
+          <button type="button" class="btn btn-primary btn-sm" onclick="pgClientPaymentRequests(window._zyAgtCprTab || 'pending')">
             <i class="fas fa-rotate"></i> Refresh
           </button>
         </div>
       </div>
 
-      <!-- Weekly Client PKR Target & Budget Control (Fixed inside Client Payment Requests) -->
+      <!-- Weekly Client PKR Target & Budget Control (Agent Payout Cap vs Client Min Payout) -->
       <div class="zy-crs-card" style="margin-bottom:16px;">
         <div class="zy-crs-head">
-          <div class="zy-crs-title"><i class="fas fa-bullseye" style="color:var(--sp-success);"></i> Weekly Client PKR Target (Mon–Sun UTC)</div>
+          <div class="zy-crs-title"><i class="fas fa-bullseye" style="color:var(--sp-success);"></i> Weekly Client PKR Target (Mon–Sun UTC · Agent Budget Cap)</div>
           <span class="zy-crs-num" style="font-size:12px;font-weight:700;color:var(--sp-text-secondary);">
             ${target > 0 ? `${pct}% used · ${mode === 'block' ? 'Hard Cap (Block enabled)' : 'Warn Only'}` : 'No weekly cap configured'}
           </span>
@@ -4277,7 +4295,7 @@ async function pgClientPaymentRequests(activeTab = 'all') {
             <input type="number" id="crs-client-min-payout" class="zy-input zy-crs-num" min="0" step="10" value="${minPayoutPkr}" style="height:34px;" placeholder="0 = no minimum">
           </div>
           <div style="flex:1;min-width:165px;">
-            <label class="zy-lbl" for="crs-target-val">Weekly Target (PKR)</label>
+            <label class="zy-lbl" for="crs-target-val">Agent Weekly Cap (PKR)</label>
             <input type="number" id="crs-target-val" class="zy-input zy-crs-num" min="0" step="100" value="${target}" style="height:34px;" placeholder="0 = unlimited">
           </div>
           <div style="flex:1;min-width:190px;">
@@ -4293,19 +4311,19 @@ async function pgClientPaymentRequests(activeTab = 'all') {
         </div>
       </div>
 
-      <!-- 4-Card PKR Financial Metrics Strip (Owner-Style Parity) -->
+      <!-- 4-Card PKR Financial Metrics Strip -->
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
           <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Pending Approval</div>
           <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#d97706;margin-top:4px;">${pendingList.length} <span style="font-size:13px;font-weight:600;color:#64748b;">(Rs. ${pendingSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })})</span></div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
-          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Total Paid Out</div>
+          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Total Paid Out (This Week)</div>
           <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#059669;margin-top:4px;">Rs. ${paidSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
-          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Total Client Requests</div>
-          <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#0f172a;margin-top:4px;">${clientRequests.length}</div>
+          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Paid All Time (${allPaidList.length})</div>
+          <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#0f172a;margin-top:4px;">${curWeekPaidList.length} <span style="font-size:12px;font-weight:600;color:#64748b;">This Wk</span></div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -4316,25 +4334,25 @@ async function pgClientPaymentRequests(activeTab = 'all') {
         </div>
       </div>
 
-      <!-- Filter Strip + Status Tabs + Settlement Table -->
+      <!-- Filter Strip + Strictly Pending / Paid Tabs + Settlement Table -->
       <div class="zy-panel">
         <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <span>Downline Client PKR Requests</span>
             <div style="display:inline-flex;background:var(--sp-bg-surface);border:1px solid var(--sp-border);border-radius:8px;padding:2px;" id="cpr-agt-tabs">
-              <button type="button" class="zy-crs-tab ${activeTab==='all'?'active':''}" onclick="zyAgtFilterClientPayouts('all')">All (${clientRequests.length})</button>
-              <button type="button" class="zy-crs-tab ${activeTab==='pending'?'active':''}" onclick="zyAgtFilterClientPayouts('pending')">Pending (${pendingList.length})</button>
-              <button type="button" class="zy-crs-tab ${activeTab==='paid'?'active':''}" onclick="zyAgtFilterClientPayouts('paid')">Paid (${paidList.length})</button>
+              <button type="button" class="zy-crs-tab ${safeTab==='pending'?'active':''}" onclick="zyAgtFilterClientPayouts('pending')">Pending (${pendingList.length})</button>
+              <button type="button" class="zy-crs-tab ${safeTab==='paid'?'active':''}" onclick="zyAgtFilterClientPayouts('paid')">Paid (${curWeekPaidList.length}${allPaidList.length > curWeekPaidList.length ? ' / ' + allPaidList.length : ''})</button>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <select id="cpr-agt-client-filter" class="zy-input" style="height:32px;width:165px;" onchange="zyAgtRenderClientPayoutTable()">
+            <select id="cpr-agt-client-filter" class="zy-input" style="height:32px;width:155px;" onchange="zyAgtRenderClientPayoutTable()">
               <option value="">All Clients</option>
               ${clientOpts}
             </select>
-            <input class="zy-input" id="cpr-agt-from" style="height:32px;width:140px;" value="${zyMonthStart()} 00:00:00" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)">
-            <input class="zy-input" id="cpr-agt-to" style="height:32px;width:140px;" value="${zyToday()} 23:59:59" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)">
-            <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="zyAgtRenderClientPayoutTable()">Filter</button>
+            <input class="zy-input" id="cpr-agt-from" style="height:32px;width:140px;" value="${wkBounds.from} 00:00:00" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date (filter older weeks)">
+            <input class="zy-input" id="cpr-agt-to" style="height:32px;width:140px;" value="${wkBounds.to} 23:59:59" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date (filter older weeks)">
+            <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="window._zyAgtCprCustomDate=true;zyAgtRenderClientPayoutTable()">Filter</button>
+            <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyAgtResetClientPayoutDates()" title="Reset to Current Week">Reset</button>
           </div>
         </div>
         <div class="zy-panel-body" id="cpr-agt-body"><div class="zy-loading">Loading…</div></div>
@@ -4347,10 +4365,20 @@ async function pgClientPaymentRequests(activeTab = 'all') {
   }
 }
 
+window.zyAgtResetClientPayoutDates = function() {
+  const wk = zyAgtCprCurWeekBounds();
+  const f = document.getElementById('cpr-agt-from');
+  const t = document.getElementById('cpr-agt-to');
+  if (f) f.value = `${wk.from} 00:00:00`;
+  if (t) t.value = `${wk.to} 23:59:59`;
+  window._zyAgtCprCustomDate = false;
+  zyAgtRenderClientPayoutTable();
+};
+
 window.zyAgtFilterClientPayouts = function(tab) {
-  window._zyAgtCprTab = tab || 'all';
+  window._zyAgtCprTab = (tab === 'paid') ? 'paid' : 'pending';
   document.querySelectorAll('#cpr-agt-tabs button').forEach(b => {
-    const label = b.textContent.toLowerCase();
+    const label = b.textContent.trim().toLowerCase();
     b.classList.toggle('active', label.startsWith(window._zyAgtCprTab));
   });
   zyAgtRenderClientPayoutTable();
@@ -4359,7 +4387,9 @@ window.zyAgtFilterClientPayouts = function(tab) {
 window.zyAgtRenderClientPayoutTable = function() {
   const body = document.getElementById('cpr-agt-body');
   if (!body) return;
-  const tab = window._zyAgtCprTab || 'all';
+  const tab = (window._zyAgtCprTab === 'paid') ? 'paid' : 'pending';
+  const customDate = Boolean(window._zyAgtCprCustomDate);
+  const wk = zyAgtCprCurWeekBounds();
   const clientFilter = String(document.getElementById('cpr-agt-client-filter')?.value || '').trim().toLowerCase();
   const list = (window._zyAgtClientPayoutsCache || []).filter(r => {
     const st = String(r.status || 'pending').toLowerCase();
@@ -4367,8 +4397,19 @@ window.zyAgtRenderClientPayoutTable = function() {
     if (tab === 'pending' && isPaid) return false;
     if (tab === 'paid' && !isPaid) return false;
     if (clientFilter && String(r.username || r.user || '').toLowerCase() !== clientFilter) return false;
-    const ts = r.timestamp || r.created || r.created_at || r.date;
-    return zyInRange('cpr-agt', ts);
+    const effTs = (isPaid && r.paid_at) ? r.paid_at : (r.timestamp || r.created || r.created_at || r.date);
+    if (customDate) {
+      return zyInRange('cpr-agt', effTs);
+    }
+    if (tab === 'paid') {
+      // Paid tab defaults to current week only so cleared prior weeks stay in their past week unless manually filtered
+      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
+      if (tw) return tw >= wk.from && tw <= wk.to;
+      const ymd = String(effTs || '').replace('T', ' ').slice(0, 10);
+      return ymd >= wk.from && ymd <= wk.to;
+    }
+    // Pending tab keeps all active unpaid pending requests visible until cleared
+    return true;
   });
 
   const rows = list.map(r => {
@@ -4382,9 +4423,10 @@ window.zyAgtRenderClientPayoutTable = function() {
     const fmtPkr = v => `Rs. ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
 
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
-    const cycleBadge = isMonthlyReq
+    const wkNote = r.tracked_week_start ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(r.tracked_week_start)}${r.tracked_week_end ? `→${zyEsc(r.tracked_week_end)}` : ''}</div>` : '';
+    const cycleBadge = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
-      : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`;
+      : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;
 
     const ownerRaw = String(r.account_owner || r.account_title || '').trim();
     const walletRaw = String(r.wallet || r.address || '').trim();
@@ -4507,7 +4549,7 @@ window.zyAgtMarkClientPayoutPending = async function(id) {
     });
     if (res && !res.error) {
       toast('Client payout marked Pending and client notified', 'info');
-      pgClientPaymentRequests(window._zyAgtCprTab || 'all');
+      pgClientPaymentRequests(window._zyAgtCprTab || 'pending');
     } else {
       toast(res?.error || 'Failed to update payout status', 'error');
     }
@@ -4541,7 +4583,7 @@ window.zyAgtSubmitClientPayoutAction = async function(id, status) {
       _zyAgtProofPicker = null;
       closeModal();
       toast('Client payout marked Paid & receipt sent!', 'success');
-      pgClientPaymentRequests(window._zyAgtCprTab || 'all');
+      pgClientPaymentRequests(window._zyAgtCprTab || 'pending');
     } else {
       toast(res?.error || 'Failed to update payout request', 'error');
       if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Mark Paid'; }
@@ -4552,9 +4594,9 @@ window.zyAgtSubmitClientPayoutAction = async function(id, status) {
   }
 };
 
-/* ═══ CLIENT LIVE PAYMENT TRACKER (Weekly Mon–Sun · API Only) ═══ */
+/* ═══ CLIENT LIVE PAYMENT TRACKER (2 Commands: Live Week Unpayable + Old Pending 1 Month) ═══ */
 window._zyCptState = {
-  weekStart: null,
+  mode: 'live', // Strictly 2 commands: 'live' | 'old'
   data: null,
   search: '',
   hideZero: false,
@@ -4581,40 +4623,37 @@ window.zyCptStartLiveTimer = function() {
       return;
     }
     if (document.hidden) return;
-    // Skip silent refresh while a modal is open so we don't disrupt typing
     const modalOv = document.getElementById('modal-overlay');
     if (modalOv && modalOv.classList.contains('open')) return;
-    zyCptFetchAndRender(window._zyCptState.weekStart, true);
+    zyCptFetchAndRender(window._zyCptState.mode, true);
   }, 15000);
 };
 
-async function pgClientPaymentTracker(weekStart = null) {
+async function pgClientPaymentTracker(initialMode = 'live') {
   const c = document.getElementById('page-content');
   zyCrumb(['PAYMENTS', 'Client Payment Tracker']);
   window.zyCptStopLiveTimer();
-  if (weekStart !== undefined && weekStart !== null) {
-    window._zyCptState.weekStart = weekStart || null;
-  }
+  window._zyCptState.mode = (initialMode === 'old') ? 'old' : 'live';
   c.innerHTML = `<div id="zy-cpt-root" class="zy-cpt-root"><div class="zy-loading">Loading live API payment tracker…</div></div>`;
-  await zyCptFetchAndRender(window._zyCptState.weekStart, false);
+  await zyCptFetchAndRender(window._zyCptState.mode, false);
   window.zyCptStartLiveTimer();
 }
 
-async function zyCptFetchAndRender(weekStart = null, silent = false) {
+async function zyCptFetchAndRender(mode = 'live', silent = false) {
   const root = document.getElementById('zy-cpt-root');
   if (!root || window._zyCptState.loading) return;
+  const safeMode = (mode === 'old') ? 'old' : 'live';
   window._zyCptState.loading = true;
   try {
-    const qs = weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : '';
-    const data = await apiFetch(`/api/agent/client-payment-tracker${qs}`, { silent });
+    const data = await apiFetch(`/api/agent/client-payment-tracker?mode=${encodeURIComponent(safeMode)}`, { silent });
     if (!data || data.error) {
       if (!silent) {
-        root.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:var(--sp-danger);">${zyEsc(data?.error || 'Failed to load live payment tracker.')}</div></div>`;
+        root.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:var(--sp-danger);">${zyEsc(data?.error || 'Failed to load payment tracker.')}</div></div>`;
       }
       return;
     }
     window._zyCptState.data = data;
-    window._zyCptState.weekStart = data.week_start || weekStart || null;
+    window._zyCptState.mode = data.mode === 'old' ? 'old' : 'live';
     zyCptRender(silent);
   } catch (err) {
     if (!silent) {
@@ -4653,381 +4692,504 @@ function zyCptRender(preserveFocus = false) {
     prevScrolls[idx] = el.scrollLeft;
   });
 
+  const isOldMode = (d.mode === 'old' || window._zyCptState.mode === 'old');
   const target = Number(d.target_pkr || 0);
-  const days = Array.isArray(d.days) ? d.days : [];
   const searchQ = String(window._zyCptState.search || '').trim().toLowerCase();
   const hideZero = Boolean(window._zyCptState.hideZero);
-
-  const isArchiveWeek = !d.is_current_week;
   const showPaidArchive = Boolean(window._zyCptState.showPaidArchive);
   const matchSearch = r => !searchQ || String(r.username || '').toLowerCase().includes(searchQ) || String(r.full_name || '').toLowerCase().includes(searchQ);
-  const reachedAll = Array.isArray(d.reached_clients) ? d.reached_clients : [];
-  const trackingAll = Array.isArray(d.tracking_clients) ? d.tracking_clients : [];
+  const lastSyncStr = d.server_time ? String(d.server_time).replace('T', ' ').slice(11, 19) + ' UTC' : 'Live';
 
+  const modeTabsHtml = `
+    <div class="zy-cpt-mode-tabs" role="tablist" aria-label="Payment Tracker Mode">
+      <button type="button" class="zy-cpt-mode-btn ${!isOldMode ? 'active' : ''}" onclick="zyCptSwitchMode('live')">
+        <i class="fas fa-tower-broadcast"></i> Live Tracker (Current Week)
+      </button>
+      <button type="button" class="zy-cpt-mode-btn ${isOldMode ? 'active' : ''}" onclick="zyCptSwitchMode('old')">
+        <i class="fas fa-clock-rotate-left"></i> Old Pending (Last 1 Month)
+      </button>
+    </div>`;
+
+  // Preserve exact settlement filter contract for Old Pending
   const isArchiveVisible = r => {
-    if (!isArchiveWeek || showPaidArchive) return true;
+    if (!isOldMode || showPaidArchive) return true;
     if (r.status === 'paid') return false;
     const hasPending = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
-    if (Number(r.week_total_pkr || 0) <= 0.01 && Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && Number(r.prior_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
+    if (Number(r.week_total_pkr || 0) <= 0.01 && Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
     return true;
   };
-  const hiddenArchiveCnt = isArchiveWeek
-    ? [...reachedAll, ...trackingAll].filter(r => !isArchiveVisible(r) && Number(r.week_total_pkr || 0) > 0.01).length
-    : 0;
 
-  const reached = reachedAll.filter(r => matchSearch(r) && isArchiveVisible(r));
-  const tracking = trackingAll.filter(r => matchSearch(r) && isArchiveVisible(r) && (!hideZero || Number(r.week_total_pkr || 0) > 0 || Number(r.week_remaining_unpaid_pkr || 0) > 0 || Number(r.prior_unpaid_pkr || 0) > 0.01 || Number(r.weekly_unpaid_payable_pkr || 0) > 0.01));
+  if (isOldMode) {
+    const oldAll = Array.isArray(d.old_pending_items) ? d.old_pending_items : [];
+    const hiddenPaidCnt = oldAll.filter(r => !isArchiveVisible(r) && Number(r.week_total_pkr || 0) > 0.01).length;
+    const oldVisible = oldAll.filter(r => matchSearch(r) && isArchiveVisible(r));
+    const oldSum = d.old_summary || {};
+    const visibleUnpaidTotal = Math.round(oldVisible.reduce((acc, r) => acc + Number(r.week_remaining_unpaid_pkr || 0), 0) * 100) / 100;
+    const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const oldDayHeadersHtml = DAY_LABELS.map(lbl => `
+      <th class="zy-cpt-th-day">
+        <div class="zy-cpt-th-day-name">${lbl}</div>
+      </th>`).join('');
 
-  const sumR = d.summary?.reached || {};
-  const sumT = d.summary?.tracking || {};
-  const sumO = d.summary?.overall || {};
-  const visibleReachedUnpaid = Math.round(reached.reduce((acc, r) => acc + Number((isArchiveWeek ? r.week_remaining_unpaid_pkr : r.weekly_unpaid_payable_pkr) || 0), 0) * 100) / 100;
+    const buildOldRow = (r) => {
+      const initials = String(r.username || 'C').slice(0, 2).toUpperCase();
+      const daysCells = DAY_LABELS.map((_, idx) => `
+        <td class="zy-cpt-td-day">${zyCptFmtDayCell(r.days_pkr?.[idx], r.days_sms?.[idx])}</td>`
+      ).join('');
+      const hasPendingReq = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
+      const firstPending = hasPendingReq ? r.pending_requests[0] : null;
+      const selfUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
+      const canPay = r.status !== 'paid' && (selfUnpaid > 0.01 || hasPendingReq);
 
-  const weekOptions = (d.available_weeks || []).map(w =>
-    `<option value="${zyEsc(w.week_start)}" ${w.week_start === d.week_start ? 'selected' : ''}>${zyEsc(w.label)}</option>`
-  ).join('');
-
-  const lastSyncStr = d.server_time
-    ? String(d.server_time).replace('T', ' ').slice(11, 19) + ' UTC'
-    : 'Live';
-
-  const dayHeadersHtml = days.map(day => `
-    <th class="zy-cpt-th-day ${day.is_today ? 'is-today' : ''} ${day.is_future ? 'is-future' : ''}">
-      <div class="zy-cpt-th-day-name">${zyEsc(day.label)}${day.is_today ? ' <span class="zy-cpt-today-dot" title="Today (Live)"></span>' : ''}</div>
-      <div class="zy-cpt-th-day-date">${zyEsc(day.short_date)}</div>
-    </th>`).join('');
-
-  const buildRow = (r, isTopBox) => {
-    const initials = String(r.username || 'C').slice(0, 2).toUpperCase();
-    const daysCells = days.map((day, idx) => `
-      <td class="zy-cpt-td-day ${day.is_today ? 'is-today' : ''} ${day.is_future ? 'is-future' : ''}">
-        ${zyCptFmtDayCell(r.days_pkr?.[idx], r.days_sms?.[idx])}
-      </td>`).join('');
-
-    const pct = Math.min(100, Math.max(0, Number(r.progress_pct || 0)));
-    const hasPendingReq = Array.isArray(r.pending_requests) && r.pending_requests.length > 0;
-    const firstPending = hasPendingReq ? r.pending_requests[0] : null;
-    const payableAmt = isArchiveWeek ? Number(r.week_remaining_unpaid_pkr || 0) : Number(r.weekly_unpaid_payable_pkr || 0);
-    const canPayDirect = r.status !== 'paid' && payableAmt > 0.01;
-    const canSettlePending = hasPendingReq && r.status !== 'paid';
-
-    let statusHtml = '';
-    if (isTopBox) {
+      let statusHtml = '';
       if (r.status === 'paid') {
-        statusHtml = `
-          <span class="zy-cpt-badge is-paid"><i class="fas fa-circle-check"></i> Paid</span>
-          ${r.week_paid_pkr > 0 ? `<div class="zy-cpt-sub-note">Settled ${zyCptFmtPkr(r.week_paid_pkr)}</div>` : ''}`;
-      } else if (r.status === 'partial') {
-        statusHtml = `
-          <span class="zy-cpt-badge is-partial"><i class="fas fa-coins"></i> Partial Paid</span>
-          <div class="zy-cpt-sub-note">Paid ${zyCptFmtPkr(r.week_paid_pkr)} · Unpaid <strong>${zyCptFmtPkr(r.week_remaining_unpaid_pkr)}</strong></div>`;
+        statusHtml = `<span class="zy-cpt-badge is-paid"><i class="fas fa-circle-check"></i> Paid</span>${r.week_paid_pkr > 0 ? `<div class="zy-cpt-sub-note">Settled ${zyCptFmtPkr(r.week_paid_pkr)}</div>` : ''}`;
       } else if (hasPendingReq) {
-        statusHtml = `
-          <span class="zy-cpt-badge is-pending"><i class="fas fa-clock"></i> Req #${Number(firstPending.id)}</span>
-          <div class="zy-cpt-sub-note">Requested ${zyCptFmtPkr(firstPending.amount_pkr)}</div>`;
+        statusHtml = `<span class="zy-cpt-badge is-pending"><i class="fas fa-clock"></i> Req #${Number(firstPending.id)}</span><div class="zy-cpt-sub-note">Unpaid: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
+      } else if (r.status === 'partial') {
+        statusHtml = `<span class="zy-cpt-badge is-partial"><i class="fas fa-coins"></i> Partial Paid</span><div class="zy-cpt-sub-note">Paid ${zyCptFmtPkr(r.week_paid_pkr)} · Unpaid <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
+      } else if (r.target_reached) {
+        statusHtml = `<span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Unpaid Ready</span><div class="zy-cpt-sub-note">Remaining: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
       } else {
-        statusHtml = `
-          <span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Ready to Pay</span>
-          <div class="zy-cpt-sub-note">Unpaid API: <strong>${zyCptFmtPkr(payableAmt)}</strong></div>`;
+        statusHtml = `<span class="zy-cpt-badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;"><i class="fas fa-hourglass-half"></i> Below Target</span><div class="zy-cpt-sub-note">Unpaid: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
       }
-    } else {
-      statusHtml = `
-        <div class="zy-cpt-prog-wrap">
-          <div class="zy-cpt-prog-meta">
-            <span>${Number(r.progress_pct || 0).toFixed(1)}%</span>
-            <span>${target > 0 ? `${zyCptFmtPkr(r.remaining_to_target_pkr)} left` : 'Tracking'}</span>
-          </div>
-          <div class="zy-cpt-prog-track"><div class="zy-cpt-prog-fill" style="width:${pct}%;"></div></div>
-          ${hasPendingReq ? `<div class="zy-cpt-sub-note" style="color:#d97706;">Pending Req #${Number(firstPending.id)} (${zyCptFmtPkr(firstPending.amount_pkr)})</div>` : (r.week_paid_pkr > 0 ? `<div class="zy-cpt-sub-note" style="color:#059669;">Paid: ${zyCptFmtPkr(r.week_paid_pkr)}</div>` : '')}
-        </div>`;
-    }
 
-    let actionHtml = '';
-    if (isTopBox) {
-      if (canPayDirect || canSettlePending) {
+      let actionHtml = '';
+      if (canPay) {
         actionHtml = `
-          <button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)})">
-            <i class="fas fa-money-bill-wave"></i> ${canSettlePending ? 'Settle / Pay' : 'Pay Now'}
+          <button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)}, '${zyEsc(r.week_start)}')">
+            <i class="fas fa-money-bill-wave"></i> ${hasPendingReq ? 'Settle / Pay' : 'Pay Now'}
           </button>`;
       } else if (r.latest_paid_receipt) {
         actionHtml = `
-          <button type="button" class="btn btn-outline btn-xs" onclick="zyCptPrintReceipt(${Number(r.client_id)})">
+          <button type="button" class="btn btn-outline btn-xs" onclick="zyCptPrintReceipt(${Number(r.client_id)}, '${zyEsc(r.week_start)}')">
             <i class="fas fa-file-invoice"></i> Receipt
           </button>`;
       } else {
         actionHtml = `<span class="zy-cpt-settled-txt"><i class="fas fa-check"></i> Settled</span>`;
       }
-    } else {
-      if (canPayDirect || canSettlePending) {
-        actionHtml = `
-          <button type="button" class="btn btn-outline btn-xs zy-cpt-pay-soft" onclick="zyCptOpenPayModal(${Number(r.client_id)})" title="Settle available Weekly API balance (${zyCptFmtPkr(payableAmt)})">
-            <i class="fas fa-wallet"></i> Pay
-          </button>`;
-      } else if (r.latest_paid_receipt) {
-        actionHtml = `
-          <button type="button" class="btn btn-outline btn-xs" onclick="zyCptPrintReceipt(${Number(r.client_id)})">
-            <i class="fas fa-file-invoice"></i> Receipt
-          </button>`;
-      } else {
-        actionHtml = `<span class="zy-cpt-muted-act">Tracking</span>`;
-      }
-    }
 
-    const priorAmt = Number(r.prior_unpaid_pkr || 0);
-    const priorWks = Number(r.prior_weeks_count || 0);
-    const displayTotalAmt = Number(r.combined_display_total_pkr != null ? r.combined_display_total_pkr : r.week_total_pkr || 0);
-    const carriedTag = priorAmt > 0.01
-      ? `<div class="zy-cpt-sub-note" style="color:${r.prior_target_reached ? '#b45309' : '#4338ca'};font-weight:700;">${r.prior_target_reached ? 'Old Pending' : 'Carried'} +${zyCptFmtPkr(priorAmt)}${priorWks > 0 ? ` · ${priorWks} old wk${priorWks > 1 ? 's' : ''}` : ''}</div>`
-      : '';
-    const totalSubHtml = isTopBox
-      ? (r.over_target_pkr > 0
-          ? `<div class="zy-cpt-over-tag">+${zyCptFmtPkr(r.over_target_pkr)} over target</div>${carriedTag}`
-          : `<div class="zy-cpt-over-tag">Target hit (${Number(r.progress_pct || 100).toFixed(0)}%)</div>${carriedTag}`)
-      : `<div class="zy-cpt-day-sms">${Number(r.week_sms_count || 0).toLocaleString()} SMS</div>${carriedTag}`;
-
-    return `
-      <tr class="zy-cpt-row ${isTopBox ? 'is-reached-row' : ''} ${r.status === 'paid' ? 'is-paid-row' : ''}">
-        <td class="zy-cpt-td-client">
-          <div class="zy-cpt-client-cell">
-            <div class="zy-cpt-avatar ${isTopBox ? 'is-green' : 'is-blue'}">${zyEsc(initials)}</div>
-            <div class="zy-cpt-client-meta">
-              <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
-              <div class="zy-cpt-client-sub">
-                <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
-                ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot" title="${zyEsc((r.saved_account_owner ? r.saved_account_owner + ' · ' : '') + r.saved_method + ': ' + r.saved_wallet)}">· ${zyEsc(r.saved_method)}</span>` : ''}
+      return `
+        <tr class="zy-cpt-row ${r.target_reached ? 'is-reached-row' : ''} ${r.status === 'paid' ? 'is-paid-row' : ''}">
+          <td class="zy-cpt-td-client">
+            <div class="zy-cpt-client-cell">
+              <div class="zy-cpt-avatar ${r.target_reached ? 'is-green' : 'is-blue'}">${zyEsc(initials)}</div>
+              <div class="zy-cpt-client-meta">
+                <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
+                <div class="zy-cpt-client-sub">
+                  <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
+                  ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot">· ${zyEsc(r.saved_method)}</span>` : ''}
+                </div>
+                ${(r.saved_account_owner || r.saved_wallet) ? `
+                  <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;">
+                    ${r.saved_account_owner ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_account_owner)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Owner</button>` : ''}
+                    ${r.saved_wallet ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_wallet)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> ${zyEsc(r.saved_wallet.length > 14 ? r.saved_wallet.slice(0, 12) + '…' : r.saved_wallet)}</button>` : ''}
+                  </div>` : ''}
               </div>
-              ${(r.saved_account_owner || r.saved_wallet) ? `
-                <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px;">
-                  ${r.saved_account_owner ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_account_owner)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner (${zyEsc(r.saved_account_owner)})"><i class="far fa-copy"></i> Owner</button>` : ''}
-                  ${r.saved_wallet ? `<button type="button" class="zy-copy-mini-btn" style="height:20px;padding:0 6px;font-size:10px;" data-copy="${zyEsc(r.saved_wallet)}" onclick="event.stopPropagation();window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Number (${zyEsc(r.saved_wallet)})"><i class="far fa-copy"></i> ${zyEsc(r.saved_wallet.length > 14 ? r.saved_wallet.slice(0, 12) + '…' : r.saved_wallet)}</button>` : ''}
-                </div>` : ''}
             </div>
+          </td>
+          <td style="white-space:nowrap;padding:8px 10px;">
+            <div style="font-size:11.5px;font-weight:700;color:#0f172a;font-family:'JetBrains Mono',monospace;">${zyEsc(r.week_start)}</div>
+            <div style="font-size:10.5px;color:#64748b;font-family:'JetBrains Mono',monospace;">→ ${zyEsc(r.week_end)}</div>
+          </td>
+          ${daysCells}
+          <td class="zy-cpt-td-total">
+            <div class="zy-cpt-total-amt ${r.target_reached ? 'is-green' : ''}">${zyCptFmtPkr(r.week_total_pkr)}</div>
+            <div class="zy-cpt-day-sms">${r.week_paid_pkr > 0 ? `Paid ${zyCptFmtPkr(r.week_paid_pkr)}` : `${Number(r.week_sms_count || 0)} SMS`}</div>
+          </td>
+          <td class="zy-cpt-td-status">${statusHtml}</td>
+          <td class="zy-cpt-td-act">${actionHtml}</td>
+        </tr>`;
+    };
+
+    root.innerHTML = `
+      <div class="zy-cpt-header">
+        <div class="zy-cpt-header-left">
+          <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span><i class="fas fa-clock-rotate-left" style="color:#d97706;"></i> Old Pending Tracker (Last 1 Month)</span>
+            <span class="zy-cpt-live-chip">
+              <span class="zy-cpt-pulse"></span>
+              Completed Weeks · API Only
+            </span>
           </div>
-        </td>
-        ${daysCells}
-        <td class="zy-cpt-td-total">
-          <div class="zy-cpt-total-amt ${isTopBox ? 'is-green' : ''}">${zyCptFmtPkr(displayTotalAmt)}</div>
-          ${totalSubHtml}
-        </td>
-        <td class="zy-cpt-td-status">${statusHtml}</td>
-        <td class="zy-cpt-td-act">${actionHtml}</td>
-      </tr>`;
-  };
-
-  const buildFooter = (list, label, showUnpaid) => {
-    const daySums = [0, 0, 0, 0, 0, 0, 0];
-    let totPkr = 0;
-    let totSms = 0;
-    let totUnpaid = 0;
-    let totPrior = 0;
-    for (const r of list) {
-      for (let i = 0; i < 7; i++) daySums[i] += Number(r.days_pkr?.[i] || 0);
-      totPkr += Number(r.combined_display_total_pkr != null ? r.combined_display_total_pkr : r.week_total_pkr || 0);
-      totSms += Number(r.week_sms_count || 0);
-      totUnpaid += Number((isArchiveWeek ? r.week_remaining_unpaid_pkr : r.weekly_unpaid_payable_pkr) || 0);
-      totPrior += Number(r.prior_unpaid_pkr || 0);
-    }
-    return `
-      <tfoot>
-        <tr class="zy-cpt-tfoot-row">
-          <td class="zy-cpt-td-client"><strong>${zyEsc(label)} (${list.length})</strong></td>
-          ${daySums.map((v, i) => `<td class="zy-cpt-td-day ${days[i]?.is_today ? 'is-today' : ''}"><strong>${v > 0 ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong></td>`).join('')}
-          <td class="zy-cpt-td-total"><strong>${zyCptFmtPkr(totPkr)}</strong><div class="zy-cpt-day-sms">${totSms.toLocaleString()} SMS${totPrior > 0.01 ? ` · Old: ${zyCptFmtPkr(totPrior)}` : ''}</div></td>
-          <td class="zy-cpt-td-status">${showUnpaid ? `<span class="zy-cpt-sub-note">Combined Unpaid: <strong>${zyCptFmtPkr(totUnpaid)}</strong></span>` : ''}</td>
-          <td class="zy-cpt-td-act"></td>
-        </tr>
-      </tfoot>`;
-  };
-
-  root.innerHTML = `
-    <div class="zy-cpt-header">
-      <div class="zy-cpt-header-left">
-        <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span><i class="fas fa-bullseye" style="color:#059669;"></i> Client Live Payment Tracker</span>
-          <span class="zy-cpt-live-chip ${d.is_current_week && window._zyCptState.autoLive ? 'is-live' : ''}">
-            <span class="zy-cpt-pulse"></span>
-            ${d.is_current_week ? 'LIVE · API Weekly' : 'Archive Week · API Only'}
-          </span>
+          <div class="page-subtitle">
+            Last 1 Month completed weeks: <strong>${zyEsc(d.old_range?.from_ymd || '')}</strong> to <strong>${zyEsc(d.old_range?.to_ymd || '')}</strong> (Up to Last Sunday · Paying one week never hides another unpaid week or member) · Updated ${zyEsc(lastSyncStr)}
+          </div>
         </div>
-        <div class="page-subtitle">
-          Mon–Sun UTC: <strong>${zyEsc(d.week_start)}</strong> to <strong>${zyEsc(d.week_end)}</strong> · Strictly API SMS traffic (Whitenoise excluded) · ${d.request_window_open ? `<strong style="color:#059669;">2-Day Client Window OPEN (Mon–Tue until ${zyEsc(d.window_end_date || '')})</strong>` : `<span>2-Day Window Closed — Unrequested Rolled Into Week (Next: <strong>${zyEsc(d.next_window_start || '')} → ${zyEsc(d.next_window_end || '')}</strong>)</span>`} · Updated ${zyEsc(lastSyncStr)}
-        </div>
-      </div>
-      <div class="zy-cpt-header-controls">
-        <div class="zy-cpt-week-nav">
-          <button type="button" class="btn btn-outline btn-sm" onclick="zyCptSwitchWeek('${zyEsc(d.prev_week_start)}')" title="Previous Week">
-            <i class="fas fa-chevron-left"></i>
-          </button>
-          <select id="cpt-week-select" class="zy-input zy-cpt-week-select" onchange="zyCptSwitchWeek(this.value)">
-            ${weekOptions}
-          </select>
-          <button type="button" class="btn btn-outline btn-sm" ${d.next_week_start ? `onclick="zyCptSwitchWeek('${zyEsc(d.next_week_start)}')"` : 'disabled'} title="Next Week">
-            <i class="fas fa-chevron-right"></i>
+        <div class="zy-cpt-header-controls">
+          ${modeTabsHtml}
+          <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender('old', false)">
+            <i class="fas fa-rotate"></i> Refresh
           </button>
         </div>
-        <button type="button" class="btn ${window._zyCptState.autoLive ? 'btn-success' : 'btn-outline'} btn-sm" onclick="zyCptToggleAutoLive()" title="Toggle 15s automatic live tracking">
-          <i class="fas fa-tower-broadcast"></i> ${window._zyCptState.autoLive ? 'Live: ON' : 'Live: OFF'}
-        </button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender(window._zyCptState.weekStart, false)">
-          <i class="fas fa-rotate"></i> Refresh
-        </button>
       </div>
-    </div>
 
-    <!-- Target Control + Search Bar -->
-    <div class="zy-cpt-toolbar-card">
-      <div class="zy-cpt-target-group">
-        <div class="zy-cpt-target-icon"><i class="fas fa-flag-checkered"></i></div>
-        <div class="zy-cpt-target-fields">
-          <label class="zy-lbl" for="cpt-target-input" style="margin:0 0 3px;">Per-Client Weekly Target (PKR)</label>
-          <div class="zy-cpt-target-input-row">
-            <div class="zy-cpt-rs-wrap">
-              <span class="zy-cpt-rs-prefix">Rs.</span>
-              <input type="number" id="cpt-target-input" class="zy-input zy-crs-num" min="0" step="50" value="${target}" placeholder="1500">
+      <div class="zy-cpt-toolbar-card">
+        <div class="zy-cpt-target-group">
+          <div class="zy-cpt-target-icon"><i class="fas fa-flag-checkered"></i></div>
+          <div class="zy-cpt-target-fields">
+            <label class="zy-lbl" for="cpt-target-input" style="margin:0 0 3px;">Per-Client Weekly Target (PKR)</label>
+            <div class="zy-cpt-target-input-row">
+              <div class="zy-cpt-rs-wrap">
+                <span class="zy-cpt-rs-prefix">Rs.</span>
+                <input type="number" id="cpt-target-input" class="zy-input zy-crs-num" min="0" step="50" value="${target}" placeholder="1500">
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="cpt-save-target-btn" onclick="zyCptSaveTarget()">
+                <i class="fas fa-check"></i> Save Target
+              </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="cpt-save-target-btn" onclick="zyCptSaveTarget()">
-              <i class="fas fa-check"></i> Save Target
-            </button>
+            <div class="zy-cpt-target-hint">Each completed week is settled independently. Unpaid older weeks remain visible until paid.</div>
           </div>
-          <div class="zy-cpt-target-hint">Any client whose Mon–Sun API earnings reach <strong>${zyCptFmtPkr(target)}</strong> automatically moves into the Top Ready Box while live tracking continues through Sunday.</div>
         </div>
-      </div>
-      <div class="zy-cpt-search-group">
-        <div class="zy-cpt-search-wrap">
-          <i class="fas fa-magnifying-glass"></i>
-          <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
-        </div>
-        ${isArchiveWeek ? `
+        <div class="zy-cpt-search-group">
+          <div class="zy-cpt-search-wrap">
+            <i class="fas fa-magnifying-glass"></i>
+            <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
+          </div>
           <button type="button" class="btn ${showPaidArchive ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="zyCptTogglePaidArchive()" title="Toggle settled/paid archive rows">
-            <i class="fas fa-history"></i> ${showPaidArchive ? 'Hide Settled' : `Show Settled${hiddenArchiveCnt > 0 ? ` (${hiddenArchiveCnt})` : ''}`}
-          </button>` : ''}
-        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
-          <i class="fas fa-money-bill-transfer"></i> Requests Queue
-        </button>
-      </div>
-    </div>
-
-    <!-- 4 KPI Summary Cards -->
-    <div class="zy-cpt-kpi-grid">
-      <div class="zy-cpt-kpi is-green">
-        <div class="zy-cpt-kpi-lbl">Target Reached (Top Box)</div>
-        <div class="zy-cpt-kpi-val">${reached.length} <span class="zy-cpt-kpi-unit">Members</span></div>
-        <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumR.week_total_pkr)} · ${Number(sumR.week_sms_count || 0).toLocaleString()} SMS</div>
-      </div>
-      <div class="zy-cpt-kpi is-blue">
-        <div class="zy-cpt-kpi-lbl">Tracking Below Target</div>
-        <div class="zy-cpt-kpi-val">${tracking.length} <span class="zy-cpt-kpi-unit">Members</span></div>
-        <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumT.week_total_pkr)} · ${Number(sumT.week_sms_count || 0).toLocaleString()} SMS</div>
-      </div>
-      <div class="zy-cpt-kpi is-amber">
-        <div class="zy-cpt-kpi-lbl">Top Box Unpaid Ready</div>
-        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(visibleReachedUnpaid)}</div>
-        <div class="zy-cpt-kpi-sub">Total API Unpaid: ${zyCptFmtPkr(isArchiveWeek ? visibleReachedUnpaid : sumO.total_unpaid_payable_pkr)}${Number(sumO.prior_unpaid_pkr || 0) > 0.01 ? ` · Old: ${zyCptFmtPkr(sumO.prior_unpaid_pkr)}` : ''}</div>
-      </div>
-      <div class="zy-cpt-kpi is-teal">
-        <div class="zy-cpt-kpi-lbl">Settled for This Week</div>
-        <div class="zy-cpt-kpi-val">${zyCptFmtPkr(sumO.week_paid_pkr)}</div>
-        <div class="zy-cpt-kpi-sub">Week Total: ${zyCptFmtPkr(sumO.week_total_pkr)} (${Number(sumO.week_sms_count || 0).toLocaleString()} SMS)</div>
-      </div>
-    </div>
-
-    <!-- BOX 1 (TOP): TARGET REACHED — READY FOR PAYOUT -->
-    <div class="zy-cpt-box is-reached">
-      <div class="zy-cpt-box-head">
-        <div class="zy-cpt-box-title-wrap">
-          <div class="zy-cpt-box-icon is-green"><i class="fas fa-trophy"></i></div>
-          <div>
-            <div class="zy-cpt-box-title">
-              Target Reached (${target > 0 ? '≥ ' + zyCptFmtPkr(target) : 'Active'}) — Ready for Payout
-              <span class="zy-cpt-count-badge is-green">${reached.length}</span>
-            </div>
-            <div class="zy-cpt-box-sub">${isArchiveWeek && !showPaidArchive ? 'Includes combined unpaid prior weeks · Marked-paid lines automatically clear into history' : 'Includes completed prior unpaid weeks &amp; live Mon–Sun target hits · Pay combined balance directly even without a client request'}</div>
-          </div>
-        </div>
-        <div class="zy-cpt-box-totals">
-          <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(Number(sumR.week_total_pkr || 0) + Number(sumR.prior_unpaid_pkr || 0))}</strong></div>
-          <div class="zy-cpt-box-stat"><span>Unpaid Ready</span><strong style="color:#059669;">${zyCptFmtPkr(visibleReachedUnpaid)}</strong></div>
+            <i class="fas fa-history"></i> ${showPaidArchive ? 'Hide Settled' : `Show Settled${hiddenPaidCnt > 0 ? ` (${hiddenPaidCnt})` : ''}`}
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
+            <i class="fas fa-money-bill-transfer"></i> Requests Queue
+          </button>
         </div>
       </div>
-      <div class="zy-cpt-box-body">
-        ${reached.length > 0 ? `
-          <div class="zy-cpt-table-scroll">
-            <table class="zy-cpt-table">
-              <thead>
-                <tr>
-                  <th class="zy-cpt-th-client">Member</th>
-                  ${dayHeadersHtml}
-                  <th class="zy-cpt-th-total">Week Total</th>
-                  <th class="zy-cpt-th-status">Payout Status</th>
-                  <th class="zy-cpt-th-act">Action</th>
-                </tr>
-              </thead>
-              <tbody>${reached.map(r => buildRow(r, true)).join('')}</tbody>
-              ${buildFooter(reached, 'Top Box Total', true)}
-            </table>
-          </div>
-        ` : `
-          <div class="zy-cpt-empty">
-            <i class="fas fa-bullseye"></i>
+
+      <div class="zy-cpt-kpi-grid">
+        <div class="zy-cpt-kpi is-amber">
+          <div class="zy-cpt-kpi-lbl">Unpaid Old Week Entries</div>
+          <div class="zy-cpt-kpi-val">${Number(oldSum.unpaid_rows || 0)} <span class="zy-cpt-kpi-unit">Weeks</span></div>
+          <div class="zy-cpt-kpi-sub">Total Remaining Unpaid: ${zyCptFmtPkr(visibleUnpaidTotal)}</div>
+        </div>
+        <div class="zy-cpt-kpi is-green">
+          <div class="zy-cpt-kpi-lbl">Paid (Last 1 Month)</div>
+          <div class="zy-cpt-kpi-val">${zyCptFmtPkr(oldSum.total_paid_pkr || 0)}</div>
+          <div class="zy-cpt-kpi-sub">${Number(oldSum.paid_rows || 0)} Settled Week Entries</div>
+        </div>
+        <div class="zy-cpt-kpi is-blue">
+          <div class="zy-cpt-kpi-lbl">1-Month API Total</div>
+          <div class="zy-cpt-kpi-val">${zyCptFmtPkr(oldSum.total_earned_pkr || 0)}</div>
+          <div class="zy-cpt-kpi-sub">${Number(oldSum.week_sms_count || 0).toLocaleString()} SMS</div>
+        </div>
+        <div class="zy-cpt-kpi is-teal">
+          <div class="zy-cpt-kpi-lbl">Weekly Client Target</div>
+          <div class="zy-cpt-kpi-val">${zyCptFmtPkr(target)}</div>
+          <div class="zy-cpt-kpi-sub">Current Live Week stays in Command 1</div>
+        </div>
+      </div>
+
+      <div class="zy-cpt-box is-reached">
+        <div class="zy-cpt-box-head">
+          <div class="zy-cpt-box-title-wrap">
+            <div class="zy-cpt-box-icon is-green"><i class="fas fa-list-check"></i></div>
             <div>
-              <strong>No clients have reached ${zyCptFmtPkr(target)} yet this week</strong>
-              <span>As soon as any member's live Mon–Sun API earnings reach ${zyCptFmtPkr(target)}, they automatically move from the tracking box below into this top payout box.</span>
+              <div class="zy-cpt-box-title">
+                Old Pending Weeks (${zyEsc(d.old_range?.from_ymd || '')} → ${zyEsc(d.old_range?.to_ymd || '')})
+                <span class="zy-cpt-count-badge is-green">${oldVisible.length}</span>
+              </div>
+              <div class="zy-cpt-box-sub">${!showPaidArchive ? 'Showing all unpaid client-week records across the last 1 month · Toggle Show Settled to view paid weeks' : 'Showing all paid and unpaid completed week records across the last 1 month'}</div>
             </div>
           </div>
-        `}
-      </div>
-    </div>
+          <div class="zy-cpt-box-totals">
+            <div class="zy-cpt-box-stat"><span>Unpaid Pending</span><strong style="color:#d97706;">${zyCptFmtPkr(visibleUnpaidTotal)}</strong></div>
+          </div>
+        </div>
+        <div class="zy-cpt-box-body">
+          ${oldVisible.length > 0 ? `
+            <div class="zy-cpt-table-scroll">
+              <table class="zy-cpt-table">
+                <thead>
+                  <tr>
+                    <th class="zy-cpt-th-client">Member</th>
+                    <th style="text-align:left;padding:8px 10px;font-size:11px;font-weight:700;color:#475569;">Week Range</th>
+                    ${oldDayHeadersHtml}
+                    <th class="zy-cpt-th-total">Week Total</th>
+                    <th class="zy-cpt-th-status">Status</th>
+                    <th class="zy-cpt-th-act">Action</th>
+                  </tr>
+                </thead>
+                <tbody>${oldVisible.map(buildOldRow).join('')}</tbody>
+              </table>
+            </div>
+          ` : `
+            <div class="zy-cpt-empty">
+              <i class="fas fa-circle-check"></i>
+              <div>
+                <strong>No unpaid old weeks found in the last 1 month</strong>
+                <span>${hiddenPaidCnt > 0 ? `All ${hiddenPaidCnt} completed week entries are already paid — click "Show Settled" above to inspect them.` : 'Clients earning API SMS during completed prior weeks will appear here every Monday UTC.'}</span>
+              </div>
+            </div>
+          `}
+        </div>
+      </div>`;
+  } else {
+    // COMMAND 1: LIVE TRACKER (Current Mon–Sun UTC Week · Strictly Read-Only / Unpayable Early)
+    const days = Array.isArray(d.days) ? d.days : [];
+    const reachedAll = Array.isArray(d.reached_clients) ? d.reached_clients : [];
+    const trackingAll = Array.isArray(d.tracking_clients) ? d.tracking_clients : [];
+    const reached = reachedAll.filter(r => matchSearch(r));
+    const tracking = trackingAll.filter(r => matchSearch(r) && (!hideZero || Number(r.this_week_only_pkr || 0) > 0 || Number(r.prior_unpaid_pkr || 0) > 0.01));
 
-    <!-- BOX 2 (BOTTOM): LIVE MEMBER TRACKING — BELOW TARGET -->
-    <div class="zy-cpt-box is-tracking">
-      <div class="zy-cpt-box-head">
-        <div class="zy-cpt-box-title-wrap">
-          <div class="zy-cpt-box-icon is-blue"><i class="fas fa-chart-line"></i></div>
-          <div>
-            <div class="zy-cpt-box-title">
-              Live Member Tracking (${target > 0 ? '< ' + zyCptFmtPkr(target) : 'All Members'})
-              <span class="zy-cpt-count-badge is-blue">${tracking.length}</span>
+    const sumR = d.summary?.reached || {};
+    const sumT = d.summary?.tracking || {};
+    const sumO = d.summary?.overall || {};
+
+    const dayHeadersHtml = days.map(day => `
+      <th class="zy-cpt-th-day ${day.is_today ? 'is-today' : ''} ${day.is_future ? 'is-future' : ''}">
+        <div class="zy-cpt-th-day-name">${zyEsc(day.label)}${day.is_today ? ' <span class="zy-cpt-today-dot" title="Today (Live)"></span>' : ''}</div>
+        <div class="zy-cpt-th-day-date">${zyEsc(day.short_date)}</div>
+      </th>`).join('');
+
+    const buildLiveRow = (r, isTopBox) => {
+      const initials = String(r.username || 'C').slice(0, 2).toUpperCase();
+      const daysCells = days.map((day, idx) => `
+        <td class="zy-cpt-td-day ${day.is_today ? 'is-today' : ''} ${day.is_future ? 'is-future' : ''}">
+          ${zyCptFmtDayCell(r.days_pkr?.[idx], r.days_sms?.[idx])}
+        </td>`).join('');
+
+      const pct = Math.min(100, Math.max(0, Number(r.progress_pct || 0)));
+      const priorAmt = Number(r.prior_unpaid_pkr || 0);
+
+      const statusHtml = isTopBox
+        ? `<span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Target Hit (Live)</span>
+           <div class="zy-cpt-sub-note">This Week: <strong>${zyCptFmtPkr(r.this_week_only_pkr)}</strong></div>`
+        : `<div class="zy-cpt-prog-wrap">
+             <div class="zy-cpt-prog-meta">
+               <span>${Number(r.progress_pct || 0).toFixed(1)}%</span>
+               <span>${target > 0 ? `${zyCptFmtPkr(r.remaining_to_target_pkr)} left` : 'Tracking'}</span>
+             </div>
+             <div class="zy-cpt-prog-track"><div class="zy-cpt-prog-fill" style="width:${pct}%;"></div></div>
+           </div>`;
+
+      // Live week is STRICTLY UNPAYABLE until Sunday ends! Offer a quick link to Old Pending if prior unpaid exists.
+      const actionHtml = `
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;">
+          <span class="zy-cpt-badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;" title="Live week payments are locked until Sunday closes">
+            <i class="fas fa-lock"></i> Live Locked
+          </span>
+          ${priorAmt > 0.01 ? `<button type="button" class="btn btn-outline btn-xs" style="font-size:10px;padding:2px 7px;" onclick="zyCptSwitchMode('old')" title="Open Old Pending to pay previous completed weeks">Old: ${zyCptFmtPkr(priorAmt)} →</button>` : ''}
+        </div>`;
+
+      const displayTotalAmt = Number(r.week_total_pkr || r.this_week_only_pkr || 0);
+      const totalSubHtml = isTopBox
+        ? (r.over_target_pkr > 0 ? `<div class="zy-cpt-over-tag">+${zyCptFmtPkr(r.over_target_pkr)} over target</div>` : `<div class="zy-cpt-over-tag">Target hit (${Number(r.progress_pct || 100).toFixed(0)}%)</div>`)
+        : `<div class="zy-cpt-day-sms">${Number(r.week_sms_count || 0).toLocaleString()} SMS</div>`;
+
+      return `
+        <tr class="zy-cpt-row ${isTopBox ? 'is-reached-row' : ''}">
+          <td class="zy-cpt-td-client">
+            <div class="zy-cpt-client-cell">
+              <div class="zy-cpt-avatar ${isTopBox ? 'is-green' : 'is-blue'}">${zyEsc(initials)}</div>
+              <div class="zy-cpt-client-meta">
+                <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
+                <div class="zy-cpt-client-sub">
+                  <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
+                  ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot">· ${zyEsc(r.saved_method)}</span>` : ''}
+                </div>
+              </div>
             </div>
-            <div class="zy-cpt-box-sub">Daily Mon–Sun API earnings countdown · Sorted highest first so members closest to target appear at the top</div>
+          </td>
+          ${daysCells}
+          <td class="zy-cpt-td-total">
+            <div class="zy-cpt-total-amt ${isTopBox ? 'is-green' : ''}">${zyCptFmtPkr(displayTotalAmt)}</div>
+            ${totalSubHtml}
+          </td>
+          <td class="zy-cpt-td-status">${statusHtml}</td>
+          <td class="zy-cpt-td-act">${actionHtml}</td>
+        </tr>`;
+    };
+
+    const buildLiveFooter = (list, label) => {
+      const daySums = [0, 0, 0, 0, 0, 0, 0];
+      let totPkr = 0;
+      let totSms = 0;
+      for (const r of list) {
+        for (let i = 0; i < 7; i++) daySums[i] += Number(r.days_pkr?.[i] || 0);
+        totPkr += Number(r.week_total_pkr || r.this_week_only_pkr || 0);
+        totSms += Number(r.week_sms_count || 0);
+      }
+      return `
+        <tfoot>
+          <tr class="zy-cpt-tfoot-row">
+            <td class="zy-cpt-td-client"><strong>${zyEsc(label)} (${list.length})</strong></td>
+            ${daySums.map((v, i) => `<td class="zy-cpt-td-day ${days[i]?.is_today ? 'is-today' : ''}"><strong>${v > 0 ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong></td>`).join('')}
+            <td class="zy-cpt-td-total"><strong>${zyCptFmtPkr(totPkr)}</strong><div class="zy-cpt-day-sms">${totSms.toLocaleString()} SMS</div></td>
+            <td class="zy-cpt-td-status"></td>
+            <td class="zy-cpt-td-act"></td>
+          </tr>
+        </tfoot>`;
+    };
+
+    root.innerHTML = `
+      <div class="zy-cpt-header">
+        <div class="zy-cpt-header-left">
+          <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span><i class="fas fa-bullseye" style="color:#059669;"></i> Client Live Payment Tracker</span>
+            <span class="zy-cpt-live-chip ${window._zyCptState.autoLive ? 'is-live' : ''}">
+              <span class="zy-cpt-pulse"></span>
+              LIVE · Current Week Only (Unpayable)
+            </span>
+          </div>
+          <div class="page-subtitle">
+            Current Mon–Sun UTC: <strong>${zyEsc(d.week_start)}</strong> to <strong>${zyEsc(d.week_end)}</strong> · Strictly read-only live tracking (settles in Old Pending after Sunday close) · Updated ${zyEsc(lastSyncStr)}
           </div>
         </div>
-        <div class="zy-cpt-box-totals">
-          <label class="zy-cpt-hidezero-lbl">
-            <input type="checkbox" ${hideZero ? 'checked' : ''} onchange="zyCptToggleHideZero(this.checked)">
-            <span>Hide Rs. 0</span>
-          </label>
-          <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(sumT.week_total_pkr)}</strong></div>
+        <div class="zy-cpt-header-controls">
+          ${modeTabsHtml}
+          <button type="button" class="btn ${window._zyCptState.autoLive ? 'btn-success' : 'btn-outline'} btn-sm" onclick="zyCptToggleAutoLive()" title="Toggle 15s automatic live tracking">
+            <i class="fas fa-tower-broadcast"></i> ${window._zyCptState.autoLive ? 'Live: ON' : 'Live: OFF'}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender('live', false)">
+            <i class="fas fa-rotate"></i> Refresh
+          </button>
         </div>
       </div>
-      <div class="zy-cpt-box-body">
-        ${tracking.length > 0 ? `
-          <div class="zy-cpt-table-scroll">
-            <table class="zy-cpt-table">
-              <thead>
-                <tr>
-                  <th class="zy-cpt-th-client">Member</th>
-                  ${dayHeadersHtml}
-                  <th class="zy-cpt-th-total">Week Total</th>
-                  <th class="zy-cpt-th-status">Target Progress</th>
-                  <th class="zy-cpt-th-act">Action</th>
-                </tr>
-              </thead>
-              <tbody>${tracking.map(r => buildRow(r, false)).join('')}</tbody>
-              ${buildFooter(tracking, 'Tracking Box Total', false)}
-            </table>
+
+      <div class="zy-cpt-toolbar-card">
+        <div class="zy-cpt-target-group">
+          <div class="zy-cpt-target-icon"><i class="fas fa-flag-checkered"></i></div>
+          <div class="zy-cpt-target-fields">
+            <label class="zy-lbl" for="cpt-target-input" style="margin:0 0 3px;">Per-Client Weekly Target (PKR)</label>
+            <div class="zy-cpt-target-input-row">
+              <div class="zy-cpt-rs-wrap">
+                <span class="zy-cpt-rs-prefix">Rs.</span>
+                <input type="number" id="cpt-target-input" class="zy-input zy-crs-num" min="0" step="50" value="${target}" placeholder="1500">
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="cpt-save-target-btn" onclick="zyCptSaveTarget()">
+                <i class="fas fa-check"></i> Save Target
+              </button>
+            </div>
+            <div class="zy-cpt-target-hint">Current live week cannot be paid early. Switch to <strong>Old Pending (Last 1 Month)</strong> to settle previous completed weeks.</div>
           </div>
-        ` : `
-          <div class="zy-cpt-empty">
-            <i class="fas fa-users"></i>
+        </div>
+        <div class="zy-cpt-search-group">
+          <div class="zy-cpt-search-wrap">
+            <i class="fas fa-magnifying-glass"></i>
+            <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
+            <i class="fas fa-money-bill-transfer"></i> Requests Queue
+          </button>
+        </div>
+      </div>
+
+      <div class="zy-cpt-kpi-grid">
+        <div class="zy-cpt-kpi is-green">
+          <div class="zy-cpt-kpi-lbl">Target Reached (Current Week)</div>
+          <div class="zy-cpt-kpi-val">${reached.length} <span class="zy-cpt-kpi-unit">Members</span></div>
+          <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumR.week_total_pkr)} · ${Number(sumR.week_sms_count || 0).toLocaleString()} SMS</div>
+        </div>
+        <div class="zy-cpt-kpi is-blue">
+          <div class="zy-cpt-kpi-lbl">Tracking Below Target</div>
+          <div class="zy-cpt-kpi-val">${tracking.length} <span class="zy-cpt-kpi-unit">Members</span></div>
+          <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(sumT.week_total_pkr)} · ${Number(sumT.week_sms_count || 0).toLocaleString()} SMS</div>
+        </div>
+        <div class="zy-cpt-kpi is-amber">
+          <div class="zy-cpt-kpi-lbl">Old Weeks Unpaid</div>
+          <div class="zy-cpt-kpi-val">${zyCptFmtPkr(sumO.prior_unpaid_pkr || 0)}</div>
+          <div class="zy-cpt-kpi-sub"><a href="#" onclick="event.preventDefault();zyCptSwitchMode('old')" style="color:#b45309;font-weight:700;text-decoration:underline;">Open Old Pending →</a></div>
+        </div>
+        <div class="zy-cpt-kpi is-teal">
+          <div class="zy-cpt-kpi-lbl">Current Week Live Total</div>
+          <div class="zy-cpt-kpi-val">${zyCptFmtPkr(sumO.week_total_pkr || 0)}</div>
+          <div class="zy-cpt-kpi-sub">${Number(sumO.week_sms_count || 0).toLocaleString()} SMS · Locked until Sun UTC</div>
+        </div>
+      </div>
+
+      <div class="zy-cpt-box is-reached">
+        <div class="zy-cpt-box-head">
+          <div class="zy-cpt-box-title-wrap">
+            <div class="zy-cpt-box-icon is-green"><i class="fas fa-trophy"></i></div>
             <div>
-              <strong>${searchQ ? 'No matching clients in tracking box' : (hideZero ? 'No active below-target clients (Rs. 0 hidden)' : 'All members have reached the weekly target!')}</strong>
-              <span>${hideZero ? 'Uncheck "Hide Rs. 0" to view all downline members.' : 'Every client meeting the target is listed in the Top Box above.'}</span>
+              <div class="zy-cpt-box-title">
+                Target Reached (${target > 0 ? '≥ ' + zyCptFmtPkr(target) : 'Active'}) — Current Week Live
+                <span class="zy-cpt-count-badge is-green">${reached.length}</span>
+              </div>
+              <div class="zy-cpt-box-sub">Live earnings for current Mon–Sun week · Payout unlocks in Old Pending once the week finishes on Sunday UTC</div>
             </div>
           </div>
-        `}
+          <div class="zy-cpt-box-totals">
+            <div class="zy-cpt-box-stat"><span>Live Box Total</span><strong>${zyCptFmtPkr(sumR.week_total_pkr)}</strong></div>
+          </div>
+        </div>
+        <div class="zy-cpt-box-body">
+          ${reached.length > 0 ? `
+            <div class="zy-cpt-table-scroll">
+              <table class="zy-cpt-table">
+                <thead>
+                  <tr>
+                    <th class="zy-cpt-th-client">Member</th>
+                    ${dayHeadersHtml}
+                    <th class="zy-cpt-th-total">Week Total</th>
+                    <th class="zy-cpt-th-status">Live Status</th>
+                    <th class="zy-cpt-th-act">Action</th>
+                  </tr>
+                </thead>
+                <tbody>${reached.map(r => buildLiveRow(r, true)).join('')}</tbody>
+                ${buildLiveFooter(reached, 'Top Box Total')}
+              </table>
+            </div>
+          ` : `
+            <div class="zy-cpt-empty">
+              <i class="fas fa-bullseye"></i>
+              <div>
+                <strong>No clients have reached ${zyCptFmtPkr(target)} yet this week</strong>
+                <span>As soon as any member's current Mon–Sun API earnings reach ${zyCptFmtPkr(target)}, they appear here.</span>
+              </div>
+            </div>
+          `}
+        </div>
       </div>
-    </div>
-  `;
+
+      <div class="zy-cpt-box is-tracking">
+        <div class="zy-cpt-box-head">
+          <div class="zy-cpt-box-title-wrap">
+            <div class="zy-cpt-box-icon is-blue"><i class="fas fa-chart-line"></i></div>
+            <div>
+              <div class="zy-cpt-box-title">
+                Live Member Tracking (${target > 0 ? '< ' + zyCptFmtPkr(target) : 'All Members'})
+                <span class="zy-cpt-count-badge is-blue">${tracking.length}</span>
+              </div>
+              <div class="zy-cpt-box-sub">Daily Mon–Sun API earnings countdown for current live week</div>
+            </div>
+          </div>
+          <div class="zy-cpt-box-totals">
+            <label class="zy-cpt-hidezero-lbl">
+              <input type="checkbox" ${hideZero ? 'checked' : ''} onchange="zyCptToggleHideZero(this.checked)">
+              <span>Hide Rs. 0</span>
+            </label>
+            <div class="zy-cpt-box-stat"><span>Box Total</span><strong>${zyCptFmtPkr(sumT.week_total_pkr)}</strong></div>
+          </div>
+        </div>
+        <div class="zy-cpt-box-body">
+          ${tracking.length > 0 ? `
+            <div class="zy-cpt-table-scroll">
+              <table class="zy-cpt-table">
+                <thead>
+                  <tr>
+                    <th class="zy-cpt-th-client">Member</th>
+                    ${dayHeadersHtml}
+                    <th class="zy-cpt-th-total">Week Total</th>
+                    <th class="zy-cpt-th-status">Target Progress</th>
+                    <th class="zy-cpt-th-act">Action</th>
+                  </tr>
+                </thead>
+                <tbody>${tracking.map(r => buildLiveRow(r, false)).join('')}</tbody>
+                ${buildLiveFooter(tracking, 'Tracking Box Total')}
+              </table>
+            </div>
+          ` : `
+            <div class="zy-cpt-empty">
+              <i class="fas fa-users"></i>
+              <div>
+                <strong>${searchQ ? 'No matching clients in tracking box' : (hideZero ? 'No active below-target clients (Rs. 0 hidden)' : 'All members have reached the weekly target!')}</strong>
+                <span>${hideZero ? 'Uncheck "Hide Rs. 0" to view all downline members.' : 'Every client meeting the target is listed in the Top Box above.'}</span>
+              </div>
+            </div>
+          `}
+        </div>
+      </div>`;
+  }
 
   root.querySelectorAll('.zy-cpt-table-scroll').forEach((el, idx) => {
     if (prevScrolls[idx]) el.scrollLeft = prevScrolls[idx];
@@ -5043,9 +5205,9 @@ function zyCptRender(preserveFocus = false) {
   }
 }
 
-window.zyCptSwitchWeek = function(weekStart) {
-  window._zyCptState.weekStart = weekStart || null;
-  zyCptFetchAndRender(window._zyCptState.weekStart, false);
+window.zyCptSwitchMode = function(mode) {
+  window._zyCptState.mode = (mode === 'old') ? 'old' : 'live';
+  zyCptFetchAndRender(window._zyCptState.mode, false);
 };
 
 window.zyCptToggleAutoLive = function() {
@@ -5086,7 +5248,7 @@ window.zyCptSaveTarget = async function() {
     });
     if (res && res.success) {
       toast(`Client weekly target updated to ${zyCptFmtPkr(res.target_pkr)}`, 'success');
-      await zyCptFetchAndRender(window._zyCptState.weekStart, false);
+      await zyCptFetchAndRender(window._zyCptState.mode, false);
     } else {
       toast(res?.error || 'Failed to update target', 'error');
     }
@@ -5097,27 +5259,34 @@ window.zyCptSaveTarget = async function() {
   }
 };
 
-window._zyCptFindClient = function(clientId) {
+window._zyCptFindClient = function(clientId, weekStart = null) {
   const d = window._zyCptState.data;
   if (!d) return null;
   const cid = Number(clientId);
+  if (Array.isArray(d.old_pending_items)) {
+    const match = d.old_pending_items.find(r => Number(r.client_id) === cid && (!weekStart || r.week_start === weekStart));
+    if (match) return match;
+  }
   return (d.reached_clients || []).find(r => Number(r.client_id) === cid)
     || (d.tracking_clients || []).find(r => Number(r.client_id) === cid)
     || null;
 };
 
-window.zyCptOpenPayModal = function(clientId) {
+window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const d = window._zyCptState.data;
-  const r = window._zyCptFindClient(clientId);
-  if (!d || !r) return;
+  if (!d || d.is_current_week || d.mode === 'live') {
+    toast('Current live week cannot be paid early. Switch to Old Pending after Sunday closes.', 'error');
+    return;
+  }
+  const r = window._zyCptFindClient(clientId, weekStart);
+  if (!r) return;
 
-  const isArchiveWeek = !d.is_current_week;
+  const targetWeekStart = String(weekStart || r.week_start || d.week_start || '').trim();
+  const targetWeekEnd = String(r.week_end || d.week_end || '').trim();
   const pendingReqs = Array.isArray(r.pending_requests) ? r.pending_requests : [];
   const firstPending = pendingReqs[0] || null;
   const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
-  const priorUnpaid = Number(r.prior_unpaid_pkr || 0);
-  const thisWeekOnly = Number(r.this_week_only_pkr || 0);
-  const maxDirect = isArchiveWeek ? weekUnpaid : Number(r.weekly_unpaid_payable_pkr || 0);
+  const maxDirect = Number(r.weekly_unpaid_payable_pkr != null ? r.weekly_unpaid_payable_pkr : weekUnpaid);
   const defaultAmt = maxDirect > 0.01 ? maxDirect : weekUnpaid;
 
   const methods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay', 'Cash / Direct'];
@@ -5142,26 +5311,27 @@ window.zyCptOpenPayModal = function(clientId) {
       ${maxDirect > 0.01 ? `
         <label class="zy-cpt-radio-opt">
           <input type="radio" name="cpt-pay-mode" value="direct" onchange="zyCptTogglePayMode()">
-          <span>Direct Agent Payout (from remaining unpaid API balance: ${zyCptFmtPkr(maxDirect)})</span>
+          <span>Direct Agent Payout (from remaining unpaid balance: ${zyCptFmtPkr(maxDirect)})</span>
         </label>` : ''}
       <input type="hidden" id="cpt-settle-req-id" value="${Number(firstPending.id)}">
     </div>` : '';
 
   const hideDirectInitially = Boolean(firstPending);
 
-  zyModal(`Direct Weekly (API) Payout — ${zyEsc(r.username)}`, `
+  zyModal(`Settle Old Week Payout — ${zyEsc(r.username)}`, `
+    <input type="hidden" id="cpt-pay-week-start" value="${zyEsc(targetWeekStart)}">
     <div class="zy-cpt-modal-summary">
       <div class="zy-cpt-ms-item">
-        <span>Tracked Week</span>
-        <strong>${zyEsc(d.week_start)} → ${zyEsc(d.week_end)}</strong>
+        <span>Completed Week</span>
+        <strong>${zyEsc(targetWeekStart)} → ${zyEsc(targetWeekEnd)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>${priorUnpaid > 0.01 ? 'This Week + Old Pending' : 'Week Earned (API)'}</span>
-        <strong style="color:#059669;">${zyCptFmtPkr(thisWeekOnly)}${priorUnpaid > 0.01 ? ` + ${zyCptFmtPkr(priorUnpaid)}` : ''}</strong>
+        <span>Week Earned (API)</span>
+        <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>${isArchiveWeek ? 'Combined Unpaid' : 'Unpaid API Balance'}</span>
-        <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect)}</strong>
+        <span>Remaining Unpaid</span>
+        <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect > 0 ? maxDirect : weekUnpaid)}</strong>
       </div>
     </div>
     ${pendingBlock}
@@ -5170,9 +5340,7 @@ window.zyCptOpenPayModal = function(clientId) {
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
         <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;">
         <div class="zy-cpt-quick-fills">
-          ${priorUnpaid > 0.01 && priorUnpaid <= maxDirect + 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${priorUnpaid}'">Old Pending (${zyCptFmtPkr(priorUnpaid)})</button>` : ''}
-          ${thisWeekOnly > 0.01 && Math.abs(thisWeekOnly - maxDirect) > 0.01 && thisWeekOnly <= maxDirect + 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${thisWeekOnly}'">This Week Only (${zyCptFmtPkr(thisWeekOnly)})</button>` : ''}
-          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">All Unpaid Combined (${zyCptFmtPkr(maxDirect)})</button>` : ''}
+          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">Settle Full Week (${zyCptFmtPkr(maxDirect)})</button>` : ''}
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">
@@ -5206,7 +5374,7 @@ window.zyCptOpenPayModal = function(clientId) {
       <input type="text" id="cpt-pay-notes" class="zy-input" style="width:100%;height:36px;" placeholder="Weekly API settlement note">
     </div>
     <div style="font-size:11.5px;color:#64748b;margin-top:8px;">
-      <i class="fas fa-shield-halved" style="color:#059669;"></i> Deducts strictly from this client's Weekly (API) balance, creates a paid receipt &amp; credit note, and notifies the client automatically. Whitenoise funds are untouched.
+      <i class="fas fa-shield-halved" style="color:#059669;"></i> Settles strictly this completed week (${zyEsc(targetWeekStart)}) and keeps other unpaid weeks intact. Whitenoise funds are untouched.
     </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
@@ -5223,14 +5391,14 @@ window.zyCptTogglePayMode = function() {
 };
 
 window.zyCptSubmitPay = async function(clientId) {
-  const d = window._zyCptState.data;
   const modeEl = document.querySelector('input[name="cpt-pay-mode"]:checked');
   const mode = modeEl ? modeEl.value : 'direct';
+  const weekStart = String(document.getElementById('cpt-pay-week-start')?.value || '').trim();
   const txid = String(document.getElementById('cpt-pay-txid')?.value || '').trim();
   const notes = String(document.getElementById('cpt-pay-notes')?.value || '').trim();
   const payload = {
     client_id: Number(clientId),
-    week_start: d?.week_start || '',
+    week_start: weekStart,
     txid,
     notes
   };
@@ -5259,7 +5427,7 @@ window.zyCptSubmitPay = async function(clientId) {
       closeModal();
       const paidAmt = Number(res.payout?.amount_pkr || res.payout?.amount || payload.amount_pkr || 0);
       toast(`Client paid ${zyCptFmtPkr(paidAmt)} successfully`, 'success');
-      await zyCptFetchAndRender(window._zyCptState.weekStart, false);
+      await zyCptFetchAndRender(window._zyCptState.mode, false);
     } else {
       toast(res?.error || 'Failed to settle client payout', 'error');
       if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Confirm &amp; Mark Paid'; }
@@ -5270,13 +5438,12 @@ window.zyCptSubmitPay = async function(clientId) {
   }
 };
 
-window.zyCptPrintReceipt = function(clientId) {
-  const d = window._zyCptState.data;
-  const r = window._zyCptFindClient(clientId);
+window.zyCptPrintReceipt = function(clientId, weekStart = null) {
+  const r = window._zyCptFindClient(clientId, weekStart);
   if (!r || !r.latest_paid_receipt) return;
   const rec = r.latest_paid_receipt;
   const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
-  const html = `<html><head><title>Weekly API Payout Receipt #${Number(rec.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client Weekly (API) Payout Receipt</h2><p>Receipt #PKR-${Number(rec.id)} · Week: <strong>${zyEsc(d?.week_start || '')} to ${zyEsc(d?.week_end || '')}</strong> · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account / Wallet</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username)}</td><td>${zyEsc(rec.method || '—')}</td><td>${zyEsc(rec.wallet || '—')}</td><td>${zyEsc(rec.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(rec.amount_pkr, 2)} PKR</h3></body></html>`;
+  const html = `<html><head><title>Weekly API Payout Receipt #${Number(rec.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client Weekly (API) Payout Receipt</h2><p>Receipt #PKR-${Number(rec.id)} · Week: <strong>${zyEsc(r.week_start || '')} to ${zyEsc(r.week_end || '')}</strong> · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account / Wallet</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username)}</td><td>${zyEsc(rec.method || '—')}</td><td>${zyEsc(rec.wallet || '—')}</td><td>${zyEsc(rec.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(rec.amount_pkr, 2)} PKR</h3></body></html>`;
   if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
 };
 
@@ -8593,7 +8760,7 @@ async function pgTopLeaderboard(opts = {}) {
     'sms-number-stats': () => pgDetailedSms('number'),
     'credit-notes': pgCreditNotes,
     'payment-requests': pgPaymentRequests, 'my-earnings': pgPaymentRequests, 'bank-accounts': pgBankAccounts,
-    'client-payment-requests': () => pgClientPaymentRequests('all'),
+    'client-payment-requests': () => pgClientPaymentRequests('pending'),
     'client-payment-tracker': () => pgClientPaymentTracker(),
     'usd-statements': () => pgStatements('USD'), 'eur-statements': () => pgStatements('EUR'),
     'gbp-statements': () => pgStatements('GBP')

@@ -56,6 +56,7 @@
     wsReconnectTimer: null,
     pollTimer: null,
     seenIds: new Set(),
+    initialFeedLoaded: false,
     audioCtx: null,
     page: {
       mounted: false,
@@ -338,6 +339,11 @@
     if (typeof window.loadPage === 'function' && route) {
       window.loadPage(route);
     }
+    if (String(notif.type || '').toLowerCase() === 'payout' && String(notif.status || '').toLowerCase() === 'paid') {
+      if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+        setTimeout(() => window.ZyPayoutReceiptModal.checkUnseenOnBoot(), 150);
+      }
+    }
   }
 
   async function markAllRead() {
@@ -451,15 +457,44 @@
       const data = await reqJson('/api/notifications/header-feed');
       if (!data) return;
       const list = Array.isArray(data.notifications) ? data.notifications.slice(0, 5) : [];
+      const wasLoaded = state.initialFeedLoaded;
+      const freshUnread = wasLoaded
+        ? list.filter(n => n && n.id && !n.read && !state.seenIds.has(Number(n.id)))
+        : [];
       state.topFive = list;
       state.unreadCount = Number(data.unread_count || 0);
       state.totalCount = Number(data.total_count != null ? data.total_count : list.length);
       if (data.preferences) {
         state.prefs = normalizePrefs(data.preferences);
       }
+      state.initialFeedLoaded = true;
       list.forEach(n => { if (n && n.id) state.seenIds.add(Number(n.id)); });
-      updateBadge(false);
+      updateBadge(freshUnread.length > 0);
       if (state.dropdownOpen) renderDropdownContent();
+      if (freshUnread.length > 0) {
+        if (state.page.mounted && document.getElementById('zy-notif-page-root')) {
+          freshUnread.forEach(n => {
+            const nid = Number(n.id);
+            state.page.items = [{ ...n, category: inferCategory(n) }, ...state.page.items.filter(x => Number(x.id) !== nid)];
+          });
+          renderPageListOnly();
+        }
+        let hasPaidPayout = false;
+        freshUnread.slice().reverse().forEach(raw => {
+          const enriched = { ...raw, category: inferCategory(raw) };
+          if (String(enriched.type || '').toLowerCase() === 'payout' && String(enriched.status || '').toLowerCase() === 'paid') {
+            hasPaidPayout = true;
+          }
+          const catAllowed = !state.prefs.categories || state.prefs.categories[enriched.category] !== false;
+          if (catAllowed) {
+            if (state.prefs.sound_enabled) playChime();
+            if (state.prefs.live_toast) showLiveBanner(enriched);
+          }
+        });
+        if (hasPaidPayout && window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+          setTimeout(() => window.ZyPayoutReceiptModal.checkUnseenOnBoot(), 150);
+        }
+      }
     } catch (e) {
       if (!silent) console.warn('Header feed error:', e);
     }
@@ -1061,8 +1096,9 @@
     if (window.ZySharedWs && typeof window.ZySharedWs.subscribe === 'function') {
       if (!_notifSharedBound) {
         _notifSharedBound = true;
-        window.ZySharedWs.onStatus((isUp) => {
+        window.ZySharedWs.onStatus((isUp, wasReconnect) => {
           updateLiveIndicator(Boolean(isUp));
+          if (isUp && wasReconnect) refreshHeaderFeed(true);
         });
         window.ZySharedWs.subscribe((data) => {
           if (data && data.type === 'notification' && data.notification) {
@@ -1120,7 +1156,7 @@
         if (!document.hidden && !window.__AUTH_BLOCKED__) {
           refreshHeaderFeed(true);
         }
-      }, 45000);
+      }, 15000);
     }
   }
 

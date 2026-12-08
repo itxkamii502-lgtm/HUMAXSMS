@@ -1645,7 +1645,8 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     clientPaymentReqSlice.includes('Total Paid Out') &&
     clientPaymentReqSlice.includes('zyAgtFilterClientPayouts') &&
     clientPaymentReqSlice.includes('zyAgtPrintClientPayoutReceipt') &&
-    speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('all')")
+    !clientPaymentReqSlice.includes("zyAgtFilterClientPayouts('all')") &&
+    speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('pending')")
   );
 
   assertCheck('Refinement 13c: Client, Agent & Owner Ranges Add use aligned columns, uniform pills, search bar (Owner keeps all 13 columns visible) and My Numbers Display Full/Local toggle across all panels',
@@ -2082,6 +2083,34 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     serverJsSrc.includes('getAgentLeaderboardPinnedForWeek') &&
     serverJsSrc.includes('calcPinnedLeadStep') &&
     panelCssSrc.includes('.zy-lb-pin-tag')
+  );
+
+  // 26. Strictly 2-Command Payment Tracker (Live Unpayable + Old Pending 1 Month), Pending/Paid Only Tabs & Client Dashboard Split
+  const trackerSlice = agentPagesJsSrc.slice(
+    agentPagesJsSrc.indexOf('async function pgClientPaymentTracker'),
+    agentPagesJsSrc.indexOf('window.zyCptSwitchMode') + 200
+  );
+  const clientPayHistorySlice = speedClientPagesJs.slice(
+    speedClientPagesJs.indexOf('async function pgClientPaymentRequestsLoad'),
+    speedClientPagesJs.indexOf('async function pgClientNotifications')
+  );
+  const clientShellJsSrc = fs.readFileSync(path.resolve('humex-sms/static/js/client-shell.js'), 'utf8');
+  assertCheck('Payments 26a: Agent Payment Tracker enforces 2 commands (Live Tracker Current Week unpayable + Old Pending Last 1 Month) & Pending/Paid tabs only',
+    trackerSlice.includes('Live Tracker (Current Week)') &&
+    trackerSlice.includes('Old Pending (Last 1 Month)') &&
+    trackerSlice.includes('Live Locked') &&
+    trackerSlice.includes('mode=${encodeURIComponent(safeMode)}') &&
+    !trackerSlice.includes('zyCptShiftWeek(') &&
+    clientPaymentReqSlice.includes("zyAgtFilterClientPayouts('pending')") &&
+    clientPaymentReqSlice.includes("zyAgtFilterClientPayouts('paid')") &&
+    clientPaymentReqSlice.includes('zyAgtResetClientPayoutDates') &&
+    clientPayHistorySlice.includes("zyClFilterPayoutTab('pending')") &&
+    clientPayHistorySlice.includes("zyClFilterPayoutTab('paid')") &&
+    !clientPayHistorySlice.includes("zyClFilterPayoutTab('all')") &&
+    clientPayHistorySlice.includes('zyClResetPayoutDates') &&
+    clientShellJsSrc.includes('wtThisWeekOnly') &&
+    clientShellJsSrc.includes('Old Pending (Completed Week)') &&
+    clientShellJsSrc.includes('Old Pending (Target Incomplete)')
   );
 })();
 

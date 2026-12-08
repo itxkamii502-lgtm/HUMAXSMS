@@ -202,11 +202,42 @@ try {
 
   const clPayoutRes = await srv.api('POST', '/api/payout-requests', {
     cookie: cl.cookie,
-    body: { amount: 3000, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', account_details: '03001234567' }
+    body: { amount: 5000, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', account_details: '03001234567' }
   });
-  check('Client submits PKR Payment Request (200/201)', clPayoutRes.status === 200 || clPayoutRes.status === 201, JSON.stringify(clPayoutRes.data));
+  const clPayoutId = clPayoutRes.data?.request?.id || clPayoutRes.data?.id;
+  check('Client submits PKR Payment Request (200/201)', (clPayoutRes.status === 200 || clPayoutRes.status === 201) && !!clPayoutId, JSON.stringify(clPayoutRes.data));
   const agClPayNotif = await waitForEvent(agWs.events, n => n.type === 'payout' && n.recipient_role === 'agent' && n.status === 'pending');
   check('Agent receives live WS notification for Client PKR Payment Request', !!agClPayNotif && agClPayNotif.category === 'payments');
+
+  const clPayPatch = await srv.api('PATCH', `/api/payout-requests/${clPayoutId}`, {
+    cookie: ag.cookie,
+    body: { status: 'paid', txid: 'JC-NOTIF-88' }
+  });
+  check('Agent marks Client PKR Payout Request paid (200)', clPayPatch.status === 200 && clPayPatch.data?.status === 'paid');
+  const clPaidNotif = await waitForEvent(clWs.events, n => n.type === 'payout' && n.recipient_role === 'client' && n.status === 'paid' && Number(n.metadata?.payout_id) === Number(clPayoutId));
+  check('Client receives live WS notification when Agent marks PKR Payout paid', Boolean(clPaidNotif && String(clPaidNotif.title || '').includes('Payout Sent Successfully')), JSON.stringify(clPaidNotif));
+
+  // 6b. Number lifecycle notifications: Move between clients + Agent Recall/Unassign
+  const moveRes = await srv.api('POST', '/api/numbers/4/move', {
+    cookie: ag.cookie,
+    body: { to_client_id: 2 }
+  });
+  check('Agent moves number #4 from client_one to client_two (200)', moveRes.status === 200);
+  const cl1MovedOutNotif = await waitForEvent(clWs.events, n => n.type === 'revocation' && n.status === 'moved_out');
+  const cl2MovedInNotif = await waitForEvent(cl2Ws.events, n => n.type === 'allocation' && n.status === 'added');
+  check(
+    'Both client_one (moved_out) and client_two (added) receive live WS notifications on number move',
+    !!cl1MovedOutNotif && !!cl2MovedInNotif,
+    JSON.stringify({ cl1MovedOutNotif, cl2MovedInNotif })
+  );
+
+  const unassignRes = await srv.api('POST', '/api/numbers/4/unassign', {
+    cookie: ag.cookie,
+    body: {}
+  });
+  check('Agent unassigns/recalls number #4 from client_two (200)', unassignRes.status === 200);
+  const cl2RecalledNotif = await waitForEvent(cl2Ws.events, n => n.type === 'revocation' && n.status === 'recalled');
+  check('client_two receives live WS notification when Agent recalls number', !!cl2RecalledNotif, JSON.stringify(cl2RecalledNotif));
 
   // 7. Header Bell Popover strictly returns TOP 5 notifications even when 8+ exist
   for (let i = 1; i <= 7; i++) {

@@ -5775,7 +5775,15 @@ async function syncLamixExtendedInventory(connId, options = {}) {
           delete updatedMissTracker[dg];
           numbersReclaimed++;
           numbersMutated = true;
-          reclaimedSummary.push({ number: n.number, prevAgent: prevAgName, prevClient: prevClName });
+          reclaimedSummary.push({
+            number: n.number,
+            rangeId: n.range_id ? Number(n.range_id) : null,
+            rangeName: n.range_name || n.country || 'Lamix',
+            prevAgId: prevAgId ? Number(prevAgId) : null,
+            prevAgent: prevAgName,
+            prevClId: prevClId ? Number(prevClId) : null,
+            prevClient: prevClName
+          });
         }
       }
     }
@@ -5796,6 +5804,60 @@ async function syncLamixExtendedInventory(connId, options = {}) {
           actor_role: 'System',
           actor_name: 'Lamix Sync'
         });
+        const clReclaimMap = new Map();
+        const agReclaimMap = new Map();
+        for (const item of reclaimedSummary) {
+          if (item.prevClId || item.prevClient) {
+            const k = `${item.prevClId || ''}|${String(item.prevClient || '').toLowerCase()}`;
+            const cur = clReclaimMap.get(k) || { id: item.prevClId, username: item.prevClient, count: 0, ranges: new Set() };
+            cur.count++;
+            if (item.rangeName) cur.ranges.add(scrubWhitenoiseName(item.rangeName, false));
+            clReclaimMap.set(k, cur);
+          }
+          if (item.prevAgId || item.prevAgent) {
+            const k = `${item.prevAgId || ''}|${String(item.prevAgent || '').toLowerCase()}`;
+            const cur = agReclaimMap.get(k) || { id: item.prevAgId, username: item.prevAgent, count: 0, ranges: new Set() };
+            cur.count++;
+            if (item.rangeName) cur.ranges.add(scrubWhitenoiseName(item.rangeName, false));
+            agReclaimMap.set(k, cur);
+          }
+        }
+        for (const clInfo of clReclaimMap.values()) {
+          const rngTxt = Array.from(clInfo.ranges).slice(0, 3).join(', ') || 'Direct';
+          sendInstantNotification({
+            recipient_role: 'client',
+            recipient_id: clInfo.id || null,
+            recipient_username: clInfo.username || '',
+            title: `Numbers Reclaimed (-${clInfo.count}) — ${rngTxt}`,
+            message: `${clInfo.count} unused number(s) in range "${rngTxt}" were reclaimed by the provider and removed from your panel (all SMS & payout history preserved).`,
+            type: 'revocation',
+            category: 'numbers',
+            action_page: 'my-numbers',
+            status: 'reclaimed',
+            count: clInfo.count,
+            range_name: rngTxt,
+            actor_role: 'System',
+            actor_name: 'System Sync'
+          });
+        }
+        for (const agInfo of agReclaimMap.values()) {
+          const rngTxt = Array.from(agInfo.ranges).slice(0, 3).join(', ') || 'Direct';
+          sendInstantNotification({
+            recipient_role: 'agent',
+            recipient_id: agInfo.id || null,
+            recipient_username: agInfo.username || '',
+            title: `Numbers Reclaimed (-${agInfo.count}) — ${rngTxt}`,
+            message: `${agInfo.count} unused number(s) in range "${rngTxt}" were reclaimed by the provider and removed from your pool (history preserved).`,
+            type: 'revocation',
+            category: 'numbers',
+            action_page: 'my-sms-numbers',
+            status: 'reclaimed',
+            count: agInfo.count,
+            range_name: rngTxt,
+            actor_role: 'System',
+            actor_name: 'System Sync'
+          });
+        }
       } catch (_) {}
     }
 
@@ -12341,7 +12403,95 @@ app.put('/api/agent/pkr-target', requireAuth, (req, res) => {
 });
 
 // ── Agent Live Weekly (API-Only) Client Payment Tracker ─────────
-function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
+function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDescOrAsc, paidWeeklyPayouts, currentWeekStart, payoutPkrVal) {
+  // completedWeekEntries: Array of { week_start, earned_pkr } sorted ASCENDING chronologically (< currentWeekStart)
+  const sortedAsc = [...completedWeekEntriesDescOrAsc].sort((a, b) => a.week_start.localeCompare(b.week_start));
+  const byWeek = new Map();
+  for (const item of sortedAsc) {
+    byWeek.set(item.week_start, {
+      week_start: item.week_start,
+      earned_pkr: round2(Number(item.earned_pkr || 0)),
+      paid_pkr: 0,
+      matched_payouts: []
+    });
+  }
+
+  const remainingPayouts = [];
+  const explicitTagged = (paidWeeklyPayouts || [])
+    .filter(p => p && p.tracked_week_start && byWeek.has(String(p.tracked_week_start)))
+    .sort((a, b) => String(a.tracked_week_start).localeCompare(String(b.tracked_week_start)));
+  const otherPaid = (paidWeeklyPayouts || [])
+    .filter(p => p && (!p.tracked_week_start || !byWeek.has(String(p.tracked_week_start))));
+
+  // Pass 1: Apply payouts explicitly tagged to a completed week_start.
+  // Only overflow excess (> week's own earnings) spills backwards to earlier unpaid weeks (< tw).
+  for (const p of explicitTagged) {
+    const tw = String(p.tracked_week_start);
+    const totalPkr = Math.max(0, round2(payoutPkrVal(p)));
+    if (totalPkr <= 0) continue;
+
+    const targetRec = byWeek.get(tw);
+    const roomSelf = Math.max(0, round2(targetRec.earned_pkr - targetRec.paid_pkr));
+    const applySelf = Math.min(totalPkr, roomSelf);
+    targetRec.paid_pkr = round2(targetRec.paid_pkr + applySelf);
+    targetRec.matched_payouts.push(p);
+
+    let leftover = round2(totalPkr - applySelf);
+    if (leftover > 0.01) {
+      const twIdx = sortedAsc.findIndex(x => x.week_start === tw);
+      for (let j = twIdx - 1; j >= 0 && leftover > 0.01; j--) {
+        const priorRec = byWeek.get(sortedAsc[j].week_start);
+        const roomPrior = Math.max(0, round2(priorRec.earned_pkr - priorRec.paid_pkr));
+        if (roomPrior <= 0.01) continue;
+        const applyPrior = Math.min(leftover, roomPrior);
+        priorRec.paid_pkr = round2(priorRec.paid_pkr + applyPrior);
+        priorRec.matched_payouts.push(p);
+        leftover = round2(leftover - applyPrior);
+      }
+    }
+    if (leftover > 0.01) {
+      remainingPayouts.push({ payout: p, amount_pkr: leftover, upTo: tw });
+    }
+  }
+
+  // Pass 2: Apply untagged or non-matching payouts safely without blanking unrelated unpaid weeks.
+  for (const p of otherPaid) {
+    const totalPkr = Math.max(0, round2(payoutPkrVal(p)));
+    if (totalPkr <= 0) continue;
+    const rawTw = p.tracked_week_start ? String(p.tracked_week_start) : null;
+    const upTo = (rawTw && rawTw < currentWeekStart) ? rawTw : null;
+    let leftover = totalPkr;
+    if (upTo) {
+      for (let j = sortedAsc.length - 1; j >= 0 && leftover > 0.01; j--) {
+        if (sortedAsc[j].week_start > upTo) continue;
+        const rec = byWeek.get(sortedAsc[j].week_start);
+        const room = Math.max(0, round2(rec.earned_pkr - rec.paid_pkr));
+        if (room <= 0.01) continue;
+        const apply = Math.min(leftover, room);
+        rec.paid_pkr = round2(rec.paid_pkr + apply);
+        rec.matched_payouts.push(p);
+        leftover = round2(leftover - apply);
+      }
+    } else {
+      for (let j = 0; j < sortedAsc.length && leftover > 0.01; j++) {
+        const rec = byWeek.get(sortedAsc[j].week_start);
+        const room = Math.max(0, round2(rec.earned_pkr - rec.paid_pkr));
+        if (room <= 0.01) continue;
+        const apply = Math.min(leftover, room);
+        rec.paid_pkr = round2(rec.paid_pkr + apply);
+        rec.matched_payouts.push(p);
+        leftover = round2(leftover - apply);
+      }
+    }
+    if (leftover > 0.01) {
+      remainingPayouts.push({ payout: p, amount_pkr: leftover, upTo });
+    }
+  }
+
+  return { byWeek, sortedAsc, leftoverUnallocated: remainingPayouts };
+}
+
+function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, requestedMode = null) {
   const aid = Number(agentId);
   const agents = readDb('agents') || [];
   const ag = agents.find(a => Number(a.id) === aid) || {};
@@ -12350,23 +12500,25 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
   const now = new Date();
   const todayYmd = now.toISOString().slice(0, 10);
   const currentWeekStart = getUtcWeekMondayYmd(todayYmd);
+  const modeNorm = String(requestedMode || '').trim().toLowerCase();
+  const isOldMode = modeNorm === 'old' || modeNorm === 'pending' || modeNorm === 'old_pending';
 
   let weekStartYmd = currentWeekStart;
-  if (requestedWeekStart && /^\d{4}-\d{2}-\d{2}$/.test(String(requestedWeekStart).trim())) {
+  if (!isOldMode && requestedWeekStart && /^\d{4}-\d{2}-\d{2}$/.test(String(requestedWeekStart).trim())) {
     const snapped = getUtcWeekMondayYmd(String(requestedWeekStart).trim());
     if (snapped && snapped <= currentWeekStart) {
       weekStartYmd = snapped;
     }
   }
   const weekEndYmd = addDaysYmd(weekStartYmd, 6);
-  const isCurrentWeek = weekStartYmd === currentWeekStart;
+  const isCurrentWeek = !isOldMode && (weekStartYmd === currentWeekStart);
   const prevWeekStart = addDaysYmd(weekStartYmd, -7);
   const nextWeekStart = addDaysYmd(weekStartYmd, 7);
   const canGoNext = nextWeekStart <= currentWeekStart;
 
   const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const days = DAY_LABELS.map((label, idx) => {
-    const ymd = addDaysYmd(weekStartYmd, idx);
+  const buildDaysForWeek = (ws) => DAY_LABELS.map((label, idx) => {
+    const ymd = addDaysYmd(ws, idx);
     return {
       idx,
       key: label.toLowerCase(),
@@ -12377,6 +12529,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       is_future: ymd > todayYmd
     };
   });
+  const days = buildDaysForWeek(weekStartYmd);
   const dayIndexByYmd = new Map(days.map(d => [d.ymd, d.idx]));
 
   // Resolve per-client target (PKR): custom tracker target > agent client min payout > global min payout > default 1500
@@ -12399,24 +12552,35 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
   const allClients = (readDb('clients') || []).filter(c => c && Number(c.agent_id) === aid);
   const clientById = new Map();
   const clientByUsername = new Map();
-  const weeklyMap = new Map();
+  const clientAllWeeksMap = new Map();
 
   for (const cl of allClients) {
     const cid = Number(cl.id);
     const uname = String(cl.username || '').trim().toLowerCase();
     clientById.set(cid, cl);
     if (uname) clientByUsername.set(uname, cl);
-    weeklyMap.set(cid, {
-      day_pkr: [0, 0, 0, 0, 0, 0, 0],
-      day_sms: [0, 0, 0, 0, 0, 0, 0],
-      week_total_pkr: 0,
-      week_total_usd: 0,
-      week_sms_count: 0,
-      last_sms_at: null,
-      later_weeks_map: new Map(),
-      prior_weeks_map: new Map()
-    });
+    clientAllWeeksMap.set(cid, new Map());
   }
+
+  const getOrInitWeekBucket = (cid, wkMon) => {
+    const cw = clientAllWeeksMap.get(cid);
+    if (!cw) return null;
+    let b = cw.get(wkMon);
+    if (!b) {
+      b = {
+        week_start: wkMon,
+        week_end: addDaysYmd(wkMon, 6),
+        day_pkr: [0, 0, 0, 0, 0, 0, 0],
+        day_sms: [0, 0, 0, 0, 0, 0, 0],
+        week_total_pkr: 0,
+        week_total_usd: 0,
+        week_sms_count: 0,
+        last_sms_at: null
+      };
+      cw.set(wkMon, b);
+    }
+    return b;
+  };
 
   // Strictly API-only SMS (exclude ALL Whitenoise / Monthly {W} records)
   const wnRangesMap = buildRangesLookupMap();
@@ -12449,39 +12613,28 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     const tsYmd = normalizeYmd(rawTs.slice(0, 10));
     if (!tsYmd) continue;
 
+    const wkMon = getUtcWeekMondayYmd(tsYmd);
+    if (!wkMon) continue;
     const amtUsd = Number(s.client_amount) || 0;
     const amtPkr = s.client_amount_pkr != null
       ? Number(s.client_amount_pkr) || 0
       : amtUsd * (Number(s.fx_usd_to_pkr) || fx);
 
-    const bucket = weeklyMap.get(Number(cl.id));
-    if (!bucket) continue;
-
-    if (tsYmd > weekEndYmd) {
-      const laterMon = getUtcWeekMondayYmd(tsYmd);
-      if (laterMon) {
-        bucket.later_weeks_map.set(laterMon, (bucket.later_weeks_map.get(laterMon) || 0) + amtPkr);
-      }
-      continue;
+    const b = getOrInitWeekBucket(Number(cl.id), wkMon);
+    if (!b) continue;
+    const wkStartMs = Date.parse(`${wkMon}T00:00:00Z`);
+    const tsMs = Date.parse(`${tsYmd}T00:00:00Z`);
+    const dIdx = Math.floor((tsMs - wkStartMs) / 86400000);
+    if (dIdx >= 0 && dIdx < 7) {
+      b.day_pkr[dIdx] += amtPkr;
+      b.day_sms[dIdx] += 1;
     }
-    if (tsYmd < weekStartYmd) {
-      const priorMon = getUtcWeekMondayYmd(tsYmd);
-      if (priorMon && amtPkr > 0) {
-        bucket.prior_weeks_map.set(priorMon, (bucket.prior_weeks_map.get(priorMon) || 0) + amtPkr);
-      }
-      continue;
-    }
-    const dIdx = dayIndexByYmd.get(tsYmd);
-    if (dIdx === undefined) continue;
-
-    bucket.day_pkr[dIdx] += amtPkr;
-    bucket.day_sms[dIdx] += 1;
-    bucket.week_total_pkr += amtPkr;
-    bucket.week_total_usd += amtUsd;
-    bucket.week_sms_count += 1;
+    b.week_total_pkr += amtPkr;
+    b.week_total_usd += amtUsd;
+    b.week_sms_count += 1;
     const isoTs = String(s.timestamp || s.date || '');
-    if (isoTs && (!bucket.last_sms_at || isoTs > bucket.last_sms_at)) {
-      bucket.last_sms_at = isoTs;
+    if (isoTs && (!b.last_sms_at || isoTs > b.last_sms_at)) {
+      b.last_sms_at = isoTs;
     }
   }
 
@@ -12493,15 +12646,21 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     return Number(p.amount || 0) * (Number(p.fx_usd_to_pkr) || fx);
   };
 
+  // Old Pending mode window: past ~1 month up to last completed Sunday (< currentWeekStart)
+  const oldWindowFromMon = getUtcWeekMondayYmd(addDaysYmd(todayYmd, -31));
+  const lastCompletedSunday = addDaysYmd(currentWeekStart, -1);
+
   const rows = [];
+  const oldPendingItems = [];
+
   for (const cl of allClients) {
     const cid = Number(cl.id);
     const uname = String(cl.username || '').trim();
     const unameLow = uname.toLowerCase();
-    const bucket = weeklyMap.get(cid);
-    const dayPkrRounded = bucket.day_pkr.map(v => round2(v));
-    const weekTotalPkr = round2(bucket.week_total_pkr);
-    const weekTotalUsd = round4(bucket.week_total_usd);
+    const fullName = String(cl.name || cl.full_name || '').trim();
+    const accStatus = String(cl.status || 'active').toLowerCase();
+
+    const cwMap = clientAllWeeksMap.get(cid) || new Map();
 
     // Compute exact Weekly (API) wallet balance excluding Monthly {W}
     const split = computeUserSplitWallets(
@@ -12514,8 +12673,9 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     const weeklyPendingPkr = Math.max(0, round2(Number(ww.pending_pkr || 0)));
     const weeklyUnpaidPayablePkr = Math.max(0, round2(weeklyBalancePkr - weeklyPendingPkr));
     const weeklyMaturedAvailablePkr = Math.max(0, round2(Number(ww.available_pkr || 0)));
+    const thisWeekLivePkr = round2(Number(ww.this_week_pkr || (cwMap.get(currentWeekStart)?.week_total_pkr || 0)));
+    const prevWeeksFreePkr = Math.max(0, round2(weeklyBalancePkr - thisWeekLivePkr - weeklyPendingPkr));
 
-    // Inspect this client's weekly payout requests
     const clientWeeklyPayouts = allPayouts.filter(p => {
       if (!p) return false;
       if (getPayoutRequestType(p) !== 'weekly') return false;
@@ -12541,35 +12701,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       return st === 'paid' || st === 'completed';
     });
 
-    const paidThisWeekPayouts = paidWeeklyPayouts.filter(p => {
-      if (p.tracked_week_start) {
-        return String(p.tracked_week_start) === weekStartYmd;
-      }
-      return false;
-    });
-
-    const settledByPriorCombined = !isCurrentWeek && paidWeeklyPayouts.some(p =>
-      Boolean(p.settled_prior_weeks) && String(p.tracked_week_start || '') >= weekStartYmd
-    );
-
-    let laterUnpaidPkr = 0;
-    if (!isCurrentWeek && bucket.later_weeks_map && bucket.later_weeks_map.size > 0) {
-      for (const [laterMon, laterEarned] of bucket.later_weeks_map.entries()) {
-        const laterPaid = paidWeeklyPayouts
-          .filter(p => String(p.tracked_week_start || '') === laterMon)
-          .reduce((sum, p) => sum + payoutPkrVal(p), 0);
-        laterUnpaidPkr += Math.max(0, round2(laterEarned - laterPaid));
-      }
-      laterUnpaidPkr = round2(laterUnpaidPkr);
-    }
-    const upToThisWeekUnpaidPkr = !isCurrentWeek
-      ? Math.max(0, round2(weeklyUnpaidPayablePkr - laterUnpaidPkr))
-      : weeklyUnpaidPayablePkr;
-
-    const weekPaidPkr = round2(paidThisWeekPayouts.reduce((sum, p) => sum + payoutPkrVal(p), 0));
-    const latestWeekPaid = paidThisWeekPayouts[0] || null;
     const latestAnyPayout = clientWeeklyPayouts[0] || null;
-
     const savedMethod = String(
       latestAnyPayout?.method || latestAnyPayout?.mode || cl.payment_method || 'Bank Transfer (IBAN)'
     ).trim();
@@ -12580,111 +12712,202 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       latestAnyPayout?.wallet || latestAnyPayout?.address || cl.wallet || cl.iban || ''
     ).trim();
 
-    const dayOffsetNow = (now.getUTCDay() + 6) % 7;
-    const isReqWindowOpenNow = (dayOffsetNow === 0 || dayOffsetNow === 1);
-    const prevWeeksFreePkr = Math.max(0, round2(weeklyBalancePkr - weekTotalPkr - weeklyPendingPkr));
+    // Deterministic per-week ledger across ALL completed weeks (< currentWeekStart)
+    const completedBuckets = Array.from(cwMap.values())
+      .filter(b => b.week_start < currentWeekStart && (b.week_total_pkr > 0 || b.week_sms_count > 0))
+      .sort((a, b) => a.week_start.localeCompare(b.week_start));
 
-    const countPriorUnpaidWeeks = (priorAmt) => {
-      if (!priorAmt || priorAmt <= 0.01 || !bucket.prior_weeks_map || bucket.prior_weeks_map.size === 0) return 0;
-      const sortedPrior = Array.from(bucket.prior_weeks_map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-      let acc = 0;
-      let cnt = 0;
-      for (const [, pAmt] of sortedPrior) {
-        acc += Number(pAmt || 0);
-        cnt += 1;
-        if (acc + 0.01 >= priorAmt) break;
+    const ledgerRes = allocateClientPaidWeeklyPayoutsToCompletedWeeks(
+      completedBuckets.map(b => ({ week_start: b.week_start, earned_pkr: b.week_total_pkr })),
+      paidWeeklyPayouts,
+      currentWeekStart,
+      payoutPkrVal
+    );
+
+    if (isOldMode) {
+      // Emit each completed week within the 1-month window independently so paying Week B NEVER hides Week A!
+      const windowWeeksDesc = completedBuckets
+        .filter(b => b.week_start >= oldWindowFromMon)
+        .sort((a, b) => b.week_start.localeCompare(a.week_start));
+
+      // Attach any open pending requests onto the client's most recent unpaid completed week
+      const firstUnpaidWs = windowWeeksDesc.find(wb => {
+        const l = ledgerRes.byWeek.get(wb.week_start);
+        return Math.max(0, round2(wb.week_total_pkr - Number(l?.paid_pkr || 0))) > 0.01;
+      })?.week_start || null;
+
+      for (const b of windowWeeksDesc) {
+        const lRec = ledgerRes.byWeek.get(b.week_start) || { earned_pkr: b.week_total_pkr, paid_pkr: 0, matched_payouts: [] };
+        const wkTotalPkr = round2(b.week_total_pkr);
+        const wkPaidPkr = round2(lRec.paid_pkr);
+        const wkSelfRemaining = Math.max(0, round2(wkTotalPkr - wkPaidPkr));
+        const wkPayable = Math.max(0, round2(Math.min(wkSelfRemaining, prevWeeksFreePkr)));
+        const rowPending = (firstUnpaidWs && b.week_start === firstUnpaidWs) ? pendingRequests : [];
+        const latestMatchedPaid = (lRec.matched_payouts && lRec.matched_payouts.length > 0)
+          ? lRec.matched_payouts[0]
+          : null;
+        const wkReached = targetPkr > 0 ? (wkTotalPkr + 1e-6 >= targetPkr) : (wkTotalPkr > 0);
+        const wkProgressPct = targetPkr > 0 ? Math.round((wkTotalPkr / targetPkr) * 1000) / 10 : (wkTotalPkr > 0 ? 100 : 0);
+
+        let wkStatus = 'tracking';
+        if (wkTotalPkr > 0 && wkSelfRemaining <= 0.01) {
+          wkStatus = 'paid';
+        } else if (wkPaidPkr > 0 && wkSelfRemaining > 0.01) {
+          wkStatus = rowPending.length > 0 ? 'pending_request' : 'partial';
+        } else if (rowPending.length > 0) {
+          wkStatus = 'pending_request';
+        } else if (wkReached) {
+          wkStatus = 'ready';
+        }
+
+        oldPendingItems.push({
+          client_id: cid,
+          username: uname,
+          full_name: fullName,
+          account_status: accStatus,
+          week_start: b.week_start,
+          week_end: b.week_end,
+          week_label: `${b.week_start} → ${b.week_end}`,
+          days: buildDaysForWeek(b.week_start),
+          days_pkr: b.day_pkr.map(v => round2(v)),
+          days_sms: b.day_sms,
+          this_week_only_pkr: wkTotalPkr,
+          week_total_pkr: wkTotalPkr,
+          week_total_usd: round4(b.week_total_usd),
+          week_sms_count: b.week_sms_count,
+          last_sms_at: b.last_sms_at,
+          target_reached: wkReached,
+          progress_pct: wkProgressPct,
+          week_paid_pkr: wkPaidPkr,
+          week_remaining_unpaid_pkr: wkSelfRemaining,
+          weekly_unpaid_payable_pkr: wkPayable,
+          weekly_pending_pkr: (firstUnpaidWs && b.week_start === firstUnpaidWs) ? weeklyPendingPkr : 0,
+          pending_requests: rowPending,
+          latest_paid_receipt: latestMatchedPaid ? {
+            id: Number(latestMatchedPaid.id),
+            amount_pkr: round2(payoutPkrVal(latestMatchedPaid)),
+            method: String(latestMatchedPaid.method || 'Direct Transfer'),
+            account_owner: String(latestMatchedPaid.account_owner || latestMatchedPaid.account_title || ''),
+            wallet: String(latestMatchedPaid.wallet || ''),
+            txid: String(latestMatchedPaid.txid || latestMatchedPaid.transaction_id || ''),
+            paid_at: String(latestMatchedPaid.paid_at || latestMatchedPaid.timestamp || '')
+          } : null,
+          saved_method: savedMethod,
+          saved_account_owner: savedAccountOwner,
+          saved_wallet: savedWallet,
+          is_payable: true,
+          status: wkStatus
+        });
       }
-      return Math.max(1, cnt);
+      continue;
+    }
+
+    // Standard Live Week or Single-Week view (`weekStartYmd`)
+    const b = cwMap.get(weekStartYmd) || {
+      day_pkr: [0, 0, 0, 0, 0, 0, 0],
+      day_sms: [0, 0, 0, 0, 0, 0, 0],
+      week_total_pkr: 0,
+      week_total_usd: 0,
+      week_sms_count: 0,
+      last_sms_at: null
     };
+    const dayPkrRounded = b.day_pkr.map(v => round2(v));
+    const weekTotalPkr = round2(b.week_total_pkr);
+    const weekTotalUsd = round4(b.week_total_usd);
+
+    const ledgerThisWeek = !isCurrentWeek ? ledgerRes.byWeek.get(weekStartYmd) : null;
+    const paidThisWeekDirectly = paidWeeklyPayouts.filter(p => String(p.tracked_week_start || '') === weekStartYmd);
+
+    const weekPaidPkr = !isCurrentWeek
+      ? round2(Number(ledgerThisWeek?.paid_pkr || paidThisWeekDirectly.reduce((s, p) => s + payoutPkrVal(p), 0)))
+      : 0;
+    const latestWeekPaid = (!isCurrentWeek && ledgerThisWeek?.matched_payouts?.length)
+      ? ledgerThisWeek.matched_payouts[0]
+      : (paidThisWeekDirectly[0] || null);
+
+    // Count unpaid completed weeks strictly earlier than viewed weekStartYmd using exact ledger!
+    let priorUnpaidLedgerPkr = 0;
+    let priorUnpaidCount = 0;
+    for (const cb of completedBuckets) {
+      if (cb.week_start >= weekStartYmd) continue;
+      const lr = ledgerRes.byWeek.get(cb.week_start);
+      const rem = Math.max(0, round2(cb.week_total_pkr - Number(lr?.paid_pkr || 0)));
+      if (rem > 0.01) {
+        priorUnpaidLedgerPkr += rem;
+        priorUnpaidCount += 1;
+      }
+    }
+    priorUnpaidLedgerPkr = round2(priorUnpaidLedgerPkr);
 
     const archiveWeekSelfUnpaid = Math.max(0, round2(weekTotalPkr - weekPaidPkr));
-    const archivePriorUnpaidPkr = (!isCurrentWeek && !settledByPriorCombined)
-      ? Math.max(0, round2(upToThisWeekUnpaidPkr - archiveWeekSelfUnpaid))
+    const priorUnpaidPkr = isCurrentWeek ? prevWeeksFreePkr : 0;
+    const priorWeeksCount = isCurrentWeek
+      ? (priorUnpaidPkr > 0.01 ? Math.max(1, Number(ww.carried_weeks_count || priorUnpaidCount || 1)) : 0)
       : 0;
 
-    const priorUnpaidPkr = isCurrentWeek ? prevWeeksFreePkr : archivePriorUnpaidPkr;
-    const priorWeeksCount = isCurrentWeek
-      ? (priorUnpaidPkr > 0.01 ? Math.max(1, Number(ww.carried_weeks_count || countPriorUnpaidWeeks(priorUnpaidPkr))) : 0)
-      : countPriorUnpaidWeeks(priorUnpaidPkr);
-
-    const carriedOverPkr = isCurrentWeek
-      ? round2(Number(ww.carried_over_pkr || 0))
-      : archivePriorUnpaidPkr;
-    const carriedWeeksCnt = isCurrentWeek
-      ? Number(ww.carried_weeks_count || 0)
-      : (archivePriorUnpaidPkr > 0.01 ? priorWeeksCount : 0);
+    const carriedOverPkr = isCurrentWeek ? round2(Number(ww.carried_over_pkr || 0)) : 0;
+    const carriedWeeksCnt = isCurrentWeek ? Number(ww.carried_weeks_count || 0) : 0;
     const combinedWeeksCnt = isCurrentWeek
-      ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : (priorUnpaidPkr > 0.01 ? priorWeeksCount + 1 : 1)))
-      : (archivePriorUnpaidPkr > 0.01 ? carriedWeeksCnt + 1 : 1);
+      ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1))
+      : 1;
 
+    // On Live Week: show ONLY this week's earned PKR in primary total; completed unpaid prior weeks live in Old Pending!
     const effectiveWeekTotalPkr = isCurrentWeek
       ? round2(weekTotalPkr + carriedOverPkr)
-      : round2(weekTotalPkr + archivePriorUnpaidPkr);
+      : weekTotalPkr;
 
     const prevWeeksReadyPkr = (isCurrentWeek && prevWeeksFreePkr > 0 && (targetPkr <= 0 || prevWeeksFreePkr + 1e-6 >= targetPkr))
       ? prevWeeksFreePkr
       : 0;
 
-    const priorTargetReached = isCurrentWeek
-      ? (targetPkr > 0 ? (prevWeeksFreePkr + 1e-6 >= targetPkr) : (prevWeeksFreePkr > 0))
-      : false;
+    const priorTargetReached = false;
     const weekTargetReached = targetPkr > 0 ? (effectiveWeekTotalPkr + 1e-6 >= targetPkr) : (effectiveWeekTotalPkr > 0);
-    const targetReached = weekTargetReached || priorTargetReached;
+    const targetReached = weekTargetReached;
 
     const remainingToTargetPkr = targetReached
       ? 0
       : (targetPkr > 0 ? Math.max(0, round2(targetPkr - effectiveWeekTotalPkr)) : 0);
-    const effectiveDisplayTotalPkr = isCurrentWeek && priorTargetReached && carriedOverPkr <= 0.01
-      ? round2(weekTotalPkr + prevWeeksFreePkr)
-      : effectiveWeekTotalPkr;
+    const effectiveDisplayTotalPkr = effectiveWeekTotalPkr;
     const overTargetPkr = targetPkr > 0 ? Math.max(0, round2(effectiveDisplayTotalPkr - targetPkr)) : 0;
     const progressPct = targetPkr > 0
       ? Math.round((effectiveDisplayTotalPkr / targetPkr) * 1000) / 10
       : (effectiveDisplayTotalPkr > 0 ? 100 : 0);
 
-    // Remaining unpaid amount attributable strictly to this viewed cycle + unpaid prior carry-in
-    const unpaidCapForWeek = isCurrentWeek ? weeklyUnpaidPayablePkr : upToThisWeekUnpaidPkr;
-    const weekRemainingUnpaidPkr = (!isCurrentWeek && settledByPriorCombined && upToThisWeekUnpaidPkr <= 0.01)
-      ? 0
-      : Math.max(0, round2(Math.min(
-          Math.max(0, effectiveWeekTotalPkr - weekPaidPkr),
-          unpaidCapForWeek
-        )));
+    // On completed archive week: unpaid remaining is STRICTLY that week's own remaining unpaid (capped by completed unpaid balance)!
+    const archivePayablePkr = Math.max(0, round2(Math.min(archiveWeekSelfUnpaid, prevWeeksFreePkr)));
+    const weekRemainingUnpaidPkr = isCurrentWeek
+      ? weekTotalPkr
+      : archiveWeekSelfUnpaid;
 
-    // Status classification
     let status = 'tracking';
     if (!isCurrentWeek) {
-      if (effectiveWeekTotalPkr > 0 && weekRemainingUnpaidPkr <= 0.01 && (weekPaidPkr > 0 || settledByPriorCombined || (weeklyPendingPkr <= 0.01 && upToThisWeekUnpaidPkr <= 0.01))) {
+      if (weekTotalPkr > 0 && archiveWeekSelfUnpaid <= 0.01) {
         status = 'paid';
-      } else if (weekPaidPkr > 0 && weekRemainingUnpaidPkr > 0.01) {
-        status = 'partial';
+      } else if (weekPaidPkr > 0 && archiveWeekSelfUnpaid > 0.01) {
+        status = pendingRequests.length > 0 ? 'pending_request' : 'partial';
       } else if (pendingRequests.length > 0) {
         status = 'pending_request';
       } else if (targetReached) {
-        status = weekRemainingUnpaidPkr > 0.01 ? 'ready' : 'paid';
+        status = 'ready';
       }
     } else {
-      if (effectiveDisplayTotalPkr > 0 && weeklyUnpaidPayablePkr <= 0.01 && weeklyPendingPkr <= 0.01 && (weekPaidPkr > 0 || weekPaidPkr >= effectiveWeekTotalPkr - 0.01)) {
-        status = 'paid';
-      } else if (weekPaidPkr > 0 && weeklyUnpaidPayablePkr > 0.01) {
-        status = 'partial';
-      } else if (pendingRequests.length > 0) {
+      if (pendingRequests.length > 0) {
         status = 'pending_request';
       } else if (targetReached) {
-        status = weeklyUnpaidPayablePkr > 0.01 ? 'ready' : 'paid';
+        status = 'ready';
       }
     }
 
     rows.push({
       client_id: cid,
       username: uname,
-      full_name: String(cl.name || cl.full_name || '').trim(),
-      account_status: String(cl.status || 'active').toLowerCase(),
+      full_name: fullName,
+      account_status: accStatus,
       days_pkr: dayPkrRounded,
-      days_sms: bucket.day_sms,
+      days_sms: b.day_sms,
       this_week_only_pkr: weekTotalPkr,
-      prior_unpaid_pkr: priorUnpaidPkr,
-      prior_weeks_count: priorWeeksCount,
+      prior_unpaid_pkr: isCurrentWeek ? priorUnpaidPkr : priorUnpaidLedgerPkr,
+      prior_weeks_count: isCurrentWeek ? priorWeeksCount : priorUnpaidCount,
       prior_target_reached: priorTargetReached,
       carried_over_pkr: carriedOverPkr,
       carried_weeks_count: carriedWeeksCnt,
@@ -12693,15 +12916,15 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       week_total_pkr: effectiveWeekTotalPkr,
       combined_display_total_pkr: effectiveDisplayTotalPkr,
       week_total_usd: weekTotalUsd,
-      week_sms_count: bucket.week_sms_count,
-      last_sms_at: bucket.last_sms_at,
+      week_sms_count: b.week_sms_count,
+      last_sms_at: b.last_sms_at,
       target_reached: targetReached,
       progress_pct: progressPct,
       remaining_to_target_pkr: remainingToTargetPkr,
       over_target_pkr: overTargetPkr,
       week_paid_pkr: weekPaidPkr,
       week_remaining_unpaid_pkr: weekRemainingUnpaidPkr,
-      weekly_unpaid_payable_pkr: isCurrentWeek ? weeklyUnpaidPayablePkr : weekRemainingUnpaidPkr,
+      weekly_unpaid_payable_pkr: isCurrentWeek ? 0 : archivePayablePkr,
       weekly_matured_available_pkr: weeklyMaturedAvailablePkr,
       weekly_pending_pkr: weeklyPendingPkr,
       pending_requests: pendingRequests,
@@ -12717,8 +12940,53 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
       saved_method: savedMethod,
       saved_account_owner: savedAccountOwner,
       saved_wallet: savedWallet,
+      is_payable: !isCurrentWeek,
       status
     });
+  }
+
+  const curDayOffset = (now.getUTCDay() + 6) % 7;
+  const curWindowOpen = (curDayOffset === 0 || curDayOffset === 1);
+  const nextMonStr = addDaysYmd(currentWeekStart, 7);
+
+  if (isOldMode) {
+    oldPendingItems.sort((a, b) => {
+      const aPaid = a.status === 'paid' ? 1 : 0;
+      const bPaid = b.status === 'paid' ? 1 : 0;
+      if (aPaid !== bPaid) return aPaid - bPaid;
+      const wCmp = b.week_start.localeCompare(a.week_start);
+      if (wCmp !== 0) return wCmp;
+      if (b.week_remaining_unpaid_pkr !== a.week_remaining_unpaid_pkr) return b.week_remaining_unpaid_pkr - a.week_remaining_unpaid_pkr;
+      return a.username.localeCompare(b.username);
+    });
+    const unpaidRows = oldPendingItems.filter(r => r.status !== 'paid' && Number(r.week_remaining_unpaid_pkr || 0) > 0.01);
+    const paidRows = oldPendingItems.filter(r => r.status === 'paid');
+    const oldSummary = {
+      total_rows: oldPendingItems.length,
+      unpaid_rows: unpaidRows.length,
+      paid_rows: paidRows.length,
+      week_sms_count: oldPendingItems.reduce((s, r) => s + Number(r.week_sms_count || 0), 0),
+      total_earned_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_total_pkr || 0), 0)),
+      total_paid_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_paid_pkr || 0), 0)),
+      total_remaining_unpaid_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.week_remaining_unpaid_pkr || 0), 0)),
+      total_payable_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.weekly_unpaid_payable_pkr || 0), 0))
+    };
+    return {
+      mode: 'old',
+      is_current_week: false,
+      is_payable: true,
+      today_ymd: todayYmd,
+      current_week_start: currentWeekStart,
+      current_week_end: addDaysYmd(currentWeekStart, 6),
+      old_range: { from_ymd: oldWindowFromMon, to_ymd: lastCompletedSunday },
+      request_window_open: curWindowOpen,
+      target_pkr: targetPkr,
+      target_source: targetSource,
+      fx_usd_to_pkr: fx,
+      server_time: now.toISOString(),
+      old_pending_items: oldPendingItems,
+      old_summary: oldSummary
+    };
   }
 
   const reachedClients = rows
@@ -12775,28 +13043,14 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     };
   };
 
-  // Build recent 8 Mon–Sun weeks for quick navigation
-  const availableWeeks = [];
-  for (let w = 0; w < 8; w++) {
-    const ws = addDaysYmd(currentWeekStart, -w * 7);
-    const we = addDaysYmd(ws, 6);
-    availableWeeks.push({
-      week_start: ws,
-      week_end: we,
-      label: w === 0 ? `Current Live Week (${ws} → ${we})` : (w === 1 ? `Last Week (${ws} → ${we})` : `${ws} → ${we}`),
-      is_current: w === 0
-    });
-  }
-
-  const curDayOffset = (now.getUTCDay() + 6) % 7;
-  const curWindowOpen = (curDayOffset === 0 || curDayOffset === 1);
-  const nextMonStr = addDaysYmd(currentWeekStart, 7);
-
   return {
+    mode: isCurrentWeek ? 'live' : 'week',
     week_start: weekStartYmd,
     week_end: weekEndYmd,
     today_ymd: todayYmd,
     is_current_week: isCurrentWeek,
+    is_payable: !isCurrentWeek,
+    old_range: { from_ymd: oldWindowFromMon, to_ymd: lastCompletedSunday },
     request_window_open: curWindowOpen,
     window_start_date: currentWeekStart,
     window_end_date: addDaysYmd(currentWeekStart, 1),
@@ -12804,7 +13058,6 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null) {
     next_window_end: addDaysYmd(nextMonStr, 1),
     prev_week_start: prevWeekStart,
     next_week_start: canGoNext ? nextWeekStart : null,
-    available_weeks: availableWeeks,
     days,
     target_pkr: targetPkr,
     target_source: targetSource,
@@ -12826,11 +13079,12 @@ app.get('/api/agent/client-payment-tracker', requireAuth, (req, res) => {
   if (normRole(sessionUser.role) !== 'agent') {
     return res.status(403).json({ error: 'Forbidden. Agent account required.' });
   }
+  const mode = req.query.mode ? String(req.query.mode).trim().toLowerCase() : null;
   const weekStart = req.query.week_start ? String(req.query.week_start).trim() : null;
   if (weekStart && !/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
     return res.status(400).json({ error: 'Invalid week_start format. Expected YYYY-MM-DD.' });
   }
-  const data = computeAgentClientPaymentTracker(sessionUser.id, weekStart);
+  const data = computeAgentClientPaymentTracker(sessionUser.id, weekStart, mode);
   res.json(data);
 });
 
@@ -12882,9 +13136,10 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   }
 
   const rawWeekStart = String(req.body?.week_start || '').trim();
+  const curLiveWeekMon = getUtcWeekMondayYmd(new Date());
   const weekStartYmd = /^\d{4}-\d{2}-\d{2}$/.test(rawWeekStart)
     ? getUtcWeekMondayYmd(rawWeekStart)
-    : getUtcWeekMondayYmd(new Date());
+    : curLiveWeekMon;
   const weekEndYmd = addDaysYmd(weekStartYmd, 6);
 
   const method = String(req.body?.method || 'Bank Transfer (IBAN)').trim().slice(0, 80) || 'Bank Transfer (IBAN)';
@@ -12899,7 +13154,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   const nowIso = new Date().toISOString();
   const payouts = readDb('payout_requests') || [];
 
-  // Mode 1: Settle an existing pending Weekly (API) payout request submitted by the client
+  // Mode 1: Settle an existing pending Weekly (API) payout request submitted by the client (for completed prior week)
   if (settleRequestId && Number.isInteger(settleRequestId)) {
     const pIdx = payouts.findIndex(p => p && Number(p.id) === settleRequestId);
     if (pIdx === -1) return res.status(404).json({ error: 'Pending payout request not found.' });
@@ -12932,9 +13187,12 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
 
     const reqMonYmd = getUtcWeekMondayYmd(existingReq.timestamp || existingReq.created || nowIso);
     const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
-    const trackedStartYmd = (rawWeekStart && weekStartYmd < reqMonYmd && weekStartYmd >= priorWeekStartYmd)
+    let trackedStartYmd = (rawWeekStart && weekStartYmd < curLiveWeekMon)
       ? weekStartYmd
       : priorWeekStartYmd;
+    if (trackedStartYmd >= curLiveWeekMon) {
+      trackedStartYmd = addDaysYmd(curLiveWeekMon, -7);
+    }
     const trackedEndYmd = addDaysYmd(trackedStartYmd, 6);
     payouts[pIdx] = {
       ...existingReq,
@@ -12945,7 +13203,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       paid_amount_pkr: pkrAmt,
       txid: txid || existingReq.txid || '',
       notes: notes || existingReq.notes || '',
-      settled_prior_weeks: true,
+      settled_prior_weeks: false,
       tracked_week_start: trackedStartYmd,
       tracked_week_end: trackedEndYmd,
       receipt_seen: false,
@@ -12954,14 +13212,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     writeDb('payout_requests', payouts);
     periodStatsCache.clear();
     try {
-      const trackerReceipt = buildPayoutReceiptPayload(payouts[pIdx]);
-      broadcastWs({
-        type: 'payout_cleared',
-        recipient_role: trackerReceipt.recipient_role,
-        recipient_id: trackerReceipt.recipient_id,
-        recipient_username: trackerReceipt.recipient_username,
-        receipt: trackerReceipt
-      });
+      emitPayoutPaidNotifications(payouts[pIdx], sessionUser);
     } catch (_) {}
 
     try {
@@ -12981,7 +13232,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
         currency: 'PKR',
         fx_usd_to_pkr: reqFx,
         term: 'Weekly',
-        reason: `Weekly Tracker Payout #${existingReq.id} (${weekStartYmd} to ${weekEndYmd})`,
+        reason: `Weekly Tracker Payout #${existingReq.id} (${trackedStartYmd} to ${trackedEndYmd})`,
         status: 'settled'
       });
       writeDb('credit_notes', creditNotes);
@@ -12989,7 +13240,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       console.error('Failed to log tracker credit note:', cnErr);
     }
 
-    logAudit(sessionUser.username || 'Agent', 'Tracker Settle Client Payout', `Settled request #${existingReq.id} for ${clientRec.username}: Rs. ${pkrAmt} PKR (${weekStartYmd}..${weekEndYmd})`, 'payout_requests');
+    logAudit(sessionUser.username || 'Agent', 'Tracker Settle Client Payout', `Settled request #${existingReq.id} for ${clientRec.username}: Rs. ${pkrAmt} PKR (${trackedStartYmd}..${trackedEndYmd})`, 'payout_requests');
     return res.json({
       success: true,
       mode: 'settled_request',
@@ -12998,7 +13249,14 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     });
   }
 
-  // Mode 2: Direct Agent-initiated Weekly (API) payout (even if client has not submitted a request)
+  // Strictly block direct tracker payments for the current live Mon–Sun week (even if forced by client/script)
+  if (!rawWeekStart || weekStartYmd >= curLiveWeekMon) {
+    return res.status(400).json({
+      error: `Current live week (${curLiveWeekMon} to ${addDaysYmd(curLiveWeekMon, 6)}) cannot be paid early. Wait until Sunday closes and pay from Old Pending.`
+    });
+  }
+
+  // Mode 2: Direct Agent-initiated Weekly (API) payout for a specific completed prior week
   const reqAmountPkr = round2(Number(req.body?.amount_pkr));
   if (!Number.isFinite(reqAmountPkr) || reqAmountPkr <= 0) {
     return res.status(400).json({ error: 'Enter a valid positive PKR payout amount.' });
@@ -13012,18 +13270,17 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   const ww = split.weekly_wallet || {};
   const currentBal = Number(clients[cIdx].balance || 0);
   const currentBalPkr = clients[cIdx].balance_pkr != null ? Number(clients[cIdx].balance_pkr) : round2(currentBal * fx);
-  const curLiveWeekMon = getUtcWeekMondayYmd(new Date());
-  let maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(
+  const prevWeeksFreeCap = Math.max(0, round2(Math.min(
     currentBalPkr,
-    Math.max(0, Number(ww.balance_pkr || 0) - Number(ww.pending_pkr || 0))
+    Math.max(0, Number(ww.prev_weeks_unpaid_pkr ?? (Number(ww.balance_pkr || 0) - Number(ww.this_week_pkr || 0) - Number(ww.pending_pkr || 0))))
   )));
 
   const liveTrackerSnap = computeAgentClientPaymentTracker(agentId, weekStartYmd);
   const liveTrackerRow = [...(liveTrackerSnap?.reached_clients || []), ...(liveTrackerSnap?.tracking_clients || [])]
     .find(x => Number(x.client_id) === clientId);
-  const trackerPriorUnpaid = Number(liveTrackerRow?.prior_unpaid_pkr || 0);
 
-  if (weekStartYmd < curLiveWeekMon && liveTrackerRow) {
+  let maxWeeklyApiPayablePkr = prevWeeksFreeCap;
+  if (liveTrackerRow) {
     maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(maxWeeklyApiPayablePkr, Number(liveTrackerRow.week_remaining_unpaid_pkr || 0))));
   }
 
@@ -13031,21 +13288,18 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     return res.status(409).json({
       error: Number(ww.pending_pkr || 0) > 0
         ? `No extra unpaid Weekly (API) balance available — Rs. ${cleanMoneyStr(ww.pending_pkr, 2)} PKR is already reserved in a pending request. Settle the pending request instead.`
-        : (weekStartYmd < curLiveWeekMon
-            ? `Week ${weekStartYmd} to ${weekEndYmd} is already settled (Rs. 0 unpaid remaining for that week).`
-            : 'Client has Rs. 0 unpaid Weekly (API) balance available to pay.')
+        : `Week ${weekStartYmd} to ${weekEndYmd} is already settled (Rs. 0 unpaid remaining for that week).`
     });
   }
 
   if (reqAmountPkr > maxWeeklyApiPayablePkr + 0.01) {
     return res.status(409).json({
-      error: `Amount exceeds client's unpaid Weekly (API) balance (Max payable: Rs. ${cleanMoneyStr(maxWeeklyApiPayablePkr, 2)} PKR). Whitenoise / Monthly funds are kept strictly separate.`
+      error: `Amount exceeds unpaid balance for week ${weekStartYmd}..${weekEndYmd} (Max payable: Rs. ${cleanMoneyStr(maxWeeklyApiPayablePkr, 2)} PKR).`
     });
   }
 
   const finalPkrAmt = round2(Math.min(reqAmountPkr, maxWeeklyApiPayablePkr));
   const finalUsdAmt = round6(finalPkrAmt / fx);
-  const coversPriorWeeks = trackerPriorUnpaid > 0.01 || finalPkrAmt >= maxWeeklyApiPayablePkr - 0.01;
 
   clients[cIdx].balance_pkr = Math.max(0, round2(currentBalPkr - finalPkrAmt));
   clients[cIdx].balance = Math.max(0, Math.round((currentBal - finalUsdAmt) * 1000000) / 1000000);
@@ -13067,7 +13321,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     source: 'agent_weekly_tracker',
     tracked_week_start: weekStartYmd,
     tracked_week_end: weekEndYmd,
-    settled_prior_weeks: coversPriorWeeks,
+    settled_prior_weeks: false,
     currency: 'PKR',
     amount: finalPkrAmt,
     amount_pkr: finalPkrAmt,
@@ -13094,14 +13348,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   writeDb('payout_requests', payouts);
   periodStatsCache.clear();
   try {
-    const trackerReceipt = buildPayoutReceiptPayload(newPayout);
-    broadcastWs({
-      type: 'payout_cleared',
-      recipient_role: trackerReceipt.recipient_role,
-      recipient_id: trackerReceipt.recipient_id,
-      recipient_username: trackerReceipt.recipient_username,
-      receipt: trackerReceipt
-    });
+    emitPayoutPaidNotifications(newPayout, sessionUser);
   } catch (_) {}
 
   try {
@@ -16969,14 +17216,7 @@ app.post('/api/payments', requireAuth, (req, res) => {
   writeDb('payout_requests', payouts);
   if (rec.receipt_seen === false) {
     try {
-      const recReceipt = buildPayoutReceiptPayload(rec);
-      broadcastWs({
-        type: 'payout_cleared',
-        recipient_role: recReceipt.recipient_role,
-        recipient_id: recReceipt.recipient_id,
-        recipient_username: recReceipt.recipient_username,
-        receipt: recReceipt
-      });
+      emitPayoutPaidNotifications(rec, sessionUser);
     } catch (_) {}
   }
 
@@ -19776,52 +20016,19 @@ function registerPaginatedCrud(routePath, tableName) {
         const receiptObj = buildPayoutReceiptPayload({
           ...existing,
           ...updates,
+          role: existing.role || existing.recipient_role || (targetRole ? targetRole.charAt(0).toUpperCase() + targetRole.slice(1) : ''),
           txid: finalTxid || 'Settled',
           proof_url: finalProofUrl,
           paid_at: paidNowIso,
           paid_by_username: sessionUser.username
         });
-        pendingReceiptBroadcast = receiptObj;
-
-        const displayAmt = receiptObj.amount_display;
-        // Client gets ONLY the dedicated on-screen Mini-Tab Receipt Popup (separate from Notifications).
-        // Agent/other requesters still receive instant notification.
-        if (targetRole !== 'client') {
-          sendInstantNotification({
-            recipient_role: targetRole,
-            recipient_id: existing.user_id || null,
-            recipient_username: existing.username || existing.user,
-            title: `Payout Approved & Paid (${displayAmt})`,
-            message: `Your payout request #${existing.id} for ${displayAmt} has been approved and paid by ${sessionUser.username}.`,
-            type: 'payout',
-            category: 'payments',
-            action_page: 'payment-requests',
-            status: 'paid',
-            actor_role: sessionUser.role,
-            actor_name: sessionUser.username,
-            metadata: {
-              payout_id: existing.id,
-              amount: amt,
-              currency: existingCur,
-              txid: finalTxid || '',
-              proof_url: finalProofUrl
-            }
-          });
-        }
-        if (targetRole === 'agent') {
-          sendInstantNotification({
-            recipient_role: 'owner',
-            title: `Agent Payout #${existing.id} Paid (${displayAmt})`,
-            message: `Payout request #${existing.id} for Agent ${existing.username || existing.user} (${displayAmt}) has been marked paid.`,
-            type: 'payout',
-            category: 'payments',
-            action_page: 'payout-requests',
-            status: 'paid',
-            actor_role: sessionUser.role,
-            actor_name: sessionUser.username,
-            metadata: { payout_id: existing.id }
-          });
-        }
+        pendingReceiptBroadcast = {
+          receiptObj,
+          payoutId: existing.id,
+          targetRole,
+          displayAmt: receiptObj.amount_display,
+          targetUsername: existing.username || existing.user
+        };
       }
     } else if (tableName === 'payout_requests' && updates.status === 'pending') {
       const targetRole = String(existing?.role || existing?.recipient_role || '').trim().toLowerCase();
@@ -19849,13 +20056,25 @@ function registerPaginatedCrud(routePath, tableName) {
     if (tableName === 'payout_requests') {
       periodStatsCache.clear();
       if (pendingReceiptBroadcast) {
-        broadcastWs({
-          type: 'payout_cleared',
-          recipient_role: pendingReceiptBroadcast.recipient_role,
-          recipient_id: pendingReceiptBroadcast.recipient_id,
-          recipient_username: pendingReceiptBroadcast.recipient_username,
-          receipt: pendingReceiptBroadcast
-        });
+        try {
+          emitPayoutPaidNotifications(data[idx], sessionUser, pendingReceiptBroadcast.receiptObj);
+          if (pendingReceiptBroadcast.targetRole === 'agent') {
+            sendInstantNotification({
+              recipient_role: 'owner',
+              title: `Agent Payout #${pendingReceiptBroadcast.payoutId} Paid (${pendingReceiptBroadcast.displayAmt})`,
+              message: `Payout request #${pendingReceiptBroadcast.payoutId} for Agent ${pendingReceiptBroadcast.targetUsername} (${pendingReceiptBroadcast.displayAmt}) has been marked paid.`,
+              type: 'payout',
+              category: 'payments',
+              action_page: 'payout-requests',
+              status: 'paid',
+              actor_role: sessionUser.role,
+              actor_name: sessionUser.username,
+              metadata: { payout_id: pendingReceiptBroadcast.payoutId }
+            });
+          }
+        } catch (notifErr) {
+          console.error('Failed to emit payout paid notifications:', notifErr);
+        }
       }
     }
     if (tableName === 'agents') {
@@ -20113,16 +20332,40 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
 
     let count = 0;
     const ownerRecalled = [];
+    const unassignClients = new Map();
+    const unassignAgents = new Map();
     numbers = numbers.map(n => {
       if (idSet.has(String(n.id)) || idSet.has(String(n.number))) {
+        const rName = scrubWhitenoiseName(n.range_name || n.country || 'Direct', false);
         if (isAgent) {
           if (Number(n.agent_id) !== Number(sessionUser.id)) return n;
           count++;
+          if (n.client_id) {
+            const k = String(n.client_id);
+            const cur = unassignClients.get(k) || { id: Number(n.client_id), username: n.client_username || n.user || '', count: 0, ranges: new Set() };
+            cur.count++;
+            cur.ranges.add(rName);
+            unassignClients.set(k, cur);
+          }
           // Agent unallocates from Client back into Agent pool (agent_id remains)
           return { ...n, client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', return_pending: false, return_request_id: null, status: 'assigned' };
         } else if (isOwner) {
           count++;
           ownerRecalled.push(n);
+          if (n.client_id) {
+            const k = String(n.client_id);
+            const cur = unassignClients.get(k) || { id: Number(n.client_id), username: n.client_username || n.user || '', count: 0, ranges: new Set() };
+            cur.count++;
+            cur.ranges.add(rName);
+            unassignClients.set(k, cur);
+          }
+          if (n.agent_id) {
+            const k = String(n.agent_id);
+            const cur = unassignAgents.get(k) || { id: Number(n.agent_id), username: n.agent_username || '', count: 0, ranges: new Set() };
+            cur.count++;
+            cur.ranges.add(rName);
+            unassignAgents.set(k, cur);
+          }
           // Owner recalls downward into Owner pool
           return { ...n, agent_id: null, agent_name: '', agent_username: '', client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, assigned_at: null, assigned_date: null, user: '', return_pending: false, return_request_id: null, status: 'active' };
         }
@@ -20135,6 +20378,42 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
         mode: 'recall',
         reason: 'Numbers recalled by Owner',
         remainingNumbers: numbers
+      });
+    }
+    for (const info of unassignClients.values()) {
+      const rngTxt = Array.from(info.ranges).slice(0, 3).join(', ') || 'Direct';
+      sendInstantNotification({
+        recipient_role: 'client',
+        recipient_id: info.id,
+        recipient_username: info.username,
+        title: `Numbers Recalled (-${info.count}) — ${rngTxt}`,
+        message: `${info.count} number(s) in range "${rngTxt}" were unassigned from your panel by ${isAgent ? (sessionUser.username || 'Agent') : 'Owner'}.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: 'my-numbers',
+        count: info.count,
+        range_name: rngTxt,
+        status: 'recalled',
+        actor_role: isAgent ? 'Agent' : 'Owner',
+        actor_name: sessionUser.username || (isAgent ? 'Agent' : 'Owner')
+      });
+    }
+    for (const info of unassignAgents.values()) {
+      const rngTxt = Array.from(info.ranges).slice(0, 3).join(', ') || 'Direct';
+      sendInstantNotification({
+        recipient_role: 'agent',
+        recipient_id: info.id,
+        recipient_username: info.username,
+        title: `Numbers Recalled (-${info.count}) — ${rngTxt}`,
+        message: `${info.count} number(s) in range "${rngTxt}" were recalled from your pool by Owner.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: 'my-sms-numbers',
+        count: info.count,
+        range_name: rngTxt,
+        status: 'recalled',
+        actor_role: 'Owner',
+        actor_name: sessionUser.username || 'Owner'
       });
     }
 
@@ -20420,14 +20699,15 @@ app.post('/api/numbers/revoke', requireAuth, (req, res) => {
       if (!matchesUser) return n;
 
       revokedCount++;
-      const rName = n.range_name || n.country || 'Direct';
-      if (isAgent && n.client_id) {
+      const rName = scrubWhitenoiseName(n.range_name || n.country || 'Direct', false);
+      if (n.client_id) {
         const k = `client:${n.client_id}`;
         const prev = revokedByTarget.get(k) || { role: 'client', id: Number(n.client_id), username: n.client_username || n.user || '', count: 0, ranges: new Set() };
         prev.count++;
         prev.ranges.add(rName);
         revokedByTarget.set(k, prev);
-      } else if (!isAgent && n.agent_id) {
+      }
+      if (!isAgent && n.agent_id) {
         const k = `agent:${n.agent_id}`;
         const prev = revokedByTarget.get(k) || { role: 'agent', id: Number(n.agent_id), username: n.agent_username || '', count: 0, ranges: new Set() };
         prev.count++;
@@ -20519,6 +20799,8 @@ app.post('/api/numbers/:id/unassign', requireAuth, (req, res) => {
         }
       } else if (isOwner) {
         const prevAgentId = n.agent_id ? Number(n.agent_id) : null;
+        const prevClientId = n.client_id ? Number(n.client_id) : null;
+        const prevClientUser = n.client_username || n.user || '';
         numbers[idx] = { ...n, agent_id: null, agent_name: '', agent_username: '', client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', assigned_at: null, assigned_date: null, return_pending: false, return_request_id: null, status: 'active' };
         writeDb('numbers', numbers);
         resetQuotasForOwnerRemovedNumbers([n], {
@@ -20526,6 +20808,23 @@ app.post('/api/numbers/:id/unassign', requireAuth, (req, res) => {
           reason: 'Number recalled by Owner',
           remainingNumbers: numbers
         });
+        if (prevClientId) {
+          sendInstantNotification({
+            recipient_role: 'client',
+            recipient_id: prevClientId,
+            recipient_username: prevClientUser,
+            title: `Number Recalled (-1) — ${scrubWhitenoiseName(rngTxt, false)}`,
+            message: `Number ${n.number} in range "${scrubWhitenoiseName(rngTxt, false)}" was recalled from your panel by Owner.`,
+            type: 'revocation',
+            category: 'numbers',
+            action_page: 'my-numbers',
+            count: 1,
+            range_name: scrubWhitenoiseName(rngTxt, false),
+            status: 'recalled',
+            actor_role: 'Owner',
+            actor_name: sessionUser.username || 'Owner'
+          });
+        }
         if (prevAgentId) {
           sendInstantNotification({
             recipient_role: 'agent',
@@ -20653,6 +20952,48 @@ app.post(['/api/numbers/:id/move', '/api/numbers/move'], requireAuth, (req, res)
       status: 'completed'
     });
     writeDb('number_transfers', transfers);
+
+    const mvRngLabel = scrubWhitenoiseName(n.range_name || n.range || n.country || 'Direct', false);
+    const mvTermLabel = formatNotifPayterm(n.client_payterm || n.payterm, !!n.is_whitenoise);
+    const mvRateLabel = formatNotifRate(n.client_rate_pkr, 'PKR') || formatNotifRate(n.client_rate, 'USD');
+    const mvActorRole = isAgent ? 'Agent' : 'Owner';
+    const mvActorName = sessionUser.username || mvActorRole;
+    if ((fromClientId && Number(fromClientId) !== Number(toClientId)) || (fromClientName && fromClientName.toLowerCase() !== String(targetClient.username || '').toLowerCase())) {
+      sendInstantNotification({
+        recipient_role: 'client',
+        recipient_id: fromClientId ? Number(fromClientId) : null,
+        recipient_username: fromClientName,
+        title: `Number Moved (-1) — ${mvRngLabel}`,
+        message: `Number ${n.number} in range "${mvRngLabel}" was moved/changed from your panel by ${mvActorName}.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: 'my-numbers',
+        count: 1,
+        range_id: n.range_id || null,
+        range_name: mvRngLabel,
+        status: 'moved_out',
+        actor_role: mvActorRole,
+        actor_name: mvActorName
+      });
+    }
+    sendInstantNotification({
+      recipient_role: 'client',
+      recipient_id: Number(toClientId),
+      recipient_username: targetClient.username,
+      title: `Number Added (+1) — ${mvRngLabel}`,
+      message: `Number ${n.number} was moved/assigned to your panel in range "${mvRngLabel}" on ${mvTermLabel} term${mvRateLabel ? ` at ${mvRateLabel}` : ''} by ${mvActorName}.`,
+      type: 'allocation',
+      category: 'numbers',
+      action_page: 'my-numbers',
+      payterm: mvTermLabel,
+      rate_label: mvRateLabel,
+      count: 1,
+      range_id: n.range_id || null,
+      range_name: mvRngLabel,
+      status: 'added',
+      actor_role: mvActorRole,
+      actor_name: mvActorName
+    });
 
     res.json({ success: true, number: n });
   } catch (err) {
@@ -20790,6 +21131,23 @@ function createClientWhitenoiseReturnRequests({ clientUser, numbers, eligibleNum
         metadata: { return_request_id: reqId, count: numIds.length, is_whitenoise: true }
       });
     }
+    sendInstantNotification({
+      recipient_role: 'client',
+      recipient_id: Number(clientUser.id),
+      recipient_username: clientUser.username || rec.client_username || '',
+      title: `Return Request Submitted (${numIds.length})`,
+      message: `Your return request for ${numIds.length} Monthly Route {W} number(s) in "${scrubWhitenoiseName(grp.range_name, false)}" was sent to your Agent for approval.`,
+      type: 'request',
+      category: 'numbers',
+      action_page: 'my-numbers',
+      status: 'pending',
+      count: numIds.length,
+      range_id: grp.range_id,
+      range_name: scrubWhitenoiseName(grp.range_name, false),
+      actor_role: 'Client',
+      actor_name: rec.client_username,
+      metadata: { return_request_id: reqId, count: numIds.length, is_whitenoise: true }
+    });
   }
 
   writeDb('return_requests', returnReqs);
@@ -20939,6 +21297,54 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
           }
           writeDb('number_transfers', transfers);
         } catch (_) {}
+
+        try {
+          const retRngNames = Array.from(returnedByRange.values()).map(g => scrubWhitenoiseName(g.range_name, false)).filter(Boolean);
+          const retRngTxt = [...new Set(retRngNames)].slice(0, 3).join(', ') || 'Direct';
+          sendInstantNotification({
+            recipient_role: 'client',
+            recipient_id: Number(sessionUser.id),
+            recipient_username: sessionUser.username,
+            title: `Numbers Returned (-${count}) — ${retRngTxt}`,
+            message: `You returned ${count} number(s) in range "${retRngTxt}"${routedToVaultCount > 0 && vaultClientName ? ` (routed to Vault "${vaultClientName}")` : ' back to your Agent pool'}.`,
+            type: 'revocation',
+            category: 'numbers',
+            action_page: 'my-numbers',
+            status: 'returned',
+            count,
+            range_name: retRngTxt,
+            actor_role: 'Client',
+            actor_name: sessionUser.username
+          });
+
+          const byAgentRet = new Map();
+          for (const grp of returnedByRange.values()) {
+            const aidKey = grp.agent_id ? Number(grp.agent_id) : 0;
+            const cur = byAgentRet.get(aidKey) || { agent_id: aidKey, count: 0, ranges: new Set(), routed: false, vaultName: '' };
+            cur.count += grp.ids.length;
+            cur.ranges.add(scrubWhitenoiseName(grp.range_name, false));
+            if (grp.routed) { cur.routed = true; cur.vaultName = grp.vaultName; }
+            byAgentRet.set(aidKey, cur);
+          }
+          for (const agInfo of byAgentRet.values()) {
+            if (!agInfo.agent_id) continue;
+            const agRngTxt = Array.from(agInfo.ranges).slice(0, 3).join(', ') || 'Direct';
+            sendInstantNotification({
+              recipient_role: 'agent',
+              recipient_id: agInfo.agent_id,
+              title: `Client Returned ${agInfo.count} Number(s) — ${agRngTxt}`,
+              message: `Client ${sessionUser.username} returned ${agInfo.count} number(s) in range "${agRngTxt}".${agInfo.routed && agInfo.vaultName ? ` Routed automatically to Vault Client "${agInfo.vaultName}".` : ''}`,
+              type: 'revocation',
+              category: 'numbers',
+              action_page: 'my-sms-numbers',
+              status: 'returned',
+              count: agInfo.count,
+              range_name: agRngTxt,
+              actor_role: 'Client',
+              actor_name: sessionUser.username
+            });
+          }
+        } catch (_) {}
       }
       const parts = [];
       if (count > 0) parts.push(`Returned ${count} number(s).`);
@@ -20962,6 +21368,8 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
     }
 
     // Agent returns directly to Owner pool
+    const agRetAffectedClients = new Map();
+    const agRetRanges = new Set();
     numbers = numbers.map(n => {
       if (!n) return n;
       if (!idSet.has(String(n.id)) && !idSet.has(String(n.number))) return n;
@@ -20973,6 +21381,15 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
           return n;
         }
         count++;
+        const rName = scrubWhitenoiseName(n.range_name || n.country || 'Direct', false);
+        agRetRanges.add(rName);
+        if (n.client_id) {
+          const k = String(n.client_id);
+          const cur = agRetAffectedClients.get(k) || { id: Number(n.client_id), username: n.client_username || n.user || '', count: 0, ranges: new Set() };
+          cur.count++;
+          cur.ranges.add(rName);
+          agRetAffectedClients.set(k, cur);
+        }
         return { ...n, agent_id: null, client_id: null, client_name: '', client_username: '', user: '', assigned_at: null, assigned_date: null, client_assigned_at: null, client_assign_source: null, return_pending: false, return_request_id: null, status: n.status === 'blocked' ? 'blocked' : 'active' };
       }
       return n;
@@ -20985,6 +21402,40 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
     }
 
     writeDb('numbers', numbers);
+    if (isAgent && count > 0) {
+      const agRetTxt = Array.from(agRetRanges).slice(0, 3).join(', ') || 'Direct';
+      for (const clInfo of agRetAffectedClients.values()) {
+        const clRng = Array.from(clInfo.ranges).slice(0, 3).join(', ') || 'Direct';
+        sendInstantNotification({
+          recipient_role: 'client',
+          recipient_id: clInfo.id,
+          recipient_username: clInfo.username,
+          title: `Numbers Recalled (-${clInfo.count}) — ${clRng}`,
+          message: `${clInfo.count} number(s) in range "${clRng}" were returned/recalled by ${sessionUser.username || 'Agent'}.`,
+          type: 'revocation',
+          category: 'numbers',
+          action_page: 'my-numbers',
+          status: 'recalled',
+          count: clInfo.count,
+          range_name: clRng,
+          actor_role: 'Agent',
+          actor_name: sessionUser.username || 'Agent'
+        });
+      }
+      sendInstantNotification({
+        recipient_role: 'owner',
+        title: `Agent Returned ${count} Number(s) — ${agRetTxt}`,
+        message: `Agent ${sessionUser.username} returned ${count} number(s) in range "${agRetTxt}" back to Owner pool.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: 'my-numbers',
+        status: 'returned',
+        count,
+        range_name: agRetTxt,
+        actor_role: 'Agent',
+        actor_name: sessionUser.username
+      });
+    }
     res.json({
       success: true,
       returned: count,
@@ -21339,7 +21790,7 @@ app.post('/api/numbers/return-by-date', requireAuth, (req, res) => {
       message: `${isClient ? 'Client' : 'Agent'} ${sessionUser.username} returned ${returnedIds.length} number(s) in range "${effRangeName}" (Dates: ${datesArr.join(', ')}).${routedToVault ? ` Routed automatically to Vault Client "${vaultClientName}".` : ''}`,
       type: 'revocation',
       category: 'numbers',
-      action_page: 'numbers',
+      action_page: isClient ? 'my-sms-numbers' : 'my-numbers',
       status: 'returned',
       count: returnedIds.length,
       range_id: effRangeId,
@@ -21348,6 +21799,26 @@ app.post('/api/numbers/return-by-date', requireAuth, (req, res) => {
       actor_name: sessionUser.username,
       metadata: { dates: datesArr, returned: returnedIds.length, routed_to_vault: routedToVault, vault_client_username: vaultClientName }
     });
+    if (isClient) {
+      const clEffRngName = scrubWhitenoiseName(effRangeName, false);
+      sendInstantNotification({
+        recipient_role: 'client',
+        recipient_id: Number(sessionUser.id),
+        recipient_username: sessionUser.username,
+        title: `Numbers Returned (-${returnedIds.length}) — ${clEffRngName}`,
+        message: `You returned ${returnedIds.length} number(s) in range "${clEffRngName}" (Dates: ${datesArr.join(', ')})${routedToVault && vaultClientName ? ` -> Vault "${vaultClientName}"` : ''}.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: 'my-numbers',
+        status: 'returned',
+        count: returnedIds.length,
+        range_id: effRangeId,
+        range_name: clEffRngName,
+        actor_role: 'Client',
+        actor_name: sessionUser.username,
+        metadata: { dates: datesArr, returned: returnedIds.length, routed_to_vault: routedToVault }
+      });
+    }
 
     res.json({
       success: true,
@@ -22483,6 +22954,74 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
 
     logAudit(sessionUser.username, 'Range Self-Allocation', `Self-allocated ${toAllocate.length} numbers from ${historyEntry.range_name}`, 'Numbers');
 
+    const allocRngLabel = scrubWhitenoiseName(canonicalRangeName, isOwner);
+    const allocFirst = toAllocate[0] || {};
+    const allocPtLabel = formatNotifPayterm(
+      isClient ? (allocFirst.client_payterm || allocFirst.payterm || targetPayterm) : (allocFirst.payterm || targetPayterm),
+      Boolean(isWnMatched || allocFirst.is_whitenoise)
+    );
+    if (isClient) {
+      const allocClRate = formatNotifRate(allocFirst.client_rate_pkr, 'PKR') || formatNotifRate(allocFirst.client_rate, 'USD');
+      sendInstantNotification({
+        recipient_role: 'client',
+        recipient_id: sessUserIdNum,
+        recipient_username: sessionUser.username,
+        title: `Numbers Added (+${toAllocate.length}) — ${allocRngLabel}`,
+        message: `You added ${toAllocate.length} number(s) in range "${allocRngLabel}" on ${allocPtLabel} term${allocClRate ? ` at ${allocClRate}` : ''}.`,
+        type: 'allocation',
+        category: 'numbers',
+        action_page: 'my-numbers',
+        payterm: allocPtLabel,
+        rate_label: allocClRate,
+        status: 'added',
+        count: toAllocate.length,
+        range_id: canonicalRangeId,
+        range_name: allocRngLabel,
+        actor_role: 'Client',
+        actor_name: sessionUser.username
+      });
+      if (effClientAgentId) {
+        sendInstantNotification({
+          recipient_role: 'agent',
+          recipient_id: effClientAgentId,
+          recipient_username: agRecForStamp?.username || '',
+          title: `Client Added Numbers (+${toAllocate.length}) — ${allocRngLabel}`,
+          message: `Client ${sessionUser.username} added ${toAllocate.length} number(s) in range "${allocRngLabel}" (${allocPtLabel}).`,
+          type: 'allocation',
+          category: 'numbers',
+          action_page: 'my-sms-numbers',
+          payterm: allocPtLabel,
+          rate_label: allocClRate,
+          status: 'added',
+          count: toAllocate.length,
+          range_id: canonicalRangeId,
+          range_name: allocRngLabel,
+          actor_role: 'Client',
+          actor_name: sessionUser.username
+        });
+      }
+    } else if (isAgent) {
+      const allocAgRate = formatNotifRate(allocFirst.agent_rate || allocFirst.payout, 'USD');
+      sendInstantNotification({
+        recipient_role: 'agent',
+        recipient_id: sessUserIdNum,
+        recipient_username: sessionUser.username,
+        title: `Numbers Allocated (+${toAllocate.length}) — ${allocRngLabel}`,
+        message: `You allocated ${toAllocate.length} number(s) in range "${allocRngLabel}" on ${allocPtLabel} term${allocAgRate ? ` at ${allocAgRate}` : ''}.`,
+        type: 'allocation',
+        category: 'numbers',
+        action_page: 'my-sms-numbers',
+        payterm: allocPtLabel,
+        rate_label: allocAgRate,
+        status: 'allocated',
+        count: toAllocate.length,
+        range_id: canonicalRangeId,
+        range_name: allocRngLabel,
+        actor_role: 'Agent',
+        actor_name: sessionUser.username
+      });
+    }
+
     res.json({
       success: true,
       allocated: toAllocate.length,
@@ -22884,15 +23423,22 @@ app.post('/api/numbers/allocation-history/:id/undo', requireAuth, (req, res) => 
       });
     }
 
-    // Notify the recipient user
-    if (entry.to_user) {
+    // Notify the recipient user (plus any downstream client whose numbers were recalled)
+    const undoRngName = scrubWhitenoiseName(entry.range_name || recalledItems[0]?.range_name || 'Direct', false);
+    if (entry.to_user || entry.target_id || entry.to_user_id) {
+      const recRole = entry.to_role ? String(entry.to_role).toLowerCase() : 'all';
       sendInstantNotification({
-        recipient_role: entry.to_role ? String(entry.to_role).toLowerCase() : 'all',
-        recipient_username: entry.to_user,
-        title: 'Numbers Recalled',
-        message: `${revertedCount} number(s) from allocation #${id} were recalled by ${sessionUser.username}.`,
-        type: 'warning',
+        recipient_role: recRole,
+        recipient_id: entry.target_id || entry.to_user_id || null,
+        recipient_username: entry.to_user || '',
+        title: `Numbers Recalled (-${revertedCount}) — ${undoRngName}`,
+        message: `${revertedCount} number(s) from allocation #${id} in range "${undoRngName}" were recalled by ${sessionUser.username}.`,
+        type: 'revocation',
+        category: 'numbers',
+        action_page: recRole === 'client' ? 'my-numbers' : 'my-sms-numbers',
+        status: 'recalled',
         count: revertedCount,
+        range_name: undoRngName,
         actor_role: sessionUser.role,
         actor_name: sessionUser.username
       });
@@ -23165,7 +23711,8 @@ const payoutProofUpload = multer({
 function isPayoutRecipientMatch(sessionUser, payoutRec) {
   if (!sessionUser || !payoutRec) return false;
   const sRole = normRole(sessionUser.role);
-  const pRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
+  const inferredRole = payoutRec.role || payoutRec.recipient_role || (payoutRec.client_id != null && !payoutRec.agent_only ? 'client' : '');
+  const pRole = normRole(inferredRole);
   if (pRole && pRole !== sRole) return false;
   const sId = Number(sessionUser.id);
   const roleIds = sRole === 'client'
@@ -23205,7 +23752,7 @@ function buildPayoutReceiptPayload(payoutRec) {
   const displayAmt = cur === 'PKR' ? `PKR ${cleanMoneyStr(pkrAmt, 2)}` : `$${cleanMoneyStr(amt, 2)}`;
   const siteCfg = readDb('settings') || {};
   const brandName = String(siteCfg.site_name || 'HUMAX SMS').trim() || 'HUMAX SMS';
-  const recRole = normRole(payoutRec.role || payoutRec.recipient_role || '');
+  const recRole = normRole(payoutRec.role || payoutRec.recipient_role || (payoutRec.client_id != null ? 'client' : ''));
   const recipientId = recRole === 'client'
     ? (payoutRec.client_id || payoutRec.user_id || null)
     : (recRole === 'agent' ? (payoutRec.agent_id || payoutRec.user_id || null) : (payoutRec.user_id || null));
@@ -23257,6 +23804,66 @@ function buildPayoutReceiptPayload(payoutRec) {
     brand_name: brandName,
     brand_logo: String(siteCfg.logo_url || '')
   };
+}
+
+function emitPayoutPaidNotifications(payoutRec, actorUser, prebuiltReceipt = null) {
+  if (!payoutRec) return null;
+  const receiptObj = prebuiltReceipt || buildPayoutReceiptPayload(payoutRec);
+  const recRole = normRole(receiptObj.recipient_role || payoutRec.role || payoutRec.recipient_role || '');
+  const uname = receiptObj.recipient_username || String(payoutRec.username || payoutRec.user || 'User').trim();
+  const actorName = String(actorUser?.username || receiptObj.paid_by_username || 'Agent').trim();
+  const actorRole = String(actorUser?.role || payoutRec.paid_by_role || (recRole === 'client' ? 'Agent' : 'Owner')).trim();
+
+  // 1. Live WebSocket receipt modal trigger
+  broadcastWs({
+    type: 'payout_cleared',
+    recipient_role: recRole,
+    recipient_id: receiptObj.recipient_id,
+    recipient_username: uname,
+    receipt: receiptObj
+  });
+
+  // 2. Persistent + live real-time Bell Notification for both Clients & Agents
+  if (recRole === 'client' || recRole === 'agent') {
+    const isPkr = String(receiptObj.currency || 'PKR').toUpperCase() === 'PKR';
+    const amtLine = isPkr
+      ? `${cleanMoneyStr(receiptObj.amount_pkr, 2)} pkr`
+      : receiptObj.amount_display;
+    const brandFooter = receiptObj.brand_name === 'HUMAX SMS' ? 'HUMAXSMS' : (receiptObj.brand_name || 'HUMAXSMS');
+    const title = recRole === 'client'
+      ? `💸 Payout Sent Successfully (${amtLine})`
+      : `Payout Approved & Paid (${receiptObj.amount_display})`;
+    const message = recRole === 'client'
+      ? `Hi ${uname}, your payout is on its way! 🎉\n📅 Date to Date: ${receiptObj.date_range || '—'}\n💵 Amount: ${amtLine}\n👛 Wallet: ${receiptObj.wallet || receiptObj.method || '—'}\nThank you for working with ${brandFooter}! 💙`
+      : `Your payout request #${receiptObj.payout_id} for ${receiptObj.amount_display} has been approved and paid by ${actorName}.`;
+
+    sendInstantNotification({
+      recipient_role: recRole,
+      recipient_id: receiptObj.recipient_id || null,
+      recipient_username: uname,
+      title,
+      message,
+      type: 'payout',
+      category: 'payments',
+      action_page: recRole === 'client' ? 'payout-requests' : 'payment-requests',
+      status: 'paid',
+      actor_role: actorRole,
+      actor_name: actorName,
+      metadata: {
+        payout_id: receiptObj.payout_id,
+        amount: receiptObj.amount,
+        amount_pkr: receiptObj.amount_pkr,
+        currency: receiptObj.currency,
+        wallet: receiptObj.wallet,
+        method: receiptObj.method,
+        txid: receiptObj.txid,
+        proof_url: receiptObj.proof_url,
+        date_range: receiptObj.date_range,
+        receipt: receiptObj
+      }
+    });
+  }
+  return receiptObj;
 }
 
 app.get('/api/payout-requests/unseen-receipts', requireAuth, (req, res) => {
@@ -33388,8 +33995,14 @@ function wsOriginAllowed(req) {
   const origin = req && req.headers && req.headers.origin;
   if (!origin) return true; // non-browser clients
   try {
-    const parsedHost = new URL(origin).host.toLowerCase();
-    if (getEffectiveHosts(req).has(parsedHost)) return true;
+    const parsed = new URL(origin);
+    const parsedHost = parsed.host.toLowerCase();
+    const parsedHostname = parsed.hostname.toLowerCase();
+    const effHosts = getEffectiveHosts(req);
+    if (effHosts.has(parsedHost)) return true;
+    for (const h of effHosts) {
+      if (h.split(':')[0] === parsedHostname) return true;
+    }
   } catch (e) { return false; }
   return String(process.env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).includes(origin.toLowerCase());
 }

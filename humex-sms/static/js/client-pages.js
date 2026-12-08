@@ -2045,22 +2045,103 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
   }
 };
 
+window._zyClCprTab = 'pending';
+window._zyClCprCustomDate = false;
+window._zyClCprListCache = [];
+
+function zyClCprCurWeekBounds() {
+  const now = new Date();
+  const off = (now.getUTCDay() + 6) % 7;
+  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
+  const sun = new Date(mon.getTime() + 6 * 86400000);
+  return { from: mon.toISOString().slice(0, 10), to: sun.toISOString().slice(0, 10) };
+}
+
 async function pgClientPaymentRequestsLoad() {
   const body = document.getElementById('cpr-body');
   if (!body) return;
   body.innerHTML = `<div class="zy-loading">Loading…</div>`;
-  const fx = Number(window._zyClientFx || 280);
   const list = zyList(await apiFetch(`/api/payout-requests?client_id=${CLIENT_ID}&limit=200`));
-  const rows = list.map(r => {
+  window._zyClCprListCache = list;
+  window._zyClCprTab = window._zyClCprTab === 'paid' ? 'paid' : 'pending';
+  window._zyClCprCustomDate = false;
+  zyClRenderPayoutHistory();
+  if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+    setTimeout(() => window.ZyPayoutReceiptModal.checkUnseenOnBoot(), 120);
+  }
+  if (window.HumexNotifications && typeof window.HumexNotifications.refresh === 'function') {
+    window.HumexNotifications.refresh(true);
+  }
+}
+
+window.zyClFilterPayoutTab = function(tab) {
+  window._zyClCprTab = (tab === 'paid') ? 'paid' : 'pending';
+  zyClRenderPayoutHistory();
+};
+
+window.zyClResetPayoutDates = function() {
+  const wk = zyClCprCurWeekBounds();
+  const f = document.getElementById('cpr-cl-from');
+  const t = document.getElementById('cpr-cl-to');
+  if (f) f.value = `${wk.from} 00:00:00`;
+  if (t) t.value = `${wk.to} 23:59:59`;
+  window._zyClCprCustomDate = false;
+  zyClRenderPayoutHistory();
+};
+
+window.zyClRenderPayoutHistory = function() {
+  const body = document.getElementById('cpr-body');
+  if (!body) return;
+  const fx = Number(window._zyClientFx || 280);
+  const allList = window._zyClCprListCache || [];
+  const tab = (window._zyClCprTab === 'paid') ? 'paid' : 'pending';
+  const wk = zyClCprCurWeekBounds();
+  const customDate = Boolean(window._zyClCprCustomDate);
+  const curFromVal = document.getElementById('cpr-cl-from')?.value || `${wk.from} 00:00:00`;
+  const curToVal = document.getElementById('cpr-cl-to')?.value || `${wk.to} 23:59:59`;
+
+  const pendingList = allList.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
+  const paidAllList = allList.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
+  const curWeekPaidList = paidAllList.filter(r => {
+    const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
+    if (tw) return tw >= wk.from && tw <= wk.to;
+    const eff = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
+    return eff >= wk.from && eff <= wk.to;
+  });
+
+  const filtered = allList.filter(r => {
+    const st = String(r.status || 'pending').toLowerCase();
+    const isPaid = st === 'paid' || st === 'completed';
+    if (tab === 'pending' && isPaid) return false;
+    if (tab === 'paid' && !isPaid) return false;
+    const effTs = (isPaid && r.paid_at) ? r.paid_at : (r.timestamp || r.created || r.created_at || r.date);
+    if (customDate) {
+      const v = String(effTs || '').replace('T', ' ').slice(0, 19);
+      if (curFromVal && v && v < curFromVal) return false;
+      if (curToVal && v && v > curToVal) return false;
+      return true;
+    }
+    if (tab === 'paid') {
+      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
+      if (tw) return tw >= wk.from && tw <= wk.to;
+      const ymd = String(effTs || '').replace('T', ' ').slice(0, 10);
+      return ymd >= wk.from && ymd <= wk.to;
+    }
+    return true;
+  });
+
+  const rows = filtered.map(r => {
     const ts = r.timestamp || r.created || r.created_at || r.date;
-    const isPaid = (r.status || '').toLowerCase() === 'paid';
-    const isRejected = (r.status || '').toLowerCase() === 'rejected';
+    const stLow = String(r.status || '').toLowerCase();
+    const isPaid = stLow === 'paid' || stLow === 'completed';
+    const isRejected = stLow === 'rejected';
     const statusClass = isPaid ? 'status-active' : (isRejected ? 'status-inactive' : 'status-pending');
-    const statusLabel = (r.status || 'Pending').toUpperCase();
+    const statusLabel = isPaid ? 'PAID' : (r.status || 'Pending').toUpperCase();
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
-    const cycleHtml = isMonthlyReq
+    const wkNote = r.tracked_week_start ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(r.tracked_week_start)}${r.tracked_week_end ? `→${zyEsc(r.tracked_week_end)}` : ''}</div>` : '';
+    const cycleHtml = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
-      : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`;
+      : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;
     const isPkr = String(r.currency || '').toUpperCase() === 'PKR';
     const amtPkr = isPkr ? Number(r.amount || 0) : (Number(r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
     const paidPkr = isPkr ? Number(r.paid_amount || r.amount || 0) : (Number(r.paid_amount || r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
@@ -2090,14 +2171,33 @@ async function pgClientPaymentRequestsLoad() {
       r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—'))
     ];
   });
-  body.innerHTML = zyDT2('dt-cpr', {
-    cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On'],
-    rows,
-    sort: 0,
-    dir: -1
-  });
-  zy2Render('dt-cpr');
-}
+
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--sp-border,#e2e8f0);">
+      <div style="display:inline-flex;background:var(--sp-bg-surface,#f8fafc);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;" id="cpr-cl-tabs">
+        <button type="button" class="zy-crs-tab ${tab==='pending'?'active':''}" onclick="zyClFilterPayoutTab('pending')">Pending (${pendingList.length})</button>
+        <button type="button" class="zy-crs-tab ${tab==='paid'?'active':''}" onclick="zyClFilterPayoutTab('paid')">Paid (${curWeekPaidList.length}${paidAllList.length > curWeekPaidList.length ? ' / ' + paidAllList.length : ''})</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <input class="zy-input" id="cpr-cl-from" style="height:32px;width:140px;" value="${zyEsc(curFromVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date">
+        <input class="zy-input" id="cpr-cl-to" style="height:32px;width:140px;" value="${zyEsc(curToVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date">
+        <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="window._zyClCprCustomDate=true;zyClRenderPayoutHistory()">Filter</button>
+        <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyClResetPayoutDates()" title="Reset to Current Week">Reset</button>
+      </div>
+    </div>
+    <div id="cpr-cl-table-wrap"></div>`;
+
+  const wrap = document.getElementById('cpr-cl-table-wrap');
+  if (wrap) {
+    wrap.innerHTML = zyDT2('dt-cpr', {
+      cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On'],
+      rows,
+      sort: 0,
+      dir: -1
+    });
+    zy2Render('dt-cpr');
+  }
+};
 
 /* ═══ CLIENT NOTIFICATIONS CENTER (Live Role-Aware Engine) ═══ */
 async function pgClientNotifications() {

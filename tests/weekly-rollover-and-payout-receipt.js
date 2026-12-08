@@ -231,8 +231,14 @@ async function main() {
     await sleep(300);
     const c1Cleared = wsC1Events.find(e => e.type === 'payout_cleared');
     const c3Cleared = wsC3Events.find(e => e.type === 'payout_cleared');
+    const c1PaidNotif = wsC1Events.find(e => e.type === 'notification' && e.notification?.type === 'payout' && e.notification?.status === 'paid' && Number(e.notification?.metadata?.payout_id) === 101);
+    const c3PaidNotif = wsC3Events.find(e => e.type === 'notification' && Number(e.notification?.metadata?.payout_id) === 101);
     check('client_one receives live WS payout_cleared with proof_url and txid', Boolean(c1Cleared && c1Cleared.receipt?.txid === 'JC-998877' && c1Cleared.receipt?.proof_url === upJson.proof_url), JSON.stringify(c1Cleared));
-    check('Unrelated client_three does NOT receive client_one payout_cleared WS event', !c3Cleared);
+    check('client_one ALSO receives live WS payout notification on Paid', Boolean(c1PaidNotif && String(c1PaidNotif.notification?.message || '').includes('client_one') && String(c1PaidNotif.notification?.message || '').includes('HUMAXSMS')), JSON.stringify(c1PaidNotif));
+    check('Unrelated client_three does NOT receive client_one payout_cleared or payout notification WS event', !c3Cleared && !c3PaidNotif);
+
+    const c1FeedAfterPay = await srv.api('GET', '/api/notifications/header-feed', { cookie: c1Auth.cookie });
+    check('client_one header-feed includes persistent paid payout #101 notification', Boolean(c1FeedAfterPay.status === 200 && (c1FeedAfterPay.data?.notifications || []).some(n => n.type === 'payout' && n.status === 'paid' && Number(n.metadata?.payout_id) === 101)), JSON.stringify(c1FeedAfterPay.data?.notifications));
 
     // Proof image access control
     const imgC1 = await fetch(`${srv.base}${upJson.proof_url}`, { headers: { Cookie: c1Auth.cookie } });
@@ -398,6 +404,8 @@ async function main() {
     const trackerPayId = Number(payPrevOk.data?.payout?.id || 0);
     const c1TrackerCleared = wsC1Events.find(e => e.type === 'payout_cleared' && Number(e.receipt?.payout_id) === trackerPayId);
     const c3TrackerCleared = wsC3Events.find(e => e.type === 'payout_cleared' && Number(e.receipt?.payout_id) === trackerPayId);
+    const c1TrackerNotif = wsC1Events.find(e => e.type === 'notification' && e.notification?.type === 'payout' && e.notification?.status === 'paid' && Number(e.notification?.metadata?.payout_id) === trackerPayId);
+    const c3TrackerNotif = wsC3Events.find(e => e.type === 'notification' && Number(e.notification?.metadata?.payout_id) === trackerPayId);
     check(
       'Direct Tracker Pay emits live WS payout_cleared with PKR amount, wallet, method, and username',
       Boolean(
@@ -410,7 +418,8 @@ async function main() {
       ),
       JSON.stringify(c1TrackerCleared)
     );
-    check('Direct Tracker Pay WS payout_cleared does NOT leak to client_three', !c3TrackerCleared);
+    check('Direct Tracker Pay ALSO sends live WS paid notification to client_one', Boolean(c1TrackerNotif && String(c1TrackerNotif.notification?.message || '').includes('1800') && String(c1TrackerNotif.notification?.message || '').includes('03001234567')), JSON.stringify(c1TrackerNotif));
+    check('Direct Tracker Pay WS payout_cleared & notification do NOT leak to client_three', !c3TrackerCleared && !c3TrackerNotif);
 
     const c1TrackerUnseen = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c1Auth.cookie });
     check(
@@ -455,6 +464,72 @@ async function main() {
       'Current live week curMon continues tracking client_one live earnings (1800 unpaid) cleanly',
       c1CurAfter && c1CurAfter.status !== 'paid' && Number(c1CurAfter.this_week_only_pkr) === 1800 && Number(c1CurAfter.week_remaining_unpaid_pkr) === 1800,
       JSON.stringify(c1CurAfter)
+    );
+
+    // Strictly reject direct tracker payment for the current live Mon-Sun week (400)
+    const payLiveCurRejected = await srv.api('POST', '/api/agent/client-payment-tracker/pay', {
+      cookie: agentAuth.cookie,
+      body: { client_id: 1, week_start: curMon, amount_pkr: 1500, method: 'JazzCash', wallet: '03001234567' }
+    });
+    check('Payment Tracker rejects paying current live week early (400)', payLiveCurRejected.status === 400, JSON.stringify(payLiveCurRejected.data));
+
+    // Add a 2-weeks-old completed week (prevMon2) earning for client_one to prove paying prevMon NEVER hides or settles prevMon2 or client_two
+    const prevMon2 = new Date(Date.parse(`${prevMon}T00:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);
+    const smsArr2 = JSON.parse(fs.readFileSync(smsLogPath, 'utf-8'));
+    smsArr2.push({
+      id: 100,
+      timestamp: `${prevMon2}T10:00:00.000Z`,
+      date: prevMon2,
+      number: '233500000005',
+      cli: 'TestApp',
+      client_id: 1,
+      client_username: 'client_one',
+      agent_id: 1,
+      agent_username: 'agent_one',
+      payterm: 'Weekly',
+      client_amount: 5.7143,
+      client_amount_pkr: 1600,
+      agent_amount: 2,
+      owner_amount: 1,
+      company_rate: 8.7143
+    });
+    fs.writeFileSync(smsLogPath, JSON.stringify(smsArr2));
+    const clsArr2 = JSON.parse(fs.readFileSync(clientsPath, 'utf-8'));
+    const c1Idx2 = clsArr2.findIndex(c => Number(c.id) === 1);
+    if (c1Idx2 !== -1) {
+      clsArr2[c1Idx2].balance_pkr = Number(clsArr2[c1Idx2].balance_pkr || 0) + 1600;
+      clsArr2[c1Idx2].balance = Number(clsArr2[c1Idx2].balance || 0) + 5.7143;
+      fs.writeFileSync(clientsPath, JSON.stringify(clsArr2));
+    }
+
+    const trOldMode = await srv.api('GET', '/api/agent/client-payment-tracker?mode=old', { cookie: agentAuth.cookie });
+    const oldItems = trOldMode.data?.old_pending_items || [];
+    const oldC1PrevMon = oldItems.find(r => Number(r.client_id) === 1 && r.week_start === prevMon);
+    const oldC1PrevMon2 = oldItems.find(r => Number(r.client_id) === 1 && r.week_start === prevMon2);
+    const oldC2PrevMon = oldItems.find(r => Number(r.client_id) === 2 && r.week_start === prevMon);
+    check(
+      'Old Pending (Last 1 Month) lists every completed week independently without hiding unpaid earlier week or other member',
+      trOldMode.status === 200 &&
+      trOldMode.data?.mode === 'old' &&
+      oldC1PrevMon && oldC1PrevMon.status === 'paid' &&
+      oldC1PrevMon2 && oldC1PrevMon2.status === 'ready' && Number(oldC1PrevMon2.week_remaining_unpaid_pkr) === 1600 &&
+      oldC2PrevMon && oldC2PrevMon.status !== 'paid' && Number(oldC2PrevMon.week_remaining_unpaid_pkr) === 900,
+      JSON.stringify({ oldC1PrevMon, oldC1PrevMon2, oldC2PrevMon })
+    );
+
+    const payPrevMon2 = await srv.api('POST', '/api/agent/client-payment-tracker/pay', {
+      cookie: agentAuth.cookie,
+      body: { client_id: 1, week_start: prevMon2, amount_pkr: 1600, method: 'JazzCash', wallet: '03001234567', txid: 'JC-OLD-2' }
+    });
+    check('Agent settles client_one earlier unpaid week prevMon2 independently (200)', payPrevMon2.status === 200 && payPrevMon2.data?.success === true, JSON.stringify(payPrevMon2.data));
+
+    const trOldAfter = await srv.api('GET', '/api/agent/client-payment-tracker?mode=old', { cookie: agentAuth.cookie });
+    const oldC1PrevMon2After = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 1 && r.week_start === prevMon2);
+    const oldC2PrevMonAfter = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 2 && r.week_start === prevMon);
+    check(
+      'Settling prevMon2 marks it paid while keeping client_two unpaid week untouched',
+      oldC1PrevMon2After && oldC1PrevMon2After.status === 'paid' && Number(oldC1PrevMon2After.week_remaining_unpaid_pkr) === 0 &&
+      oldC2PrevMonAfter && oldC2PrevMonAfter.status !== 'paid' && Number(oldC2PrevMonAfter.week_remaining_unpaid_pkr) === 900
     );
 
     // Static UI assertions for 1-click Copy buttons, Account Owner field, strict validator, archive hide-settled behavior & Payout Sent popup

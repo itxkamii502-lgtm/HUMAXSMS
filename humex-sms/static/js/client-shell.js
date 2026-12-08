@@ -439,7 +439,7 @@ pgDashboard = async function () {
     const wtRaw = p.weekly_target || {};
     const wtStart = wtRaw.week_start || p.week_start || '';
     const wtEnd = wtRaw.week_end || p.week_end || '';
-    const wtEarned = Number(wtRaw.earned_pkr != null ? wtRaw.earned_pkr : (p.profit_week_pkr || 0));
+    const wtEarnedCombined = Number(wtRaw.earned_pkr != null ? wtRaw.earned_pkr : (p.profit_week_pkr || 0));
     const wtThisWeekOnly = Number(wtRaw.this_week_only_pkr != null ? wtRaw.this_week_only_pkr : (p.profit_week_pkr || 0));
     const wtCarried = Number(wtRaw.carried_over_pkr || 0);
     const wtCompletedPending = Number(wtRaw.completed_pending_pkr != null ? wtRaw.completed_pending_pkr : 0);
@@ -447,43 +447,36 @@ pgDashboard = async function () {
     const wtCanWithdrawPending = Boolean(wtRaw.can_withdraw_pending);
     const wtNextWinStart = wtRaw.next_window_start || 'Monday';
     const wtTarget = Number(wtRaw.target_pkr != null ? wtRaw.target_pkr : 1500);
-    const wtRemaining = Number(wtRaw.remaining_pkr != null ? wtRaw.remaining_pkr : Math.max(0, wtTarget - wtEarned));
-    const wtPct = Number(wtRaw.percent != null ? wtRaw.percent : (wtTarget > 0 ? Math.min(100, (wtEarned / wtTarget) * 100) : 0));
-    const wtRawPct = Number(wtRaw.raw_percent != null ? wtRaw.raw_percent : (wtTarget > 0 ? (wtEarned / wtTarget) * 100 : wtPct));
-    const wtOver = Number(wtRaw.over_pkr != null ? wtRaw.over_pkr : Math.max(0, wtEarned - wtTarget));
-    const wtReached = Boolean(wtRaw.reached != null ? wtRaw.reached : (wtTarget > 0 ? wtEarned >= wtTarget : wtEarned > 0));
-    const wtStatus = String(wtRaw.status || (wtReached ? 'reached' : 'tracking'));
+    // Top Weekly Target displays STRICTLY current Mon–Sun week progress; Old Pending / below-target carry-over stay separated below
+    const wtRemainingCur = wtTarget > 0 ? Math.max(0, Math.round((wtTarget - wtThisWeekOnly) * 100) / 100) : 0;
+    const wtRawPctCur = wtTarget > 0 ? Math.round((wtThisWeekOnly / wtTarget) * 1000) / 10 : (wtThisWeekOnly > 0 ? 100 : 0);
+    const wtPctCur = Math.min(100, wtRawPctCur);
+    const wtOverCur = wtTarget > 0 ? Math.max(0, Math.round((wtThisWeekOnly - wtTarget) * 100) / 100) : 0;
+    const wtReachedCur = wtTarget > 0 ? (wtThisWeekOnly + 1e-6 >= wtTarget) : (wtThisWeekOnly > 0);
+    const wtStatus = String(wtRaw.status || (wtReachedCur ? 'reached' : 'tracking'));
     const wtWeekSms = Number(wtRaw.week_sms != null ? wtRaw.week_sms : (p.api_week || 0));
 
-    let wtBadgeText = `${wtRawPct.toFixed(1)}%`;
-    let wtStatusNote = '';
+    let wtBadgeText = `${wtRawPctCur.toFixed(1)}%`;
+    let wtStatusNote = 'Current Week (Mon–Sun)';
     let wtBadgeTone = '';
-    if (wtStatus === 'paid') {
+    if (wtStatus === 'paid' && wtThisWeekOnly > 0) {
       wtBadgeText = 'Paid';
-      wtStatusNote = `Settled ${fmtPkr(wtRaw.week_paid_pkr || wtEarned)}`;
-    } else if (wtStatus === 'partial') {
-      wtBadgeText = 'Partial';
-      wtStatusNote = `Paid ${fmtPkr(wtRaw.week_paid_pkr || 0)}`;
-      wtBadgeTone = 'amber';
-    } else if (wtReached) {
+      wtStatusNote = `Settled ${fmtPkr(wtRaw.week_paid_pkr || wtThisWeekOnly)}`;
+    } else if (wtReachedCur) {
       wtBadgeText = 'Target Hit';
     }
 
-    if (wtCarried > 0.01 && !wtStatusNote) {
-      wtStatusNote = `Carry-Over ${fmtPkr(wtCarried)} + This Week ${fmtPkr(wtThisWeekOnly)}`;
-    }
-
     const wtMeta = [`${wtWeekSms.toLocaleString()} SMS`];
-    if (wtTarget > 0 && !wtReached && wtStatus !== 'paid') {
-      wtMeta.push(`Left: ${fmtPkr(wtRemaining)}`);
-    } else if (wtReached && wtOver > 0.01 && wtStatus !== 'paid') {
-      wtMeta.push(`+${fmtPkr(wtOver)} over target`);
+    if (wtTarget > 0 && !wtReachedCur) {
+      wtMeta.push(`Left: ${fmtPkr(wtRemainingCur)}`);
+    } else if (wtReachedCur && wtOverCur > 0.01) {
+      wtMeta.push(`+${fmtPkr(wtOverCur)} over target`);
     }
 
     let pendingStrip = null;
     if (wtCompletedPending > 0.01) {
       pendingStrip = {
-        label: 'Pending Payment (Previous Week)',
+        label: 'Old Pending (Completed Week)',
         amountText: fmtPkr(wtCompletedPending),
         tone: wtCanWithdrawPending ? 'ready' : 'amber',
         tagText: wtCanWithdrawPending ? 'Ready' : `Opens ${wtNextWinStart}`,
@@ -491,6 +484,15 @@ pgDashboard = async function () {
           label: 'Withdraw',
           onclick: `window.zyDashboardWithdrawPending(${wtCompletedPending}, ${wtTarget})`
         } : null
+      };
+    } else if (wtCarried > 0.01) {
+      const combHit = wtTarget > 0 ? (wtEarnedCombined + 1e-6 >= wtTarget) : false;
+      pendingStrip = {
+        label: 'Old Pending (Target Incomplete)',
+        amountText: fmtPkr(wtCarried),
+        tone: combHit ? 'ready' : 'amber',
+        tagText: combHit ? `Combined Hit (${fmtPkr(wtEarnedCombined)})` : `Combined: ${fmtPkr(wtEarnedCombined)} / ${fmtPkr(wtTarget)}`,
+        action: null
       };
     } else if (wtPendingReqPkr > 0.01) {
       pendingStrip = {
@@ -513,14 +515,14 @@ pgDashboard = async function () {
     const clientWeeklyTarget = {
       title: 'Weekly Target',
       rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd}` : 'Mon–Sun',
-      primaryValue: fmtPkr(wtEarned),
+      primaryValue: fmtPkr(wtThisWeekOnly),
       targetLabel: wtTarget > 0 ? `/ ${fmtPkr(wtTarget)}` : 'Mon–Sun',
       statusNote: wtStatusNote,
       badgeText: wtBadgeText,
       badgeTone: wtBadgeTone,
-      percent: wtPct,
-      displayPercent: wtRawPct,
-      reached: wtReached || wtStatus === 'paid',
+      percent: wtPctCur,
+      displayPercent: wtRawPctCur,
+      reached: wtReachedCur || (wtStatus === 'paid' && wtThisWeekOnly > 0),
       metaItems: wtMeta,
       pendingStrip
     };

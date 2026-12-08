@@ -2052,9 +2052,33 @@ window._zyClCprListCache = [];
 function zyClCprCurWeekBounds() {
   const now = new Date();
   const off = (now.getUTCDay() + 6) % 7;
-  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
-  const sun = new Date(mon.getTime() + 6 * 86400000);
-  return { from: mon.toISOString().slice(0, 10), to: sun.toISOString().slice(0, 10) };
+  const curMon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
+  const prevMon = new Date(curMon.getTime() - 7 * 86400000);
+  const prevSun = new Date(prevMon.getTime() + 6 * 86400000);
+  return { from: prevMon.toISOString().slice(0, 10), to: prevSun.toISOString().slice(0, 10) };
+}
+
+function zyClPayoutWeekBoundsForRow(r) {
+  if (!r) return null;
+  const twStart = String(r.tracked_week_start || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(twStart)) {
+    let twEnd = String(r.tracked_week_end || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(twEnd)) {
+      const d = new Date(twStart + 'T00:00:00Z');
+      twEnd = new Date(d.getTime() + 6 * 86400000).toISOString().slice(0, 10);
+    }
+    return { from: twStart, to: twEnd };
+  }
+  const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
+  if (isMonthlyReq) return null;
+  const rawTs = r.timestamp || r.created || r.created_at || r.paid_at || r.date;
+  const parsed = rawTs ? new Date(String(rawTs).replace(' ', 'T')) : new Date();
+  const dt = isNaN(parsed.getTime()) ? new Date() : parsed;
+  const off = (dt.getUTCDay() + 6) % 7;
+  const reqMon = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - off));
+  const prevMon = new Date(reqMon.getTime() - 7 * 86400000);
+  const prevSun = new Date(prevMon.getTime() + 6 * 86400000);
+  return { from: prevMon.toISOString().slice(0, 10), to: prevSun.toISOString().slice(0, 10) };
 }
 
 async function pgClientPaymentRequestsLoad() {
@@ -2100,14 +2124,16 @@ window.zyClRenderPayoutHistory = function() {
   const curFromVal = document.getElementById('cpr-cl-from')?.value || `${wk.from} 00:00:00`;
   const curToVal = document.getElementById('cpr-cl-to')?.value || `${wk.to} 23:59:59`;
 
+  const matchesDefaultPaidWeek = (r) => {
+    const rowWk = zyClPayoutWeekBoundsForRow(r);
+    if (rowWk) return rowWk.from >= wk.from && rowWk.from <= wk.to;
+    const eff = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
+    return eff >= wk.from;
+  };
+
   const pendingList = allList.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
   const paidAllList = allList.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
-  const curWeekPaidList = paidAllList.filter(r => {
-    const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
-    if (tw) return tw >= wk.from && tw <= wk.to;
-    const eff = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
-    return eff >= wk.from && eff <= wk.to;
-  });
+  const curWeekPaidList = paidAllList.filter(matchesDefaultPaidWeek);
 
   const filtered = allList.filter(r => {
     const st = String(r.status || 'pending').toLowerCase();
@@ -2116,29 +2142,39 @@ window.zyClRenderPayoutHistory = function() {
     if (tab === 'paid' && !isPaid) return false;
     const effTs = (isPaid && r.paid_at) ? r.paid_at : (r.timestamp || r.created || r.created_at || r.date);
     if (customDate) {
+      const rowWk = zyClPayoutWeekBoundsForRow(r);
+      const fromYmd = String(curFromVal || '').slice(0, 10);
+      const toYmd = String(curToVal || '').slice(0, 10);
+      if (rowWk) {
+        if (fromYmd && rowWk.to < fromYmd) return false;
+        if (toYmd && rowWk.from > toYmd) return false;
+        return true;
+      }
       const v = String(effTs || '').replace('T', ' ').slice(0, 19);
       if (curFromVal && v && v < curFromVal) return false;
       if (curToVal && v && v > curToVal) return false;
       return true;
     }
     if (tab === 'paid') {
-      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
-      if (tw) return tw >= wk.from && tw <= wk.to;
-      const ymd = String(effTs || '').replace('T', ' ').slice(0, 10);
-      return ymd >= wk.from && ymd <= wk.to;
+      return matchesDefaultPaidWeek(r);
     }
     return true;
   });
 
   const rows = filtered.map(r => {
     const ts = r.timestamp || r.created || r.created_at || r.date;
+    const reqTsStr = (ts || '').replace('T', ' ').slice(0, 19);
     const stLow = String(r.status || '').toLowerCase();
     const isPaid = stLow === 'paid' || stLow === 'completed';
     const isRejected = stLow === 'rejected';
     const statusClass = isPaid ? 'status-active' : (isRejected ? 'status-inactive' : 'status-pending');
     const statusLabel = isPaid ? 'PAID' : (r.status || 'Pending').toUpperCase();
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
-    const wkNote = r.tracked_week_start ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(r.tracked_week_start)}${r.tracked_week_end ? `→${zyEsc(r.tracked_week_end)}` : ''}</div>` : '';
+    const rowWk = zyClPayoutWeekBoundsForRow(r);
+    const wkNote = rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '';
+    const dateCellHtml = rowWk
+      ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
+      : zyEsc(reqTsStr || '—');
     const cycleHtml = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;
@@ -2159,7 +2195,7 @@ window.zyClRenderPayoutHistory = function() {
       : `<span class="monospace">—</span>`;
 
     return [
-      (ts || '').replace('T', ' ').slice(0, 19),
+      { v: rowWk ? `${rowWk.from} ${reqTsStr}` : reqTsStr, h: dateCellHtml },
       { v: isMonthlyReq ? 'Monthly {W}' : 'Weekly (API)', h: cycleHtml },
       zyEsc(r.method || r.mode || 'Bank Transfer (IBAN)'),
       `<span class="zy-cl-rc-rate">Rs. ${zyFmtMoney(amtPkr, 2)}</span>`,
@@ -2179,10 +2215,10 @@ window.zyClRenderPayoutHistory = function() {
         <button type="button" class="zy-crs-tab ${tab==='paid'?'active':''}" onclick="zyClFilterPayoutTab('paid')">Paid (${curWeekPaidList.length}${paidAllList.length > curWeekPaidList.length ? ' / ' + paidAllList.length : ''})</button>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <input class="zy-input" id="cpr-cl-from" style="height:32px;width:140px;" value="${zyEsc(curFromVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date">
-        <input class="zy-input" id="cpr-cl-to" style="height:32px;width:140px;" value="${zyEsc(curToVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date">
+        <input class="zy-input" id="cpr-cl-from" style="height:32px;width:140px;" value="${zyEsc(curFromVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date (Previous Week default)">
+        <input class="zy-input" id="cpr-cl-to" style="height:32px;width:140px;" value="${zyEsc(curToVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date (Previous Week default)">
         <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="window._zyClCprCustomDate=true;zyClRenderPayoutHistory()">Filter</button>
-        <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyClResetPayoutDates()" title="Reset to Current Week">Reset</button>
+        <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyClResetPayoutDates()" title="Reset to Previous Week">Reset</button>
       </div>
     </div>
     <div id="cpr-cl-table-wrap"></div>`;

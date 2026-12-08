@@ -4197,9 +4197,33 @@ window._zyAgtClientPayoutsCache = [];
 function zyAgtCprCurWeekBounds() {
   const now = new Date();
   const off = (now.getUTCDay() + 6) % 7;
-  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
-  const sun = new Date(mon.getTime() + 6 * 86400000);
-  return { from: mon.toISOString().slice(0, 10), to: sun.toISOString().slice(0, 10) };
+  const curMon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - off));
+  const prevMon = new Date(curMon.getTime() - 7 * 86400000);
+  const prevSun = new Date(prevMon.getTime() + 6 * 86400000);
+  return { from: prevMon.toISOString().slice(0, 10), to: prevSun.toISOString().slice(0, 10) };
+}
+
+function zyAgtPayoutWeekBoundsForRow(r) {
+  if (!r) return null;
+  const twStart = String(r.tracked_week_start || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(twStart)) {
+    let twEnd = String(r.tracked_week_end || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(twEnd)) {
+      const d = new Date(twStart + 'T00:00:00Z');
+      twEnd = new Date(d.getTime() + 6 * 86400000).toISOString().slice(0, 10);
+    }
+    return { from: twStart, to: twEnd };
+  }
+  const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
+  if (isMonthlyReq) return null;
+  const rawTs = r.timestamp || r.created || r.created_at || r.paid_at || r.date;
+  const parsed = rawTs ? new Date(String(rawTs).replace(' ', 'T')) : new Date();
+  const dt = isNaN(parsed.getTime()) ? new Date() : parsed;
+  const off = (dt.getUTCDay() + 6) % 7;
+  const reqMon = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - off));
+  const prevMon = new Date(reqMon.getTime() - 7 * 86400000);
+  const prevSun = new Date(prevMon.getTime() + 6 * 86400000);
+  return { from: prevMon.toISOString().slice(0, 10), to: prevSun.toISOString().slice(0, 10) };
 }
 
 async function pgClientPaymentRequests(activeTab = 'pending') {
@@ -4242,10 +4266,10 @@ async function pgClientPaymentRequests(activeTab = 'pending') {
     const pendingList = clientRequests.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const allPaidList = clientRequests.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const curWeekPaidList = allPaidList.filter(r => {
-      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
-      if (tw) return tw >= wkBounds.from && tw <= wkBounds.to;
+      const rowWk = zyAgtPayoutWeekBoundsForRow(r);
+      if (rowWk) return rowWk.from >= wkBounds.from && rowWk.from <= wkBounds.to;
       const effTs = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
-      return effTs >= wkBounds.from && effTs <= wkBounds.to;
+      return effTs >= wkBounds.from;
     });
     const pendingSumPkr = pendingList.reduce((acc, r) => acc + pkrAmt(r), 0);
     const paidSumPkr = curWeekPaidList.reduce((acc, r) => acc + pkrAmt(r), 0);
@@ -4257,7 +4281,7 @@ async function pgClientPaymentRequests(activeTab = 'pending') {
       <div class="page-header" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
         <div>
           <div class="page-title"><i class="fas fa-hand-holding-dollar" style="color:#10b981;"></i> Client Payment Requests (PKR)</div>
-          <div class="page-subtitle">Pending &amp; Paid downline Client PKR queues (Mon–Sun weekly order) · FX: 1 USD = Rs. ${zyFmtMoney(fx, 2)} PKR</div>
+          <div class="page-subtitle">Pending &amp; Paid downline Client PKR queues (Previous Week ${wkBounds.from} → ${wkBounds.to}) · FX: 1 USD = Rs. ${zyFmtMoney(fx, 2)} PKR</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-success btn-sm" onclick="loadPage('client-payment-tracker')">
@@ -4318,12 +4342,12 @@ async function pgClientPaymentRequests(activeTab = 'pending') {
           <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#d97706;margin-top:4px;">${pendingList.length} <span style="font-size:13px;font-weight:600;color:#64748b;">(Rs. ${pendingSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })})</span></div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
-          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Total Paid Out (This Week)</div>
+          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Total Paid Out (Last Wk)</div>
           <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#059669;margin-top:4px;">Rs. ${paidSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
           <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Paid All Time (${allPaidList.length})</div>
-          <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#0f172a;margin-top:4px;">${curWeekPaidList.length} <span style="font-size:12px;font-weight:600;color:#64748b;">This Wk</span></div>
+          <div class="zy-crs-num" style="font-size:22px;font-weight:800;color:#0f172a;margin-top:4px;">${curWeekPaidList.length} <span style="font-size:12px;font-weight:600;color:#64748b;">Last Wk</span></div>
         </div>
         <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -4349,10 +4373,10 @@ async function pgClientPaymentRequests(activeTab = 'pending') {
               <option value="">All Clients</option>
               ${clientOpts}
             </select>
-            <input class="zy-input" id="cpr-agt-from" style="height:32px;width:140px;" value="${wkBounds.from} 00:00:00" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date (filter older weeks)">
-            <input class="zy-input" id="cpr-agt-to" style="height:32px;width:140px;" value="${wkBounds.to} 23:59:59" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date (filter older weeks)">
+            <input class="zy-input" id="cpr-agt-from" style="height:32px;width:140px;" value="${wkBounds.from} 00:00:00" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date (Previous Week default)">
+            <input class="zy-input" id="cpr-agt-to" style="height:32px;width:140px;" value="${wkBounds.to} 23:59:59" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date (Previous Week default)">
             <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="window._zyAgtCprCustomDate=true;zyAgtRenderClientPayoutTable()">Filter</button>
-            <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyAgtResetClientPayoutDates()" title="Reset to Current Week">Reset</button>
+            <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyAgtResetClientPayoutDates()" title="Reset to Previous Week">Reset</button>
           </div>
         </div>
         <div class="zy-panel-body" id="cpr-agt-body"><div class="zy-loading">Loading…</div></div>
@@ -4399,14 +4423,22 @@ window.zyAgtRenderClientPayoutTable = function() {
     if (clientFilter && String(r.username || r.user || '').toLowerCase() !== clientFilter) return false;
     const effTs = (isPaid && r.paid_at) ? r.paid_at : (r.timestamp || r.created || r.created_at || r.date);
     if (customDate) {
+      const rowWk = zyAgtPayoutWeekBoundsForRow(r);
+      const fromYmd = String(document.getElementById('cpr-agt-from')?.value || '').slice(0, 10);
+      const toYmd = String(document.getElementById('cpr-agt-to')?.value || '').slice(0, 10);
+      if (rowWk) {
+        if (fromYmd && rowWk.to < fromYmd) return false;
+        if (toYmd && rowWk.from > toYmd) return false;
+        return true;
+      }
       return zyInRange('cpr-agt', effTs);
     }
     if (tab === 'paid') {
-      // Paid tab defaults to current week only so cleared prior weeks stay in their past week unless manually filtered
-      const tw = String(r.tracked_week_start || '').trim().slice(0, 10);
-      if (tw) return tw >= wk.from && tw <= wk.to;
+      // Paid tab defaults to previous completed week so each week's cleared payouts stay in their own prior week unless manually filtered
+      const rowWk = zyAgtPayoutWeekBoundsForRow(r);
+      if (rowWk) return rowWk.from >= wk.from && rowWk.from <= wk.to;
       const ymd = String(effTs || '').replace('T', ' ').slice(0, 10);
-      return ymd >= wk.from && ymd <= wk.to;
+      return ymd >= wk.from;
     }
     // Pending tab keeps all active unpaid pending requests visible until cleared
     return true;
@@ -4414,6 +4446,7 @@ window.zyAgtRenderClientPayoutTable = function() {
 
   const rows = list.map(r => {
     const ts = r.timestamp || r.created || r.created_at || r.date;
+    const reqTsStr = (ts || '').replace('T', ' ').slice(0, 19);
     const st = String(r.status || 'pending').toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
     const statusClass = isPaid ? 'status-active' : 'status-pending';
@@ -4423,7 +4456,11 @@ window.zyAgtRenderClientPayoutTable = function() {
     const fmtPkr = v => `Rs. ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
 
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
-    const wkNote = r.tracked_week_start ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(r.tracked_week_start)}${r.tracked_week_end ? `→${zyEsc(r.tracked_week_end)}` : ''}</div>` : '';
+    const rowWk = zyAgtPayoutWeekBoundsForRow(r);
+    const wkNote = rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '';
+    const reqDateHtml = rowWk
+      ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
+      : zyEsc(reqTsStr || '—');
     const cycleBadge = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;
@@ -4449,7 +4486,7 @@ window.zyAgtRenderClientPayoutTable = function() {
         v: String(r.txid || r.transaction_id || ''),
         h: `${zyEsc(r.txid || r.transaction_id || '—')}${r.proof_url ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:5px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}`
       },
-      (ts || '').replace('T', ' ').slice(0, 19),
+      { v: rowWk ? `${rowWk.from} ${reqTsStr}` : reqTsStr, h: reqDateHtml },
       {
         v: '',
         h: !isPaid
@@ -4466,7 +4503,7 @@ window.zyAgtRenderClientPayoutTable = function() {
   });
 
   body.innerHTML = zyDT2('dt-client-payreq', {
-    cols: ['Client', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & IBAN / Number', 'Paid (PKR)', 'Transaction', 'Requested At', 'Actions'],
+    cols: ['Client', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & IBAN / Number', 'Paid (PKR)', 'Transaction', 'Payout Week', 'Actions'],
     rows,
     sort: 8,
     dir: -1

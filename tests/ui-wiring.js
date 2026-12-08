@@ -2112,6 +2112,25 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     clientShellJsSrc.includes('Old Pending (Completed Week)') &&
     clientShellJsSrc.includes('Old Pending (Target Incomplete)')
   );
+  assertCheck('Payments 26b: Pending & Paid payout queues, date pickers, and row dates shift 1 week back (Previous Completed Week)',
+    speedClientPagesJs.includes('function zyClCprCurWeekBounds()') &&
+    speedClientPagesJs.includes('function zyClPayoutWeekBoundsForRow(r)') &&
+    speedClientPagesJs.includes('const prevMon = new Date(curMon.getTime() - 7 * 86400000);') &&
+    speedClientPagesJs.includes('const prevMon = new Date(reqMon.getTime() - 7 * 86400000);') &&
+    clientPayHistorySlice.includes('zyClCprCurWeekBounds()') &&
+    clientPayHistorySlice.includes('zyClPayoutWeekBoundsForRow(r)') &&
+    clientPayHistorySlice.includes('Previous Week default') &&
+    speedAgentPagesJs.includes('function zyAgtCprCurWeekBounds()') &&
+    speedAgentPagesJs.includes('function zyAgtPayoutWeekBoundsForRow(r)') &&
+    speedAgentPagesJs.includes('const prevMon = new Date(curMon.getTime() - 7 * 86400000);') &&
+    speedAgentPagesJs.includes('const prevMon = new Date(reqMon.getTime() - 7 * 86400000);') &&
+    clientPaymentReqSlice.includes('zyAgtCprCurWeekBounds()') &&
+    clientPaymentReqSlice.includes('zyAgtPayoutWeekBoundsForRow(r)') &&
+    clientPaymentReqSlice.includes('Total Paid Out (Last Wk)') &&
+    clientPaymentReqSlice.includes("'Payout Week'") &&
+    serverJsSrc.includes('const reqMonYmd = getUtcWeekMondayYmd(item.timestamp);') &&
+    serverJsSrc.includes('const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);')
+  );
 })();
 
 if (failed) {

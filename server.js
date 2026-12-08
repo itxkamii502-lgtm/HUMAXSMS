@@ -19452,6 +19452,12 @@ function registerPaginatedCrud(routePath, tableName) {
       }
 
       item.timestamp = item.timestamp || item.created || new Date().toISOString();
+      if (isClient && payoutType === 'weekly' && !item.tracked_week_start) {
+        const reqMonYmd = getUtcWeekMondayYmd(item.timestamp);
+        const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
+        item.tracked_week_start = priorWeekStartYmd;
+        item.tracked_week_end = addDaysYmd(priorWeekStartYmd, 6);
+      }
     }
 
     // Hash password if supplied
@@ -19969,12 +19975,16 @@ function registerPaginatedCrud(routePath, tableName) {
         updates.paid_by_role = sessionUser.role;
         updates.receipt_seen = false;
         updates.receipt_created_at = paidNowIso;
-        if (targetRole === 'client' && getPayoutRequestType(existing) === 'weekly' && !existing.tracked_week_start && !updates.tracked_week_start) {
-          const reqMonYmd = getUtcWeekMondayYmd(existing.timestamp || existing.created || paidNowIso);
-          const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
-          updates.settled_prior_weeks = true;
-          updates.tracked_week_start = priorWeekStartYmd;
-          updates.tracked_week_end = addDaysYmd(priorWeekStartYmd, 6);
+        if (targetRole === 'client' && getPayoutRequestType(existing) === 'weekly') {
+          if (!existing.tracked_week_start && !updates.tracked_week_start) {
+            const reqMonYmd = getUtcWeekMondayYmd(existing.timestamp || existing.created || paidNowIso);
+            const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
+            updates.tracked_week_start = priorWeekStartYmd;
+            updates.tracked_week_end = addDaysYmd(priorWeekStartYmd, 6);
+          }
+          if (updates.settled_prior_weeks === undefined && existing.settled_prior_weeks === undefined) {
+            updates.settled_prior_weeks = true;
+          }
         }
         if (updates.txid !== undefined) {
           updates.txid = String(updates.txid || '').trim().slice(0, 120);

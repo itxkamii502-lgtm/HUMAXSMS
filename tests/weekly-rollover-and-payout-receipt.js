@@ -226,14 +226,30 @@ async function main() {
       cookie: agentAuth.cookie,
       body: { status: 'paid', txid: 'JC-998877', proof_url: upJson.proof_url }
     });
-    check('Agent marks client payout #101 as paid', payRes.status === 200 && payRes.data?.status === 'paid' && payRes.data?.txid === 'JC-998877', JSON.stringify(payRes.data));
+    const prevSun = new Date(Date.parse(`${prevMon}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10);
+    check(
+      'Agent marks client payout #101 as paid & locks tracked_week 1 week back (prevMon..prevSun)',
+      payRes.status === 200 && payRes.data?.status === 'paid' && payRes.data?.txid === 'JC-998877' &&
+      payRes.data?.tracked_week_start === prevMon && payRes.data?.tracked_week_end === prevSun,
+      JSON.stringify(payRes.data)
+    );
 
     await sleep(300);
     const c1Cleared = wsC1Events.find(e => e.type === 'payout_cleared');
     const c3Cleared = wsC3Events.find(e => e.type === 'payout_cleared');
     const c1PaidNotif = wsC1Events.find(e => e.type === 'notification' && e.notification?.type === 'payout' && e.notification?.status === 'paid' && Number(e.notification?.metadata?.payout_id) === 101);
     const c3PaidNotif = wsC3Events.find(e => e.type === 'notification' && Number(e.notification?.metadata?.payout_id) === 101);
-    check('client_one receives live WS payout_cleared with proof_url and txid', Boolean(c1Cleared && c1Cleared.receipt?.txid === 'JC-998877' && c1Cleared.receipt?.proof_url === upJson.proof_url), JSON.stringify(c1Cleared));
+    check(
+      'client_one receives live WS payout_cleared with proof_url, txid, and previous-week date range',
+      Boolean(
+        c1Cleared &&
+        c1Cleared.receipt?.txid === 'JC-998877' &&
+        c1Cleared.receipt?.proof_url === upJson.proof_url &&
+        c1Cleared.receipt?.date_from === prevMon &&
+        c1Cleared.receipt?.date_to === prevSun
+      ),
+      JSON.stringify(c1Cleared)
+    );
     check('client_one ALSO receives live WS payout notification on Paid', Boolean(c1PaidNotif && String(c1PaidNotif.notification?.message || '').includes('client_one') && String(c1PaidNotif.notification?.message || '').includes('HUMAXSMS')), JSON.stringify(c1PaidNotif));
     check('Unrelated client_three does NOT receive client_one payout_cleared or payout notification WS event', !c3Cleared && !c3PaidNotif);
 

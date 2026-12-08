@@ -20049,8 +20049,10 @@ function registerPaginatedCrud(routePath, tableName) {
         recipient_role: targetRole,
         recipient_id: existing?.user_id || null,
         recipient_username: existing?.username || existing?.user,
-        title: `Payout Request #${existing?.id} Marked Pending`,
-        message: `Your payout request #${existing?.id} for ${dispAmt} is in Pending / Processing queue (${sessionUser.username})${pendingNote ? ` — ${pendingNote}` : ''}.`,
+        title: targetRole === 'client' ? 'Payout Request Pending' : `Payout Request #${existing?.id} Marked Pending`,
+        message: targetRole === 'client'
+          ? `Your payout request for ${dispAmt} is in Pending / Processing queue (${sessionUser.username})${pendingNote ? ` — ${pendingNote}` : ''}.`
+          : `Your payout request #${existing?.id} for ${dispAmt} is in Pending / Processing queue (${sessionUser.username})${pendingNote ? ` — ${pendingNote}` : ''}.`,
         type: 'payout',
         category: 'payments',
         action_page: targetRole === 'client' ? 'payout-requests' : 'payment-requests',
@@ -36301,6 +36303,98 @@ function cleanupOrphanedNumbers() {
   }
 }
 
+function migrateClearedWeeklyPayouts() {
+  const payouts = readDb('payout_requests');
+  if (!Array.isArray(payouts) || payouts.length === 0) return;
+  const notifs = readDb('notifications') || [];
+  const existingPaidNotifIds = new Set(
+    notifs
+      .filter(n => n && String(n.type || '').toLowerCase() === 'payout' && String(n.status || '').toLowerCase() === 'paid' && n.metadata && n.metadata.payout_id != null)
+      .map(n => Number(n.metadata.payout_id))
+  );
+  const curLiveWeekMon = getUtcWeekMondayYmd(new Date());
+  let changed = false;
+
+  for (let i = 0; i < payouts.length; i++) {
+    const p = payouts[i];
+    if (!p || typeof p !== 'object') continue;
+    const recRole = normRole(p.role || p.recipient_role || (p.client_id != null ? 'client' : ''));
+    if (recRole !== 'client') continue;
+
+    const st = String(p.status || '').toLowerCase();
+    const isPaid = st === 'paid' || st === 'completed';
+    const pType = getPayoutRequestType(p);
+
+    if (pType === 'weekly') {
+      const refTs = p.timestamp || p.created || p.paid_at || new Date().toISOString();
+      const reqMonYmd = getUtcWeekMondayYmd(refTs);
+      const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
+      const curTw = String(p.tracked_week_start || '').trim().slice(0, 10);
+      const needsWeekShift = !curTw || (p.source !== 'agent_weekly_tracker' && curTw >= reqMonYmd);
+      if (needsWeekShift) {
+        payouts[i].tracked_week_start = priorWeekStartYmd;
+        payouts[i].tracked_week_end = addDaysYmd(priorWeekStartYmd, 6);
+        if (isPaid && payouts[i].settled_prior_weeks === undefined) {
+          payouts[i].settled_prior_weeks = true;
+        }
+        changed = true;
+      }
+    }
+
+    if (isPaid) {
+      const paidDay = String(p.paid_at || p.timestamp || p.created || '').slice(0, 10);
+      if (paidDay && paidDay >= curLiveWeekMon) {
+        if (p.receipt_seen === undefined) {
+          payouts[i].receipt_seen = false;
+          payouts[i].receipt_created_at = p.receipt_created_at || p.paid_at || new Date().toISOString();
+          changed = true;
+        }
+        if (!existingPaidNotifIds.has(Number(p.id))) {
+          existingPaidNotifIds.add(Number(p.id));
+          try {
+            const receiptObj = buildPayoutReceiptPayload(payouts[i]);
+            const amtLine = String(receiptObj.currency || 'PKR').toUpperCase() === 'PKR'
+              ? `${cleanMoneyStr(receiptObj.amount_pkr, 2)} pkr`
+              : receiptObj.amount_display;
+            const brandFooter = receiptObj.brand_name === 'HUMAX SMS' ? 'HUMAXSMS' : (receiptObj.brand_name || 'HUMAXSMS');
+            const uname = receiptObj.recipient_username || String(p.username || p.user || 'User').trim();
+            sendInstantNotification({
+              recipient_role: 'client',
+              recipient_id: receiptObj.recipient_id || null,
+              recipient_username: uname,
+              title: `💸 Payout Sent Successfully (${amtLine})`,
+              message: `Hi ${uname}, your payout is on its way! 🎉\n📅 Date to Date: ${receiptObj.date_range || '—'}\n💵 Amount: ${amtLine}\n👛 Wallet: ${receiptObj.wallet || receiptObj.method || '—'}\nThank you for working with ${brandFooter}! 💙`,
+              type: 'payout',
+              category: 'payments',
+              action_page: 'payout-requests',
+              status: 'paid',
+              actor_role: String(p.paid_by_role || 'Agent'),
+              actor_name: String(p.paid_by_username || 'Agent'),
+              metadata: {
+                payout_id: receiptObj.payout_id,
+                amount: receiptObj.amount,
+                amount_pkr: receiptObj.amount_pkr,
+                currency: receiptObj.currency,
+                wallet: receiptObj.wallet,
+                method: receiptObj.method,
+                txid: receiptObj.txid,
+                proof_url: receiptObj.proof_url,
+                date_range: receiptObj.date_range,
+                receipt: receiptObj
+              }
+            });
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  if (changed) {
+    writeDb('payout_requests', payouts);
+    periodStatsCache.clear();
+  }
+}
+
 const BIND_HOST = process.env.HOST || '0.0.0.0';
 server.on('error', (err) => {
   console.error(`[HUMEX SMS] Server listen error on ${BIND_HOST}:${PORT}:`, err && err.message ? err.message : err);
@@ -36317,6 +36411,7 @@ server.listen(PORT, BIND_HOST, () => {
       try { fn(); } catch (err) { console.error(`[BOOT TASK ERROR] ${name}:`, err && err.message ? err.message : err); }
     };
     safeBootTask('runPaytermMigration', () => runPaytermMigration());
+    safeBootTask('migrateClearedWeeklyPayouts', () => migrateClearedWeeklyPayouts());
     safeBootTask('seedOwnershipLedgerIfEmpty', () => seedOwnershipLedgerIfEmpty());
     safeBootTask('cleanupOrphanedNumbers', () => cleanupOrphanedNumbers());
     safeBootTask('scanInactiveNumbers', () => scanInactiveNumbers());

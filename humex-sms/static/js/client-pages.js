@@ -2181,9 +2181,9 @@ window.zyClRenderPayoutHistory = function() {
     const isPkr = String(r.currency || '').toUpperCase() === 'PKR';
     const amtPkr = isPkr ? Number(r.amount || 0) : (Number(r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
     const paidPkr = isPkr ? Number(r.paid_amount || r.amount || 0) : (Number(r.paid_amount || r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
-    const txText = zyEsc(r.txid || r.transaction_id || '—');
+    const txText = isPaid ? '<span style="color:#059669;font-weight:700;">Cleared</span>' : '—';
     const proofBtn = r.proof_url
-      ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:6px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>`
+      ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:6px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payment Proof')"><i class="fas fa-image"></i> Proof</button>`
       : '';
     const accOwner = String(r.account_owner || r.account_title || '').trim();
     const accWallet = String(r.wallet || r.address || '').trim();
@@ -2202,7 +2202,7 @@ window.zyClRenderPayoutHistory = function() {
       { v: r.status || 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
       { v: `${accOwner} ${accWallet}`.trim(), h: accHtml },
       isPaid ? `Rs. ${zyFmtMoney(paidPkr, 2)}` : '—',
-      { v: String(r.txid || r.transaction_id || ''), h: `${txText}${proofBtn}` },
+      { v: isPaid ? 'Cleared' : 'Pending', h: `${txText}${proofBtn}` },
       zyEsc(r.notes || r.remarks || '—'),
       r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—')),
       {
@@ -2232,7 +2232,7 @@ window.zyClRenderPayoutHistory = function() {
   const wrap = document.getElementById('cpr-cl-table-wrap');
   if (wrap) {
     wrap.innerHTML = zyDT2('dt-cpr', {
-      cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On', 'Receipt'],
+      cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Clearance', 'Remarks', 'Updated On', 'Receipt'],
       rows,
       sort: 0,
       dir: -1

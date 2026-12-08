@@ -35,7 +35,8 @@ async function main() {
     clients: [
       { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 10, balance_pkr: 2800 },
       { id: 2, username: 'client_two', password: 'clientpass2', role: 'Client', agent_id: 1, status: 'active', balance: 3.2143, balance_pkr: 900 },
-      { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 12.5, balance_pkr: 3500, whitenoise_access: true }
+      { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 12.5, balance_pkr: 3500, whitenoise_access: true },
+      { id: 4, username: 'client_legacy', password: 'clientpass4', role: 'Client', agent_id: 1, status: 'active', balance: 0, balance_pkr: 0 }
     ],
     sms_log: [
       // client_one earned Rs. 2,800 (>= 1,500) in previous week
@@ -110,6 +111,24 @@ async function main() {
         agent_amount: 2,
         owner_amount: 1,
         company_rate: 15.5
+      },
+      // client_legacy earned Rs. 1,750 in previous week (already paid via legacy #109)
+      {
+        id: 5,
+        timestamp: `${prevMon}T14:00:00.000Z`,
+        date: prevMon,
+        number: '233500000008',
+        cli: 'TestApp',
+        client_id: 4,
+        client_username: 'client_legacy',
+        agent_id: 1,
+        agent_username: 'agent_one',
+        payterm: 'Weekly',
+        client_amount: 6.25,
+        client_amount_pkr: 1750,
+        agent_amount: 1,
+        owner_amount: 0.5,
+        company_rate: 7.75
       }
     ],
     payout_requests: [
@@ -144,6 +163,24 @@ async function main() {
         wallet: 'TTestWalletXYZ1234567890',
         status: 'pending',
         timestamp: `${prevMon}T12:05:00.000Z`
+      },
+      {
+        id: 109,
+        user_id: 4,
+        client_id: 4,
+        agent_id: 1,
+        username: 'client_legacy',
+        user: 'client_legacy',
+        role: 'Client',
+        payout_type: 'weekly',
+        currency: 'PKR',
+        amount: 1750,
+        amount_pkr: 1750,
+        method: 'JazzCash',
+        wallet: '03009998877',
+        status: 'paid',
+        timestamp: `${curMon}T07:00:00.000Z`,
+        paid_at: `${curMon}T07:30:00.000Z`
       }
     ]
   });
@@ -558,6 +595,27 @@ async function main() {
       'Settling prevMon2 marks it paid while keeping client_two unpaid week untouched',
       oldC1PrevMon2After && oldC1PrevMon2After.status === 'paid' && Number(oldC1PrevMon2After.week_remaining_unpaid_pkr) === 0 &&
       oldC2PrevMonAfter && oldC2PrevMonAfter.status !== 'paid' && Number(oldC2PrevMonAfter.week_remaining_unpaid_pkr) === 900
+    );
+
+    // Legacy already-cleared member check (client_legacy #109 cleared before notification/week-shift fix)
+    const c4Auth = await srv.login('client_legacy', 'clientpass4');
+    check('client_legacy logged in', c4Auth.ok);
+    const [c4Unseen, c4Feed, c4Payouts] = await Promise.all([
+      srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c4Auth.cookie }),
+      srv.api('GET', '/api/notifications/header-feed', { cookie: c4Auth.cookie }),
+      srv.api('GET', '/api/payout-requests?client_id=4&limit=20', { cookie: c4Auth.cookie })
+    ]);
+    const p109 = (c4Payouts.data?.data || []).find(x => Number(x.id) === 109);
+    const oldC4PrevMon = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 4 && r.week_start === prevMon);
+    check(
+      'Already-cleared legacy payout #109 auto-backfills 1-week-back dates, unseen popup receipt, notification, and Paid tracker status',
+      Boolean(
+        p109 && p109.tracked_week_start === prevMon &&
+        c4Unseen.status === 200 && c4Unseen.data?.receipts?.some(r => Number(r.payout_id) === 109 && r.date_from === prevMon) &&
+        c4Feed.status === 200 && (c4Feed.data?.notifications || []).some(n => n.type === 'payout' && n.status === 'paid' && Number(n.metadata?.payout_id) === 109) &&
+        oldC4PrevMon && oldC4PrevMon.status === 'paid' && Number(oldC4PrevMon.week_remaining_unpaid_pkr) === 0
+      ),
+      JSON.stringify({ p109, unseen: c4Unseen.data, feed: c4Feed.data, oldC4PrevMon })
     );
 
     // Static UI assertions for 1-click Copy buttons, Account Owner field, strict validator, archive hide-settled behavior & Payout Sent popup

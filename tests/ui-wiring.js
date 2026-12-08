@@ -2132,6 +2132,10 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     serverJsSrc.includes('const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);') &&
     clientPayHistorySlice.includes('zyClViewPayoutReceipt') &&
     clientPayHistorySlice.includes("'Receipt'") &&
+    clientPayHistorySlice.includes("'Clearance'") &&
+    !clientPayHistorySlice.includes('Payout #${Number(r.id)}') &&
+    brandThemeJs.includes('isClientModal') &&
+    brandThemeJs.includes('>Cleared<') &&
     brandThemeJs.includes('window.ZyPayoutReceiptModal = { enqueue, open, checkUnseenOnBoot }') &&
     serverJsSrc.includes("app.get('/api/payout-requests/:id/receipt'")
   );

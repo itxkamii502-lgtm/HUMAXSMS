@@ -2201,6 +2201,7 @@
         ? `${methodTxt} · ${rawTx}`
         : methodTxt;
       const proofSrc = safeImgSrc(rec.proof_url);
+      const isClientModal = (String(rec.recipient_role || '').toLowerCase() === 'client') || detectReceiptPanelRole() === 'client';
       const alreadySeen = Boolean(opts.alreadySeen || rec.receipt_seen === true);
       const skipMarkSeen = Boolean(opts.skipMarkSeen || alreadySeen);
 
@@ -2233,10 +2234,17 @@
               <span class="zy-pr-lbl">👛 Wallet</span>
               <span class="zy-pr-val zy-pr-wallet">${escHtmlSafe(walletTxt)}</span>
             </div>
-            <div class="zy-pr-row">
-              <span class="zy-pr-lbl">🔗 Transaction</span>
-              <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txDisplay)}</span>
-            </div>
+            ${isClientModal ? `
+              <div class="zy-pr-row">
+                <span class="zy-pr-lbl">✅ Status</span>
+                <span class="zy-pr-val" style="color:#059669;font-weight:700;">Cleared</span>
+              </div>
+            ` : `
+              <div class="zy-pr-row">
+                <span class="zy-pr-lbl">🔗 Transaction</span>
+                <span class="zy-pr-val zy-pr-tx">${escHtmlSafe(txDisplay)}</span>
+              </div>
+            `}
             ${proofSrc ? `
               <div class="zy-pr-proof-box">
                 <div class="zy-pr-proof-head">
@@ -2277,7 +2285,7 @@
       overlay.querySelector('#zy-pr-close-btn')?.addEventListener('click', closeHandler);
       overlay.querySelector('.zy-pr-x-btn')?.addEventListener('click', closeHandler);
       if (proofSrc) {
-        const openZoom = () => window.zyPreviewPayoutProof(proofSrc, `Payout #${pid} — Payment Proof`);
+        const openZoom = () => window.zyPreviewPayoutProof(proofSrc, isClientModal ? 'Payment Proof' : `Payout #${pid} — Payment Proof`);
         overlay.querySelector('.zy-pr-zoom-btn')?.addEventListener('click', openZoom);
         overlay.querySelector('.zy-pr-proof-thumb')?.addEventListener('click', openZoom);
       }

@@ -2204,7 +2204,13 @@ window.zyClRenderPayoutHistory = function() {
       isPaid ? `Rs. ${zyFmtMoney(paidPkr, 2)}` : '—',
       { v: String(r.txid || r.transaction_id || ''), h: `${txText}${proofBtn}` },
       zyEsc(r.notes || r.remarks || '—'),
-      r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—'))
+      r.updated_at ? zyDateOnly(r.updated_at) : (r.paid_at ? zyDateOnly(r.paid_at) : (isPaid ? 'Paid' : '—')),
+      {
+        v: isPaid ? 'Receipt' : '',
+        h: isPaid
+          ? `<button type="button" class="btn btn-outline btn-xs" style="padding:3px 9px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;" onclick="window.zyClViewPayoutReceipt && window.zyClViewPayoutReceipt(${Number(r.id)})" title="Open Payout Receipt Popup"><i class="fas fa-receipt"></i> Receipt</button>`
+          : '—'
+      }
     ];
   });
 
@@ -2226,12 +2232,67 @@ window.zyClRenderPayoutHistory = function() {
   const wrap = document.getElementById('cpr-cl-table-wrap');
   if (wrap) {
     wrap.innerHTML = zyDT2('dt-cpr', {
-      cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On'],
+      cols: ['Date', 'Cycle', 'Method', 'Amount (PKR)', 'Status', 'Account Owner & Number', 'Paid (PKR)', 'Transaction', 'Remarks', 'Updated On', 'Receipt'],
       rows,
       sort: 0,
       dir: -1
     });
     zy2Render('dt-cpr');
+  }
+};
+
+window.zyClViewPayoutReceipt = async function(id) {
+  const pid = Number(id || 0);
+  if (!pid) return;
+  const r = (window._zyClCprListCache || []).find(x => Number(x.id) === pid);
+  const fx = Number(window._zyClientFx || 280);
+  const buildLocal = (row) => {
+    if (!row) return null;
+    const isPkr = String(row.currency || 'PKR').toUpperCase() === 'PKR';
+    const amtPkr = isPkr ? Number(row.paid_amount_pkr ?? row.amount_pkr ?? row.paid_amount ?? row.amount ?? 0) : (Number(row.amount || 0) * (Number(row.fx_usd_to_pkr) || fx));
+    const rowWk = zyClPayoutWeekBoundsForRow(row);
+    const dFrom = rowWk ? rowWk.from : String(row.tracked_week_start || row.paid_at || row.timestamp || '').slice(0, 10);
+    const dTo = rowWk ? rowWk.to : String(row.tracked_week_end || row.paid_at || row.timestamp || '').slice(0, 10);
+    return {
+      id: Number(row.id),
+      payout_id: Number(row.id),
+      recipient_role: 'client',
+      recipient_username: String(row.username || row.user || window.CLIENT_NAME || window.CURRENT_USERNAME || 'Client').trim(),
+      currency: String(row.currency || 'PKR').toUpperCase(),
+      amount: Number(row.amount || 0),
+      amount_pkr: amtPkr,
+      date_from: dFrom,
+      date_to: dTo,
+      date_range: (dFrom && dTo) ? `${dFrom} to ${dTo}` : (dFrom || dTo || '—'),
+      method: String(row.method || row.mode || 'Direct Transfer').trim(),
+      account_owner: String(row.account_owner || row.account_title || '').trim(),
+      wallet: String(row.wallet || row.address || '').trim(),
+      txid: String(row.txid || row.transaction_id || 'Settled').trim(),
+      proof_url: String(row.proof_url || ''),
+      paid_at: String(row.paid_at || row.timestamp || ''),
+      brand_name: (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS',
+      receipt_seen: row.receipt_seen !== false
+    };
+  };
+
+  let receiptObj = buildLocal(r);
+  let alreadySeen = r ? (r.receipt_seen !== false) : true;
+  try {
+    const res = await apiFetch(`/api/payout-requests/${pid}/receipt`);
+    if (res && res.receipt) {
+      receiptObj = res.receipt;
+      alreadySeen = res.receipt_seen !== false;
+    }
+  } catch (_) {}
+
+  if (!receiptObj) {
+    toast('Payout receipt details not available', 'error');
+    return;
+  }
+  if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.open === 'function') {
+    window.ZyPayoutReceiptModal.open(receiptObj, { isReopen: true, alreadySeen, skipMarkSeen: alreadySeen });
+  } else if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.enqueue === 'function') {
+    window.ZyPayoutReceiptModal.enqueue(receiptObj);
   }
 };
 

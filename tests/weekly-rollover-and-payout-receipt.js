@@ -272,6 +272,18 @@ async function main() {
     const unseenAfter = await srv.api('GET', '/api/payout-requests/unseen-receipts', { cookie: c1Auth.cookie });
     check('Unseen receipts list no longer contains #101 after closing', unseenAfter.status === 200 && !unseenAfter.data?.receipts?.some(r => Number(r.payout_id) === 101));
 
+    const reopenRes = await srv.api('GET', '/api/payout-requests/101/receipt', { cookie: c1Auth.cookie });
+    check(
+      'client_one can reopen paid receipt #101 from Payment Records even after closing (receipt_seen=true)',
+      reopenRes.status === 200 && reopenRes.data?.receipt_seen === true &&
+      Number(reopenRes.data?.receipt?.payout_id) === 101 &&
+      reopenRes.data?.receipt?.txid === 'JC-998877' &&
+      reopenRes.data?.receipt?.date_from === prevMon && reopenRes.data?.receipt?.date_to === prevSun,
+      JSON.stringify(reopenRes.data)
+    );
+    const reopenC3 = await srv.api('GET', '/api/payout-requests/101/receipt', { cookie: c3Auth.cookie });
+    check('Unrelated client_three blocked from reopening client_one receipt #101 (403)', reopenC3.status === 403);
+
     // 5. Owner marks Agent payout #102 paid with proof image
     const ownerForm = new FormData();
     ownerForm.append('proof', new Blob([TINY_PNG], { type: 'image/png' }), 'usdt-proof.png');

@@ -340,7 +340,28 @@
       window.loadPage(route);
     }
     if (String(notif.type || '').toLowerCase() === 'payout' && String(notif.status || '').toLowerCase() === 'paid') {
-      if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+      const pid = Number(notif.metadata && notif.metadata.payout_id || 0);
+      const fallbackRec = notif.metadata && notif.metadata.receipt ? notif.metadata.receipt : null;
+      if (ROLE !== 'owner' && (pid || fallbackRec) && window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.open === 'function') {
+        setTimeout(async () => {
+          let recToOpen = fallbackRec;
+          let seen = true;
+          if (pid) {
+            try {
+              const r = await reqJson(`/api/payout-requests/${pid}/receipt`);
+              if (r && r.receipt) {
+                recToOpen = r.receipt;
+                seen = r.receipt_seen !== false;
+              }
+            } catch (_) {}
+          }
+          if (recToOpen) {
+            window.ZyPayoutReceiptModal.open(recToOpen, { isReopen: true, alreadySeen: seen, skipMarkSeen: seen });
+          } else if (typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
+            window.ZyPayoutReceiptModal.checkUnseenOnBoot();
+          }
+        }, 120);
+      } else if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
         setTimeout(() => window.ZyPayoutReceiptModal.checkUnseenOnBoot(), 150);
       }
     }

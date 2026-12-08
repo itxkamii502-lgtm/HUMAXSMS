@@ -23909,6 +23909,30 @@ app.post('/api/payout-requests/:id/receipt-seen', requireAuth, (req, res) => {
   res.json({ success: true });
 });
 
+app.get('/api/payout-requests/:id/receipt', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid payout ID' });
+  const payouts = readDb('payout_requests') || [];
+  const rec = payouts.find(p => Number(p.id) === id);
+  if (!rec) return res.status(404).json({ error: 'Payout request not found' });
+  const sRole = normRole(req.sessionUser.role);
+  const isOwner = sRole === 'owner';
+  const isRecipient = isPayoutRecipientMatch(req.sessionUser, rec);
+  const isAgentOfClient = sRole === 'agent' && normRole(rec.role || rec.recipient_role) === 'client' && Number(rec.agent_id) === Number(req.sessionUser.id);
+  if (!isOwner && !isRecipient && !isAgentOfClient) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const st = String(rec.status || '').toLowerCase();
+  if (st !== 'paid' && st !== 'completed') {
+    return res.status(400).json({ error: 'Receipt popup is available once payout is Paid.' });
+  }
+  return res.json({
+    success: true,
+    receipt: buildPayoutReceiptPayload(rec),
+    receipt_seen: rec.receipt_seen !== false
+  });
+});
+
 app.post('/api/payout-requests/:id/proof', requireAuth, (req, res) => {
   const id = Number(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid payout ID' });

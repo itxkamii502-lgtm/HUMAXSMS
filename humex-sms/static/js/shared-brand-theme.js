@@ -2178,15 +2178,9 @@
       } catch (_) {}
     }
 
-    function showNext() {
-      if (activeId !== null || !queue.length) return;
-      if (!document.body) {
-        setTimeout(showNext, 120);
-        return;
-      }
-      const rec = queue.shift();
-      const pid = Number(rec.payout_id || rec.id || 0);
-      if (!pid) { showNext(); return; }
+    function renderReceiptModal(rec, opts = {}) {
+      const pid = Number(rec?.payout_id || rec?.id || 0);
+      if (!pid) return false;
       activeId = pid;
 
       const existing = document.getElementById('zy-payout-receipt-overlay');
@@ -2207,6 +2201,8 @@
         ? `${methodTxt} · ${rawTx}`
         : methodTxt;
       const proofSrc = safeImgSrc(rec.proof_url);
+      const alreadySeen = Boolean(opts.alreadySeen || rec.receipt_seen === true);
+      const skipMarkSeen = Boolean(opts.skipMarkSeen || alreadySeen);
 
       const overlay = document.createElement('div');
       overlay.id = 'zy-payout-receipt-overlay';
@@ -2255,8 +2251,10 @@
           <div class="zy-pr-thanks">Thank you for working with <strong>${escHtmlSafe(siteName === 'HUMAX SMS' ? 'HUMAXSMS' : siteName)}</strong>! 💙</div>
 
           <div class="zy-pr-actions">
-            <button type="button" class="zy-pr-close-btn" id="zy-pr-mark-read-btn"><i class="fas fa-check-double"></i> Mark as Read</button>
-            <button type="button" class="zy-pr-dismiss-btn" id="zy-pr-close-btn">Close</button>
+            ${alreadySeen
+              ? `<button type="button" class="zy-pr-close-btn" id="zy-pr-close-btn"><i class="fas fa-check"></i> Close</button>`
+              : `<button type="button" class="zy-pr-close-btn" id="zy-pr-mark-read-btn"><i class="fas fa-check-double"></i> Mark as Read</button>
+                 <button type="button" class="zy-pr-dismiss-btn" id="zy-pr-close-btn">Close</button>`}
           </div>
         </div>
       `;
@@ -2270,7 +2268,7 @@
 
       const closeHandler = () => {
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-        markSeenOnServer(pid);
+        if (!skipMarkSeen) markSeenOnServer(pid);
         activeId = null;
         showNext();
       };
@@ -2285,6 +2283,31 @@
       }
 
       document.body.appendChild(overlay);
+      return true;
+    }
+
+    function showNext() {
+      if (activeId !== null || !queue.length) return;
+      if (!document.body) {
+        setTimeout(showNext, 120);
+        return;
+      }
+      const rec = queue.shift();
+      const pid = Number(rec.payout_id || rec.id || 0);
+      if (!pid) { showNext(); return; }
+      renderReceiptModal(rec, { alreadySeen: false, skipMarkSeen: false });
+    }
+
+    function open(rec, opts = {}) {
+      if (!rec || typeof rec !== 'object') return false;
+      const pid = Number(rec.payout_id || rec.id || 0);
+      if (!pid) return false;
+      if (!document.body) {
+        setTimeout(() => open(rec, opts), 120);
+        return true;
+      }
+      shownIds.add(pid);
+      return renderReceiptModal(rec, opts);
     }
 
     function enqueue(rec) {
@@ -2319,7 +2342,7 @@
       }
     }
 
-    window.ZyPayoutReceiptModal = { enqueue, checkUnseenOnBoot };
+    window.ZyPayoutReceiptModal = { enqueue, open, checkUnseenOnBoot };
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => setTimeout(checkUnseenOnBoot, 250));

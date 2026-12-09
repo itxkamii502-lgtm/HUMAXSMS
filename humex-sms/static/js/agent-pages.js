@@ -4777,16 +4777,33 @@ function zyCptRender(preserveFocus = false) {
       const firstPending = hasPendingReq ? r.pending_requests[0] : null;
       const selfUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
       const canPay = r.status !== 'paid' && (selfUnpaid > 0.01 || hasPendingReq);
+      const wksList = Array.isArray(r.weeks_breakdown) ? r.weeks_breakdown : [];
+      const wksCount = Number(r.weeks_count || wksList.length || 1);
+      const unpaidWksCount = Number(r.unpaid_weeks_count != null ? r.unpaid_weeks_count : wksList.filter(w => Number(w.remaining_unpaid_pkr || 0) > 0.01).length);
+      const payAnchorWs = String(r.pay_week_start || r.week_start || '');
+
+      const breakdownHtml = wksList.length > 0 ? `
+        <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;max-width:210px;">
+          ${wksList.map(wb => {
+            const isWkPaid = wb.status === 'paid' || Number(wb.remaining_unpaid_pkr || 0) <= 0.01;
+            const bg = isWkPaid ? '#ecfdf5' : '#fef3c7';
+            const fg = isWkPaid ? '#047857' : '#b45309';
+            const bd = isWkPaid ? '#a7f3d0' : '#fcd34d';
+            const shortMon = String(wb.week_start || '').slice(5);
+            const valShown = isWkPaid ? Number(wb.earned_pkr || 0) : Number(wb.remaining_unpaid_pkr || wb.earned_pkr || 0);
+            return `<span title="${zyEsc(wb.week_start)} to ${zyEsc(wb.week_end)}: Earned ${zyCptFmtPkr(wb.earned_pkr)} · Paid ${zyCptFmtPkr(wb.paid_pkr)}" style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:${bg};color:${fg};border:1px solid ${bd};">${zyEsc(shortMon)}: ${zyCptFmtPkr(valShown)} ${isWkPaid ? '✓' : ''}</span>`;
+          }).join('')}
+        </div>` : '';
 
       let statusHtml = '';
       if (r.status === 'paid') {
-        statusHtml = `<span class="zy-cpt-badge is-paid"><i class="fas fa-circle-check"></i> Paid</span>${r.week_paid_pkr > 0 ? `<div class="zy-cpt-sub-note">Settled ${zyCptFmtPkr(r.week_paid_pkr)}</div>` : ''}`;
+        statusHtml = `<span class="zy-cpt-badge is-paid"><i class="fas fa-circle-check"></i> Paid</span>${r.week_paid_pkr > 0 ? `<div class="zy-cpt-sub-note">Settled ${zyCptFmtPkr(r.week_paid_pkr)}${wksCount > 1 ? ` (${wksCount} wks)` : ''}</div>` : ''}`;
       } else if (hasPendingReq) {
         statusHtml = `<span class="zy-cpt-badge is-pending"><i class="fas fa-clock"></i> Req #${Number(firstPending.id)}</span><div class="zy-cpt-sub-note">Unpaid: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
       } else if (r.status === 'partial') {
         statusHtml = `<span class="zy-cpt-badge is-partial"><i class="fas fa-coins"></i> Partial Paid</span><div class="zy-cpt-sub-note">Paid ${zyCptFmtPkr(r.week_paid_pkr)} · Unpaid <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
       } else if (r.target_reached) {
-        statusHtml = `<span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Unpaid Ready</span><div class="zy-cpt-sub-note">Remaining: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
+        statusHtml = `<span class="zy-cpt-badge is-ready"><i class="fas fa-bolt"></i> Unpaid Ready</span><div class="zy-cpt-sub-note">Payable: <strong>${zyCptFmtPkr(selfUnpaid)}</strong>${unpaidWksCount > 1 ? ` (${unpaidWksCount} wks)` : ''}</div>`;
       } else {
         statusHtml = `<span class="zy-cpt-badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;"><i class="fas fa-hourglass-half"></i> Below Target</span><div class="zy-cpt-sub-note">Unpaid: <strong>${zyCptFmtPkr(selfUnpaid)}</strong></div>`;
       }
@@ -4794,12 +4811,12 @@ function zyCptRender(preserveFocus = false) {
       let actionHtml = '';
       if (canPay) {
         actionHtml = `
-          <button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)}, '${zyEsc(r.week_start)}')">
+          <button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)}, '${zyEsc(payAnchorWs)}')">
             <i class="fas fa-money-bill-wave"></i> ${hasPendingReq ? 'Settle / Pay' : 'Pay Now'}
           </button>`;
       } else if (r.latest_paid_receipt) {
         actionHtml = `
-          <button type="button" class="btn btn-outline btn-xs" onclick="zyCptPrintReceipt(${Number(r.client_id)}, '${zyEsc(r.week_start)}')">
+          <button type="button" class="btn btn-outline btn-xs" onclick="zyCptPrintReceipt(${Number(r.client_id)}, '${zyEsc(payAnchorWs)}')">
             <i class="fas fa-file-invoice"></i> Receipt
           </button>`;
       } else {
@@ -4814,7 +4831,7 @@ function zyCptRender(preserveFocus = false) {
               <div class="zy-cpt-client-meta">
                 <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
                 <div class="zy-cpt-client-sub">
-                  <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
+                  <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS${wksCount > 1 ? ` · ${wksCount} wks` : ''}</span>
                   ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot">· ${zyEsc(r.saved_method)}</span>` : ''}
                 </div>
                 ${(r.saved_account_owner || r.saved_wallet) ? `
@@ -4828,6 +4845,7 @@ function zyCptRender(preserveFocus = false) {
           <td style="white-space:nowrap;padding:8px 10px;">
             <div style="font-size:11.5px;font-weight:700;color:#0f172a;font-family:'JetBrains Mono',monospace;">${zyEsc(r.week_start)}</div>
             <div style="font-size:10.5px;color:#64748b;font-family:'JetBrains Mono',monospace;">→ ${zyEsc(r.week_end)}</div>
+            ${breakdownHtml}
           </td>
           ${daysCells}
           <td class="zy-cpt-td-total">
@@ -4846,11 +4864,11 @@ function zyCptRender(preserveFocus = false) {
             <span><i class="fas fa-clock-rotate-left" style="color:#d97706;"></i> Old Pending Tracker (Last 1 Month)</span>
             <span class="zy-cpt-live-chip">
               <span class="zy-cpt-pulse"></span>
-              Completed Weeks · API Only
+              Combined Per Member · API Only
             </span>
           </div>
           <div class="page-subtitle">
-            Last 1 Month completed weeks: <strong>${zyEsc(d.old_range?.from_ymd || '')}</strong> to <strong>${zyEsc(d.old_range?.to_ymd || '')}</strong> (Up to Last Sunday · Paying one week never hides another unpaid week or member) · Updated ${zyEsc(lastSyncStr)}
+            Last 1 Month completed weeks: <strong>${zyEsc(d.old_range?.from_ymd || '')}</strong> to <strong>${zyEsc(d.old_range?.to_ymd || '')}</strong> (1 combined record per member across completed weeks · Current live week stays locked in Live Tracker) · Updated ${zyEsc(lastSyncStr)}
           </div>
         </div>
         <div class="zy-cpt-header-controls">
@@ -4875,7 +4893,7 @@ function zyCptRender(preserveFocus = false) {
                 <i class="fas fa-check"></i> Save Target
               </button>
             </div>
-            <div class="zy-cpt-target-hint">Each completed week is settled independently. Unpaid older weeks remain visible until paid.</div>
+            <div class="zy-cpt-target-hint">All completed weeks from the last 1 month are combined per client so targets &amp; unpaid balances settle cleanly in one row.</div>
           </div>
         </div>
         <div class="zy-cpt-search-group">
@@ -4894,14 +4912,14 @@ function zyCptRender(preserveFocus = false) {
 
       <div class="zy-cpt-kpi-grid">
         <div class="zy-cpt-kpi is-amber">
-          <div class="zy-cpt-kpi-lbl">Unpaid Old Week Entries</div>
-          <div class="zy-cpt-kpi-val">${Number(oldSum.unpaid_rows || 0)} <span class="zy-cpt-kpi-unit">Weeks</span></div>
-          <div class="zy-cpt-kpi-sub">Total Remaining Unpaid: ${zyCptFmtPkr(visibleUnpaidTotal)}</div>
+          <div class="zy-cpt-kpi-lbl">Unpaid Old Members</div>
+          <div class="zy-cpt-kpi-val">${Number(oldSum.unpaid_rows || 0)} <span class="zy-cpt-kpi-unit">Members</span></div>
+          <div class="zy-cpt-kpi-sub">${Number(oldSum.unpaid_weeks_count || oldSum.unpaid_rows || 0)} Unpaid Weeks · Remaining: ${zyCptFmtPkr(visibleUnpaidTotal)}</div>
         </div>
         <div class="zy-cpt-kpi is-green">
           <div class="zy-cpt-kpi-lbl">Paid (Last 1 Month)</div>
           <div class="zy-cpt-kpi-val">${zyCptFmtPkr(oldSum.total_paid_pkr || 0)}</div>
-          <div class="zy-cpt-kpi-sub">${Number(oldSum.paid_rows || 0)} Settled Week Entries</div>
+          <div class="zy-cpt-kpi-sub">${Number(oldSum.paid_rows || 0)} Fully Settled Members</div>
         </div>
         <div class="zy-cpt-kpi is-blue">
           <div class="zy-cpt-kpi-lbl">1-Month API Total</div>
@@ -4921,10 +4939,10 @@ function zyCptRender(preserveFocus = false) {
             <div class="zy-cpt-box-icon is-green"><i class="fas fa-list-check"></i></div>
             <div>
               <div class="zy-cpt-box-title">
-                Old Pending Weeks (${zyEsc(d.old_range?.from_ymd || '')} → ${zyEsc(d.old_range?.to_ymd || '')})
+                Old Pending Combined (${zyEsc(d.old_range?.from_ymd || '')} → ${zyEsc(d.old_range?.to_ymd || '')})
                 <span class="zy-cpt-count-badge is-green">${oldVisible.length}</span>
               </div>
-              <div class="zy-cpt-box-sub">${!showPaidArchive ? 'Showing all unpaid client-week records across the last 1 month · Toggle Show Settled to view paid weeks' : 'Showing all paid and unpaid completed week records across the last 1 month'}</div>
+              <div class="zy-cpt-box-sub">${!showPaidArchive ? '1 combined row per member across unpaid completed weeks in the last 1 month · Toggle Show Settled to view completed accounts' : '1 combined row per member across all paid & unpaid completed weeks in the last 1 month'}</div>
             </div>
           </div>
           <div class="zy-cpt-box-totals">
@@ -4938,9 +4956,9 @@ function zyCptRender(preserveFocus = false) {
                 <thead>
                   <tr>
                     <th class="zy-cpt-th-client">Member</th>
-                    <th style="text-align:left;padding:8px 10px;font-size:11px;font-weight:700;color:#475569;">Week Range</th>
+                    <th style="text-align:left;padding:8px 10px;font-size:11px;font-weight:700;color:#475569;">Period / Weeks</th>
                     ${oldDayHeadersHtml}
-                    <th class="zy-cpt-th-total">Week Total</th>
+                    <th class="zy-cpt-th-total">1-Mo Total</th>
                     <th class="zy-cpt-th-status">Status</th>
                     <th class="zy-cpt-th-act">Action</th>
                   </tr>
@@ -4952,8 +4970,8 @@ function zyCptRender(preserveFocus = false) {
             <div class="zy-cpt-empty">
               <i class="fas fa-circle-check"></i>
               <div>
-                <strong>No unpaid old weeks found in the last 1 month</strong>
-                <span>${hiddenPaidCnt > 0 ? `All ${hiddenPaidCnt} completed week entries are already paid — click "Show Settled" above to inspect them.` : 'Clients earning API SMS during completed prior weeks will appear here every Monday UTC.'}</span>
+                <strong>No unpaid old balances found in the last 1 month</strong>
+                <span>${hiddenPaidCnt > 0 ? `All ${hiddenPaidCnt} completed member account(s) are already paid — click "Show Settled" above to inspect them.` : 'Clients earning API SMS during completed prior weeks will appear here every Monday UTC.'}</span>
               </div>
             </div>
           `}
@@ -5301,7 +5319,8 @@ window._zyCptFindClient = function(clientId, weekStart = null) {
   if (!d) return null;
   const cid = Number(clientId);
   if (Array.isArray(d.old_pending_items)) {
-    const match = d.old_pending_items.find(r => Number(r.client_id) === cid && (!weekStart || r.week_start === weekStart));
+    const match = d.old_pending_items.find(r => Number(r.client_id) === cid && (!weekStart || r.pay_week_start === weekStart || r.week_start === weekStart))
+      || d.old_pending_items.find(r => Number(r.client_id) === cid);
     if (match) return match;
   }
   return (d.reached_clients || []).find(r => Number(r.client_id) === cid)
@@ -5318,8 +5337,10 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const r = window._zyCptFindClient(clientId, weekStart);
   if (!r) return;
 
-  const targetWeekStart = String(weekStart || r.week_start || d.week_start || '').trim();
-  const targetWeekEnd = String(r.week_end || d.week_end || '').trim();
+  const isCombinedOld = Boolean(d.mode === 'old' || r.is_combined_client);
+  const payWeekStart = String(r.pay_week_start || weekStart || r.week_start || d.week_start || '').trim();
+  const rangeStart = String(r.week_start || payWeekStart || '').trim();
+  const rangeEnd = String(r.week_end || d.week_end || '').trim();
   const pendingReqs = Array.isArray(r.pending_requests) ? r.pending_requests : [];
   const firstPending = pendingReqs[0] || null;
   const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
@@ -5330,6 +5351,16 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const savedMethod = methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)';
   const pendingOwner = String(firstPending?.account_owner || r.saved_account_owner || '').trim();
   const pendingWallet = String(firstPending?.wallet || '').trim();
+
+  const wksList = Array.isArray(r.weeks_breakdown) ? r.weeks_breakdown : [];
+  const unpaidWks = wksList.filter(w => Number(w.remaining_unpaid_pkr || 0) > 0.01);
+  const wksDetailHtml = unpaidWks.length > 1 ? `
+    <div style="margin-bottom:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;">
+      <div style="font-weight:700;color:#334155;margin-bottom:4px;">Combined Unpaid Weeks (${unpaidWks.length}):</div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;">
+        ${unpaidWks.map(w => `<span style="padding:2px 7px;background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:5px;font-weight:600;">${zyEsc(w.week_start)} → ${zyEsc(w.week_end)}: ${zyCptFmtPkr(w.remaining_unpaid_pkr)}</span>`).join('')}
+      </div>
+    </div>` : '';
 
   const pendingBlock = firstPending ? `
     <div class="zy-cpt-modal-pending">
@@ -5355,15 +5386,18 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
 
   const hideDirectInitially = Boolean(firstPending);
 
-  zyModal(`Settle Old Week Payout — ${zyEsc(r.username)}`, `
-    <input type="hidden" id="cpt-pay-week-start" value="${zyEsc(targetWeekStart)}">
+  zyModal(`Settle Old Pending Payout — ${zyEsc(r.username)}`, `
+    <input type="hidden" id="cpt-pay-week-start" value="${zyEsc(payWeekStart)}">
+    <input type="hidden" id="cpt-pay-scope" value="${isCombinedOld ? 'old_combined' : 'week'}">
+    <input type="hidden" id="cpt-pay-range-start" value="${zyEsc(rangeStart)}">
+    <input type="hidden" id="cpt-pay-range-end" value="${zyEsc(rangeEnd)}">
     <div class="zy-cpt-modal-summary">
       <div class="zy-cpt-ms-item">
-        <span>Completed Week</span>
-        <strong>${zyEsc(targetWeekStart)} → ${zyEsc(targetWeekEnd)}</strong>
+        <span>${unpaidWks.length > 1 ? 'Combined Period' : 'Completed Week'}</span>
+        <strong>${zyEsc(rangeStart)} → ${zyEsc(rangeEnd)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>Week Earned (API)</span>
+        <span>1-Mo Earned (API)</span>
         <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
@@ -5371,13 +5405,14 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
         <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect > 0 ? maxDirect : weekUnpaid)}</strong>
       </div>
     </div>
+    ${wksDetailHtml}
     ${pendingBlock}
     <div id="cpt-direct-fields" style="${hideDirectInitially ? 'display:none;' : ''}">
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
         <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;">
         <div class="zy-cpt-quick-fills">
-          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">Settle Full Week (${zyCptFmtPkr(maxDirect)})</button>` : ''}
+          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">Settle Full Unpaid (${zyCptFmtPkr(maxDirect)})</button>` : ''}
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">
@@ -5411,7 +5446,7 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
       <input type="text" id="cpt-pay-notes" class="zy-input" style="width:100%;height:36px;" placeholder="Weekly API settlement note">
     </div>
     <div style="font-size:11.5px;color:#64748b;margin-top:8px;">
-      <i class="fas fa-shield-halved" style="color:#059669;"></i> Settles strictly this completed week (${zyEsc(targetWeekStart)}) and keeps other unpaid weeks intact. Whitenoise funds are untouched.
+      <i class="fas fa-shield-halved" style="color:#059669;"></i> Settles completed unpaid weeks (${zyEsc(rangeStart)} to ${zyEsc(rangeEnd)}) only. Current live week &amp; Whitenoise funds remain untouched.
     </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
@@ -5431,11 +5466,17 @@ window.zyCptSubmitPay = async function(clientId) {
   const modeEl = document.querySelector('input[name="cpt-pay-mode"]:checked');
   const mode = modeEl ? modeEl.value : 'direct';
   const weekStart = String(document.getElementById('cpt-pay-week-start')?.value || '').trim();
+  const payScope = String(document.getElementById('cpt-pay-scope')?.value || '').trim();
+  const rangeStart = String(document.getElementById('cpt-pay-range-start')?.value || '').trim();
+  const rangeEnd = String(document.getElementById('cpt-pay-range-end')?.value || '').trim();
   const txid = String(document.getElementById('cpt-pay-txid')?.value || '').trim();
   const notes = String(document.getElementById('cpt-pay-notes')?.value || '').trim();
   const payload = {
     client_id: Number(clientId),
     week_start: weekStart,
+    scope: payScope || 'week',
+    range_start: rangeStart,
+    range_end: rangeEnd,
     txid,
     notes
   };

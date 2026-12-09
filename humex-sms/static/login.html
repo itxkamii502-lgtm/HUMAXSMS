@@ -39,8 +39,8 @@
   } catch(e) {}
 })();
 </script>
-<script src="/static/js/shared-brand-theme.js"></script>
-<script src="/static/js/shared-auth-guard.js"></script>
+<script defer src="/static/js/shared-brand-theme.js"></script>
+<script defer src="/static/js/shared-auth-guard.js"></script>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
@@ -440,6 +440,7 @@ body {
 
   <!-- Error Notification -->
   <div id="errorMsg" class="login-err" style="display:none;" role="alert"></div>
+  <noscript><div class="login-err" role="alert">JavaScript is required to sign in. Please enable JavaScript or open this link in Chrome / Safari.</div></noscript>
 
   <!-- Login Form -->
   <form id="loginForm" novalidate>
@@ -510,7 +511,13 @@ if (!window.__BRAND_SETTINGS__) {
   })();
 }
 
-const _wasExplicitLogout = new URLSearchParams(window.location.search || '').get('logout') === '1';
+const _wasExplicitLogout = (function () {
+  try {
+    return new URLSearchParams(window.location.search || '').get('logout') === '1';
+  } catch (_) {
+    return (window.location.search || '').indexOf('logout=1') !== -1;
+  }
+})();
 
 async function redirectIfAlreadyAuthenticated() {
   if (_wasExplicitLogout) return;
@@ -534,23 +541,30 @@ async function redirectIfAlreadyAuthenticated() {
   } catch (_) {}
 }
 
-(function cleanLoginLandingState() {
+function bootLoginAuthChecks() {
   try {
-    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
-      sessionStorage.removeItem(k);
-      localStorage.removeItem(k);
+    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(function (k) {
+      try { sessionStorage.removeItem(k); } catch (_) {}
+      try { localStorage.removeItem(k); } catch (_) {}
     });
     if (window.location.pathname !== '/ints/login' || window.location.search || window.location.hash) {
-      window.history.replaceState(null, '', '/ints/login');
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '/ints/login');
+      }
     }
   } catch (_) {}
-})();
-redirectIfAlreadyAuthenticated();
+  redirectIfAlreadyAuthenticated();
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootLoginAuthChecks);
+} else {
+  bootLoginAuthChecks();
+}
 window.addEventListener('pageshow', (e) => {
   try {
-    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
-      sessionStorage.removeItem(k);
-      localStorage.removeItem(k);
+    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(function (k) {
+      try { sessionStorage.removeItem(k); } catch (_) {}
+      try { localStorage.removeItem(k); } catch (_) {}
     });
   } catch (_) {}
   if (!_wasExplicitLogout || (e && e.persisted)) {
@@ -615,7 +629,8 @@ loginForm.addEventListener('submit', async (e) => {
     if (data.require_2fa) {
       const wrap = document.getElementById('twoFaWrap');
       if (wrap) wrap.style.display = 'block';
-      document.querySelector('.login-card')?.classList.add('has-2fa');
+      const cardEl = document.querySelector('.login-card');
+      if (cardEl) cardEl.classList.add('has-2fa');
       if (data.error) {
         showError(data.error);
       } else {

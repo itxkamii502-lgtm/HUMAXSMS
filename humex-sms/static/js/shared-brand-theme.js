@@ -1096,6 +1096,11 @@
     }
   });
 
+  function isLoginPage() {
+    const p = String(window.location.pathname || '').toLowerCase();
+    return p === '/login' || p === '/ints/login' || p.endsWith('/login.html') || p === '/';
+  }
+
   // Shared Single WebSocket Hub per Tab (replaces 3 duplicate WS connections per tab!)
   (function initSharedWsHub() {
     try {
@@ -1111,11 +1116,6 @@
       let offlineGraceTimer = null;
       let lastActivityAt = 0;
       let stopped = false;
-
-      function isLoginPage() {
-        const p = String(window.location.pathname || '').toLowerCase();
-        return p === '/login' || p === '/ints/login' || p.endsWith('/login.html') || p === '/';
-      }
 
       function notifyStatus(isUp, wasReconnect) {
         statusListeners.forEach(fn => {

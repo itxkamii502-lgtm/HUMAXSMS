@@ -577,32 +577,82 @@ async function main() {
 
     const trOldMode = await srv.api('GET', '/api/agent/client-payment-tracker?mode=old', { cookie: agentAuth.cookie });
     const oldItems = trOldMode.data?.old_pending_items || [];
-    const oldC1PrevMon = oldItems.find(r => Number(r.client_id) === 1 && r.week_start === prevMon);
-    const oldC1PrevMon2 = oldItems.find(r => Number(r.client_id) === 1 && r.week_start === prevMon2);
-    const oldC2PrevMon = oldItems.find(r => Number(r.client_id) === 2 && r.week_start === prevMon);
+    const c1OldRows = oldItems.filter(r => Number(r.client_id) === 1);
+    const oldC1Combined = c1OldRows[0];
+    const oldC1PrevMonBk = oldC1Combined?.weeks_breakdown?.find(w => w.week_start === prevMon);
+    const oldC1PrevMon2Bk = oldC1Combined?.weeks_breakdown?.find(w => w.week_start === prevMon2);
+    const oldC2Combined = oldItems.find(r => Number(r.client_id) === 2);
     check(
-      'Old Pending (Last 1 Month) lists every completed week independently without hiding unpaid earlier week or other member',
+      'Old Pending (Last 1 Month) combines each client into ONE unified row with per-week breakdown without hiding unpaid weeks or other members',
       trOldMode.status === 200 &&
       trOldMode.data?.mode === 'old' &&
-      oldC1PrevMon && oldC1PrevMon.status === 'paid' &&
-      oldC1PrevMon2 && oldC1PrevMon2.status === 'ready' && Number(oldC1PrevMon2.week_remaining_unpaid_pkr) === 1600 &&
-      oldC2PrevMon && oldC2PrevMon.status !== 'paid' && Number(oldC2PrevMon.week_remaining_unpaid_pkr) === 900,
-      JSON.stringify({ oldC1PrevMon, oldC1PrevMon2, oldC2PrevMon })
+      trOldMode.data?.combined_per_client === true &&
+      c1OldRows.length === 1 &&
+      oldC1Combined && Number(oldC1Combined.weeks_count) === 2 &&
+      Number(oldC1Combined.week_total_pkr) === 4400 &&
+      Number(oldC1Combined.week_paid_pkr) === 2800 &&
+      Number(oldC1Combined.week_remaining_unpaid_pkr) === 1600 &&
+      oldC1Combined.status === 'partial' && oldC1Combined.target_reached === true &&
+      oldC1PrevMonBk && oldC1PrevMonBk.status === 'paid' &&
+      oldC1PrevMon2Bk && oldC1PrevMon2Bk.status === 'ready' && Number(oldC1PrevMon2Bk.remaining_unpaid_pkr) === 1600 &&
+      oldC2Combined && oldC2Combined.status !== 'paid' && Number(oldC2Combined.week_remaining_unpaid_pkr) === 900,
+      JSON.stringify({ c1Len: c1OldRows.length, oldC1Combined, oldC2Combined })
     );
 
+    const prevSun2 = new Date(Date.parse(`${prevMon2}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10);
     const payPrevMon2 = await srv.api('POST', '/api/agent/client-payment-tracker/pay', {
       cookie: agentAuth.cookie,
-      body: { client_id: 1, week_start: prevMon2, amount_pkr: 1600, method: 'JazzCash', wallet: '03001234567', txid: 'JC-OLD-2' }
+      body: { client_id: 1, week_start: oldC1Combined.pay_week_start || prevMon2, scope: 'old_combined', range_start: prevMon2, range_end: prevSun2, amount_pkr: 1600, method: 'JazzCash', wallet: '03001234567', txid: 'JC-OLD-2' }
     });
-    check('Agent settles client_one earlier unpaid week prevMon2 independently (200)', payPrevMon2.status === 200 && payPrevMon2.data?.success === true, JSON.stringify(payPrevMon2.data));
+    check('Agent settles client_one combined unpaid balance cleanly (200)', payPrevMon2.status === 200 && payPrevMon2.data?.success === true, JSON.stringify(payPrevMon2.data));
 
     const trOldAfter = await srv.api('GET', '/api/agent/client-payment-tracker?mode=old', { cookie: agentAuth.cookie });
-    const oldC1PrevMon2After = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 1 && r.week_start === prevMon2);
-    const oldC2PrevMonAfter = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 2 && r.week_start === prevMon);
+    const oldC1After = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 1);
+    const oldC2After = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 2);
     check(
-      'Settling prevMon2 marks it paid while keeping client_two unpaid week untouched',
-      oldC1PrevMon2After && oldC1PrevMon2After.status === 'paid' && Number(oldC1PrevMon2After.week_remaining_unpaid_pkr) === 0 &&
-      oldC2PrevMonAfter && oldC2PrevMonAfter.status !== 'paid' && Number(oldC2PrevMonAfter.week_remaining_unpaid_pkr) === 900
+      'Settling client_one marks combined 1-month row paid while keeping client_two unpaid untouched',
+      oldC1After && oldC1After.status === 'paid' && Number(oldC1After.week_remaining_unpaid_pkr) === 0 &&
+      Number(oldC1After.week_paid_pkr) === 4400 &&
+      oldC2After && oldC2After.status !== 'paid' && Number(oldC2After.week_remaining_unpaid_pkr) === 900
+    );
+
+    // Add a 2-weeks-old Rs. 800 earning for client_two (prevMon has Rs. 900 -> combined 1700 >= target 1500)
+    const smsArr3 = JSON.parse(fs.readFileSync(smsLogPath, 'utf-8'));
+    smsArr3.push({
+      id: 105,
+      timestamp: `${prevMon2}T11:00:00.000Z`,
+      date: prevMon2,
+      number: '233500000006',
+      cli: 'TestApp',
+      client_id: 2,
+      client_username: 'client_two',
+      agent_id: 1,
+      agent_username: 'agent_one',
+      payterm: 'Weekly',
+      client_amount: 2.8571,
+      client_amount_pkr: 800,
+      agent_amount: 1,
+      owner_amount: 0.5,
+      company_rate: 4.3571
+    });
+    fs.writeFileSync(smsLogPath, JSON.stringify(smsArr3));
+    const clsArr3 = JSON.parse(fs.readFileSync(clientsPath, 'utf-8'));
+    const c2Idx3 = clsArr3.findIndex(c => Number(c.id) === 2);
+    if (c2Idx3 !== -1) {
+      clsArr3[c2Idx3].balance_pkr = Number(clsArr3[c2Idx3].balance_pkr || 0) + 800;
+      clsArr3[c2Idx3].balance = Number(clsArr3[c2Idx3].balance || 0) + 2.8571;
+      fs.writeFileSync(clientsPath, JSON.stringify(clsArr3));
+    }
+    const trOldC2Comb = await srv.api('GET', '/api/agent/client-payment-tracker?mode=old', { cookie: agentAuth.cookie });
+    const c2CombRows = (trOldC2Comb.data?.old_pending_items || []).filter(r => Number(r.client_id) === 2);
+    const c2Comb = c2CombRows[0];
+    check(
+      'Sub-target weeks for client_two (800 + 900 = 1700) combine into ONE Target Reached row (>= 1500)',
+      c2CombRows.length === 1 && c2Comb &&
+      Number(c2Comb.weeks_count) === 2 &&
+      Number(c2Comb.week_remaining_unpaid_pkr) === 1700 &&
+      c2Comb.target_reached === true && c2Comb.status === 'ready',
+      JSON.stringify(c2Comb)
     );
 
     // Legacy already-cleared member check (client_legacy #109 cleared before notification/week-shift fix)
@@ -614,7 +664,7 @@ async function main() {
       srv.api('GET', '/api/payout-requests?client_id=4&limit=20', { cookie: c4Auth.cookie })
     ]);
     const p109 = (c4Payouts.data?.data || []).find(x => Number(x.id) === 109);
-    const oldC4PrevMon = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 4 && r.week_start === prevMon);
+    const oldC4PrevMon = (trOldAfter.data?.old_pending_items || []).find(r => Number(r.client_id) === 4 && r.weeks_breakdown?.some(w => w.week_start === prevMon));
     check(
       'Already-cleared legacy payout #109 auto-backfills 1-week-back dates, unseen popup receipt, notification, and Paid tracker status',
       Boolean(

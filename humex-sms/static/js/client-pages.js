@@ -1535,9 +1535,14 @@ async function pgClientCreditNotesLoad() {
     due.setDate(due.getDate() + 1);
     const isPkr = String(n.currency || '').toUpperCase() === 'PKR';
     const amtPkr = isPkr ? Number(n.amount || 0) : (Number(n.amount || 0) * (Number(n.fx_usd_to_pkr) || fx));
+    const cleanDesc = String(n.reason || 'SMS Settlement Credit Note')
+      .replace(/\b(Weekly Tracker Payout|Direct Weekly \(API\) Payout|Payout Request|Payout)\s*#\d+\b/gi, '$1')
+      .replace(/\s+#\d+\b/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
     return [
       (n.date || n.created || '').slice(0, 10),
-      zyEsc(n.reason || 'SMS Settlement Credit Note'),
+      zyEsc(cleanDesc || 'SMS Settlement Credit Note'),
       zyEsc(n.term || 'Weekly'),
       'PKR',
       `<span class="zy-cl-rc-rate">Rs. ${zyFmtMoney(amtPkr, 2)}</span>`,

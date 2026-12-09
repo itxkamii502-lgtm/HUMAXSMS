@@ -17325,9 +17325,25 @@ function canAccessCreditNote(sessionUser, note) {
   return false;
 }
 
+function stripClientPayoutIdText(str) {
+  return String(str || '')
+    .replace(/\b(Weekly Tracker Payout|Direct Weekly \(API\) Payout|Payout Request|Payout)\s*#\d+\b/gi, '$1')
+    .replace(/\s+#\d+\b/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 app.get('/api/credit-notes', requireAuth, (req, res) => {
+  const isClient = normRole(req.sessionUser.role) === 'client';
   let notes = readDb('credit_notes') || [];
   notes = notes.filter(n => canAccessCreditNote(req.sessionUser, n));
+  if (isClient) {
+    notes = notes.map(n => {
+      const copy = { ...n, reason: stripClientPayoutIdText(n.reason || 'SMS Settlement Credit Note') };
+      delete copy.payout_request_id;
+      return copy;
+    });
+  }
   res.json({ success: true, data: notes });
 });
 
@@ -17342,6 +17358,7 @@ app.get('/api/credit-notes/:id/pdf', requireAuth, (req, res) => {
     return res.status(403).send('Forbidden. You cannot access this credit note.');
   }
 
+  const isClient = normRole(req.sessionUser.role) === 'client';
   const siteName = escHtml((readDb('settings') || {}).site_name || 'HUMAX SMS');
   const voucherNo = escHtml(`CN-${String(note.id).padStart(5, '0')}`);
   const dateStr = escHtml((note.date || note.created || new Date().toISOString()).slice(0, 10));
@@ -17350,10 +17367,12 @@ app.get('/api/credit-notes/:id/pdf', requireAuth, (req, res) => {
   const statusStr = escHtml(note.status || 'Settled');
   const recipientStr = escHtml(note.username || (note.agent_id ? 'Agent #' + note.agent_id : 'Account Holder'));
   const roleStr = escHtml(note.role || 'Partner');
-  const accountIdStr = escHtml(note.agent_id || note.user_id || '—');
+  const accountIdStr = escHtml(isClient ? (note.username || 'Client') : (note.agent_id || note.user_id || '—'));
   const termStr = escHtml(note.term || 'Weekly');
-  const reasonStr = escHtml(note.reason || 'SMS Wholesale Revenue');
-  const descReasonStr = escHtml(note.reason || 'Settlement voucher');
+  const cleanReason = isClient ? stripClientPayoutIdText(note.reason || 'SMS Wholesale Revenue') : (note.reason || 'SMS Wholesale Revenue');
+  const cleanDescReason = isClient ? stripClientPayoutIdText(note.reason || 'Settlement voucher') : (note.reason || 'Settlement voucher');
+  const reasonStr = escHtml(cleanReason);
+  const descReasonStr = escHtml(cleanDescReason);
 
   const html = `<!DOCTYPE html>
 <html>

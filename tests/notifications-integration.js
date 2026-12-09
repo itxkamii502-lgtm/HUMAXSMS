@@ -31,14 +31,34 @@ const dir = makeFixture({
     }
   ],
   agents: [
-    { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, created: new Date().toISOString() },
+    { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, whitenoise_access: true, created: new Date().toISOString() },
     { id: 2, username: 'agent_direct', password: 'agentpass2', role: 'Agent', status: 'active', balance: 25, created: new Date().toISOString() },
     { id: 3, username: 'agent_two', password: 'agentpass3', role: 'Agent', status: 'active', balance: 10, created: new Date().toISOString() }
   ],
   clients: [
-    { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 20, balance_pkr: 5000, created: new Date().toISOString() },
+    { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 20, balance_pkr: 5000, whitenoise_access: true, created: new Date().toISOString() },
     { id: 2, username: 'client_two', password: 'clientpass2', role: 'Client', agent_id: 1, status: 'active', balance: 2, balance_pkr: 560, created: new Date().toISOString() },
     { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 0, balance_pkr: 0, created: new Date().toISOString() }
+  ],
+  sms_log: [
+    {
+      id: 1,
+      timestamp: new Date(Date.now() - 45 * 86400000).toISOString(),
+      date: new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10),
+      number: '233500000004',
+      cli: 'TestApp',
+      client_id: 1,
+      client_username: 'client_one',
+      agent_id: 1,
+      agent_username: 'agent_one',
+      payterm: 'Monthly',
+      is_whitenoise: true,
+      client_amount: 17.8571,
+      client_amount_pkr: 5000,
+      agent_amount: 2,
+      owner_amount: 1,
+      company_rate: 20.8571
+    }
   ]
 });
 
@@ -202,7 +222,7 @@ try {
 
   const clPayoutRes = await srv.api('POST', '/api/payout-requests', {
     cookie: cl.cookie,
-    body: { amount: 5000, currency: 'PKR', method: 'JazzCash', account_owner: 'Client One', account_details: '03001234567' }
+    body: { amount: 5000, currency: 'PKR', payout_type: 'monthly', method: 'JazzCash', account_owner: 'Client One', account_details: '03001234567' }
   });
   const clPayoutId = clPayoutRes.data?.request?.id || clPayoutRes.data?.id;
   check('Client submits PKR Payment Request (200/201)', (clPayoutRes.status === 200 || clPayoutRes.status === 201) && !!clPayoutId, JSON.stringify(clPayoutRes.data));

@@ -293,6 +293,14 @@ async function main() {
     const c1FeedAfterPay = await srv.api('GET', '/api/notifications/header-feed', { cookie: c1Auth.cookie });
     check('client_one header-feed includes persistent paid payout #101 notification', Boolean(c1FeedAfterPay.status === 200 && (c1FeedAfterPay.data?.notifications || []).some(n => n.type === 'payout' && n.status === 'paid' && Number(n.metadata?.payout_id) === 101)), JSON.stringify(c1FeedAfterPay.data?.notifications));
 
+    const c1CreditNotes = await srv.api('GET', '/api/credit-notes', { cookie: c1Auth.cookie });
+    const c1CnArr = c1CreditNotes.data?.data || [];
+    check(
+      'client_one Credit Notes strip payout request #ID (#101) and payout_request_id',
+      c1CreditNotes.status === 200 && c1CnArr.length > 0 && c1CnArr.every(n => !/#\d+/.test(String(n.reason || '')) && n.payout_request_id === undefined),
+      JSON.stringify(c1CnArr)
+    );
+
     // Proof image access control
     const imgC1 = await fetch(`${srv.base}${upJson.proof_url}`, { headers: { Cookie: c1Auth.cookie } });
     const imgC3 = await fetch(`${srv.base}${upJson.proof_url}`, { headers: { Cookie: c3Auth.cookie } });

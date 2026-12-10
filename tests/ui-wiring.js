@@ -2169,6 +2169,19 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     panelCssSrc.includes('.zy-side-tools .zy-lang-popover') &&
     panelCssSrc.includes('bottom: calc(100% + 8px);')
   );
+
+  // 28. Live Chat Long-Press & Action Bar Copy Support
+  const liveChatJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-live-chat.js'), 'utf8');
+  assertCheck('Live Chat 28a: Long-press reaction popup and hover action toolbar support copying message text with visual feedback',
+    liveChatJs.includes('function getCopyableMessageText(m)') &&
+    liveChatJs.includes('function copyChatMessageText(target, anchorEl)') &&
+    liveChatJs.includes('data-copy-react="${m.id}"') &&
+    liveChatJs.includes('data-act="copy"') &&
+    liveChatJs.includes('zySyncCopyText') &&
+    liveChatJs.includes('canLongPressCopyDeleted') &&
+    panelCssSrc.includes('.zy-chat-react-copy') &&
+    panelCssSrc.includes('.zy-chat-msg-row.is-copied-flash')
+  );
 })();
 
 if (failed) {

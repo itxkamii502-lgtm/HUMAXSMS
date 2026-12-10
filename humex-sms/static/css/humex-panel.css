@@ -17927,6 +17927,7 @@ body.zy-is-live-chat .zy-chat-input {
   font-size: 19px;
   line-height: 1;
   cursor: pointer;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -17939,6 +17940,50 @@ body.zy-is-live-chat .zy-chat-input {
 .zy-chat-react-opt.is-mine {
   background: rgba(16, 185, 129, 0.18);
   box-shadow: inset 0 0 0 1.5px #10b981;
+}
+.zy-chat-react-copy {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+.zy-chat-react-copy:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+.zy-chat-react-copy:active {
+  transform: scale(0.95);
+}
+.zy-chat-react-copy i {
+  font-size: 12px;
+  color: #059669;
+}
+.zy-chat-react-sep {
+  width: 1px;
+  height: 20px;
+  background: #e2e8f0;
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+.zy-chat-msg-row.is-copied-flash .zy-chat-bubble,
+.zy-chat-msg-row.is-copied-flash .zy-ch-post-card {
+  animation: zyMsgCopiedFlash 1s ease;
+}
+@keyframes zyMsgCopiedFlash {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  35% { box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.32); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
 
 /* Reaction Chips Attached Below Bubble */
@@ -18417,6 +18462,29 @@ body.dark .zy-chat-react-picker {
 body.dark .zy-chat-react-opt:hover {
   background: #334155;
 }
+[data-theme="dark"] .zy-chat-react-copy,
+body.dark .zy-chat-react-copy,
+body.dark-mode .zy-chat-react-copy {
+  background: #0f172a;
+  border-color: #475569;
+  color: #f1f5f9;
+}
+[data-theme="dark"] .zy-chat-react-copy:hover,
+body.dark .zy-chat-react-copy:hover,
+body.dark-mode .zy-chat-react-copy:hover {
+  background: #334155;
+  border-color: #64748b;
+}
+[data-theme="dark"] .zy-chat-react-copy i,
+body.dark .zy-chat-react-copy i,
+body.dark-mode .zy-chat-react-copy i {
+  color: #34d399;
+}
+[data-theme="dark"] .zy-chat-react-sep,
+body.dark .zy-chat-react-sep,
+body.dark-mode .zy-chat-react-sep {
+  background: #334155;
+}
 [data-theme="dark"] .zy-chat-react-chip,
 body.dark .zy-chat-react-chip {
   background: #1e293b;
@@ -18543,7 +18611,12 @@ body.dark .zy-seen-you-tag {
 @media (max-width: 768px) {
   .zy-chat-react-picker {
     padding: 4px 6px;
-    gap: 1px;
+    gap: 2px;
+  }
+  .zy-chat-react-copy {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11.5px;
   }
   .zy-chat-react-opt {
     width: 30px;

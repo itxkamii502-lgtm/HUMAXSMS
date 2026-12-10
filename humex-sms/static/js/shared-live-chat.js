@@ -2731,8 +2731,12 @@
            </div>`
         : '';
 
+      const copyableText = getCopyableMessageText(m);
+      const hasCopyable = Boolean(copyableText);
+
       const actionsHtml = !state.selectMode && !m.deleted && !m._optimistic
         ? `<div class="zy-chat-msg-actions ${isReactOpen ? 'is-force-show' : ''} ${isCh ? 'is-channel-actions' : ''}">
+             ${hasCopyable ? `<button type="button" class="zy-chat-act-btn" data-act="copy" data-mid="${m.id}" title="Copy"><i class="far fa-copy"></i></button>` : ''}
              <button type="button" class="zy-chat-act-btn ${isReactOpen ? 'is-active' : ''}" data-act="react" data-mid="${m.id}" title="React"><i class="far fa-face-smile"></i></button>
              ${conv.can_send ? `<button type="button" class="zy-chat-act-btn" data-act="reply" data-mid="${m.id}" title="Reply"><i class="fas fa-reply"></i></button>` : ''}
              ${seenMeta ? `<button type="button" class="zy-chat-act-btn" data-act="seen" data-mid="${m.id}" title="Seen Info (${seenMeta.seen}/${seenMeta.total})"><i class="fas fa-eye"></i></button>` : ''}
@@ -2741,12 +2745,15 @@
            </div>`
         : '';
 
-      const reactPickerHtml = isReactOpen && !m.deleted && !m._optimistic
+      const canShowPicker = isReactOpen && !m._optimistic && (!m.deleted || hasCopyable);
+      const reactPickerHtml = canShowPicker
         ? `<div class="zy-chat-react-picker ${isCh ? 'is-left' : (isMine ? 'is-right' : 'is-left')} ${state.reactionPickerBelow ? 'is-below' : ''}" data-react-picker="${m.id}">
-             ${QUICK_REACTIONS.map(em => {
+             ${hasCopyable ? `<button type="button" class="zy-chat-react-copy" data-copy-react="${m.id}" title="Copy message"><i class="far fa-copy"></i><span>Copy</span></button>` : ''}
+             ${hasCopyable && !m.deleted ? `<span class="zy-chat-react-sep" aria-hidden="true"></span>` : ''}
+             ${!m.deleted ? QUICK_REACTIONS.map(em => {
                const mineActive = Array.isArray(m.reactions_summary) && m.reactions_summary.some(r => r.emoji === em && r.me);
                return `<button type="button" class="zy-chat-react-opt ${mineActive ? 'is-mine' : ''}" data-pick-react="${m.id}" data-emoji="${em}">${em}</button>`;
-             }).join('')}
+             }).join('') : ''}
            </div>`
         : '';
 
@@ -2934,7 +2941,7 @@
       if (isCh) {
         return `
           ${divider}
-          <div class="zy-chat-msg-row is-channel-post ${state.selectMode ? 'is-selectable' : ''} ${isSelected ? 'is-selected' : ''} ${reactionsSummary.length ? 'has-reactions' : ''} ${isReactOpen ? 'has-react-open' : ''}" data-msg-id="${m.id}">
+          <div class="zy-chat-msg-row is-channel-post ${state.selectMode ? 'is-selectable' : ''} ${isSelected ? 'is-selected' : ''} ${reactionsSummary.length ? 'has-reactions' : ''} ${canShowPicker ? 'has-react-open' : ''}" data-msg-id="${m.id}">
             ${swipeReplyIcoHtml}
             ${selectCheckboxHtml}
             <div class="zy-ch-post-wrap">
@@ -2969,7 +2976,7 @@
       // Direct & Group: Spacious Blue/White Rounded Bubbles (Screenshot 2)
       return `
         ${divider}
-        <div class="zy-chat-msg-row ${isMine ? 'is-out' : 'is-in'} ${samePrevSender ? 'is-grouped' : ''} ${state.selectMode ? 'is-selectable' : ''} ${isSelected ? 'is-selected' : ''} ${reactionsSummary.length ? 'has-reactions' : ''} ${isReactOpen ? 'has-react-open' : ''}" data-msg-id="${m.id}">
+        <div class="zy-chat-msg-row ${isMine ? 'is-out' : 'is-in'} ${samePrevSender ? 'is-grouped' : ''} ${state.selectMode ? 'is-selectable' : ''} ${isSelected ? 'is-selected' : ''} ${reactionsSummary.length ? 'has-reactions' : ''} ${canShowPicker ? 'has-react-open' : ''}" data-msg-id="${m.id}">
           ${swipeReplyIcoHtml}
           ${selectCheckboxHtml}
           <div class="zy-chat-bubble-col ${isMine ? 'is-out' : 'is-in'}">
@@ -3121,7 +3128,15 @@
       });
     });
 
-    // Bind quick reaction picker buttons & existing reaction chips
+    // Bind quick reaction picker buttons, copy action & existing reaction chips
+    feed.querySelectorAll('[data-copy-react]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const mid = Number(btn.dataset.copyReact);
+        const target = msgs.find(x => Number(x.id) === mid);
+        if (target) copyChatMessageText(target, btn);
+      });
+    });
     feed.querySelectorAll('[data-pick-react]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3149,7 +3164,9 @@
         const mid = Number(btn.dataset.mid);
         const act = btn.dataset.act;
         const target = msgs.find(x => Number(x.id) === mid);
-        if (act === 'react') {
+        if (act === 'copy' && target) {
+          copyChatMessageText(target, btn);
+        } else if (act === 'react') {
           if (Number(state.reactionPickerMsgId) === mid) {
             state.reactionPickerMsgId = null;
             state.reactionPickerBelow = false;
@@ -3173,7 +3190,7 @@
       });
     });
 
-    // Bind WhatsApp-style Long-Press Emoji Bar & Swipe-to-Reply Gestures
+    // Bind WhatsApp-style Long-Press Emoji & Copy Bar + Swipe-to-Reply Gestures
     if (!state.selectMode) {
       bindMessageGestures(feed, conv, msgs);
     }
@@ -3189,6 +3206,111 @@
     try {
       if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(ms || 14);
     } catch (_) {}
+  }
+
+  function getCopyableMessageText(m) {
+    if (!m || m._optimistic) return '';
+    if (m.deleted) {
+      if (m.can_preview_deleted && state.expandedDeletedIds.has(Number(m.id)) && typeof m.deleted_preview_body === 'string') {
+        return m.deleted_preview_body.trim();
+      }
+      return '';
+    }
+    if (m.method_card && typeof m.method_card === 'object') {
+      const mc = m.method_card;
+      const isClientViewer = String(state.me?.role || '').toLowerCase() === 'client';
+      const cd = (typeof window.zyMvFormatCountdown === 'function')
+        ? window.zyMvFormatCountdown(mc.expires_at)
+        : { expired: Boolean(mc.expired) };
+      if (Boolean(mc.expired) || (isClientViewer && cd.expired)) return '';
+      const parts = [];
+      if (mc.app_name && String(mc.app_name).trim()) parts.push(String(mc.app_name).trim());
+      if (mc.description && String(mc.description).trim()) parts.push(String(mc.description).trim());
+      if (Array.isArray(mc.links)) {
+        mc.links.forEach(l => {
+          const rawUrl = String(l?.url || (typeof l === 'string' ? l : '')).trim();
+          const href = (typeof window.zyMvSafeHref === 'function') ? window.zyMvSafeHref(rawUrl) : rawUrl;
+          if (href) parts.push(href);
+        });
+      }
+      return parts.join('\n').trim();
+    }
+    return String(m.body || '').trim();
+  }
+
+  function fallbackCopyPlainText(text) {
+    let copied = false;
+    let ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '0';
+      ta.style.opacity = '0.01';
+      ta.style.fontSize = '16px';
+      document.body.appendChild(ta);
+      ta.focus({ preventScroll: true });
+      ta.select();
+      try { ta.setSelectionRange(0, text.length); } catch (_) {}
+      copied = Boolean(document.execCommand && document.execCommand('copy'));
+    } catch (_) {
+      copied = false;
+    } finally {
+      try { if (ta && ta.parentNode) ta.parentNode.removeChild(ta); } catch (_) {}
+    }
+    if (!copied && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+    }
+    return copied;
+  }
+
+  function copyChatMessageText(target, anchorEl) {
+    const text = getCopyableMessageText(target);
+    if (!text) {
+      if (typeof toast === 'function') toast('No text available to copy', 'warning');
+      return;
+    }
+
+    const onCopiedSuccess = () => {
+      if (state.reactionPickerMsgId != null) {
+        state.reactionPickerMsgId = null;
+        state.reactionPickerBelow = false;
+        const feed = document.getElementById('zy-chat-feed');
+        const prevScroll = feed ? feed.scrollTop : null;
+        renderMessagesPane(false);
+        if (feed && prevScroll != null) feed.scrollTop = prevScroll;
+      }
+      const row = document.querySelector(`.zy-chat-msg-row[data-msg-id="${target.id}"]`);
+      if (row) {
+        row.classList.remove('is-copied-flash');
+        void row.offsetWidth;
+        row.classList.add('is-copied-flash');
+        setTimeout(() => row.classList.remove('is-copied-flash'), 1100);
+      }
+      triggerSubtleHaptic(18);
+      if (typeof toast === 'function') toast('Message copied!', 'success');
+    };
+
+    const res = (typeof window.zySyncCopyText === 'function')
+      ? window.zySyncCopyText(text, anchorEl)
+      : fallbackCopyPlainText(text);
+
+    if (res && typeof res.then === 'function') {
+      res.then(ok => {
+        if (ok) onCopiedSuccess();
+        else if (typeof toast === 'function') toast('Unable to copy message', 'error');
+      });
+    } else if (res) {
+      onCopiedSuccess();
+    } else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(() => onCopiedSuccess()).catch(() => {
+        if (typeof toast === 'function') toast('Unable to copy message', 'error');
+      });
+    } else {
+      if (typeof toast === 'function') toast('Unable to copy message', 'error');
+    }
   }
 
   function activateReplyToMessage(target) {
@@ -3273,13 +3395,14 @@
     feed.querySelectorAll('.zy-chat-msg-row[data-msg-id]').forEach(row => {
       const mid = Number(row.dataset.msgId);
       const target = msgById.get(mid);
-      if (!target || target.deleted || target._optimistic) return;
+      const canLongPressCopyDeleted = Boolean(target && target.deleted && getCopyableMessageText(target));
+      if (!target || target._optimistic || (target.deleted && !canLongPressCopyDeleted)) return;
 
       const bubbleEl = row.querySelector('.zy-chat-bubble, .zy-ch-post-card');
       const slideEl = row.querySelector('.zy-chat-bubble-col, .zy-ch-post-wrap');
       const swipeIco = row.querySelector('.zy-chat-swipe-ico');
       const isOut = row.classList.contains('is-out');
-      const canReply = Boolean(conv && conv.can_send && slideEl && swipeIco);
+      const canReply = Boolean(conv && conv.can_send && !target.deleted && slideEl && swipeIco);
       if (!bubbleEl) return;
 
       let pressTimer = null;

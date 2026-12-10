@@ -19,6 +19,11 @@
     'live chat': 'Live Chat',
     'logout': 'Logout',
     'sign out': 'Logout',
+    'switch to dark mode': 'Dark Mode On Karein',
+    'switch to light mode': 'Light Mode On Karein',
+    'dark mode': 'Dark Mode',
+    'light mode': 'Light Mode',
+    'language': 'Zuban',
     'my profile': 'Meri Profile',
     'profile': 'Profile',
     'profile & security': 'Profile aur Security',
@@ -742,7 +747,7 @@
       btn.setAttribute('title', tip);
       btn.setAttribute('aria-label', tip);
       // Clean half-moon SVG (left-filled in light, right-flipped warm in dark)
-      btn.innerHTML = isDark
+      const svgMarkup = isDark
         ? `<svg class="zy-halfmoon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
              <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
@@ -751,6 +756,11 @@
              <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
              <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>
            </svg>`;
+      if (btn.closest('.zy-side-tools')) {
+        btn.innerHTML = `<span class="zy-side-tools-label">${svgMarkup}<span>${tip}</span></span><span class="zy-lang-code">${isDark ? 'LIGHT' : 'DARK'}</span>`;
+      } else {
+        btn.innerHTML = svgMarkup;
+      }
     });
   }
 
@@ -777,13 +787,6 @@
     const next = isDark ? 'light' : 'dark';
     if (typeof window.setManualThemeOverride === 'function') {
       window.setManualThemeOverride(next);
-    } else {
-      try {
-        const now = new Date();
-        const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-        localStorage.setItem('theme_manual_override', JSON.stringify({ mode: next, date: todayStr }));
-        localStorage.setItem('theme', next);
-      } catch (_) {}
     }
 
     if (typeof window.applyThemePreference === 'function') {
@@ -825,6 +828,8 @@
     }
     const badge = document.getElementById('zy-lang-code');
     if (badge) badge.textContent = isUr ? 'UR' : 'EN';
+    const sideLangText = document.getElementById('zy-lang-label-text');
+    if (sideLangText) sideLangText.textContent = isUr ? 'Roman Urdu' : 'English';
     const btn = document.getElementById('zy-lang-btn');
     if (btn) {
       btn.classList.toggle('is-ur', isUr);
@@ -896,19 +901,26 @@
     }
   }
 
-  // Inject header controls automatically if missing, or bind existing ones
+  // Inject controls inside sidebar footer (right above Logout) with topbar fallback
   function initHeaderControls() {
+    const sideFoot = document.querySelector('.zy-side-foot');
     const right = document.querySelector('.zy-head-right');
-    if (right && !document.getElementById('zy-theme-toggle-btn')) {
-      const bell = right.querySelector('.zy-bell-btn');
+    if (right) {
+      const staleHeadTools = right.querySelector('.zy-head-tools');
+      if (staleHeadTools && sideFoot) staleHeadTools.remove();
+    }
+
+    if ((sideFoot || right) && !document.getElementById('zy-theme-toggle-btn')) {
       const frag = document.createElement('div');
-      frag.className = 'zy-head-tools';
+      frag.className = sideFoot ? 'zy-side-tools' : 'zy-head-tools';
       frag.setAttribute('data-no-i18n', '1');
       frag.innerHTML = `
         <div class="zy-lang-wrap" id="zy-lang-wrap">
           <button type="button" class="zy-hdr-icon-btn zy-hdr-lang-btn" id="zy-lang-btn"
                   aria-label="Language" aria-haspopup="menu" aria-expanded="false" title="Language">
-            <i class="fas fa-language" aria-hidden="true"></i>
+            ${sideFoot
+              ? '<span class="zy-side-tools-label"><i class="fas fa-language" aria-hidden="true"></i><span id="zy-lang-label-text">English</span></span>'
+              : '<i class="fas fa-language" aria-hidden="true"></i>'}
             <span class="zy-lang-code" id="zy-lang-code">EN</span>
           </button>
           <div class="zy-lang-popover" id="zy-lang-popover" role="menu" aria-label="Select Language">
@@ -936,11 +948,18 @@
           </div>
         </div>
         <button type="button" class="zy-hdr-icon-btn zy-theme-toggle-btn" id="zy-theme-toggle-btn"
-                aria-label="Toggle Dark/Light Theme" aria-pressed="false" title="Toggle Dark/Light Theme">
+                aria-label="Toggle Dark/Light Theme" aria-pressed="false" title="Switch to Dark Mode">
         </button>
       `;
-      if (bell) right.insertBefore(frag, bell);
-      else right.appendChild(frag);
+      if (sideFoot) {
+        const logoutBtn = sideFoot.querySelector('.zy-side-logout');
+        if (logoutBtn) sideFoot.insertBefore(frag, logoutBtn);
+        else sideFoot.prepend(frag);
+      } else if (right) {
+        const bell = right.querySelector('.zy-bell-btn');
+        if (bell) right.insertBefore(frag, bell);
+        else right.appendChild(frag);
+      }
     }
 
     const themeBtn = document.getElementById('zy-theme-toggle-btn');

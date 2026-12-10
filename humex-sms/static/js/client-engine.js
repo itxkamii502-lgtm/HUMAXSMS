@@ -272,13 +272,15 @@ function pagination(current, total, perPage, onPage) {
 
 // ── Theme ─────────────────────────────────────────────────────────
 function toggleTheme() {
+  if (window.HumexHeaderTools && typeof window.HumexHeaderTools.toggleDarkLight === 'function') {
+    window.HumexHeaderTools.toggleDarkLight();
+    return;
+  }
   const cur = (document.documentElement && document.documentElement.getAttribute('data-theme')) ||
     (document.body && document.body.classList.contains('dark') ? 'dark' : 'light');
   const next = cur === 'dark' ? 'light' : 'dark';
   if (typeof window.setManualThemeOverride === 'function') {
     window.setManualThemeOverride(next);
-  } else {
-    try { localStorage.setItem('theme', next); } catch {}
   }
   if (typeof window.applyThemePreference === 'function') {
     window.applyThemePreference(next);

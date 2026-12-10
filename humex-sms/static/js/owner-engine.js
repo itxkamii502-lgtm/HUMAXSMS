@@ -462,13 +462,15 @@ async function runGlobalSearch() {
 }
 
 function toggleTheme() {
+  if (window.HumexHeaderTools && typeof window.HumexHeaderTools.toggleDarkLight === 'function') {
+    window.HumexHeaderTools.toggleDarkLight();
+    return;
+  }
   const cur = (document.documentElement && document.documentElement.getAttribute('data-theme')) ||
     (document.body && document.body.classList.contains('dark') ? 'dark' : 'light');
   const next = cur === 'dark' ? 'light' : 'dark';
   if (typeof window.setManualThemeOverride === 'function') {
     window.setManualThemeOverride(next);
-  } else {
-    try { localStorage.setItem('theme', next); } catch {}
   }
   if (typeof window.applyThemePreference === 'function') {
     window.applyThemePreference(next);
@@ -10285,7 +10287,7 @@ async function saveRateLimits() {
 }
 
 // ─── GENERAL SETTINGS & UNIFIED ROLE THEME STUDIO ─────────────────
-let _gsSelectedDefaultThemeKey = 'daylight_cobalt';
+let _gsSelectedDefaultThemeKey = 'cobalt_emerald';
 let _gsEditingThemeKey = '';
 
 function gsBuildFontOptionsHtml(curFont) {
@@ -10629,18 +10631,18 @@ async function renderThemeSettings() {
 
     _gsSelectedDefaultThemeKey = (data.default_theme_key && catalog.some(t => t.key === data.default_theme_key))
       ? data.default_theme_key
-      : (catalog[0]?.key || 'daylight_cobalt');
+      : (catalog[0]?.key || 'cobalt_emerald');
     _gsEditingThemeKey = '';
 
     const activeTheme = catalog.find(t => t.key === _gsSelectedDefaultThemeKey) || catalog[0] || {
-      key: 'daylight_cobalt',
-      name: 'Daylight Crisp & Cobalt',
+      key: 'cobalt_emerald',
+      name: 'Royal Blue & Emerald',
       structure_tone: 'light',
       structure_bg: '#ffffff',
       structure_text: '#0f172a',
       structure_table_bg: '#f1f5f9',
       structure_table_text: '#334155',
-      primary_btn: '#2563eb',
+      primary_btn: '#1d4ed8',
       primary_btn_text: '#ffffff',
       warning_btn: '#d97706',
       warning_btn_text: '#ffffff',
@@ -10725,9 +10727,14 @@ async function renderThemeSettings() {
               <div style="font-size:13.5px; font-weight:800; color:#0f172a;">Published Role Themes Catalog</div>
               <div style="font-size:11.5px; color:#64748b;">Agents &amp; Clients pick only from these published themes in their My Profile page.</div>
             </div>
-            <button type="button" class="btn btn-outline btn-sm" onclick="gsResetLivePreview()">
-              <i class="fas fa-rotate-left"></i> End Live Preview
-            </button>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="gsResetLivePreview()">
+                <i class="fas fa-rotate-left"></i> End Live Preview
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="gsSyncAllPanelsTheme()" title="Push selected theme & display mode to all Owner, Agent, and Client panels">
+                <i class="fas fa-sync-alt"></i> Sync All Panels
+              </button>
+            </div>
           </div>
           <div id="gs-role-catalog-grid" class="gs-role-studio-grid"></div>
         </div>
@@ -10788,6 +10795,10 @@ async function renderThemeSettings() {
                 <input type="text" id="gs-build-danger-hex" value="${activeTheme.danger_btn}" oninput="gsSyncBuilderColor('danger', this.value)" style="flex:1; font-family:monospace; font-size:12px; height:32px;">
               </div>
             </div>
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:var(--sp-text-secondary,#334155); cursor:pointer; padding:0 4px;">
+              <input type="checkbox" id="gs-build-apply-default" checked>
+              Apply immediately to all panels
+            </label>
             <button type="button" class="btn btn-outline" onclick="gsPreviewBuilderTheme()">
               <i class="fas fa-eye"></i> Preview Draft Live
             </button>
@@ -11108,16 +11119,80 @@ function gsSyncBuilderColor(field, hex) {
   }
 }
 
-function gsSetDefaultRoleTheme(key) {
+async function gsSetDefaultRoleTheme(key) {
   const found = (window._roleThemeCatalog || []).find(t => t.key === key);
   if (!found) return;
   _gsSelectedDefaultThemeKey = key;
   gsRenderCatalogCards(window._roleThemeCatalog);
   gsUpdateLiveRolePreview(found);
   const lbl = document.getElementById('gs-preview-label');
-  if (lbl) lbl.textContent = `Selected Default: ${found.name} (Click Save All Settings to publish)`;
-  if (window.BrandTheme && typeof window.BrandTheme.preview === 'function') {
-    window.BrandTheme.preview(found);
+  if (lbl) lbl.textContent = `Saving Default: ${found.name}...`;
+
+  try {
+    const res = await apiFetch('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ default_theme_key: key })
+    });
+    const saved = (res && res.settings) ? res.settings : res;
+    if (saved && typeof saved === 'object') {
+      try {
+        localStorage.setItem('app_brand_settings', JSON.stringify(saved));
+        window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...saved };
+      } catch (_) {}
+      if (window.BrandTheme) {
+        if (typeof window.BrandTheme.setUserTheme === 'function') window.BrandTheme.setUserTheme('');
+        window.BrandTheme.preview(null);
+        window.BrandTheme.apply(saved);
+      }
+      if (lbl) lbl.textContent = `Active Default: ${found.name} (Saved)`;
+      toast(`Theme "${found.name}" saved & applied!`, 'success');
+    } else {
+      if (lbl) lbl.textContent = `Selected Default: ${found.name} (Save failed — retry)`;
+      toast('Could not save theme on server', 'error');
+    }
+  } catch (err) {
+    if (lbl) lbl.textContent = `Selected Default: ${found.name}`;
+    toast(err?.message || 'Failed to save default theme', 'error');
+  }
+}
+
+async function gsSyncAllPanelsTheme() {
+  const modeRadio = document.querySelector('input[name="s-theme-mode"]:checked');
+  const chosenMode = modeRadio ? modeRadio.value : (window.__BRAND_SETTINGS__?.theme_mode || 'light');
+  const chosenKey = _gsSelectedDefaultThemeKey || window.__BRAND_SETTINGS__?.default_theme_key || 'cobalt_emerald';
+  try {
+    const res = await apiFetch('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        default_theme_key: chosenKey,
+        theme_mode: chosenMode,
+        reset_user_themes: true
+      })
+    });
+    const saved = (res && res.settings) ? res.settings : res;
+    if (saved && typeof saved === 'object') {
+      try {
+        localStorage.setItem('app_brand_settings', JSON.stringify(saved));
+        window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...saved };
+        if (window.__USER_THEME__) {
+          window.__USER_THEME__.theme_key = '';
+          delete window.__USER_THEME__.theme_mode;
+        }
+      } catch (_) {}
+      if (typeof window.setManualThemeOverride === 'function') window.setManualThemeOverride(null);
+      if (window.BrandTheme) {
+        if (typeof window.BrandTheme.setUserTheme === 'function') window.BrandTheme.setUserTheme('');
+        window.BrandTheme.preview(null);
+        window.BrandTheme.apply(saved);
+      }
+      if (typeof window.applyThemePreference === 'function') window.applyThemePreference(chosenMode);
+      if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+        window.HumexHeaderTools.syncThemeToggleUi();
+      }
+      toast('Active theme & display mode synced across Owner, Agent, and Client panels!', 'success');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to sync panels', 'error');
   }
 }
 
@@ -11180,6 +11255,7 @@ async function gsSaveCustomRoleTheme() {
     return;
   }
   const draft = gsReadBuilderTheme();
+  const applyDefault = Boolean(document.getElementById('gs-build-apply-default')?.checked);
   const payload = {
     key: _gsEditingThemeKey || ('custom_' + Date.now()),
     name,
@@ -11187,7 +11263,8 @@ async function gsSaveCustomRoleTheme() {
     structure_table_bg: draft.structure_table_bg,
     primary_btn: draft.primary_btn,
     warning_btn: draft.warning_btn,
-    danger_btn: draft.danger_btn
+    danger_btn: draft.danger_btn,
+    set_as_default: applyDefault
   };
 
   try {
@@ -11196,9 +11273,22 @@ async function gsSaveCustomRoleTheme() {
       body: JSON.stringify(payload)
     });
     if (res && res.success) {
-      toast(`Theme "${name}" published to catalog!`, 'success');
-      if (res.settings && window.BrandTheme) {
-        window.BrandTheme.apply(res.settings);
+      toast(applyDefault ? `Theme "${name}" saved & applied to all panels!` : `Theme "${name}" published to catalog!`, 'success');
+      if (res.settings) {
+        try {
+          localStorage.setItem('app_brand_settings', JSON.stringify(res.settings));
+          window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...res.settings };
+        } catch (_) {}
+        if (applyDefault) {
+          _gsSelectedDefaultThemeKey = res.settings.default_theme_key || payload.key;
+        }
+        if (window.BrandTheme) {
+          if (applyDefault && typeof window.BrandTheme.setUserTheme === 'function') {
+            window.BrandTheme.setUserTheme('');
+          }
+          window.BrandTheme.preview(null);
+          window.BrandTheme.apply(res.settings);
+        }
       }
       await renderThemeSettings();
     } else {
@@ -11788,7 +11878,7 @@ async function saveSettings(event) {
     }
 
     if (document.getElementById('gs-role-catalog-grid')) {
-      payload.default_theme_key = _gsSelectedDefaultThemeKey || 'daylight_cobalt';
+      payload.default_theme_key = _gsSelectedDefaultThemeKey || 'cobalt_emerald';
     }
     const modeRadio = document.querySelector('input[name="s-theme-mode"]:checked');
     if (modeRadio) payload.theme_mode = modeRadio.value || 'light';
@@ -11878,14 +11968,32 @@ async function saveSettings(event) {
         let bs = JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
         bs = { ...bs, ...savedSettings };
         localStorage.setItem('app_brand_settings', JSON.stringify(bs));
-        if (window.__BRAND_SETTINGS__) {
-          window.__BRAND_SETTINGS__ = { ...window.__BRAND_SETTINGS__, ...savedSettings };
+        window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...savedSettings };
+        if ('theme_mode' in payload) {
+          if (window.__USER_THEME__) {
+            delete window.__USER_THEME__.theme_mode;
+          }
+          if (typeof window.setManualThemeOverride === 'function') {
+            window.setManualThemeOverride(null);
+          }
         }
       } catch (e) {}
 
+      if ('theme_mode' in payload && typeof window.applyThemePreference === 'function') {
+        window.applyThemePreference(savedSettings.theme_mode || payload.theme_mode);
+      }
       if (window.BrandTheme) {
+        if ('default_theme_key' in payload && typeof window.BrandTheme.setUserTheme === 'function') {
+          window.BrandTheme.setUserTheme('');
+        }
         window.BrandTheme.preview(null);
         window.BrandTheme.apply(savedSettings);
+        if (typeof window.BrandTheme.syncMaintenanceNotice === 'function') {
+          window.BrandTheme.syncMaintenanceNotice(Boolean(savedSettings.maintenance_mode));
+        }
+      }
+      if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+        window.HumexHeaderTools.syncThemeToggleUi();
       }
       if (typeof window.zyUpdateClockLive === 'function') {
         window.zyUpdateClockLive();
@@ -11895,6 +12003,9 @@ async function saveSettings(event) {
         window._roleThemeCatalog = savedSettings.theme_catalog;
         gsRenderCatalogCards(savedSettings.theme_catalog);
       }
+      const activeAfterSave = (window._roleThemeCatalog || []).find(t => t.key === (savedSettings.default_theme_key || _gsSelectedDefaultThemeKey));
+      const lbl = document.getElementById('gs-preview-label');
+      if (lbl && activeAfterSave) lbl.textContent = `Active Default: ${activeAfterSave.name}`;
     } else {
       toast('Failed to save settings', 'error');
     }

@@ -299,9 +299,21 @@
     };
   }
 
-  /* ── Universal Light / Dark Controller (Respects User Choice & Role Theme — No Forced 6 PM Black Flip) ── */
+  /* ── Universal Light / Dark Controller (Scoped per User+Role & Honors System Default Display Mode) ── */
   (function initHumexTheme() {
-    const OVERRIDE_KEY = 'theme_manual_override';
+    function getUserThemeStorageKey() {
+      try {
+        const u = window.__INITIAL_SESSION_USER__ ||
+          JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || 'null');
+        if (u && u.username) {
+          const role = String(u.role || sessionStorage.getItem('session_role') || 'user').toLowerCase();
+          return `humex_theme_${role}_${String(u.username).toLowerCase()}`;
+        }
+      } catch (_) {}
+      const p = String((typeof window !== 'undefined' && window.location && window.location.pathname) || '').toLowerCase();
+      const roleFallback = p.includes('/agent') ? 'agent' : (p.includes('/client') ? 'client' : 'owner');
+      return `humex_theme_${roleFallback}_guest`;
+    }
 
     function getLocalDateStamp() {
       const now = new Date();
@@ -313,6 +325,7 @@
         const s = window.__BRAND_SETTINGS__ || JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
         const ut = window.__USER_THEME__ || {};
         if (ut.theme_mode === 'dark' || ut.theme_mode === 'light') return ut.theme_mode;
+        if (s.theme_mode === 'dark' || s.theme_mode === 'light') return s.theme_mode;
         const cat = Array.isArray(s.theme_catalog) ? s.theme_catalog : [];
         const pickKey = ut.theme_key || s.default_theme_key || 'cobalt_emerald';
         const th = cat.find(t => t && t.key === pickKey) || null;
@@ -323,9 +336,10 @@
 
     function getValidManualThemeOverride() {
       try {
-        const stored = String(localStorage.getItem('theme') || '').trim().toLowerCase();
+        const scopedKey = getUserThemeStorageKey();
+        const stored = String(localStorage.getItem(scopedKey) || '').trim().toLowerCase();
         if (stored === 'dark' || stored === 'light') return stored;
-        const raw = localStorage.getItem(OVERRIDE_KEY);
+        const raw = localStorage.getItem(`${scopedKey}_manual`);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (parsed && (parsed.mode === 'dark' || parsed.mode === 'light')) {
@@ -337,13 +351,17 @@
 
     function setManualThemeOverride(mode) {
       try {
+        const scopedKey = getUserThemeStorageKey();
         if (mode === 'dark' || mode === 'light') {
-          localStorage.setItem(OVERRIDE_KEY, JSON.stringify({ mode, date: getLocalDateStamp() }));
-          localStorage.setItem('theme', mode);
+          localStorage.setItem(`${scopedKey}_manual`, JSON.stringify({ mode, date: getLocalDateStamp() }));
+          localStorage.setItem(scopedKey, mode);
         } else {
-          localStorage.removeItem(OVERRIDE_KEY);
-          localStorage.removeItem('theme');
+          localStorage.removeItem(`${scopedKey}_manual`);
+          localStorage.removeItem(scopedKey);
         }
+        // Clean legacy unscoped browser-wide keys so panels never pollute each other
+        localStorage.removeItem('theme_manual_override');
+        localStorage.removeItem('theme');
       } catch (e) {}
     }
 
@@ -897,8 +915,9 @@
       f.textContent = _currentSettings.footer_text || `© ${new Date().getFullYear()} ${siteName}. All rights reserved.`;
     });
 
-    // 6. Initialize Mobile Drawer & Sidebar Controls
+    // 6. Initialize Mobile Drawer, Maintenance Banner (Owner) & Sidebar Controls
     initSidebarDrawer();
+    syncMaintenanceNotice(_currentSettings.maintenance_mode);
 
     // 7. Propagate to parent/child iframes
     try {
@@ -1081,11 +1100,20 @@
   window.addEventListener('storage', (e) => {
     if (e.key === 'app_brand_settings' && e.newValue) {
       try {
-        applyBrandTheme(JSON.parse(e.newValue));
+        const parsed = JSON.parse(e.newValue);
+        window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...parsed };
+        _previewThemeOverride = null;
+        applyBrandTheme(parsed);
+        if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+          window.HumexHeaderTools.syncThemeToggleUi();
+        }
       } catch (err) {}
-    } else if (e.key === 'theme' && e.newValue) {
+    } else if (e.key && e.key.startsWith('humex_theme_') && !e.key.endsWith('_manual') && e.newValue) {
       if (typeof window.applyThemePreference === 'function') {
         window.applyThemePreference(e.newValue);
+      }
+      if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+        window.HumexHeaderTools.syncThemeToggleUi();
       }
     }
   });
@@ -1095,6 +1123,39 @@
       applyBrandTheme(e.data.settings);
     }
   });
+
+  function getPanelRoleNormalized() {
+    try {
+      const sRaw = window.__INITIAL_SESSION_USER__ || JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || 'null');
+      const role = String((sRaw && sRaw.role) || sessionStorage.getItem('session_role') || '').trim().toLowerCase();
+      if (role) return role;
+    } catch (_) {}
+    const p = String((window.location && window.location.pathname) || '').toLowerCase();
+    if (p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID)) return 'agent';
+    if (p.includes('/client') || (typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID)) return 'client';
+    return 'owner';
+  }
+
+  function syncMaintenanceNotice(isActive) {
+    try {
+      if (isLoginPage()) return;
+      const role = getPanelRoleNormalized();
+      const existing = document.getElementById('zy-owner-maint-banner');
+      if (!isActive || (role !== 'owner' && role !== 'admin')) {
+        if (existing) existing.remove();
+        return;
+      }
+      if (existing) return;
+      const mainCol = document.querySelector('.zy-main');
+      const headerEl = document.querySelector('.zy-header');
+      if (!mainCol || !headerEl) return;
+      const banner = document.createElement('div');
+      banner.id = 'zy-owner-maint-banner';
+      banner.className = 'zy-maint-owner-banner';
+      banner.innerHTML = '<i class="fas fa-screwdriver-wrench"></i><span><strong>Maintenance Mode Active:</strong> Agent &amp; Client panels are paused with a Maintenance screen. Only Owner / Admin has access.</span>';
+      headerEl.insertAdjacentElement('afterend', banner);
+    } catch (_) {}
+  }
 
   function isLoginPage() {
     const p = String(window.location.pathname || '').toLowerCase();
@@ -1289,10 +1350,49 @@
       // Subscribe brand/theme, live access & method vault real-time events to the shared hub
       window.ZySharedWs.subscribe(function (payload) {
         if (!payload) return;
+        if (payload.type === 'maintenance_mode_updated') {
+          const isMaint = Boolean(payload.maintenance_mode);
+          window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), maintenance_mode: isMaint };
+          _currentSettings = { ..._currentSettings, maintenance_mode: isMaint };
+          try { localStorage.setItem('app_brand_settings', JSON.stringify(_currentSettings)); } catch (_) {}
+          syncMaintenanceNotice(isMaint);
+          const curRole = getPanelRoleNormalized();
+          if (isMaint && curRole !== 'owner' && curRole !== 'admin' && !isLoginPage()) {
+            window.location.reload();
+            return;
+          }
+        }
         if (payload.type === 'brand_theme_updated' || payload.type === 'brand_updated' || payload.type === 'settings_updated') {
           const newSettings = payload.settings || payload.data;
           if (newSettings && typeof newSettings === 'object') {
+            window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), ...newSettings };
+            const shouldReset = Boolean(payload.reset_user_themes || newSettings.reset_user_themes);
+            if (shouldReset) {
+              _userThemeKey = '';
+              if (window.__USER_THEME__) {
+                window.__USER_THEME__.theme_key = '';
+                delete window.__USER_THEME__.theme_mode;
+              }
+              if (typeof window.setManualThemeOverride === 'function') {
+                window.setManualThemeOverride(null);
+              }
+            }
+            _previewThemeOverride = null;
+            if ((shouldReset || ('theme_mode' in newSettings) || ('default_theme_key' in newSettings)) && typeof window.applyThemePreference === 'function') {
+              window.applyThemePreference();
+            }
             applyBrandTheme(newSettings);
+            if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+              window.HumexHeaderTools.syncThemeToggleUi();
+            }
+            if ('maintenance_mode' in newSettings) {
+              syncMaintenanceNotice(Boolean(newSettings.maintenance_mode));
+              const curRole = getPanelRoleNormalized();
+              if (Boolean(newSettings.maintenance_mode) && curRole !== 'owner' && curRole !== 'admin' && !isLoginPage()) {
+                window.location.reload();
+                return;
+              }
+            }
           }
         }
         if (payload.type === 'live_access_otp' && typeof window.zyHandleLiveAccessWsEvent === 'function') {
@@ -1967,7 +2067,8 @@
     autoContrastText: autoContrastText,
     defaultThemes: DEFAULT_ROLE_THEMES,
     fonts: FONT_DEFS,
-    reload: fetchLiveSettings
+    reload: fetchLiveSettings,
+    syncMaintenanceNotice: syncMaintenanceNotice
   };
 
   /* ═══════════════════════════════════════════════════════════════

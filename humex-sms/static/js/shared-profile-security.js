@@ -559,28 +559,20 @@
     const cleanMode = (mode === 'light' || mode === 'dark' || mode === 'system') ? mode : 'system';
     if (typeof window.setManualThemeOverride === 'function') {
       window.setManualThemeOverride(cleanMode === 'system' ? null : cleanMode);
-    } else {
-      try {
-        if (cleanMode === 'light' || cleanMode === 'dark') {
-          const now = new Date();
-          const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-          localStorage.setItem('theme_manual_override', JSON.stringify({ mode: cleanMode, date: todayStr }));
-          localStorage.setItem('theme', cleanMode);
-        } else {
-          localStorage.removeItem('theme_manual_override');
-          localStorage.removeItem('theme');
-        }
-      } catch (e) {}
     }
 
     if (typeof window.applyThemePreference === 'function') {
       window.applyThemePreference(cleanMode === 'system' ? undefined : cleanMode);
     } else {
-      const h = new Date().getHours();
-      const effective = cleanMode === 'system' ? ((h >= 6 && h < 18) ? 'light' : 'dark') : cleanMode;
-      document.documentElement.setAttribute('data-theme', effective);
-      document.body.classList.remove('dark', 'light');
-      document.body.classList.add(effective, 'rmsui');
+      const effective = cleanMode === 'system' ? 'light' : cleanMode;
+      if (document.documentElement) document.documentElement.setAttribute('data-theme', effective);
+      if (document.body) {
+        document.body.classList.remove('dark', 'light');
+        document.body.classList.add(effective, 'rmsui', 'adminui');
+      }
+    }
+    if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
+      window.HumexHeaderTools.syncThemeToggleUi();
     }
 
     ['light', 'dark', 'system'].forEach(opt => {
@@ -597,7 +589,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ theme_mode: cleanMode })
       });
-      const label = cleanMode === 'system' ? 'Auto (6 AM Light / 6 PM Dark)' : `${cleanMode.charAt(0).toUpperCase() + cleanMode.slice(1)} (Today — Auto resumes tomorrow)`;
+      const label = cleanMode === 'system' ? 'Auto (System Default)' : `${cleanMode.charAt(0).toUpperCase() + cleanMode.slice(1)}`;
       showToast(`Theme set to ${label}`, 'success');
     } catch (e) {}
   }

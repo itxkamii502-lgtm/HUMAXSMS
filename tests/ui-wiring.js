@@ -2139,6 +2139,36 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     brandThemeJs.includes('window.ZyPayoutReceiptModal = { enqueue, open, checkUnseenOnBoot }') &&
     serverJsSrc.includes("app.get('/api/payout-requests/:id/receipt'")
   );
+
+  // 27. Theme Persistence & Cross-Panel Sync, Topbar Contrast, Maintenance Enforcement & Sidebar Footer Controls
+  const sharedI18nJs = fs.readFileSync(path.resolve('humex-sms/static/js/shared-i18n.js'), 'utf8');
+  assertCheck('Theme & Chrome 27a: Owner Theme Studio saves defaults directly to server, supports Sync All Panels & set_as_default, and honors global theme_mode',
+    ownerEngineJs.includes('async function gsSetDefaultRoleTheme') &&
+    ownerEngineJs.includes('async function gsSyncAllPanelsTheme') &&
+    ownerEngineJs.includes('reset_user_themes: true') &&
+    ownerEngineJs.includes('gs-build-apply-default') &&
+    !ownerEngineJs.includes('daylight_cobalt') &&
+    brandThemeJs.includes('function getUserThemeStorageKey') &&
+    brandThemeJs.includes("if (s.theme_mode === 'dark' || s.theme_mode === 'light') return s.theme_mode;") &&
+    panelCssSrc.includes('.gs-role-theme-card.active') &&
+    panelCssSrc.includes('color: var(--theme-struct-text, #0f172a) !important;') &&
+    panelCssSrc.includes('background: var(--theme-struct-side-bg, var(--sp-bg-surface, #ffffff)) !important;') &&
+    panelCssSrc.includes('background-image: none !important;')
+  );
+  assertCheck('Maintenance 27b: Maintenance mode enforces 503 HTML/API/login blocking for Agents & Clients while Owner keeps access',
+    serverJsSrc.includes('function isMaintenanceModeActive()') &&
+    serverJsSrc.includes('function isMaintenanceBypassRole(') &&
+    serverJsSrc.includes('function renderMaintenanceHtml(') &&
+    serverJsSrc.includes('maintenance_mode_updated') &&
+    brandThemeJs.includes('syncMaintenanceNotice')
+  );
+  assertCheck('Sidebar Controls 27c: Language (EN/UR) and Switch to Dark Mode toggle mount inside .zy-side-foot directly above .zy-side-logout with upward popover',
+    sharedI18nJs.includes("frag.className = sideFoot ? 'zy-side-tools' : 'zy-head-tools'") &&
+    sharedI18nJs.includes("const logoutBtn = sideFoot.querySelector('.zy-side-logout')") &&
+    sharedI18nJs.includes('sideFoot.insertBefore(frag, logoutBtn)') &&
+    panelCssSrc.includes('.zy-side-tools .zy-lang-popover') &&
+    panelCssSrc.includes('bottom: calc(100% + 8px);')
+  );
 })();
 
 if (failed) {

@@ -9132,6 +9132,112 @@ function getThemeCss(settings, userThemeKey = '') {
   `;
 }
 
+function isMaintenanceModeActive() {
+  try {
+    const s = readDb('settings');
+    return Boolean(s && s.maintenance_mode);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isMaintenanceBypassRole(roleOrUser) {
+  if (!roleOrUser) return false;
+  const r = typeof roleOrUser === 'string'
+    ? roleOrUser.toLowerCase()
+    : String(roleOrUser.role || '').toLowerCase();
+  return r === 'owner' || r === 'admin';
+}
+
+function renderMaintenanceHtml(settings = {}) {
+  const siteName = escHtml((settings && settings.site_name) || 'HUMAX SMS');
+  const logoUrl = escHtml((settings && settings.logo_url) || '/static/img/humex-sms-logo.png');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${siteName} — Scheduled Maintenance</title>
+<link rel="icon" type="image/png" href="${logoUrl}">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #064e3b 100%);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #0f172a;
+  }
+  .maint-card {
+    width: 100%;
+    max-width: 460px;
+    background: #ffffff;
+    border-radius: 18px;
+    padding: 32px 28px;
+    text-align: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    border: 1px solid #e2e8f0;
+  }
+  .maint-logo {
+    width: 68px;
+    height: 68px;
+    border-radius: 16px;
+    object-fit: contain;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    padding: 8px;
+    margin: 0 auto 14px;
+    display: block;
+  }
+  .maint-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: #fff1f2;
+    color: #be123c;
+    border: 1px solid #fecdd3;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+  h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 10px; }
+  p { font-size: 14px; line-height: 1.55; color: #475569; margin-bottom: 22px; }
+  .maint-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .maint-btn {
+    padding: 10px 18px;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition: opacity 0.15s ease;
+  }
+  .maint-btn-pri { background: #1d4ed8; color: #ffffff; }
+  .maint-btn-sec { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
+  .maint-btn:hover { opacity: 0.9; }
+</style>
+</head>
+<body>
+  <div class="maint-card">
+    <img class="maint-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none'">
+    <div class="maint-badge">Maintenance Mode Active</div>
+    <h1>Scheduled Maintenance</h1>
+    <p>${siteName} is temporarily under scheduled maintenance to improve service quality. Agent &amp; Client access will resume automatically as soon as Owner completes updates.</p>
+    <div class="maint-actions">
+      <button type="button" class="maint-btn maint-btn-pri" onclick="window.location.reload()">Refresh Status</button>
+      <a class="maint-btn maint-btn-sec" href="/ints/login?logout=1">Sign Out</a>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 function escHtml(v) {
   return String(v ?? '')
     .replace(/&/g, '&amp;')
@@ -9200,14 +9306,20 @@ function sendInjectedHtml(res, filePath, req = null) {
     }
 
     const effectiveTheme = resolveEffectiveTheme(settings, userThemeKey);
+    const effectiveDisplayMode = (userThemeMode === 'dark' || userThemeMode === 'light')
+      ? userThemeMode
+      : ((settings.theme_mode === 'dark' || settings.theme_mode === 'light')
+        ? settings.theme_mode
+        : (effectiveTheme.structure_tone === 'dark' ? 'dark' : 'light'));
     const css = getThemeCss(settings, userThemeKey);
     const safeSettings = {
       site_name: settings.site_name || 'HUMAX SMS',
       logo_url: settings.logo_url || '/static/img/humex-sms-logo.png',
-      theme_mode: settings.theme_mode || 'light',
+      theme_mode: (settings.theme_mode === 'dark' || settings.theme_mode === 'light') ? settings.theme_mode : 'light',
       font_family: settings.font_family || 'jakarta',
       default_theme_key: defaultThemeKey,
       theme_catalog: themeCatalog,
+      maintenance_mode: Boolean(settings.maintenance_mode),
       session_timeout: (Number.isFinite(Number(settings.session_timeout)) && Number(settings.session_timeout) >= 5) ? Math.round(Number(settings.session_timeout)) : 60,
       footer_text: settings.footer_text || `© ${new Date().getFullYear()} ${settings.site_name || 'HUMAX SMS'}. All rights reserved.`
     };
@@ -9233,7 +9345,10 @@ function sendInjectedHtml(res, filePath, req = null) {
     content = content.replace(/<span class="zy-ava"[^>]*>[\s\S]*?<\/span>/g, `<span class="zy-ava" title="Profile" style="background-color: #ffffff;"><img src="${logoUrlEsc}" alt="${siteNameEsc}" class="zy-ava-dp-img" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;background-color:#ffffff;"></span>`);
 
     if (content.includes('<html')) {
-      content = content.replace(/<html([^>]*)>/i, `<html$1 data-chrome-tone="${effectiveTheme.structure_tone}" data-role-theme="${escHtml(effectiveTheme.key)}">`);
+      content = content.replace(/<html([^>]*)>/i, `<html$1 data-theme="${effectiveDisplayMode}" data-chrome-tone="${effectiveTheme.structure_tone}" data-role-theme="${escHtml(effectiveTheme.key)}">`);
+    }
+    if (effectiveDisplayMode === 'dark') {
+      content = content.replace(/<body\s+class="light\b/i, '<body class="dark');
     }
 
     const userThemePayload = { theme_key: userThemeKey, theme_mode: userThemeMode, language: userLang };
@@ -9715,6 +9830,9 @@ app.get('/ints/:role', (req, res) => {
   if (userRole !== targetRole && !(isOwnerOrAdmin(userRole) && isOwnerOrAdmin(targetRole))) {
     return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
   }
+  if (!isMaintenanceBypassRole(user) && isMaintenanceModeActive()) {
+    return res.status(503).set('Cache-Control', 'no-store').send(renderMaintenanceHtml(readDb('settings') || {}));
+  }
   if (PANELS[targetRole]) {
     return res.redirect(`/ints/${targetRole}/SMSDashboard`);
   }
@@ -9731,6 +9849,9 @@ app.get('/ints/:role/:page', (req, res) => {
   const isOwnerOrAdmin = r => r === 'admin' || r === 'owner';
   if (userRole !== targetRole && !(isOwnerOrAdmin(userRole) && isOwnerOrAdmin(targetRole))) {
     return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+  }
+  if (!isMaintenanceBypassRole(user) && isMaintenanceModeActive()) {
+    return res.status(503).set('Cache-Control', 'no-store').send(renderMaintenanceHtml(readDb('settings') || {}));
   }
   if (PANELS[targetRole]) {
     return sendInjectedHtml(res, PANELS[targetRole], req);
@@ -10043,6 +10164,14 @@ app.use('/api', (req, res, next) => {
   req.sessionUser = user;
   const role = normRole(user.role);
 
+  // 5c. Maintenance Mode gate: block Agent & Client API activity while allowing Owner/Admin full control
+  if (isMaintenanceModeActive() && !isMaintenanceBypassRole(role)) {
+    return res.status(503).json({
+      error: 'Platform is temporarily under Maintenance Mode. Please try again shortly.',
+      maintenance_mode: true
+    });
+  }
+
   // 6. Client: allow-list only
   if (role === 'client' && !ruleHit(CLIENT_ALLOW, p, method)) return res.status(403).json({ error: 'Forbidden for your role.' });
 
@@ -10168,6 +10297,14 @@ app.post('/api/auth/login', (req, res) => {
   if (passwordValid) {
     if (user.status === 'suspended' || user.status === 'inactive' || user.status === 'deactivated') {
       return res.status(403).json({ success: false, error: 'Account inactive or suspended', detail: 'Account inactive or suspended' });
+    }
+    if (isMaintenanceModeActive() && !isOwnerOrAdmin) {
+      return res.status(503).json({
+        success: false,
+        maintenance_mode: true,
+        error: 'Platform is currently under scheduled maintenance. Please check back shortly.',
+        detail: 'Maintenance Mode is active'
+      });
     }
 
     // ── TWO-FACTOR AUTHENTICATION (2FA) CHECK (3-Hour Trusted Device Window) ──
@@ -10867,6 +11004,7 @@ app.get('/api/auth/me', (req, res) => {
     alloc_total_limit: sessionUser.alloc_total_limit ?? null,
     theme_key: validUserThemeKey,
     theme_mode: (dbUser.theme_mode === 'dark' || dbUser.theme_mode === 'light' || dbUser.theme_mode === 'system') ? dbUser.theme_mode : '',
+    maintenance_mode: isMaintenanceModeActive(),
     whitenoise_access: wnAccess,
     app_links_access: appLinksAccess,
     live_access_enabled: liveAccessEnabled,
@@ -30277,6 +30415,7 @@ app.get('/api/settings', (req, res) => {
       global_min_payout_pkr: minPayoutPkr,
       payterms: masterPayterms,
       monthly_cycle: monthlyCycle,
+      maintenance_mode: Boolean(settings.maintenance_mode),
       session_timeout: (Number.isFinite(Number(settings.session_timeout)) && Number(settings.session_timeout) >= 5) ? Math.round(Number(settings.session_timeout)) : 60,
       live_access_agents_enabled: Boolean(settings.live_access_agents_enabled),
       live_access_clients_enabled: Boolean(settings.live_access_clients_enabled)
@@ -30384,9 +30523,40 @@ app.post('/api/settings', (req, res) => {
       label: String(mcRaw.label || '').trim() || `${sd} to ${ed}`
     };
   }
-  const updated = { ...settings, ...req.body };
+  const resetUserThemes = Boolean(req.body.reset_user_themes);
+  const bodyClean = { ...req.body };
+  delete bodyClean.reset_user_themes;
+  const updated = { ...settings, ...bodyClean };
   delete updated.theme_catalog;
   writeDb('settings', updated);
+  if (resetUserThemes) {
+    ['users', 'agents', 'clients'].forEach((tbl) => {
+      try {
+        const list = readDb(tbl);
+        if (!Array.isArray(list) || !list.length) return;
+        let dirty = false;
+        list.forEach((row) => {
+          if (row && (row.theme_key || row.theme_mode)) {
+            row.theme_key = '';
+            row.theme_mode = '';
+            dirty = true;
+          }
+        });
+        if (dirty) writeDb(tbl, list);
+      } catch (_) {}
+    });
+  } else if (bodyClean.default_theme_key !== undefined && sessionUser && sessionUser.username) {
+    try {
+      const foundOwner = findUserAnywhere(sessionUser.username);
+      if (foundOwner && foundOwner.user && (foundOwner.user.theme_key || bodyClean.theme_mode)) {
+        const patch = { theme_key: '' };
+        if (bodyClean.theme_mode === 'light' || bodyClean.theme_mode === 'dark') {
+          patch.theme_mode = bodyClean.theme_mode;
+        }
+        updateUserRecord(foundOwner.table, foundOwner.user.id, patch);
+      }
+    } catch (_) {}
+  }
   const liveMc = getMonthlyCycleConfig();
   const responseSettings = {
     ...updated,
@@ -30394,11 +30564,16 @@ app.post('/api/settings', (req, res) => {
     theme_catalog: getThemeCatalog(updated),
     default_theme_key: (updated.default_theme_key && getThemeCatalog(updated).some(t => t.key === updated.default_theme_key))
       ? updated.default_theme_key
-      : 'daylight_cobalt'
+      : 'cobalt_emerald',
+    maintenance_mode: Boolean(updated.maintenance_mode),
+    reset_user_themes: resetUserThemes
   };
-  broadcastWs({ type: 'brand_theme_updated', settings: responseSettings });
+  broadcastWs({ type: 'brand_theme_updated', settings: responseSettings, reset_user_themes: resetUserThemes });
   broadcastWs({ type: 'brand_updated', settings: responseSettings });
   broadcastWs({ type: 'settings_updated', settings: responseSettings });
+  if (bodyClean.maintenance_mode !== undefined) {
+    broadcastWs({ type: 'maintenance_mode_updated', maintenance_mode: Boolean(updated.maintenance_mode) });
+  }
   res.json(responseSettings);
 });
 
@@ -30567,9 +30742,10 @@ app.post('/api/settings/themes', (req, res) => {
     const themeCatalog = getThemeCatalog(settings);
     const defaultThemeKey = (settings.default_theme_key && themeCatalog.some(t => t.key === settings.default_theme_key))
       ? settings.default_theme_key
-      : 'daylight_cobalt';
+      : 'cobalt_emerald';
     const responseSettings = { ...settings, theme_catalog: themeCatalog, default_theme_key: defaultThemeKey };
     broadcastWs({ type: 'brand_theme_updated', settings: responseSettings });
+    broadcastWs({ type: 'settings_updated', settings: responseSettings });
     res.json({ success: true, theme: themeObj, settings: responseSettings });
   } catch (err) {
     console.error('Error in /api/settings/themes POST:', err);

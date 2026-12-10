@@ -17,11 +17,15 @@
       if (c) s = JSON.parse(c);
     }
     var ut = window.__USER_THEME__ || {};
+    var sessUser = window.__INITIAL_SESSION_USER__ || {};
+    var uName = String(sessUser.username || '').trim().toLowerCase();
+    var uRole = String(sessUser.role || 'owner').trim().toLowerCase();
+    var scopedKey = 'humex_theme_' + uRole + '_' + (uName || 'guest');
     var storedMode = '';
-    try { storedMode = String(localStorage.getItem('theme') || '').trim().toLowerCase(); } catch(_tErr) {}
+    try { storedMode = String(localStorage.getItem(scopedKey) || '').trim().toLowerCase(); } catch(_tErr) {}
     if (storedMode !== 'dark' && storedMode !== 'light') {
       try {
-        var ovRaw = localStorage.getItem('theme_manual_override');
+        var ovRaw = localStorage.getItem(scopedKey + '_manual');
         if (ovRaw) {
           var ov = JSON.parse(ovRaw);
           if (ov && (ov.mode === 'dark' || ov.mode === 'light')) storedMode = ov.mode;
@@ -39,9 +43,10 @@
     }
     if (!th && cat.length) th = cat[0];
     var userPrefMode = (ut.theme_mode === 'dark' || ut.theme_mode === 'light') ? ut.theme_mode : '';
+    var globalPrefMode = (s && (s.theme_mode === 'dark' || s.theme_mode === 'light')) ? s.theme_mode : '';
     var effectiveMode = (storedMode === 'dark' || storedMode === 'light')
       ? storedMode
-      : (userPrefMode || (th && th.structure_tone === 'dark' ? 'dark' : 'light'));
+      : (userPrefMode || globalPrefMode || (th && th.structure_tone === 'dark' ? 'dark' : 'light'));
     r.setAttribute('data-theme', effectiveMode);
     if (th) {
       r.setAttribute('data-chrome-tone', th.structure_tone || 'light');
@@ -50,7 +55,7 @@
   } catch(e) {}
 })();
 </script>
-<script src="/static/js/shared-brand-theme.js?v=20261208_v5"></script>
+<script src="/static/js/shared-brand-theme.js?v=20261209_v6"></script>
 <script src="/static/js/shared-auth-guard.js"></script>
 <script>
   if (window.HumexAuth) {
@@ -70,7 +75,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
 <link rel="stylesheet" href="/static/css/cropper.min.css" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="/static/css/humex-panel.css?v=20261208_v2">
+<link rel="stylesheet" href="/static/css/humex-panel.css?v=20261209_v3">
 <link rel="stylesheet" href="/static/css/humex-admin-skin.css">
 <link rel="stylesheet" href="/static/css/humex-telecom.css">
 </head>
@@ -128,7 +133,7 @@
 
 <script defer src="/static/js/shared-profile-security.js"></script>
 <script defer src="/static/js/cropper.min.js"></script>
-<script defer src="/static/js/owner-engine.js?v=20261207_v3"></script>
+<script defer src="/static/js/owner-engine.js?v=20261209_v4"></script>
 <script defer src="/static/js/owner-features.js"></script>
 <script defer src="/static/js/shared-ui-kit.js"></script>
 <script defer src="/static/js/shared-notifications.js?v=20261208_v4"></script>
@@ -136,7 +141,7 @@
 <script defer src="/static/js/owner-shell.js?v=20261207_v3"></script>
 <script defer src="/static/js/shared-login-modal.js"></script>
 <script defer src="/static/js/shared-url-router.js?v=20261207_v3"></script>
-<script defer src="/static/js/shared-i18n.js"></script>
+<script defer src="/static/js/shared-i18n.js?v=20261209_v2"></script>
 <script defer src="/static/js/shared-flash.js"></script>
 </body>
 </html>

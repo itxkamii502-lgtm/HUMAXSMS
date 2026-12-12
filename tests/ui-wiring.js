@@ -40,7 +40,7 @@ assertCheck('server.js CLIENT_ALLOW permits /api/payout-requests', serverCode.in
 
 // (a) agent.html loads agent-pages.js
 const agentHtml = fs.readFileSync(path.resolve('humex-sms/static/agent.html'), 'utf8');
-assertCheck('agent.html loads agent-pages.js', agentHtml.includes('src="/static/js/agent-pages.js"') || agentHtml.includes("src='/static/js/agent-pages.js'"));
+assertCheck('agent.html loads agent-pages.js', agentHtml.includes('/static/js/agent-pages.js'));
 
 // (b) agent-pages.js contains required action strings & API paths
 const speedAgentPages = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
@@ -240,12 +240,13 @@ assertCheck('owner-shell.js defines AGENTS, PLATFORM SETTINGS and MY PROFILE fol
 // Agent menu items specification (reorganized Agent ZY_AGENT_MENU)
 assertCheck('agent-shell.js contains Dashboard in Agent menu', speedAgentJs.includes("'dashboard'"));
 assertCheck('agent-shell.js removes CLI Search from Agent menu', speedAgentJs.includes('"CDR SMS"') && !speedAgentJs.includes("'access-search'"));
-assertCheck('agent-shell.js contains RANGES group in Agent menu with My Numbers, Ranges Add, Bulk Allocation, Blocked Numbers',
+assertCheck('agent-shell.js contains RANGES group with My Numbers, Ranges Add, Bulk Allocation and removes Blocked Numbers',
   speedAgentJs.includes('"RANGES"') &&
   speedAgentJs.includes("'sms-ranges'") &&
   speedAgentJs.includes("'my-sms-numbers'") &&
   speedAgentJs.includes("'bulk-add'") &&
-  speedAgentJs.includes("'blocked-numbers'")
+  !speedAgentJs.includes("'blocked-numbers'") &&
+  !speedAgentJs.includes("'Blocked Numbers'")
 );
 assertCheck('agent-shell.js removes SMS Test Panel from Agent menu', !speedAgentJs.includes("'smstest'") && !speedAgentJs.includes("'sms-test-panel'"));
 assertCheck('agent-shell.js contains CLIENT USERS group with Clients, Client Rate Set, Client Requests, Payment Tracker & Allocation History',
@@ -1532,7 +1533,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes('/api/agent/pkr-target') &&
     speedAgentPagesJs.includes('zyCrsSaveRow') &&
     speedAgentPagesJs.includes('zyCrsSaveAllModified') &&
-    speedAgentPagesJs.includes("'client-rate-set': pgClientRateSet")
+    speedAgentPagesJs.includes("'client-rate-set': () => pgClientRateSet")
   );
   assertCheck('Phase 2: agent-pages.js Allocate & Bulk Add support auto-inherited PKR rate with optional override',
     speedAgentPagesJs.includes('alloc-use-override') &&
@@ -1646,7 +1647,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     clientPaymentReqSlice.includes('zyAgtFilterClientPayouts') &&
     clientPaymentReqSlice.includes('zyAgtPrintClientPayoutReceipt') &&
     !clientPaymentReqSlice.includes("zyAgtFilterClientPayouts('all')") &&
-    speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('pending')")
+    speedAgentPagesJs.includes("'client-payment-requests': () => pgClientPaymentRequests('pending'")
   );
 
   assertCheck('Refinement 13c: Client, Agent & Owner Ranges Add use aligned columns, uniform pills, search bar (Owner keeps all 13 columns visible) and My Numbers Display Full/Local toggle across all panels',
@@ -1712,8 +1713,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedPanelCssV7.includes('body.zy-is-subpage #page-content')
   );
 
-  assertCheck('Whitenoise 14d: Agent UI wires permission-gated Excel CDR 2, Client whitenoise_access toggle & Monthly Cycle Settlement Box',
-    speedAgentJs.includes("['Whitenoise Reports', 'cdr2'") &&
+  assertCheck('Whitenoise 14d: Agent UI wires permission-gated Whitenoise workspace, Excel CDR 2, Client whitenoise_access toggle & Monthly Cycle Settlement Box',
+    speedAgentJs.includes("['Whitenoise', 'wn-workspace-enter'") &&
+    speedAgentJs.includes("['Whitenoise Reports (CDR 2)', 'wn-cdr'") &&
     !speedAgentJs.includes('CDR 2 (Whitenoise)') &&
     speedAgentJs.includes('zyRefreshWhitenoiseNav') &&
     speedAgentJs.includes('/api/auth/me') &&
@@ -1723,12 +1725,13 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes('nc-wn-access') &&
     speedAgentPagesJs.includes('ec-wn-access') &&
     speedAgentPagesJs.includes('Monthly (30/5) {W}') &&
-    speedAgentPagesJs.includes('Monthly Cycle (30/5) {W} Settlement Box') &&
-    speedAgentPagesJs.includes("'cdr2': pgCdr2")
+    speedAgentPagesJs.includes('Active Monthly Cycle') &&
+    speedAgentPagesJs.includes("'cdr2': pgAgentWnCdr")
   );
 
-  assertCheck('Whitenoise 14e: Client UI wires permission-gated Excel CDR 2 (PKR) & Monthly Cycle Settlement Box',
-    speedClientJs.includes("label: 'Whitenoise Reports', page: 'cdr2'") &&
+  assertCheck('Whitenoise 14e: Client UI wires permission-gated Whitenoise workspace, Excel CDR 2 (PKR) & Monthly Cycle Settlement Box',
+    speedClientJs.includes("{ label: 'Whitenoise', page: 'wn-workspace-enter'") &&
+    speedClientJs.includes("{ label: 'Whitenoise Reports (CDR 2)', page: 'wn-cdr'") &&
     !speedClientJs.includes('CDR 2 (Whitenoise)') &&
     speedClientJs.includes('zyRefreshWhitenoiseNav') &&
     speedClientJs.includes('/api/auth/me') &&
@@ -1738,7 +1741,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedClientPagesJs.includes('Monthly (30/5) {W}') &&
     speedClientPagesJs.includes('Monthly Target') &&
     speedClientPagesJs.includes('zyClientOpenWithdrawPicker') &&
-    speedClientPagesJs.includes("'cdr2': pgCdr2")
+    speedClientPagesJs.includes("'cdr2': pgClientWnCdr")
   );
 
   // 15. Whitenoise Excel-Only Daily Stats, Dry-Run Preview, Batch History & Date Ownership Engine
@@ -1825,9 +1828,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAdminJs.includes("label: 'Show Report', page: 'my-sms'") &&
     speedAdminJs.includes("label: 'Agent Requests', page: 'agent-requests'") &&
     speedAgentJs.includes("label: 'Client Rate Set', page: 'client-rate-set'") &&
-    speedAgentJs.includes('agentHasWn') &&
+    speedAgentJs.includes('ZY_WHITENOISE_ACCESS') &&
     speedClientJs.includes("label: 'Ranges Add', page: 'sms-overview'") &&
-    speedClientJs.includes('clientHasWn') &&
+    speedClientJs.includes('ZY_WHITENOISE_ACCESS') &&
     sharedKitJs.includes('zy-ud-qtile-${zyEsc(tone)}') &&
     speedAdminJs.includes('zy-sub-ic') &&
     speedAgentJs.includes('zy-sub-ic') &&
@@ -1880,13 +1883,13 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     serverJsSrc.includes('humex_2fa_trust')
   );
 
-  assertCheck('Audit 19b: Client sidebar order, Blocked Numbers snapshot, Agent My Clients tile & Dashboard Live Access + Latest 10 App Links',
+  assertCheck('Audit 19b: Client sidebar order, no Blocked Numbers snapshot, Agent My Clients tile & Dashboard Live Access + Latest 10 App Links',
     speedClientJs.indexOf("page: 'dashboard'") < speedClientJs.indexOf("page: 'sms-overview'") &&
     speedClientJs.indexOf("page: 'sms-overview'") < speedClientJs.indexOf("page: 'my-numbers'") &&
     speedClientJs.indexOf("page: 'my-numbers'") < speedClientJs.indexOf("page: 'my-sms'") &&
-    speedClientJs.indexOf("page: 'my-sms'") < speedClientJs.indexOf("page: 'cdr2'") &&
-    speedClientJs.indexOf("page: 'cdr2'") < speedClientJs.indexOf("page: 'live-chat'") &&
-    speedClientJs.includes("label: 'Blocked Numbers'") &&
+    speedClientJs.indexOf("page: 'my-sms'") < speedClientJs.indexOf("page: 'live-chat'") &&
+    speedClientJs.includes("page: 'wn-cdr'") &&
+    !speedClientJs.includes("label: 'Blocked Numbers'") &&
     speedAgentJs.includes("label: 'My Clients', page: 'my-clients'") &&
     sharedKitJs.includes('zy-ud-live-access-wrap') &&
     sharedKitJs.includes('zy-ud-applinks-list')
@@ -2051,13 +2054,14 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     !clientPaymentsSlice.includes('Completed 30-Day Whitenoise Cycles') &&
     clientPaymentsSlice.includes('zyClientRequestPayoutModal')
   );
-  assertCheck('Whitenoise 24b: Client & Agent Monthly payment cards, withdraw pickers, and Agent dashboard snapshot strictly honor whitenoise_access',
+  assertCheck('Whitenoise 24b: Client & Agent Monthly payment cards, withdraw pickers, and workspace isolation strictly honor whitenoise_access',
     clientPaymentsSlice.includes('hasWnAccess') &&
     clientPaymentsSlice.includes('monthlyTargetCardHtml') &&
     clientPagesJsSrc.includes('monthlyWithdrawCard') &&
     agentPagesJsSrc.includes("typeof payInfo.whitenoise_access === 'boolean'") &&
     !agentPagesJsSrc.includes('Number(mw.earned_usd || 0) > 0') &&
-    speedAgentJs.includes("agentHasWn\n            ? { label: 'Monthly {W} (30d)'") &&
+    speedAgentJs.includes('ZY_AGENT_WN_MENU') &&
+    speedClientJs.includes('ZY_CLIENT_WN_MENU') &&
     brandThemeJs.includes("'payout-requests', 'my-balance', 'payment-requests'")
   );
 
@@ -2181,6 +2185,61 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     liveChatJs.includes('canLongPressCopyDeleted') &&
     panelCssSrc.includes('.zy-chat-react-copy') &&
     panelCssSrc.includes('.zy-chat-msg-row.is-copied-flash')
+  );
+
+  // 29. Owner-Only Blocked Numbers & Lamix Blocked Withdrawal
+  assertCheck('Blocked 29a: server.js withdraws blocked & Lamix-blocked numbers from Agent/Client pools and restricts /api/numbers/blocked to Owner',
+    serverJsSrc.includes('function isBlockedNumberRecord(n)') &&
+    serverJsSrc.includes('function withdrawNumberOnBlock(n)') &&
+    serverJsSrc.includes('existingNum.lamix_blocked = true;') &&
+    serverJsSrc.includes("{ p: /^\\/numbers\\/blocked(\\/.*)?$/, roles: ['owner'] }") &&
+    serverJsSrc.includes('!isBlockedNumberRecord(n)')
+  );
+  assertCheck('Blocked 29b: Agent and Client UIs remove Blocked Numbers views while Owner Blocked Numbers renders Lamix Blocked badge',
+    !speedAgentJs.includes("'blocked-numbers'") &&
+    !speedAgentPagesJs.includes('async function pgBlockedNumbers') &&
+    !speedClientJs.includes('/api/numbers/blocked') &&
+    ownerEngineJs.includes('Lamix Blocked') &&
+    ownerEngineJs.includes('renderBlockedNumbers')
+  );
+  // 30. Dedicated Same-Tab Whitenoise Workspace (Owner, Agent & Client)
+  assertCheck('Workspace 30a: server.js defines /api/whitenoise/dashboard-summary without today_sms and enforces workspace isolation',
+    serverJsSrc.includes("app.get('/api/whitenoise/dashboard-summary'") &&
+    serverJsSrc.includes('function isWhitenoiseRecord(') &&
+    serverJsSrc.includes('function resolveReqWorkspaceScope(') &&
+    serverJsSrc.includes('yesterday_sms:') &&
+    serverJsSrc.includes('last_7_days_sms:') &&
+    serverJsSrc.includes('last_30_days_sms:') &&
+    serverJsSrc.includes('yearly_sms:')
+  );
+  assertCheck('Workspace 30b: shared-url-router.js defines ZyWorkspace and canonical wn-* routes for Owner, Agent, and Client',
+    sharedRouterJs.includes('window.ZyWorkspace =') &&
+    sharedRouterJs.includes("'wn-dashboard': 'WhitenoiseDashboard'") &&
+    sharedRouterJs.includes("'wn-cdr': 'WhitenoiseCDR'") &&
+    sharedRouterJs.includes("'wn-ranges': 'WhitenoiseRanges'") &&
+    sharedRouterJs.includes("'wn-numbers': 'WhitenoiseNumbers'")
+  );
+  const wnDashSlice = sharedKitJs.slice(
+    sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard'),
+    sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard') + 5200
+  );
+  assertCheck('Workspace 30c: shared-ui-kit.js zyRenderWhitenoiseDashboard displays strictly Yesterday, Last 7 Days, 30 Days & Yearly SMS (NO Today SMS)',
+    wnDashSlice.includes('Yesterday SMS') &&
+    wnDashSlice.includes('Last 7 Days SMS') &&
+    wnDashSlice.includes('30 Days SMS') &&
+    wnDashSlice.includes('Yearly SMS') &&
+    !wnDashSlice.includes('Today SMS')
+  );
+  assertCheck('Workspace 30d: Owner, Agent, and Client wire My Profile -> Whitenoise switch, Switch to Main Panel, and Live Chat preservation',
+    speedAdminJs.includes('ZY_ADMIN_WN_MENU') &&
+    speedAdminJs.includes("'ws-switch-main'") &&
+    speedAgentJs.includes('ZY_AGENT_WN_MENU') &&
+    speedAgentJs.includes("'ws-switch-main'") &&
+    speedClientJs.includes('ZY_CLIENT_WN_MENU') &&
+    speedClientJs.includes("'ws-switch-main'") &&
+    ownerEngineJs.includes('renderOwnerWnDashboard') &&
+    agentPagesJsSrc.includes('pgAgentWnDashboard') &&
+    clientPagesJsSrc.includes('pgClientWnDashboard')
   );
 })();
 

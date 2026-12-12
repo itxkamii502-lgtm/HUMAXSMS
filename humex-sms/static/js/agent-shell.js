@@ -28,11 +28,9 @@ const ZY_AGENT_MENU = [
       ['My Numbers', 'my-sms-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Bulk Allocation', 'bulk-add', 'fa-cloud-arrow-up'],
-      ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
   ] },
   { t: "CDR SMS", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'detailed-sms', 'fa-comment-sms'],
-      ['Whitenoise Reports', 'cdr2', 'fa-tower-cell'],
   ] },
   { t: "CLIENT USERS", i: 'fa-users', c: '#0284c7', items: [
       ['Clients', 'my-clients', 'fa-users'],
@@ -45,8 +43,53 @@ const ZY_AGENT_MENU = [
   ] },
   { t: "MY PROFILE", i: 'fa-user-shield', c: '#4f46e5', items: [
       ['My Profile', 'my-profile', 'fa-user'],
+      ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
       ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
+      ['Statements', 'usd-statements', 'fa-file-invoice-dollar'],
+      ['Notifications', 'notifications', 'fa-bell'],
+  ] }
+];
+
+const ZY_AGENT_WN_MENU = [
+  { t: null, c: '#2563eb', items: [
+      ['Switch to Main Panel (HUMAX)', 'ws-switch-main', 'fa-arrow-left', true],
+  ] },
+  { t: null, c: '#0d9488', items: [
+      ['WN Dashboard', 'wn-dashboard', 'fa-tower-cell'],
+  ] },
+  { t: null, c: '#f59e0b', items: [
+      ['Notifications', 'notifications', 'fa-bell'],
+  ] },
+  { t: null, c: '#0284c7', items: [
+      ['Apps Links', 'app-links', 'fa-link'],
+  ] },
+  { t: null, c: '#7c3aed', items: [
+      ['Apps Method', 'method-vault', 'fa-film'],
+  ] },
+  { t: null, c: '#10b981', items: [
+      ['Live Access', 'live-access', 'fa-tower-broadcast'],
+  ] },
+  { t: "WHITENOISE RANGES", i: 'fa-sim-card', c: '#0d9488', items: [
+      ['My WN Numbers', 'wn-numbers', 'fa-mobile-screen'],
+      ['WN Ranges Add', 'wn-ranges', 'fa-table-list'],
+      ['WN Bulk Allocation', 'wn-bulk-add', 'fa-cloud-arrow-up'],
+  ] },
+  { t: "WHITENOISE CDR", i: 'fa-chart-line', c: '#059669', items: [
+      ['Whitenoise Reports (CDR 2)', 'wn-cdr', 'fa-tower-cell'],
+  ] },
+  { t: "CLIENT USERS", i: 'fa-users', c: '#0284c7', items: [
+      ['Clients', 'my-clients', 'fa-users'],
+      ['WN Client Rate Set', 'wn-client-rate-set', 'fa-tags'],
+      ['WN Number & Return Requests', 'wn-client-requests', 'fa-sim-card'],
+      ['Client WN Payments', 'wn-client-payments', 'fa-money-bill-transfer'],
+      ['Client WN Tracker', 'wn-client-tracker', 'fa-bullseye'],
+      ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
+  ] },
+  { t: "MY PROFILE", i: 'fa-user-shield', c: '#4f46e5', items: [
+      ['My Profile', 'my-profile', 'fa-user'],
+      ['My WN Payments', 'wn-payments', 'fa-hand-holding-dollar'],
+      ['WN Credit Notes', 'wn-credit-notes', 'fa-receipt'],
       ['Statements', 'usd-statements', 'fa-file-invoice-dollar'],
       ['Notifications', 'notifications', 'fa-bell'],
   ] }
@@ -64,7 +107,6 @@ const ZY_LABELS = {
   'client-rate-set': 'Client Rate Set',
   'my-sms-numbers': 'My Numbers',
   'bulk-add': 'Bulk Allocation',
-  'blocked-numbers': 'Blocked Numbers',
   'client-requests': 'Client Number Requests',
   'client-payment-requests': 'Client Payment Requests',
   'client-payment-tracker': 'Client Payment Tracker',
@@ -86,7 +128,20 @@ const ZY_LABELS = {
   'my-profile': 'My Profile',
   'profile-security': 'My Profile',
   '2fa': 'My Profile',
-  'audit-logs': 'My Profile'
+  'audit-logs': 'My Profile',
+  'wn-dashboard': 'Whitenoise Dashboard',
+  'wn-cdr': 'Whitenoise Reports (CDR 2)',
+  'wn-ranges': 'WN Ranges Add',
+  'wn-numbers': 'My WN Numbers',
+  'wn-bulk-add': 'WN Bulk Allocation',
+  'wn-client-rate-set': 'WN Client Rate Set',
+  'wn-client-requests': 'WN Number & Return Requests',
+  'wn-payments': 'My WN Payments',
+  'wn-client-payments': 'Client WN Payments',
+  'wn-client-tracker': 'Client WN Tracker',
+  'wn-credit-notes': 'WN Credit Notes',
+  'wn-workspace-enter': 'Whitenoise',
+  'ws-switch-main': 'Switch to Main Panel (HUMAX)'
 };
 window.ZY_LABELS = ZY_LABELS;
 
@@ -95,7 +150,7 @@ const AGENT_ROUTE_PARENT = {
   'sms-ratecard': 'sms-ranges',
   'assign-to-client': 'my-sms-numbers',
   'transfer-history': 'my-sms-numbers',
-  'cdr2': 'detailed-sms',
+  'cdr2': 'wn-cdr',
   'news-clients': 'notifications',
   'bank-accounts': 'payment-requests',
   'eur-statements': 'usd-statements',
@@ -119,14 +174,20 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
     logo.style.cursor = 'default';
   }
 
-  const side = document.getElementById('zy-sidenav');
-  if (side) {
-    side.innerHTML = ZY_AGENT_MENU.map((g, gi) => {
+  window.zyRebuildSidebarMenu = function () {
+    const side = document.getElementById('zy-sidenav');
+    if (!side) return;
+    const isWn = Boolean(window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
+    const activeMenu = isWn ? ZY_AGENT_WN_MENU : ZY_AGENT_MENU;
+    side.innerHTML = activeMenu.map((g, gi) => {
       if (!g.t) {
-        return g.items.map(([label, page, icon]) => {
-          const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
+        return g.items.map(([label, page, icon, isSwitchBtn]) => {
+          const href = page === 'ws-switch-main'
+            ? '/ints/agent/SMSDashboard'
+            : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`);
           const hideDef = (page === 'live-access' || page === 'method-vault' || page === 'app-links');
-          return `<a class="zy-snav nav-item${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
+          const extraCls = isSwitchBtn ? ' zy-ws-switch-nav' : '';
+          return `<a class="zy-snav nav-item${extraCls}${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
                 ${hideDef ? 'hidden style="display:none !important;"' : ''}
                 onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
              <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}"></i></span><span class="zy-snav-txt">${label}</span>
@@ -135,8 +196,10 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
         }).join('');
       }
       const subItems = g.items.map(([label, page, icon]) => {
-        const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`;
-        const hideSub = (page === 'cdr2');
+        const href = page === 'wn-workspace-enter'
+          ? '/ints/agent/WhitenoiseDashboard'
+          : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`);
+        const hideSub = (page === 'cdr2' || page === 'wn-workspace-enter');
         const subId = (page === 'notifications') ? 'nav-notifications-profile' : `nav-${page}`;
         return `<a class="zy-ssub-item${hideSub ? ' zy-nav-hidden' : ''}" id="${subId}" data-page="${page}" href="${href}"
               ${hideSub ? 'hidden style="display:none !important;"' : ''}
@@ -152,7 +215,22 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
               </div>
               <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
     }).join('');
-  }
+
+    const sub = document.getElementById('agent-name-sub');
+    if (sub) sub.textContent = isWn ? 'Whitenoise Workspace' : 'Agent Panel';
+
+    _zySetNavVisible(document.getElementById('nav-wn-workspace-enter'), Boolean(window.ZY_WHITENOISE_ACCESS));
+    _zySetNavVisible(document.getElementById('nav-app-links'), Boolean(window.ZY_APP_LINKS_ACCESS));
+    _zySetNavVisible(document.getElementById('nav-method-vault'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
+    _zySetNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
+
+    const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
+    if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(AGENT_ROUTE_PARENT[curPage] || curPage);
+    if (window.HumexI18n && typeof window.HumexI18n.applyTranslations === 'function') {
+      try { window.HumexI18n.applyTranslations(); } catch (_) {}
+    }
+  };
+  window.zyRebuildSidebarMenu();
 
   const foot = document.querySelector('.zy-side-foot');
   if (foot) {
@@ -179,12 +257,12 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
     const el = document.getElementById(id); if (el) el.textContent = u;
   });
   const sub = document.getElementById('agent-name-sub');
-  if (sub) sub.textContent = 'Agent Panel';
+  if (sub) sub.textContent = (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise()) ? 'Whitenoise Workspace' : 'Agent Panel';
 
   // Sync active accordion group on initial load
   setTimeout(() => {
     const initPage = sessionStorage.getItem('agent_current_page') || 'dashboard';
-    if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(initPage);
+    if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(AGENT_ROUTE_PARENT[initPage] || initPage);
   }, 100);
 })();
 
@@ -194,6 +272,9 @@ window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
 window._zyAuthMeLoaded = false;
+window.zyOnWorkspaceChange = function () {
+  if (typeof window.zyRebuildSidebarMenu === 'function') window.zyRebuildSidebarMenu();
+};
 function _zySetNavVisible(el, visible) {
   if (!el) return;
   const show = Boolean(visible);
@@ -213,6 +294,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
   window._zyAuthMeLoaded = true;
   const allowed = Boolean(me && me.whitenoise_access);
   window.ZY_WHITENOISE_ACCESS = allowed;
+  _zySetNavVisible(document.getElementById('nav-wn-workspace-enter'), allowed);
   _zySetNavVisible(document.getElementById('nav-cdr2'), allowed);
   const appAllowed = Boolean(me && me.app_links_access);
   window.ZY_APP_LINKS_ACCESS = appAllowed;
@@ -227,8 +309,16 @@ window.zyRefreshWhitenoiseNav = function(me) {
     window.zySyncLiveAccessNav(me.live_access_enabled);
   }
   const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || '').toLowerCase();
+  if ((curPage === 'cdr2' || curPage.startsWith('wn-')) && !allowed) {
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('main', 'dashboard');
+    } else {
+      try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+    }
+    return;
+  }
   if (
-    (curPage === 'cdr2' && !allowed) ||
     (curPage === 'app-links' && !appAllowed) ||
     (curPage === 'method-vault' && !mvAllowed) ||
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
@@ -263,15 +353,27 @@ if (typeof apiFetch === 'function') {
 
 const _zyPrevLoad = loadPage;
 loadPage = function (page) {
+  if (page === 'wn-workspace-enter') {
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+    }
+    return;
+  }
+  if (page === 'ws-switch-main') {
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('main', 'dashboard');
+    }
+    return;
+  }
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = ZY_LABELS[page] || page;
-  if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(page);
+  if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(AGENT_ROUTE_PARENT[page] || page);
   if (window.zyCloseSidebar) window.zyCloseSidebar();
   window.scrollTo({ top: 0 });
 };
 
-/* ═══ DASHBOARD (agent layout V4) ══════════════════════════ */
+/* ═══ DASHBOARD (agent layout V4 — Main API Mode) ══════════ */
 pgDashboard = async function () {
   const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
@@ -283,25 +385,23 @@ pgDashboard = async function () {
     window._zyAgentBootMePromise = null;
     const [clients, daily, periodStats, numbersRes, rangesRes, appLinksRes, earnRes, clientRatesRes, meRes] = await Promise.all([
       apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=200`).catch(() => ({ data: [] })),
-      apiFetch(`/api/sms/daily-stats?agent_id=${AGENT_ID}`),
-      apiFetch(`/api/sms/period-stats?agent_id=${AGENT_ID}`).catch(() => null),
-      apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&limit=1` : '/api/numbers?limit=1').catch(() => ({ total: 0, data: [] })),
-      apiFetch('/api/numbers/sms-ranges').catch(() => []),
+      apiFetch(`/api/sms/daily-stats?agent_id=${AGENT_ID}&workspace=main`),
+      apiFetch(`/api/sms/period-stats?agent_id=${AGENT_ID}&workspace=main`).catch(() => null),
+      apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&workspace=main&limit=1` : '/api/numbers?workspace=main&limit=1').catch(() => ({ total: 0, data: [] })),
+      apiFetch('/api/numbers/sms-ranges?workspace=main').catch(() => []),
       apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] })),
-      apiFetch(`/api/agent/${AGENT_ID}/earnings`).catch(() => null),
-      apiFetch('/api/agent/client-rates', { silent: true }).catch(() => null),
+      apiFetch(`/api/agent/${AGENT_ID}/earnings?workspace=main`).catch(() => null),
+      apiFetch('/api/agent/client-rates?workspace=main', { silent: true }).catch(() => null),
       mePromise
     ]);
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);
     }
     if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
-    const agentHasWn = Boolean((meRes && meRes.whitenoise_access) || window.ZY_WHITENOISE_ACCESS);
     const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
 
     const d = daily || {};
     const p = periodStats || {};
-    const earn = earnRes || {};
     const clientList = Array.isArray(clients) ? clients : ((clients && clients.data) || []);
     const numberCount = (numbersRes && typeof numbersRes.total === 'number')
       ? numbersRes.total
@@ -318,34 +418,28 @@ pgDashboard = async function () {
           return `${days[dt.getUTCDay()]} ${dt.getUTCDate()}`;
         });
 
-    const apiTodaySms = Number(p.api_today != null ? p.api_today : (d.today || 0));
-    const apiYestSms = Number(p.api_yesterday != null ? p.api_yesterday : (d.yesterday || 0));
-    const wnTodaySms = Number(p.whitenoise_today || 0);
-    const wnLast30Val = Number(p.whitenoise_last_30_days || 0);
-    const totalTodaySms = Number(p.today != null ? p.today : (apiTodaySms + wnTodaySms));
+    const apiTodaySms = Number(p.api_today != null ? p.api_today : (p.today != null ? p.today : (d.today || 0)));
+    const apiYestSms = Number(p.api_yesterday != null ? p.api_yesterday : (p.yesterday != null ? p.yesterday : (d.yesterday || 0)));
     const yestSmsVal = Number(p.yesterday != null ? p.yesterday : (d.yesterday || 0));
     const last7Val = Number(p.last_7_days != null ? p.last_7_days : weeklyTraffic.reduce((a, b) => a + (Number(b) || 0), 0));
     const last30Val = Number(p.last_30_days != null ? p.last_30_days : (d.this_month || 0));
     const yearSmsVal = Number(p.year != null ? p.year : (d.this_year || 0));
 
     const rawRanges = Array.isArray(rangesRes) ? rangesRes : ((rangesRes && rangesRes.data) || []);
-    const sortedRanges = rawRanges.slice().sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const sortedRanges = rawRanges
+      .filter(r => !(r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'))
+      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
     const latestRanges = sortedRanges.slice(0, 5).map(r => {
       const pts = r.payterms || {};
       const wkRate = pts['Weekly'] !== undefined ? pts['Weekly'] : (pts['7/3'] !== undefined ? pts['7/3'] : (r.weekly_rate ?? r.agent_rate ?? r.rate ?? r.payout ?? 0.01));
       const curr = r.currency === 'EUR' ? '€' : (r.currency === 'GBP' ? '£' : '$');
       const rawDate = r.created_at || r.created || r.date_added || r.date || '';
       const dateAdded = rawDate ? String(rawDate).replace('T', ' ').slice(0, 10) : 'Active';
-      const isWn = Boolean(
-        r.is_whitenoise ||
-        String(r.provider || '').toLowerCase().includes('whitenoise') ||
-        String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'
-      );
       return {
         name: r.range_name || r.name || r.country || '—',
         rateFormatted: `${curr}${typeof zyFmtMoney === 'function' ? zyFmtMoney(wkRate, 4) : Number(wkRate).toFixed(4)}`,
         dateAdded,
-        isWn
+        isWn: false
       };
     });
 
@@ -381,9 +475,7 @@ pgDashboard = async function () {
           { label: 'My Clients', page: 'my-clients', icon: 'fa-users', tone: 'green' },
           { label: 'Client Rate Set', page: 'client-rate-set', icon: 'fa-tags', tone: 'blue' },
           { label: 'Show Report', page: 'detailed-sms', icon: 'fa-comment-sms', tone: 'green' },
-          agentHasWn
-            ? { label: 'Whitenoise Reports', page: 'cdr2', icon: 'fa-tower-cell', tone: 'blue' }
-            : { label: 'Live Chat', page: 'live-chat', icon: 'fa-comments', tone: 'blue' },
+          { label: 'Bulk Allocation', page: 'bulk-add', icon: 'fa-cloud-arrow-up', tone: 'blue' },
           { label: 'Client Payouts', page: 'client-payment-requests', icon: 'fa-money-bill-transfer', tone: 'green' }
         ],
         volumes: [
@@ -396,9 +488,7 @@ pgDashboard = async function () {
         summaryRows: [
           { label: 'My Clients', value: clientList.length.toLocaleString(), icon: 'fa-users', page: 'my-clients' },
           { label: 'My Numbers', value: numberCount.toLocaleString(), icon: 'fa-mobile-screen', page: 'my-sms-numbers' },
-          agentHasWn
-            ? { label: 'Monthly {W} (30d)', value: wnLast30Val.toLocaleString(), icon: 'fa-tower-cell', page: 'cdr2' }
-            : { label: 'Yesterday SMS', value: yestSmsVal.toLocaleString(), icon: 'fa-chart-line', page: 'detailed-sms' },
+          { label: 'Yesterday SMS', value: yestSmsVal.toLocaleString(), icon: 'fa-chart-line', page: 'detailed-sms' },
           { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-comment-sms', page: 'detailed-sms' }
         ],
         latestRanges,

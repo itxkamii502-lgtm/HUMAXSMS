@@ -24,14 +24,12 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "SMS STATS", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'my-sms', 'fa-comment-sms'],
-      ['Whitenoise Reports', 'cdr2', 'fa-tower-cell'],
       ['Analytics & Reports', 'sms-analytics', 'fa-chart-pie'],
   ] },
   { t: "PROVIDERS", i: 'fa-plug', c: '#0284c7', items: [
       ['CR API Panels', 'cr-api-panels', 'fa-link'],
       ['Lamix REST API', 'lamix-panels', 'fa-bolt'],
       ['Web Scraping Panels', 'login-panels', 'fa-globe'],
-      ['Whitenoise Excel Reports', 'whitenoise-panels', 'fa-file-excel'],
   ] },
   { t: null, c: '#0284c7', items: [
       ['Apps Links', 'app-links', 'fa-link'],
@@ -63,10 +61,45 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
       ['My Profile', 'my-profile', 'fa-user'],
+      ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
       ['Communication Hub', 'announcements', 'fa-bullhorn'],
       ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
       ['Security & Firewall', 'firewall-dashboard', 'fa-shield-halved'],
       ['Audit Logs', 'audit-logs', 'fa-clipboard-list'],
+      ['Notifications', 'notifications', 'fa-bell'],
+  ] }
+];
+
+const ZY_ADMIN_WN_MENU = [
+  { t: null, c: '#0ea5e9', items: [
+      ['Switch to Main Panel (HUMAX)', 'ws-switch-main', 'fa-arrow-left'],
+  ] },
+  { t: null, c: '#4f46e5', items: [
+      ['WN Dashboard', 'wn-dashboard', 'fa-tower-cell'],
+  ] },
+  { t: null, c: '#10b981', items: [
+      ['Live Chat', 'live-chat', 'fa-comments'],
+  ] },
+  { t: "WHITENOISE EXCEL & CDR", i: 'fa-file-excel', c: '#059669', items: [
+      ['Excel Panels & Cycle', 'wn-panels', 'fa-file-excel'],
+      ['CDR 2 (Daily Stats)', 'wn-cdr', 'fa-tower-cell'],
+  ] },
+  { t: "WHITENOISE RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
+      ['WN Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
+      ['WN Ranges Add', 'wn-ranges', 'fa-table-list'],
+      ['WN Bulk Allocation', 'wn-bulk-allocation', 'fa-diagram-project'],
+      ['WN Blocked Numbers', 'wn-blocked-numbers', 'fa-ban'],
+  ] },
+  { t: "AGENTS & PAYOUTS", i: 'fa-wallet', c: '#16a34a', items: [
+      ['WN Agents List', 'wn-agents', 'fa-user-tie'],
+      ['WN Number Requests', 'wn-agent-requests', 'fa-sim-card'],
+      ['Agent WN Payouts {W}', 'wn-payout-requests', 'fa-hand-holding-dollar'],
+      ['WN Account Balances', 'wn-account-balances', 'fa-coins'],
+      ['WN Credit Notes', 'wn-credit-notes', 'fa-receipt'],
+      ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
+  ] },
+  { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
+      ['My Profile', 'my-profile', 'fa-user'],
       ['Notifications', 'notifications', 'fa-bell'],
   ] }
 ];
@@ -121,32 +154,27 @@ if (typeof window.Chart === 'undefined') {
   window.Chart.register = function () {};
 }
 
-/* ── build the shell from the menu model ───────────────────── */
-(function zyBuildAdminShell() {
-  const logo = document.getElementById('zy-logo');
-  if (logo) {
-    const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
-    const logoUrl = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.logo_url) || '/static/img/humex-sms-logo.png';
-    logo.innerHTML = `<span class="zy-panel-badge"><img class="zy-badge-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none';"> <span class="zy-badge-name">${siteName}</span></span>`;
-    logo.onclick = null;
-    logo.style.cursor = 'default';
-  }
-
-  const side = document.getElementById('zy-sidenav');
-  if (side) {
-    side.classList.add('zy-sidenav-owner');
-    side.innerHTML = ZY_ADMIN_MENU.map((g, gi) => {
+function zyRenderOwnerMenuHtml(menuDef) {
+  return (menuDef || []).map((g, gi) => {
     if (!g.t) {
       return g.items.map(([label, page, icon]) => {
-        const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`;
-        return `<a class="zy-snav nav-item" id="nav-${page}" data-page="${page}" href="${href}"
+        const isSwitchMain = page === 'ws-switch-main';
+        const isWnEnter = page === 'wn-workspace-enter';
+        const href = (isSwitchMain || isWnEnter)
+          ? `/ints/owner/${isSwitchMain ? 'dashboard' : 'wn-dashboard'}`
+          : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
+        const extraCls = isSwitchMain ? ' zy-ws-return-btn' : '';
+        return `<a class="zy-snav nav-item${extraCls}" id="nav-${page}" data-page="${page}" href="${href}"
                      onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
            <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}"></i></span><span class="zy-snav-txt">${label}</span>
            <i class="fas fa-chevron-right zy-caret zy-caret-sm"></i></a>`;
       }).join('');
     }
     const subItems = g.items.map(([label, page, icon]) => {
-      const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`;
+      const isWnEnter = page === 'wn-workspace-enter';
+      const href = isWnEnter
+        ? '/ints/owner/wn-dashboard'
+        : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
       return `<a class="zy-ssub-item" id="nav-${page}" data-page="${page}" href="${href}"
             onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
          <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>
@@ -159,7 +187,39 @@ if (typeof window.Chart === 'undefined') {
               <i class="fas fa-chevron-down zy-caret"></i></div>
             <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
   }).join('');
+}
+
+window.zyRebuildSidebarMenu = function (ws) {
+  const activeWs = ws || (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
+  const isWn = activeWs === 'whitenoise';
+  const side = document.getElementById('zy-sidenav');
+  if (!side) return;
+  side.classList.add('zy-sidenav-owner');
+  side.classList.toggle('zy-ws-sidebar-wn', isWn);
+  side.innerHTML = zyRenderOwnerMenuHtml(isWn ? ZY_ADMIN_WN_MENU : ZY_ADMIN_MENU);
+  const roleEl = document.getElementById('brand-role');
+  if (roleEl) roleEl.textContent = isWn ? 'Owner · Whitenoise' : 'Owner Panel';
+};
+
+window.zyOnWorkspaceChange = function (ws) {
+  window.zyRebuildSidebarMenu(ws);
+};
+
+/* ── build the shell from the menu model ───────────────────── */
+(function zyBuildAdminShell() {
+  const logo = document.getElementById('zy-logo');
+  if (logo) {
+    const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
+    const logoUrl = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.logo_url) || '/static/img/humex-sms-logo.png';
+    logo.innerHTML = `<span class="zy-panel-badge"><img class="zy-badge-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none';"> <span class="zy-badge-name">${siteName}</span></span>`;
+    logo.onclick = null;
+    logo.style.cursor = 'default';
   }
+
+  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.sync === 'function'
+    ? window.ZyWorkspace.sync(location.pathname)
+    : 'main';
+  window.zyRebuildSidebarMenu(initWs);
 
   const foot = document.querySelector('.zy-side-foot');
   if (foot) {
@@ -187,7 +247,7 @@ if (typeof window.Chart === 'undefined') {
   const sideUserEl = document.getElementById('panel-username-side');
   if (sideUserEl) sideUserEl.textContent = u;
   const roleEl = document.getElementById('brand-role');
-  if (roleEl) roleEl.textContent = 'Owner Panel';
+  if (roleEl) roleEl.textContent = initWs === 'whitenoise' ? 'Owner · Whitenoise' : 'Owner Panel';
 
   if (typeof apiFetch === 'function') {
     apiFetch('/api/auth/me', { silent: true })
@@ -241,6 +301,9 @@ const OWNER_ROUTE_PARENT = {
   'profile': 'my-profile',
   'profile-security': 'my-profile',
   '2fa': 'my-profile',
+  'wn-workspace-enter': 'my-profile',
+  'cdr2': 'wn-cdr',
+  'whitenoise-panels': 'wn-panels',
   'support-tickets': 'announcements'
 };
 window.OWNER_ROUTE_PARENT = OWNER_ROUTE_PARENT;
@@ -262,13 +325,13 @@ const ZY_ADMIN_LABELS = {
   'blacklist-management': 'Blacklist Management',
   'number-transfers-log': 'Transfer Log',
   'my-sms': 'Show Report',
-  'cdr2': 'Whitenoise Reports',
+  'cdr2': 'CDR 2 (Daily Stats)',
   'profit-stats': 'Profit Stats',
   'business-reports': 'Business Reports',
   'login-panels': 'Web Scraping Panels',
   'cr-api-panels': 'CR API Panels',
   'lamix-panels': 'Lamix REST API',
-  'whitenoise-panels': 'Whitenoise Excel Reports',
+  'whitenoise-panels': 'Excel Panels & Cycle',
   'number-requests': 'Number Requests',
   'my-payouts': 'My Payouts',
   'account-balances': 'Account Balances',
@@ -304,6 +367,7 @@ const ZY_ADMIN_LABELS = {
   'support-tickets': 'Support Tickets'
 };
 ZY_ADMIN_MENU.forEach(g => g.items.forEach(([label, page]) => { ZY_ADMIN_LABELS[page] = label; }));
+ZY_ADMIN_WN_MENU.forEach(g => g.items.forEach(([label, page]) => { ZY_ADMIN_LABELS[page] = label; }));
 window.ZY_ADMIN_LABELS = ZY_ADMIN_LABELS;
 
 if (typeof window.zySyncAccordionActive === 'function') {
@@ -315,6 +379,17 @@ if (typeof window.zySyncAccordionActive === 'function') {
 
 const _zyPrevLoad = loadPage;
 loadPage = function (page) {
+  if (page === 'wn-workspace-enter') {
+    if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise');
+    return loadPage('wn-dashboard');
+  }
+  if (page === 'ws-switch-main') {
+    if (window.ZyWorkspace) window.ZyWorkspace.set('main');
+    return loadPage('dashboard');
+  }
+  if (window.ZyWorkspace && typeof window.ZyWorkspace.sync === 'function') {
+    window.ZyWorkspace.sync(page);
+  }
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = ZY_ADMIN_LABELS[page] || bc.textContent || page;
@@ -338,10 +413,10 @@ renderDashboard = async function () {
   }
   try {
     const [stats, daily, periodStats, ranges, agents, appLinksRes] = await Promise.all([
-      apiFetch('/api/dashboard/stats'),
-      apiFetch('/api/sms/daily-stats'),
-      apiFetch('/api/sms/period-stats').catch(() => null),
-      apiFetch('/api/numbers/sms-ranges'),
+      apiFetch('/api/dashboard/stats?workspace=main'),
+      apiFetch('/api/sms/daily-stats?workspace=main'),
+      apiFetch('/api/sms/period-stats?workspace=main').catch(() => null),
+      apiFetch('/api/numbers/sms-ranges?workspace=main'),
       apiFetch('/api/agents?limit=200').catch(() => ({ data: [] })),
       apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] }))
     ]);
@@ -371,9 +446,6 @@ renderDashboard = async function () {
 
     const apiTodaySms = Number(p.api_today != null ? p.api_today : (s.api_today_sms != null ? s.api_today_sms : (d.today != null ? d.today : 0)));
     const apiYestSms = Number(p.api_yesterday != null ? p.api_yesterday : (s.api_yesterday_sms != null ? s.api_yesterday_sms : (d.yesterday || 0)));
-    const wnTodaySms = Number(p.whitenoise_today != null ? p.whitenoise_today : (s.whitenoise_today_sms || 0));
-    const wnLast30Val = Number(p.whitenoise_last_30_days != null ? p.whitenoise_last_30_days : (s.whitenoise_month_sms || 0));
-    const totalTodaySms = Number(p.today != null ? p.today : (apiTodaySms + wnTodaySms));
     const yestSmsVal = Number(p.yesterday != null ? p.yesterday : (d.yesterday || s.yesterday || 0));
     const last7Val = Number(p.last_7_days != null ? p.last_7_days : weeklyTraffic.reduce((a, b) => a + (Number(b) || 0), 0));
     const last30Val = Number(p.last_30_days != null ? p.last_30_days : (d.this_month || s.this_month || 0));
@@ -383,24 +455,21 @@ renderDashboard = async function () {
     const activeAgents = agentList.filter(a => String(a.status || 'active').toLowerCase() === 'active').length || agentList.length;
 
     const rawRanges = Array.isArray(ranges) ? ranges : ((ranges && ranges.data) || []);
-    const sortedRanges = rawRanges.slice().sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const sortedRanges = rawRanges
+      .filter(r => !(r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'))
+      .slice()
+      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
     const latestRanges = sortedRanges.slice(0, 5).map(r => {
       const pts = r.payterms || {};
       const wkRate = pts['Weekly'] !== undefined ? pts['Weekly'] : (pts['7/3'] !== undefined ? pts['7/3'] : (r.weekly_rate ?? r.payout ?? r.rate ?? 0.01));
       const curr = r.currency === 'EUR' ? '€' : (r.currency === 'GBP' ? '£' : '$');
       const rawDate = r.created_at || r.created || r.date_added || r.date || '';
       const dateAdded = rawDate ? String(rawDate).replace('T', ' ').slice(0, 10) : 'Active';
-      const isWn = Boolean(
-        r.is_whitenoise ||
-        String(r.provider || '').toLowerCase().includes('whitenoise') ||
-        String(r.payout_schedule || '').toLowerCase() === 'monthly30_5' ||
-        String(r.range_name || r.name || '').toLowerCase().includes('whitenoise')
-      );
       return {
         name: r.range_name || r.name || r.country || '—',
         rateFormatted: `${curr}${typeof zyFmtMoney === 'function' ? zyFmtMoney(wkRate, 4) : Number(wkRate).toFixed(4)}`,
         dateAdded,
-        isWn
+        isWn: false
       };
     });
 
@@ -425,14 +494,14 @@ renderDashboard = async function () {
           label: 'Today SMS',
           value: apiTodaySms,
           yesterday: apiYestSms,
-          subtitle: 'SMS traffic today (UTC)',
+          subtitle: 'Live API SMS traffic today (UTC)',
           icon: 'fa-check',
           page: 'my-sms'
         },
         moneyCards: [],
         shortcuts: [
           { label: 'Show Report', page: 'my-sms', icon: 'fa-comment-sms', tone: 'blue' },
-          { label: 'Whitenoise Reports', page: 'cdr2', icon: 'fa-tower-cell', tone: 'green' },
+          { label: 'Bulk Allocation', page: 'bulk-allocation', icon: 'fa-diagram-project', tone: 'green' },
           { label: 'Numbers Pool', page: 'my-numbers', icon: 'fa-mobile-screen', tone: 'blue' },
           { label: 'Ranges Add', page: 'sms-ranges', icon: 'fa-table-list', tone: 'green' },
           { label: 'Agent Requests', page: 'agent-requests', icon: 'fa-sim-card', tone: 'blue' },
@@ -448,8 +517,8 @@ renderDashboard = async function () {
         summaryRows: [
           { label: 'Active Agents', value: activeAgents.toLocaleString(), icon: 'fa-user-tie', page: 'agents' },
           { label: 'Total Numbers', value: Number(s.total_numbers ?? s.active_numbers ?? 0).toLocaleString(), icon: 'fa-mobile-screen', page: 'my-numbers' },
-          { label: 'Whitenoise (30d)', value: wnLast30Val.toLocaleString(), icon: 'fa-tower-cell', page: 'cdr2' },
-          { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-comment-sms', page: 'my-sms' }
+          { label: 'Today SMS', value: apiTodaySms.toLocaleString(), icon: 'fa-comment-sms', page: 'my-sms' },
+          { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-chart-line', page: 'my-sms' }
         ],
         latestRanges,
         appLinks
@@ -964,7 +1033,7 @@ renderMySms = async function (summary = false) {
   // Populate Dropdowns from APIs
   try {
     const [rangesRes, agentsRes, providersRes] = await Promise.all([
-      apiFetch('/api/numbers/sms-ranges').catch(() => []),
+      apiFetch('/api/numbers/sms-ranges?workspace=main').catch(() => []),
       apiFetch('/api/agents?limit=1000').catch(() => ({ data: [] })),
       apiFetch('/api/providers?limit=1000').catch(() => ({ data: [] }))
     ]);
@@ -1034,6 +1103,7 @@ window.zyExportCdrAdminStream = function() {
   const checkedBoxes = Array.from(document.querySelectorAll('.grp-chk:checked')).map(cb => cb.value);
   const st = window._ownerCdrSort;
   zyExportCdrStream({
+    workspace: 'main',
     date_from: val('rp-from'),
     date_to: val('rp-to'),
     provider: val('rp-provider'),
@@ -1084,6 +1154,7 @@ async function renderMySmsLoad(pageOrSummary = 1) {
   const activeSort = window._ownerCdrSort;
 
   const params = new URLSearchParams();
+  params.append('workspace', 'main');
   if (from) params.append('date_from', from);
   if (to) params.append('date_to', to);
   if (provider) params.append('provider', provider);
@@ -1308,22 +1379,45 @@ async function renderMySmsLoad(pageOrSummary = 1) {
 window._wnCdr2Tab = 'stats';
 window._wnPreviewState = null;
 
+function zyYesterdayYmd() {
+  const dt = new Date(Date.now() - 86400000);
+  return dt.toISOString().slice(0, 10);
+}
+
 function zyMonthStartYmd() {
   const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
   return `${today.slice(0, 7)}-01`;
 }
 
+window.zyOwnerCdr2Preset = function (preset) {
+  const yest = zyYesterdayYmd();
+  const f = document.getElementById('cdr2-from');
+  const t = document.getElementById('cdr2-to');
+  if (preset === 'yesterday') {
+    if (f) f.value = `${yest} 00:00:00`;
+    if (t) t.value = `${yest} 23:59:59`;
+  } else if (preset === '7d') {
+    const d7 = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    if (f) f.value = `${d7} 00:00:00`;
+    if (t) t.value = `${yest} 23:59:59`;
+  } else if (preset === 'month') {
+    if (f) f.value = `${zyMonthStartYmd()} 00:00:00`;
+    if (t) t.value = `${yest} 23:59:59`;
+  }
+  renderOwnerCdr2Load(1);
+};
+
 async function renderOwnerCdr2() {
   const c = document.getElementById('page-content');
   if (typeof zyCrumb === 'function') {
-    zyCrumb(['Show Report', 'Whitenoise Reports']);
+    zyCrumb(['WHITENOISE EXCEL & CDR', 'CDR 2 (Daily Stats)']);
   }
   const bc = document.getElementById('breadcrumb');
-  if (bc) bc.textContent = 'Whitenoise Reports';
+  if (bc) bc.textContent = 'CDR 2 (Daily Stats)';
 
-  const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
-  const defaultFrom = `${zyMonthStartYmd()} 00:00:00`;
-  const defaultTo = `${today} 23:59:59`;
+  const yest = zyYesterdayYmd();
+  const defaultFrom = `${yest} 00:00:00`;
+  const defaultTo = `${yest} 23:59:59`;
   window._wnCdr2Tab = 'stats';
 
   const groupChips = [
@@ -1433,10 +1527,13 @@ async function renderOwnerCdr2() {
         </div>
 
         <div class="zy-table-toolbar zy-cdr-control-bar">
-          <div class="zy-cdr-actions-left" style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div class="zy-cdr-actions-left" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="zy-btn-blue-solid" id="btn-show-cdr2" onclick="renderOwnerCdr2Load(1)">
               <i class="fas fa-chart-column"></i> Show Report
             </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerCdr2Preset('yesterday')">Yesterday</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerCdr2Preset('7d')">Last 7 Days</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerCdr2Preset('month')">This Month</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="zyResetCdr2Filters()">
               <i class="fas fa-rotate-left"></i> Reset
             </button>
@@ -1485,8 +1582,8 @@ async function renderOwnerCdr2() {
 
   try {
     const [rangesRes, agentsRes] = await Promise.all([
-      apiFetch('/api/numbers/sms-ranges').catch(() => []),
-      apiFetch('/api/agents?limit=1000').catch(() => ({ data: [] }))
+      apiFetch('/api/numbers/sms-ranges?workspace=whitenoise').catch(() => []),
+      apiFetch('/api/agents?limit=1000&workspace=whitenoise').catch(() => ({ data: [] }))
     ]);
     const ranges = ((Array.isArray(rangesRes) ? rangesRes : (rangesRes && rangesRes.data)) || [])
       .filter(r => r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
@@ -1510,7 +1607,7 @@ async function renderOwnerCdr2() {
   }
 
   zyLoadOwnerWhitenoisePortalBar();
-  zyLoadWhitenoiseCoverageStrip(today.slice(0, 7));
+  zyLoadWhitenoiseCoverageStrip(zyYesterdayYmd().slice(0, 7));
   renderOwnerCdr2Load(1);
 }
 window.renderOwnerCdr2 = renderOwnerCdr2;
@@ -1753,9 +1850,9 @@ window.zyOwnerCdr2SwitchTab = function (tab) {
 };
 
 window.zyResetCdr2Filters = function () {
-  const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
-  const f = document.getElementById('cdr2-from'); if (f) f.value = `${zyMonthStartYmd()} 00:00:00`;
-  const t = document.getElementById('cdr2-to'); if (t) t.value = `${today} 23:59:59`;
+  const yest = zyYesterdayYmd();
+  const f = document.getElementById('cdr2-from'); if (f) f.value = `${yest} 00:00:00`;
+  const t = document.getElementById('cdr2-to'); if (t) t.value = `${yest} 23:59:59`;
   ['cdr2-range', 'cdr2-agent', 'cdr2-search'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = '';
   });

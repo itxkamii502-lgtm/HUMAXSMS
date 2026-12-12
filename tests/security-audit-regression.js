@@ -8,12 +8,12 @@ const dir = makeFixture({
     { id: 1, username: 'HUMAX#SMS', password: 'ownerpass1', role: 'Owner', status: 'active', balance: 500 }
   ],
   agents: [
-    { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50 },
+    { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, app_links_access: true },
     { id: 2, username: 'agent_direct', password: 'agentpass2', role: 'Agent', status: 'active', balance: 25 },
     { id: 3, username: 'agent_two', password: 'agentpass3', role: 'Agent', status: 'active', balance: 25 }
   ],
   clients: [
-    { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 25 },
+    { id: 1, username: 'client_one', password: 'clientpass1', role: 'Client', agent_id: 1, status: 'active', balance: 25, app_links_access: true },
     { id: 2, username: 'client_two', password: 'clientpass2', role: 'Client', agent_id: 1, status: 'active', balance: 25 },
     { id: 3, username: 'client_three', password: 'clientpass3', role: 'Client', agent_id: 2, status: 'active', balance: 25 }
   ],
@@ -206,8 +206,23 @@ try {
     importedNum?.payout_schedule === 'monthly30_5'
   );
 
-  // 14. Client blocked numbers endpoint & Agent-scoped App Links
+  // 14. Owner-only Blocked Numbers isolation, pool withdrawal & Agent-scoped App Links
   const clBlocked = await srv.api('GET', '/api/numbers/blocked', { cookie: cl1Login.cookie });
+  const agBlocked = await srv.api('GET', '/api/numbers/blocked', { cookie: ag1Login.cookie });
+  const targetNumId = 5; // 233500000005 (assigned to agent_one & client_one, has sms_log #601)
+  const agNumsBeforeBlock = await srv.api('GET', '/api/numbers?limit=200', { cookie: ag1Login.cookie });
+  const clNumsBeforeBlock = await srv.api('GET', '/api/numbers?limit=200', { cookie: cl1Login.cookie });
+  const ownerBlockNum = await srv.api('POST', '/api/numbers/blocked/block', {
+    cookie: ownerLogin.cookie,
+    body: { number_ids: [targetNumId], reason: 'Test owner-only block withdrawal' }
+  });
+  const agNumsAfterBlock = await srv.api('GET', '/api/numbers?limit=200', { cookie: ag1Login.cookie });
+  const clNumsAfterBlock = await srv.api('GET', '/api/numbers?limit=200', { cookie: cl1Login.cookie });
+  const agClNumsAfterBlock = await srv.api('GET', '/api/client/1/numbers?limit=200', { cookie: ag1Login.cookie });
+  const ownerBlockedList = await srv.api('GET', '/api/numbers/blocked', { cookie: ownerLogin.cookie });
+  const blockedEntry = (ownerBlockedList.data?.data || []).find(n => Number(n.id) === targetNumId);
+  const agSmsStillIntact = await srv.api('GET', '/api/sms/logs?limit=100', { cookie: ag1Login.cookie });
+
   const agAppAdd = await srv.api('POST', '/api/app-links', {
     cookie: ag1Login.cookie,
     body: { name: 'Telegram Official', url: 'https://telegram.org', category: 'Messaging' }
@@ -215,8 +230,33 @@ try {
   const clAppList = await srv.api('GET', '/api/app-links?dashboard=1&limit=10', { cookie: cl1Login.cookie });
   const clSeesAgApp = (clAppList.data?.data || []).some(a => a.name === 'Telegram Official');
   check(
-    'Client Blocked & Agent App Links: Client fetches own blocked list and sees Agent-added App Link',
-    clBlocked.status === 200 && agAppAdd.status === 200 && clAppList.status === 200 && clSeesAgApp
+    'Owner-Only Blocked Isolation & Agent App Links: Blocked numbers forbidden to Agent/Client (403), withdrawn from pools, visible to Owner & preserves SMS',
+    clBlocked.status === 403 &&
+    agBlocked.status === 403 &&
+    (agNumsBeforeBlock.data?.data || []).some(n => Number(n.id) === targetNumId) &&
+    (clNumsBeforeBlock.data?.data || []).some(n => Number(n.id) === targetNumId) &&
+    ownerBlockNum.status === 200 &&
+    !(agNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId) &&
+    !(clNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId) &&
+    !(agClNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId) &&
+    ownerBlockedList.status === 200 &&
+    !!blockedEntry &&
+    blockedEntry.agent_username === 'agent_one' &&
+    (agSmsStillIntact.data?.data || []).some(s => String(s.number).includes('233500000005')) &&
+    agAppAdd.status === 200 && clAppList.status === 200 && clSeesAgApp,
+    JSON.stringify({
+      clB: clBlocked.status,
+      agB: agBlocked.status,
+      agBefore: (agNumsBeforeBlock.data?.data || []).some(n => Number(n.id) === targetNumId),
+      clBefore: (clNumsBeforeBlock.data?.data || []).some(n => Number(n.id) === targetNumId),
+      blockSt: ownerBlockNum.status,
+      agAfter: (agNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId),
+      clAfter: (clNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId),
+      agClAfter: (agClNumsAfterBlock.data?.data || []).some(n => Number(n.id) === targetNumId),
+      blockedEntry,
+      smsOk: (agSmsStillIntact.data?.data || []).some(s => String(s.number).includes('233500000005')),
+      appOk: [agAppAdd.status, clAppList.status, clSeesAgApp]
+    })
   );
 } finally {
   await srv.stop();

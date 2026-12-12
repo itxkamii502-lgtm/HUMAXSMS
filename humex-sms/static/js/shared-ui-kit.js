@@ -6154,6 +6154,244 @@ window.zyRenderAppLinksPager = function(opts) {
   };
 })();
 
+/* ═══════════════════════════════════════════════════════════════
+   DEDICATED WHITENOISE WORKSPACE DASHBOARD RENDERER
+   Strict Rule: Yesterday / Last 7 Days / 30 Days / Yearly ONLY (NO Today SMS)
+   ═══════════════════════════════════════════════════════════════ */
+window.zyRenderWhitenoiseDashboard = function (cfg) {
+  const container = document.getElementById(cfg.containerId || 'page-content');
+  if (!container) return;
+
+  const d = cfg.summary || {};
+  const roleLabel = String(cfg.roleLabel || d.role || 'Portal');
+  const isClient = roleLabel.toLowerCase() === 'client';
+  const currSym = isClient ? 'Rs. ' : '$';
+  const currSuffix = isClient ? ' PKR' : '';
+
+  const yesterdaySms = Number(d.yesterday_sms || 0);
+  const last7Sms = Number(d.last_7_days_sms || 0);
+  const last30Sms = Number(d.last_30_days_sms || 0);
+  const yearlySms = Number(d.yearly_sms || 0);
+
+  const mw = d.monthly_wallet || {};
+  const mc = d.monthly_cycle || mw.monthly_cycle || {};
+  const m305 = d.monthly30_5 || {};
+
+  const availAmt = isClient
+    ? Number(mw.available_pkr != null ? mw.available_pkr : (mw.balance_pkr || 0))
+    : Number(mw.available_usd != null ? mw.available_usd : (mw.balance_usd || 0));
+  const clearedAmt = isClient ? Number(mw.cleared_pkr || 0) : Number(mw.cleared_usd || 0);
+  const heldAmt = isClient ? Number(mw.held_pkr || 0) : Number(mw.held_usd || 0);
+  const paidAmt = isClient ? Number(mw.paid_pkr || 0) : Number(mw.paid_usd || 0);
+  const pendingAmt = isClient ? Number(mw.pending_pkr || 0) : Number(mw.pending_usd || 0);
+
+  const fmtAmt = (v) => {
+    const num = Number(v || 0);
+    if (isClient) return `${currSym}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currSuffix}`;
+    return `${currSym}${typeof window.zyFmtMoneyComma === 'function' ? window.zyFmtMoneyComma(num, 4) : num.toFixed(4)}`;
+  };
+
+  const elapsedDays = Math.max(0, Number(mc.elapsed_days || mw.elapsed_days || m305.elapsed_days || 0));
+  const cycleDays = Math.max(1, Number(mc.cycle_days || mw.cycle_days || 30));
+  const cyclePct = Math.max(0, Math.min(100, Math.round((elapsedDays / cycleDays) * 100)));
+  const clearDate = String(mw.clear_date || mc.clear_date || m305.clear_date || '—');
+  const cycleWindow = (mc.cycle_start && mc.cycle_end) ? `${mc.cycle_start} — ${mc.cycle_end}` : (m305.window_label || 'Monthly (30/5) {W}');
+  const holdDays = Number.isFinite(Number(mc.hold_days)) ? Number(mc.hold_days) : 5;
+  const lastReport = String(d.last_stat_date || d.yesterday_ymd || '—');
+
+  const chartId = cfg.chartId || 'zy-wn-7d-chart';
+  const shortcuts = Array.isArray(cfg.shortcuts) ? cfg.shortcuts : [];
+  const latestRanges = Array.isArray(d.latest_ranges) ? d.latest_ranges : [];
+  const summaryRows = Array.isArray(cfg.summaryRows) ? cfg.summaryRows : [
+    { label: 'Whitenoise Numbers', value: Number(d.wn_numbers_count || 0).toLocaleString(), icon: 'fa-sim-card', page: 'wn-numbers' },
+    { label: 'Active WN Ranges', value: Number(d.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' },
+    { label: 'Monthly Paid Out', value: fmtAmt(paidAmt), icon: 'fa-circle-check', page: 'wn-payments' },
+    { label: 'Monthly Pending Requests', value: fmtAmt(pendingAmt), icon: 'fa-clock', page: 'wn-payments' }
+  ];
+
+  const metricsHtml = [
+    { label: 'Yesterday SMS', value: yesterdaySms, meta: `${d.yesterday_ymd || lastReport} · Daily Excel Report`, primary: true, icon: 'fa-calendar-check' },
+    { label: 'Last 7 Days SMS', value: last7Sms, meta: 'Completed 7-day window', icon: 'fa-chart-simple' },
+    { label: '30 Days SMS', value: last30Sms, meta: 'Rolling 30 completed days', icon: 'fa-calendar-days' },
+    { label: 'Yearly SMS', value: yearlySms, meta: `${new Date().getUTCFullYear()} Cumulative total`, icon: 'fa-globe' }
+  ].map(m => `
+    <div class="zy-wn-kpi${m.primary ? ' is-primary' : ''}">
+      <div class="zy-wn-kpi-head">
+        <span class="zy-wn-kpi-label">${zyEsc(m.label)}</span>
+        <span class="zy-wn-kpi-ic"><i class="fas ${zyEsc(m.icon)}"></i></span>
+      </div>
+      <div class="zy-wn-kpi-val zy-ud-num">${Number(m.value || 0).toLocaleString()}</div>
+      <div class="zy-wn-kpi-meta">${zyEsc(m.meta)}</div>
+    </div>
+  `).join('');
+
+  const shortcutsHtml = shortcuts.length ? `
+    <div class="zy-wn-panel">
+      <div class="zy-wn-panel-head">
+        <div class="zy-wn-panel-title">Whitenoise Operations</div>
+        <span class="zy-wn-meta-line">${zyEsc(roleLabel)} Workspace</span>
+      </div>
+      <div class="zy-wn-shortcuts">
+        ${shortcuts.map(s => {
+          const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(s.page) : '#';
+          return `
+            <a class="zy-wn-shortcut" href="${zyEsc(href)}" data-page="${zyEsc(s.page)}"
+               onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(s.page)}') : (event.preventDefault(), loadPage('${zyEsc(s.page)}'), false)">
+              <span class="zy-wn-shortcut-ic"><i class="fas ${zyEsc(s.icon || 'fa-arrow-right')}"></i></span>
+              <span class="zy-wn-shortcut-text">
+                <strong>${zyEsc(s.label)}</strong>
+                <small>${zyEsc(s.sub || '')}</small>
+              </span>
+            </a>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const summaryHtml = summaryRows.map(r => {
+    const inner = `
+      <div class="zy-wn-snap-left">
+        <i class="fas ${zyEsc(r.icon || 'fa-circle-dot')}"></i>
+        <span>${zyEsc(r.label)}</span>
+      </div>
+      <div class="zy-wn-snap-val zy-ud-num">${zyEsc(String(r.value ?? '0'))}</div>
+    `;
+    if (r.page) {
+      const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(r.page) : '#';
+      return `<a class="zy-wn-snap-row" href="${zyEsc(href)}" data-page="${zyEsc(r.page)}" onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(r.page)}') : (event.preventDefault(), loadPage('${zyEsc(r.page)}'), false)">${inner}</a>`;
+    }
+    return `<div class="zy-wn-snap-row">${inner}</div>`;
+  }).join('');
+
+  const rangesHtml = latestRanges.length ? `
+    <div class="zy-ud-table-wrap">
+      <table class="zy-ud-table">
+        <thead>
+          <tr>
+            <th>Range Name</th>
+            <th>Prefix</th>
+            <th class="r">Monthly {W} Rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${latestRanges.slice(0, 6).map(r => `
+            <tr>
+              <td><strong class="zy-wn-range-name">${zyEsc(r.name || r.range_name || '—')}</strong></td>
+              <td class="zy-ud-num" style="color:var(--sp-text-muted);">${zyEsc(r.prefix || '—')}</td>
+              <td class="r zy-ud-num"><strong>${zyEsc(r.rateFormatted || '')}</strong></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  ` : `<div class="zy-ud-empty"><i class="fas fa-layer-group" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>No active Whitenoise ranges found.</div>`;
+
+  const switchBtnHtml = `
+    <button type="button" class="zy-wn-switch-btn" onclick="window.ZyWorkspace && window.ZyWorkspace.set('main', 'dashboard')">
+      <i class="fas fa-arrow-left-long"></i>
+      <span>Switch to Main Panel (HUMAX)</span>
+    </button>
+  `;
+
+  container.innerHTML = `
+    <div class="zy-wn-dash">
+      <div class="zy-wn-topbar">
+        <div class="zy-wn-topbar-left">
+          <h2 class="zy-wn-title">Whitenoise Workspace</h2>
+          <div class="zy-wn-subline">
+            <span>Monthly (30/5) {W}</span>
+            <span aria-hidden="true">·</span>
+            <span>Last Report: ${zyEsc(lastReport)}</span>
+            <span aria-hidden="true">·</span>
+            <span>Synced from Daily Excel &amp; CDR</span>
+          </div>
+        </div>
+        <div class="zy-wn-topbar-actions">
+          <button type="button" class="zy-wn-sec-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-cdr') : loadPage('wn-cdr')">
+            <i class="fas fa-file-excel"></i>
+            <span>Open CDR 2</span>
+          </button>
+          ${switchBtnHtml}
+        </div>
+      </div>
+
+      <div class="zy-wn-kpi-grid">
+        ${metricsHtml}
+      </div>
+
+      <div class="zy-wn-panel zy-wn-cycle-panel">
+        <div class="zy-wn-cycle-main">
+          <div class="zy-wn-cycle-info">
+            <div class="zy-wn-cycle-kicker">Monthly (30/5) {W} Settlement Cycle · Hold ${holdDays} Days</div>
+            <div class="zy-wn-cycle-bal zy-ud-num">${zyEsc(fmtAmt(availAmt))}</div>
+            <div class="zy-wn-cycle-meta">
+              <span>Available to Withdraw</span>
+              <span aria-hidden="true">·</span>
+              <span>Cleared: <strong class="zy-ud-num">${zyEsc(fmtAmt(clearedAmt))}</strong></span>
+              <span aria-hidden="true">·</span>
+              <span>On Hold: <strong class="zy-ud-num">${zyEsc(fmtAmt(heldAmt))}</strong></span>
+              <span aria-hidden="true">·</span>
+              <span>Clear Date: <strong class="zy-ud-num">${zyEsc(clearDate)}</strong></span>
+            </div>
+          </div>
+          <div class="zy-wn-cycle-cta">
+            <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, '${zyEsc(cfg.paymentsPage || 'wn-payments')}') : loadPage('${zyEsc(cfg.paymentsPage || 'wn-payments')}')">
+              <i class="fas fa-wallet"></i>
+              <span>${zyEsc(cfg.paymentsBtnLabel || 'Whitenoise Payments')}</span>
+            </button>
+          </div>
+        </div>
+        <div class="zy-wn-cycle-progress">
+          <div class="zy-wn-cycle-bar">
+            <div class="zy-wn-cycle-fill" style="width:${cyclePct}%;"></div>
+          </div>
+          <div class="zy-wn-cycle-foot">
+            <span class="zy-ud-num">${zyEsc(cycleWindow)}</span>
+            <span class="zy-ud-num">Day ${elapsedDays} / ${cycleDays} (${cyclePct}%)</span>
+          </div>
+        </div>
+      </div>
+
+      ${shortcutsHtml}
+
+      <div class="zy-wn-split-row">
+        <div class="zy-wn-panel">
+          <div class="zy-wn-panel-head">
+            <div class="zy-wn-panel-title">Whitenoise 7-Day Completed Traffic</div>
+            <span class="zy-wn-meta-line zy-ud-num">Completed Days · Ending ${zyEsc(d.yesterday_ymd || lastReport)}</span>
+          </div>
+          <div class="zy-ud-chart-wrap" id="${zyEsc(chartId)}"></div>
+        </div>
+
+        <div class="zy-wn-panel">
+          <div class="zy-wn-panel-head">
+            <div class="zy-wn-panel-title">Workspace Snapshot</div>
+            <span class="zy-wn-meta-line">Live Totals</span>
+          </div>
+          <div class="zy-wn-snap-list">
+            ${summaryHtml}
+          </div>
+        </div>
+      </div>
+
+      <div class="zy-wn-panel">
+        <div class="zy-wn-panel-head">
+          <div class="zy-wn-panel-title">Latest Whitenoise Ranges</div>
+          <a href="${zyEsc(typeof window.zyPageUrl === 'function' ? window.zyPageUrl('wn-ranges') : '#')}" class="zy-wn-text-link"
+             onclick="return window.zyNavClick ? window.zyNavClick(event, 'wn-ranges') : (event.preventDefault(), loadPage('wn-ranges'), false)">
+            View All Ranges
+          </a>
+        </div>
+        ${rangesHtml}
+      </div>
+    </div>
+  `;
+
+  window.zyRenderWeeklyAreaChart(chartId, d.weekly_labels, d.weekly_traffic);
+};
+
+
 
 
 

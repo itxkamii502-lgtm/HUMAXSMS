@@ -7,17 +7,23 @@ let ZY_RANGES = [], ZY_NUMROWS = [];
 /* ═══ 1. SMS RANGES & RATECARD MASTER CATALOG ═════════════════════════ */
 let ZY_CLIENT_RANGE_LIST = [];
 
-async function pgSmsRanges() {
+async function pgSmsRanges(opts) {
+  const ws = (opts && opts.workspace === 'whitenoise') ? 'whitenoise' : 'main';
+  const isWnWs = ws === 'whitenoise';
+  window._zyClRangesWorkspace = ws;
+  window._zyClRangesReloadFn = () => pgSmsRanges({ workspace: ws });
   const c = document.getElementById('page-content');
-  zyCrumb(['SMS Module', 'Ranges Add']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'WN Ranges Add'] : ['SMS Module', 'Ranges Add']);
   c.innerHTML = `
     <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
         <div class="page-title" style="font-size:19px;font-weight:800;">
-          <i class="fas fa-table-list" style="color:#0ea5e9;margin-right:6px;"></i> Ranges Add (PKR)
+          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#0d9488' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'Whitenoise Ranges Add (PKR)' : 'Ranges Add (PKR)'}
         </div>
         <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
-          Agent-approved PKR ranges. Daily quota and limits appear inside each range popup.
+          ${isWnWs
+            ? 'Monthly (30/5) {W} Whitenoise ranges in PKR. Daily quota and limits appear inside each range popup.'
+            : 'Agent-approved Weekly (API) PKR ranges. Daily quota and limits appear inside each range popup.'}
         </div>
       </div>
     </div>
@@ -27,8 +33,8 @@ async function pgSmsRanges() {
 
   try {
     const [rateCardRes, myNumsRes, policy] = await Promise.all([
-      apiFetch('/api/client/rate-card').catch(() => ({ ranges: [] })),
-      apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&limit=1` : '/api/numbers?limit=1').catch(() => ({ total: 0, data: [] })),
+      apiFetch(`/api/client/rate-card?workspace=${ws}`).catch(() => ({ ranges: [] })),
+      apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&workspace=${ws}&limit=1` : `/api/numbers?workspace=${ws}&limit=1`).catch(() => ({ total: 0, data: [] })),
       typeof zyFetchAllocPolicy === 'function' ? zyFetchAllocPolicy() : Promise.resolve({ mode: 'request' })
     ]);
 
@@ -125,7 +131,7 @@ async function pgSmsRanges() {
         } else if (roomCount <= 0) {
           actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers in pool right now.">Not Available</button>`;
         } else {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, window._zyClRangesReloadFn || pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
         }
       } else if (reqBlocked) {
         const isPend = blockReason === 'pending_request';
@@ -142,7 +148,7 @@ async function pgSmsRanges() {
           ? `Return numbers from ${rName} by date (${heldCount} self-allocated, ${adminAssignedCount} admin-added)`
           : `Return numbers from ${rName} by date (${totalHeldCount} held)`);
       const returnBtnHtml = totalHeldCount > 0
-        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return</button>`
+        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return</button>`
         : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
 
       // Plain bold black rate cell (no box, no "Weekly (7/3)", no "/ SMS")
@@ -206,7 +212,7 @@ window.zyOpenClientRateCardRequestModal = function(i) {
   const rName = r.range_name || r.name || r.country || 'Range';
   const rId = r.range_id || r.id;
   if (r.allocation_mode === 'self_allocate' && typeof window.zyOpenSelfAllocateModal === 'function') {
-    return window.zyOpenSelfAllocateModal(rName, rId, window._zyClPolicy, pgSmsRanges, r);
+    return window.zyOpenSelfAllocateModal(rName, rId, window._zyClPolicy, window._zyClRangesReloadFn || pgSmsRanges, r);
   }
   const clientRatePkr = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
   const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25) || 25));
@@ -343,7 +349,8 @@ window.zySubmitClientRateCardRequest = async function(rangeId, rangeName) {
     }
     closeModal();
     toast(`Requested ${qty} numbers in "${rangeName}" (${payterm}) at Rs. ${zyFmtMoney(Number(res.request?.client_rate_pkr || 0), 4)} PKR`, 'success');
-    pgSmsRanges();
+    if (typeof window._zyClRangesReloadFn === 'function') window._zyClRangesReloadFn();
+    else pgSmsRanges();
   } catch (err) {
     const cleanMsg = typeof window.zyHumanizeError === 'function'
       ? window.zyHumanizeError(err.message || err)
@@ -439,46 +446,42 @@ function zyViewClientRange(i) {
       </div>
     </div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>
-     ${totalHeldCount > 0 ? `<button class="zy-btn-grey" style="color:#dc2626;border-color:#fecaca;" onclick="closeModal();zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', pgSmsRanges)"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>` : ''}
+     ${totalHeldCount > 0 ? `<button class="zy-btn-grey" style="color:#dc2626;border-color:#fecaca;" onclick="closeModal();zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>` : ''}
      ${isAdminReturnOnly
        ? ''
        : (rowSelfAlloc
          ? (reqBlocked
            ? `<button class="zy-btn-grey" disabled><i class="fas fa-lock"></i> Limit Reached</button>`
-           : `<button class="zy-btn-blue" onclick="closeModal();zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])"><i class="fas fa-bolt"></i> Self-Allocate Numbers</button>`)
+           : `<button class="zy-btn-blue" onclick="closeModal();zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, window._zyClRangesReloadFn || pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])"><i class="fas fa-bolt"></i> Self-Allocate Numbers</button>`)
          : (reqBlocked
            ? `<button class="zy-btn-grey" disabled><i class="fas fa-lock"></i> Limit Reached</button>`
            : `<button class="zy-btn-blue" onclick="closeModal();zyOpenClientRateCardRequestModal(${i})"><i class="fas fa-phone-volume"></i> Request Numbers</button>`))}`);
 }
 
 /* ═══ MY SMS NUMBERS ════════════════════════════════════════ */
-async function pgMyNumbers() {
+async function pgMyNumbers(opts) {
+  const ws = (opts && opts.workspace === 'whitenoise') ? 'whitenoise' : 'main';
+  const isWnWs = ws === 'whitenoise';
+  window._zyClNumbersWorkspace = ws;
   const c = document.getElementById('page-content');
-  zyCrumb(['My SMS Numbers']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'My WN Numbers'] : ['My SMS Numbers']);
   if (typeof window.zyResetMyNumDisplayMode === 'function') window.zyResetMyNumDisplayMode();
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas fa-mobile-screen" style="color:#2563eb;"></i> My SMS Numbers Pool</div>
-        <div class="page-subtitle">Active numbers allocated to your client account. (SD: Daily, SW: Weekly)</div>
+        <div class="page-title"><i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-mobile-screen'}" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'Whitenoise Numbers Pool' : 'My SMS Numbers Pool'}</div>
+        <div class="page-subtitle">${isWnWs ? 'Active Monthly (30/5) {W} Whitenoise numbers allocated to your client account.' : 'Active Weekly (API) numbers allocated to your client account. (SD: Daily, SW: Weekly)'}</div>
       </div>
     </div>
     <div class="card apx-card" style="margin-top:10px;">
       <div class="card-header apx-card-header">
-        <span class="card-title"><i class="fas fa-mobile-screen" style="color:#10b981;margin-right:6px;"></i> My SMS Numbers Pool</span>
+        <span class="card-title"><i class="fas fa-mobile-screen" style="color:#10b981;margin-right:6px;"></i> ${isWnWs ? 'My Whitenoise Numbers' : 'My SMS Numbers Pool'}</span>
       </div>
       <div class="zy-filter-grid zy-cl-num-toolbar">
         <div class="zy-cl-num-top-row">
           <div class="zy-cl-num-field zy-cl-num-range-field">
             <select id="num-range" class="zy-filter-input zy-cl-num-input" aria-label="Range" onchange="zyClientNumFilter()">
               <option value="">All Ranges</option>
-            </select>
-          </div>
-          <div class="zy-cl-num-field" style="min-width:140px;">
-            <select id="num-route-type" class="zy-filter-input zy-cl-num-input" aria-label="Route Type" onchange="zyClientNumFilter()">
-              <option value="">All Routes</option>
-              <option value="weekly">Weekly (7/3) Routes</option>
-              ${window.ZY_WHITENOISE_ACCESS ? '<option value="monthly">Monthly {W} (30/5) Routes</option>' : ''}
             </select>
           </div>
           <button type="button" class="zy-btn-blue-solid zy-cl-num-filter-btn" onclick="zyClientNumFilter()">
@@ -518,8 +521,8 @@ async function pgMyNumbers() {
     </div>`;
 
   const [nums, rateCardRes] = await Promise.all([
-    apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&limit=100000` : '/api/numbers?limit=100000'),
-    apiFetch('/api/client/rate-card').catch(() => ({ ranges: [] }))
+    apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&workspace=${ws}&limit=100000` : `/api/numbers?workspace=${ws}&limit=100000`),
+    apiFetch(`/api/client/rate-card?workspace=${ws}`).catch(() => ({ ranges: [] }))
   ]);
   ZY_RANGES = Array.isArray(rateCardRes?.ranges) ? rateCardRes.ranges : [];
   if (rateCardRes?.usd_to_pkr_rate) window._zyClientFx = Number(rateCardRes.usd_to_pkr_rate);
@@ -559,7 +562,10 @@ window.zyClientFetchWhitenoiseOtp = async function(id, btn) {
       const nNew = Number(res.new_sms ?? res.ingested ?? 0);
       const nTotal = Number(res.fetched_count ?? res.count ?? res.fetched ?? (res.latest_sms ? res.latest_sms.length : 0));
       toast(nNew > 0 ? `Fetched ${nNew} new OTP SMS (matched: ${nTotal})` : `Checked live feed (${nTotal} matched, 0 new)`, nNew > 0 ? 'success' : 'info');
-      if (nNew > 0 && typeof pgMyNumbers === 'function') pgMyNumbers();
+      if (nNew > 0) {
+        if (window._zyClNumbersWorkspace === 'whitenoise') pgClientWnNumbers();
+        else if (typeof pgMyNumbers === 'function') pgMyNumbers();
+      }
     } else {
       toast(res?.error || 'Live OTP fetch failed', 'error');
     }
@@ -742,7 +748,8 @@ window.zyClientReturnSelected = async function() {
     });
     if (!res || res.error) throw new Error((res && res.error) || 'Failed to return numbers');
     toast(res.message || `Processed ${ids.length} number(s)`, res.return_request_submitted ? 'info' : 'success');
-    pgMyNumbers();
+    if (window._zyClNumbersWorkspace === 'whitenoise') pgClientWnNumbers();
+    else pgMyNumbers();
   } catch (err) {
     toast(err.message || 'Failed to return numbers', 'error');
   }
@@ -851,7 +858,7 @@ async function pgMySms() {
       </div>
     </div>`;
 
-  const rateCardRes = await apiFetch('/api/client/rate-card').catch(() => ({ ranges: [] }));
+  const rateCardRes = await apiFetch('/api/client/rate-card?workspace=main').catch(() => ({ ranges: [] }));
   const ranges = Array.isArray(rateCardRes?.ranges) ? rateCardRes.ranges : [];
   if (rateCardRes?.usd_to_pkr_rate) window._zyClientFx = Number(rateCardRes.usd_to_pkr_rate);
   ZY_RANGES = ranges;
@@ -870,6 +877,7 @@ window.zyClientExportReport = function() {
   const st = window._clientCdrSort;
   zyExportCdrStream({
     client_id: typeof CLIENT_ID !== 'undefined' ? CLIENT_ID : '',
+    workspace: 'main',
     date_from: val('rp-from'),
     date_to: val('rp-to'),
     range: val('rp-range'),
@@ -917,6 +925,7 @@ async function pgMySmsLoad(page = 1) {
   const activeSort = window._clientCdrSort;
 
   const params = new URLSearchParams();
+  params.append('workspace', 'main');
   if (typeof CLIENT_ID !== 'undefined' && CLIENT_ID) params.append('client_id', CLIENT_ID);
   if (from) params.append('date_from', from);
   if (to) params.append('date_to', to);
@@ -1088,7 +1097,31 @@ async function pgMySmsLoad(page = 1) {
 }
 
 /* ═══ CDR 2 (MONTHLY ROUTE — EXCEL DAILY STATS · PKR · MONTHLY 30/5 {W}) ═══ */
-async function pgCdr2() {
+function _zyClYesterdayYmd() {
+  return new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+}
+
+window.zyApplyClientCdr2Preset = function(preset) {
+  const now = Date.now();
+  const yest = new Date(now - 86400000).toISOString().slice(0, 10);
+  const f = document.getElementById('cdr2-from');
+  const t = document.getElementById('cdr2-to');
+  if (preset === 'yesterday') {
+    if (f) f.value = `${yest} 00:00:00`;
+    if (t) t.value = `${yest} 23:59:59`;
+  } else if (preset === '7d') {
+    const start7 = new Date(now - 7 * 86400000).toISOString().slice(0, 10);
+    if (f) f.value = `${start7} 00:00:00`;
+    if (t) t.value = `${yest} 23:59:59`;
+  } else if (preset === 'month') {
+    const today = (typeof zyToday === 'function' ? zyToday() : new Date(now).toISOString().slice(0, 10));
+    if (f) f.value = `${yest.slice(0, 7)}-01 00:00:00`;
+    if (t) t.value = `${today} 23:59:59`;
+  }
+  pgClientCdr2Load(1);
+};
+
+async function pgCdr2(opts) {
   const c = document.getElementById('page-content');
   if (!c) return;
 
@@ -1096,25 +1129,34 @@ async function pgCdr2() {
     const me = await apiFetch('/api/auth/me', { silent: true });
     if (typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
     if (!me || !me.whitenoise_access) {
-      try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
-      c.innerHTML = '';
-      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+        window.ZyWorkspace.set('main', 'dashboard');
+      } else {
+        try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+        c.innerHTML = '';
+        if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      }
       return;
     }
   } catch (_) {
     if (!window.ZY_WHITENOISE_ACCESS) {
-      try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
-      c.innerHTML = '';
-      if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+        window.ZyWorkspace.set('main', 'dashboard');
+      } else {
+        try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+        c.innerHTML = '';
+        if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      }
       return;
     }
   }
 
-  zyCrumb(['SMS & Analytics', 'Whitenoise Reports']);
+  zyCrumb(['Whitenoise', 'Whitenoise Reports (CDR 2)']);
 
-  const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
-  const defaultFrom = `${today.slice(0, 7)}-01 00:00:00`;
-  const defaultTo = `${today} 23:59:59`;
+  const yest = _zyClYesterdayYmd();
+  const useYest = !opts || opts.defaultYesterday !== false;
+  const defaultFrom = useYest ? `${yest} 00:00:00` : `${yest.slice(0, 7)}-01 00:00:00`;
+  const defaultTo = `${yest} 23:59:59`;
 
   const groupChips = [
     { id: 'date', label: 'Date', val: 'date' },
@@ -1133,8 +1175,8 @@ async function pgCdr2() {
   c.innerHTML = `
     <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
       <div>
-        <div class="page-title"><i class="fas fa-chart-column" style="color:#2563eb;"></i> Whitenoise Reports</div>
-        <div class="page-subtitle">Monthly (30/5) {W} · PKR Earnings · Updated daily from official report · Historical dates preserved</div>
+        <div class="page-title"><i class="fas fa-chart-column" style="color:#0d9488;"></i> Whitenoise Reports (CDR 2)</div>
+        <div class="page-subtitle">Monthly (30/5) {W} · PKR Earnings · Daily report arrives next day (defaults to Yesterday: ${yest})</div>
       </div>
       <div>
         <button type="button" class="btn btn-outline btn-sm" onclick="zyClientExportCdr2Report()"><i class="fas fa-download"></i> Export CSV</button>
@@ -1146,8 +1188,8 @@ async function pgCdr2() {
 
     <div class="zy-filter-grid" data-cdr-compact="1">
       <div class="zy-cdr-head-row">
-        <span><i class="fas fa-sliders" style="color:#2563eb;margin-right:6px;"></i> Daily Stats Filters</span>
-        <span id="cdr2-sync-status" style="font-size:12px;color:#64748b;">Daily company report · Monthly (30/5) {W}</span>
+        <span><i class="fas fa-sliders" style="color:#0d9488;margin-right:6px;"></i> Daily Stats Filters</span>
+        <span id="cdr2-sync-status" style="font-size:12px;color:#64748b;">Daily Excel Report · Monthly (30/5) {W}</span>
       </div>
       <div class="zy-filter-grid-fields">
         <div class="zy-filter-field">
@@ -1182,6 +1224,9 @@ async function pgCdr2() {
       <div class="zy-table-toolbar zy-cdr-control-bar">
         <div class="zy-cdr-actions-left" style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="zy-btn-blue-solid" id="btn-show-cdr2" onclick="pgClientCdr2Load(1)"><i class="fas fa-chart-column"></i> Show Report</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="zyApplyClientCdr2Preset('yesterday')">Yesterday</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="zyApplyClientCdr2Preset('7d')">Last 7 Days</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="zyApplyClientCdr2Preset('month')">This Month</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="zyResetClientCdr2Filters()"><i class="fas fa-rotate-left"></i> Reset</button>
         </div>
         <div class="zy-toolbar-right">
@@ -1207,7 +1252,7 @@ async function pgCdr2() {
     </div>`;
 
   const [rateCardRes, cdr2Status, panelAccessRes] = await Promise.all([
-    apiFetch('/api/client/rate-card').catch(() => ({ ranges: [] })),
+    apiFetch('/api/client/rate-card?workspace=whitenoise').catch(() => ({ ranges: [] })),
     apiFetch('/api/cdr2/status', { silent: true }).catch(() => null),
     apiFetch('/api/cdr2/panel-access', { silent: true }).catch(() => null)
   ]);
@@ -1295,9 +1340,9 @@ window.zyRenderClientCdr2PanelAccess = function(panel) {
 };
 
 window.zyResetClientCdr2Filters = function() {
-  const today = (typeof zyToday === 'function' ? zyToday() : new Date().toISOString().slice(0, 10));
-  const f = document.getElementById('cdr2-from'); if (f) f.value = `${today.slice(0, 7)}-01 00:00:00`;
-  const t = document.getElementById('cdr2-to'); if (t) t.value = `${today} 23:59:59`;
+  const yest = _zyClYesterdayYmd();
+  const f = document.getElementById('cdr2-from'); if (f) f.value = `${yest} 00:00:00`;
+  const t = document.getElementById('cdr2-to'); if (t) t.value = `${yest} 23:59:59`;
   ['cdr2-range', 'cdr2-search'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
@@ -1501,31 +1546,35 @@ async function pgClientCdr2Load(page = 1) {
 }
 
 /* ═══ CREDIT NOTES ═══════════════════════════════════════════ */
-async function pgClientCreditNotes() {
+async function pgClientCreditNotes(opts) {
+  const ws = (opts && opts.workspace === 'whitenoise') ? 'whitenoise' : 'main';
+  const isWnWs = ws === 'whitenoise';
+  window._zyClCreditWorkspace = ws;
   const c = document.getElementById('page-content');
-  zyCrumb(['Credit Notes']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'WN Credit Notes'] : ['Credit Notes']);
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas fa-file-invoice" style="color:#2563eb;"></i> My Credit Notes</div>
-        <div class="page-subtitle">Review your earned credit notes and download official settlement vouchers.</div>
+        <div class="page-title"><i class="fas fa-file-invoice" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'Whitenoise Credit Notes' : 'My Credit Notes'}</div>
+        <div class="page-subtitle">${isWnWs ? 'Review your Monthly (30/5) {W} credit notes and download settlement vouchers.' : 'Review your earned credit notes and download official settlement vouchers.'}</div>
       </div>
     </div>
     <div class="card zy-panel">
       <div class="card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;">
-        <span class="card-title">My Credit Notes</span>
+        <span class="card-title">${isWnWs ? 'Monthly {W} Credit Notes' : 'My Credit Notes'}</span>
       </div>
       <div class="card-body zy-panel-body" id="ccn-body"><div class="zy-loading">Loading…</div></div>
     </div>`;
-  pgClientCreditNotesLoad();
+  pgClientCreditNotesLoad(ws);
 }
 
-async function pgClientCreditNotesLoad() {
+async function pgClientCreditNotesLoad(ws) {
+  const effWs = ws || window._zyClCreditWorkspace || 'main';
   const body = document.getElementById('ccn-body');
   if (!body) return;
   body.innerHTML = `<div class="zy-loading">Loading…</div>`;
   const [cnRes, settings] = await Promise.all([
-    apiFetch('/api/credit-notes?limit=500'),
+    apiFetch(`/api/credit-notes?workspace=${effWs}&limit=500`),
     apiFetch('/api/settings').catch(() => ({}))
   ]);
   const fx = Number(settings?.usd_to_pkr_rate || window._zyClientFx || 280);
@@ -1543,7 +1592,7 @@ async function pgClientCreditNotesLoad() {
     return [
       (n.date || n.created || '').slice(0, 10),
       zyEsc(cleanDesc || 'SMS Settlement Credit Note'),
-      zyEsc(n.term || 'Weekly'),
+      zyEsc(n.term || (effWs === 'whitenoise' ? 'Monthly {W}' : 'Weekly')),
       'PKR',
       `<span class="zy-cl-rc-rate">Rs. ${zyFmtMoney(amtPkr, 2)}</span>`,
       isNaN(due) ? '' : due.toISOString().slice(0, 10),
@@ -1566,7 +1615,7 @@ async function zyClientCreditPdf(id) {
   }
 }
 
-/* ═══ MY PAYMENTS & WITHDRAW (100% PKR WALLET) ══════════════════ */
+/* ═══ MY PAYMENTS & WITHDRAW (MAIN API = WEEKLY ONLY) ═════════ */
 async function pgClientPaymentRequests() {
   const c = document.getElementById('page-content');
   zyCrumb(['My Payments']);
@@ -1582,10 +1631,10 @@ async function pgClientPaymentRequests() {
   let payInfo = null;
   try {
     const [balRes, earn, settings, pRes] = await Promise.all([
-      apiFetch('/api/payments/balance').catch(() => null),
-      apiFetch(`/api/client/${CLIENT_ID}/earnings`).catch(() => null),
+      apiFetch('/api/payments/balance?workspace=main').catch(() => null),
+      apiFetch(`/api/client/${CLIENT_ID}/earnings?workspace=main`).catch(() => null),
       apiFetch('/api/settings').catch(() => ({})),
-      apiFetch('/api/payments', { silent: true }).catch(() => null)
+      apiFetch('/api/payments?workspace=main', { silent: true }).catch(() => null)
     ]);
     payInfo = pRes || balRes;
     fxRate = Number(settings?.usd_to_pkr_rate || balRes?.usd_to_pkr_rate || earn?.usd_to_pkr_rate || 280);
@@ -1608,15 +1657,12 @@ async function pgClientPaymentRequests() {
     mainBalPkr = availBalPkr;
   }
 
-  const hasWnAccess = Boolean(
-    payInfo && typeof payInfo.whitenoise_access === 'boolean'
-      ? payInfo.whitenoise_access
-      : window.ZY_WHITENOISE_ACCESS
-  );
-  window.ZY_WHITENOISE_ACCESS = hasWnAccess;
+  if (payInfo && typeof payInfo.whitenoise_access === 'boolean') {
+    window.ZY_WHITENOISE_ACCESS = payInfo.whitenoise_access;
+  }
+  const hasWnAccess = false; // Main API mode isolates Weekly payouts only; Monthly {W} lives in Whitenoise Payments
 
   const ww = payInfo?.weekly_wallet || null;
-  const mw = hasWnAccess ? (payInfo?.monthly_wallet || null) : null;
   const weeklyAvailPkr = ww ? Number(ww.available_pkr || 0) : availBalPkr;
   const weeklyPendingPkr = ww ? Number(ww.pending_pkr || 0) : pendingHoldPkr;
   const weeklyThisWeekLockedPkr = ww && ww.this_week_pkr != null ? Number(ww.this_week_pkr || 0) : thisWeekPkr;
@@ -1629,21 +1675,17 @@ async function pgClientPaymentRequests() {
   const weeklyPrevUnpaidPkr = Number(ww?.prev_weeks_unpaid_pkr || 0);
   const weeklyCanRequestNow = weeklyReqWindowOpen && weeklyAvailPkr > 0 && (weeklyTargetPkr <= 0 || weeklyPrevUnpaidPkr + 1e-6 >= weeklyTargetPkr);
 
-  const monthlyAvailPkr = (hasWnAccess && mw) ? Number(mw.available_pkr || 0) : 0;
-  const monthlyHeldPkr = (hasWnAccess && mw) ? Number(mw.held_pkr || 0) : 0;
-  const monthlyPendingPkr = (hasWnAccess && mw) ? Number(mw.pending_pkr || 0) : 0;
-  const monthlyCanRequestNow = hasWnAccess && monthlyAvailPkr > 0;
+  const monthlyAvailPkr = 0;
+  const monthlyHeldPkr = 0;
+  const monthlyPendingPkr = 0;
+  const monthlyCanRequestNow = false;
+  const holdDays = 5;
+  const mcLabel = 'Monthly (30/5) {W}';
+  const m305Clear = '';
 
-  const m305 = hasWnAccess && payInfo && payInfo.monthly30_5 ? payInfo.monthly30_5 : null;
-  const mc = (hasWnAccess && payInfo && payInfo.monthly_cycle) ? payInfo.monthly_cycle : {};
-  const holdDays = Number.isFinite(Number(m305?.hold_days ?? mc.hold_days)) ? Number(m305?.hold_days ?? mc.hold_days) : 5;
-  const cycleDays = Number.isFinite(Number(m305?.cycle_days ?? mc.cycle_days)) ? Number(m305?.cycle_days ?? mc.cycle_days) : 30;
-  const mcLabel = holdDays === 5 ? 'Monthly (30/5) {W}' : `Monthly (${cycleDays}/${holdDays}) {W}`;
-  const m305Clear = mw?.clear_date || m305?.clear_date || mc.clear_date || m305?.next_release_date || 'Cycle end';
-
-  const totalPendingReqPkr = Math.round((weeklyPendingPkr + monthlyPendingPkr) * 100) / 100;
-  const monthlyDisplayPkr = monthlyAvailPkr > 0 ? monthlyAvailPkr : monthlyHeldPkr;
-  const totalWithdrawablePkr = Math.round(((weeklyCanRequestNow ? weeklyAvailPkr : 0) + (monthlyCanRequestNow ? monthlyAvailPkr : 0)) * 100) / 100;
+  const totalPendingReqPkr = Math.round(weeklyPendingPkr * 100) / 100;
+  const monthlyDisplayPkr = 0;
+  const totalWithdrawablePkr = Math.round((weeklyCanRequestNow ? weeklyAvailPkr : 0) * 100) / 100;
 
   window._zyClientWithdrawState = {
     hasWnAccess,
@@ -1740,7 +1782,7 @@ async function pgClientPaymentRequests() {
       <div class="zy-panel-body" id="cpr-body"><div class="zy-loading">Loading…</div></div>
     </div>`;
 
-  pgClientPaymentRequestsLoad();
+  pgClientPaymentRequestsLoad('main');
 }
 
 window.zyClientOpenWithdrawPicker = function() {
@@ -2035,7 +2077,11 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
       closeModal();
       toast(`${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} PKR payout request submitted & account saved`, 'success');
       const curPg = String(document.body?.dataset?.zyPage || '').toLowerCase();
-      if (curPg === 'dashboard' && typeof window.pgDashboard === 'function') {
+      if (curPg === 'wn-dashboard' && typeof window.pgClientWnDashboard === 'function') {
+        window.pgClientWnDashboard();
+      } else if (curPg === 'wn-payments' && typeof window.pgClientWnPayments === 'function') {
+        window.pgClientWnPayments();
+      } else if (curPg === 'dashboard' && typeof window.pgDashboard === 'function') {
         window.pgDashboard();
       } else {
         pgClientPaymentRequests();
@@ -2086,11 +2132,12 @@ function zyClPayoutWeekBoundsForRow(r) {
   return { from: prevMon.toISOString().slice(0, 10), to: prevSun.toISOString().slice(0, 10) };
 }
 
-async function pgClientPaymentRequestsLoad() {
+async function pgClientPaymentRequestsLoad(ws) {
+  const effWs = ws || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
   const body = document.getElementById('cpr-body');
   if (!body) return;
   body.innerHTML = `<div class="zy-loading">Loading…</div>`;
-  const list = zyList(await apiFetch(`/api/payout-requests?client_id=${CLIENT_ID}&limit=200`));
+  const list = zyList(await apiFetch(`/api/payout-requests?client_id=${CLIENT_ID}&workspace=${effWs}&limit=200`));
   window._zyClCprListCache = list;
   window._zyClCprTab = window._zyClCprTab === 'paid' ? 'paid' : 'pending';
   window._zyClCprCustomDate = false;
@@ -2590,17 +2637,197 @@ async function pgTopLeaderboard(opts = {}) {
   }
 }
 
+/* ═══ CLIENT WHITENOISE WORKSPACE PAGES ════════════════════ */
+async function _zyClientGuardWnAccess() {
+  if (window._zyAuthMeLoaded) {
+    if (!window.ZY_WHITENOISE_ACCESS) {
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') window.ZyWorkspace.set('main', 'dashboard');
+      return false;
+    }
+    return true;
+  }
+  try {
+    const me = await apiFetch('/api/auth/me', { silent: true });
+    if (typeof window.zyRefreshWhitenoiseNav === 'function') window.zyRefreshWhitenoiseNav(me);
+    if (!me || !me.whitenoise_access) {
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') window.ZyWorkspace.set('main', 'dashboard');
+      return false;
+    }
+    return true;
+  } catch (_) {
+    return Boolean(window.ZY_WHITENOISE_ACCESS);
+  }
+}
+
+async function pgClientWnDashboard() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
+  const c = document.getElementById('page-content');
+  if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-dashboard', 'Whitenoise Dashboard');
+  zyCrumb(['Whitenoise', 'WN Dashboard']);
+  try {
+    const summary = await apiFetch('/api/whitenoise/dashboard-summary', { silent: true });
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
+    if (summary && Array.isArray(summary.latest_ranges)) {
+      summary.latest_ranges = summary.latest_ranges.map(r => ({
+        name: r.range_name || r.name || '—',
+        prefix: r.prefix || '—',
+        rateFormatted: `Rs. ${zyFmtMoney(Number(r.client_rate_pkr ?? r.rate_pkr ?? 0), 4)} PKR`
+      }));
+    }
+    const mw = summary?.monthly_wallet || {};
+    if (typeof window.zyRenderWhitenoiseDashboard === 'function') {
+      window.zyRenderWhitenoiseDashboard({
+        containerId: 'page-content',
+        roleLabel: 'Client',
+        summary,
+        paymentsPage: 'wn-payments',
+        paymentsBtnLabel: 'Whitenoise Payments',
+        chartId: 'zy-client-wn-7d-chart',
+        shortcuts: [
+          { label: 'My WN Numbers', sub: `${Number(summary?.wn_numbers_count || 0).toLocaleString()} Active`, page: 'wn-numbers', icon: 'fa-sim-card' },
+          { label: 'WN Ranges Add', sub: `${Number(summary?.wn_ranges_count || 0).toLocaleString()} Ranges`, page: 'wn-ranges', icon: 'fa-table-list' },
+          { label: 'CDR 2 Reports', sub: 'Excel Daily Stats', page: 'wn-cdr', icon: 'fa-chart-column' },
+          { label: 'Live Chat', sub: 'Shared Support Feed', page: 'live-chat', icon: 'fa-comments' },
+          { label: 'WN Payments', sub: `Rs. ${zyFmtMoney(Number(mw.available_pkr || 0), 2)} Cleared`, page: 'wn-payments', icon: 'fa-wallet' },
+          { label: 'WN Credit Notes', sub: 'Monthly {W} Vouchers', page: 'wn-credit-notes', icon: 'fa-receipt' }
+        ]
+      });
+    }
+  } catch (err) {
+    if (c) c.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;">Whitenoise dashboard could not load. <button class="zy-gear" onclick="pgClientWnDashboard()">Retry</button></div></div>`;
+  }
+}
+
+async function pgClientWnRanges() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  return pgSmsRanges({ workspace: 'whitenoise' });
+}
+
+async function pgClientWnNumbers() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  return pgMyNumbers({ workspace: 'whitenoise' });
+}
+
+async function pgClientWnCdr() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  return pgCdr2({ workspace: 'whitenoise', defaultYesterday: true });
+}
+
+async function pgClientWnCreditNotes() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  return pgClientCreditNotes({ workspace: 'whitenoise' });
+}
+
+async function pgClientWnPayments() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  const c = document.getElementById('page-content');
+  zyCrumb(['Whitenoise', 'Whitenoise Payments']);
+
+  let payInfo = null;
+  let settings = {};
+  try {
+    const [balRes, pRes, stRes] = await Promise.all([
+      apiFetch('/api/payments/balance?workspace=whitenoise').catch(() => null),
+      apiFetch('/api/payments?workspace=whitenoise', { silent: true }).catch(() => null),
+      apiFetch('/api/settings').catch(() => ({}))
+    ]);
+    payInfo = pRes || balRes || {};
+    settings = stRes || {};
+  } catch (_) {
+    payInfo = {};
+  }
+
+  const fxRate = Number(settings?.usd_to_pkr_rate || payInfo?.usd_to_pkr_rate || window._zyClientFx || 280);
+  window._zyClientFx = fxRate;
+  const minPayoutPkr = Number(settings?.min_payout_pkr ?? settings?.min_payout ?? 100);
+  const mw = payInfo?.monthly_wallet || {};
+  const m305 = payInfo?.monthly30_5 || {};
+  const mc = payInfo?.monthly_cycle || mw?.monthly_cycle || {};
+
+  const availPkr = Number(mw.available_pkr || 0);
+  const heldPkr = Number(mw.held_pkr || 0);
+  const pendingPkr = Number(mw.pending_pkr || 0);
+  const paidPkr = Number(mw.paid_pkr || 0);
+  const clearDate = String(mw.clear_date || m305.clear_date || mc.clear_date || 'End of cycle');
+  const holdDays = Number.isFinite(Number(mc.hold_days ?? m305.hold_days)) ? Number(mc.hold_days ?? m305.hold_days) : 5;
+  const canWithdraw = availPkr > 0;
+
+  window._zyClientWithdrawState = {
+    hasWnAccess: true,
+    weeklyCanRequestNow: false,
+    weeklyAvailPkr: 0,
+    weeklyTargetPkr: 0,
+    weeklyPrevUnpaidPkr: 0,
+    weeklyReqWindowOpen: false,
+    weeklyNextWinStart: '',
+    weeklyNextWinEnd: '',
+    monthlyCanRequestNow: canWithdraw,
+    monthlyAvailPkr: availPkr,
+    monthlyHeldPkr: heldPkr,
+    minPayoutPkr,
+    m305Clear: clearDate,
+    mcLabel: 'Monthly (30/5) {W}',
+    savedMethod: String(payInfo?.saved_payment_method || payInfo?.payment_method || CLIENT_USER?.saved_payment_method || CLIENT_USER?.payment_method || '').trim(),
+    savedAccountOwner: String(payInfo?.saved_account_owner || payInfo?.account_owner || CLIENT_USER?.saved_account_owner || CLIENT_USER?.account_owner || '').trim(),
+    savedWallet: String(payInfo?.saved_wallet || payInfo?.wallet || CLIENT_USER?.saved_wallet || CLIENT_USER?.wallet || CLIENT_USER?.iban || CLIENT_USER?.account_number || '').trim()
+  };
+
+  c.innerHTML = `
+    <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+      <div>
+        <div class="page-title"><i class="fas fa-wallet" style="color:#0d9488;"></i> Whitenoise Payments</div>
+        <div class="page-subtitle">Monthly (30/5) {W} Cleared Wallet &amp; Payout Requests (PKR). Clear Date: ${zyEsc(clearDate)}</div>
+      </div>
+      <button type="button" id="btn-client-wn-withdraw" class="sp-btn-primary" style="height:36px;padding:0 16px;font-size:13px;font-weight:700;border-radius:8px;display:inline-flex;align-items:center;gap:7px;background:${canWithdraw ? '#059669' : '#64748b'};border:none;color:#fff;cursor:${canWithdraw ? 'pointer' : 'not-allowed'};white-space:nowrap;" ${canWithdraw ? `onclick="zyClientRequestPayoutModal(${availPkr}, ${minPayoutPkr}, 'monthly')"` : 'disabled'}>
+        <i class="fas fa-money-bill-transfer"></i> ${canWithdraw ? `Withdraw Monthly {W} · Rs. ${zyFmtMoney(availPkr, 2)}` : 'Withdraw Monthly {W} (Locked)'}
+      </button>
+    </div>
+
+    <div class="zy-cl-pay-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:16px;">
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
+        <div class="stat-label">Cleared / Available ({W})</div>
+        <div class="stat-value" style="color:${canWithdraw ? '#059669' : 'var(--sp-text-primary,#0f172a)'};">Rs. ${zyFmtMoney(availPkr, 2)}</div>
+        <div class="stat-change">${canWithdraw ? 'Ready to withdraw' : 'No matured balance yet'}</div>
+      </div>
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
+        <div class="stat-label">Held (${holdDays}-Day Buffer)</div>
+        <div class="stat-value" style="color:#4f46e5;">Rs. ${zyFmtMoney(heldPkr, 2)}</div>
+        <div class="stat-change">Clear Date: ${zyEsc(clearDate)}</div>
+      </div>
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
+        <div class="stat-label">Pending Request ({W})</div>
+        <div class="stat-value" style="color:${pendingPkr > 0 ? '#d97706' : 'var(--sp-text-primary,#0f172a)'};">Rs. ${zyFmtMoney(pendingPkr, 2)}</div>
+        <div class="stat-change">${pendingPkr > 0 ? 'Awaiting payment' : 'No pending request'}</div>
+      </div>
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
+        <div class="stat-label">Total Paid ({W})</div>
+        <div class="stat-value" style="color:var(--sp-text-primary,#0f172a);">Rs. ${zyFmtMoney(paidPkr, 2)}</div>
+        <div class="stat-change">Monthly (30/5) {W}</div>
+      </div>
+    </div>
+
+    <div class="zy-panel">
+      <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;">
+        <span>Monthly {W} Payout History</span>
+      </div>
+      <div class="zy-panel-body" id="cpr-body"><div class="zy-loading">Loading…</div></div>
+    </div>`;
+
+  pgClientPaymentRequestsLoad('whitenoise');
+}
+
 /* ── router ─────────────────────────────────────────────────── */
 (function zyHookClientPages() {
   const map = {
     'dashboard': () => pgDashboard(),
-    'my-numbers': pgMyNumbers,
-    'sms-overview': pgSmsRanges,
-    'sms-ranges': pgSmsRanges,
-    'sms-ratecard': pgSmsRanges,
+    'my-numbers': () => pgMyNumbers({ workspace: 'main' }),
+    'sms-overview': () => pgSmsRanges({ workspace: 'main' }),
+    'sms-ranges': () => pgSmsRanges({ workspace: 'main' }),
+    'sms-ratecard': () => pgSmsRanges({ workspace: 'main' }),
     'my-sms': pgMySms,
-    'cdr2': pgCdr2,
-    'my-earnings': pgClientCreditNotes,
+    'cdr2': pgClientWnCdr,
+    'my-earnings': () => pgClientCreditNotes({ workspace: 'main' }),
     'payout-requests': pgClientPaymentRequests,
     'my-balance': pgClientPaymentRequests,
     'news': pgClientNotifications,
@@ -2613,16 +2840,38 @@ async function pgTopLeaderboard(opts = {}) {
     'profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
     'profile-security': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'security'); },
     '2fa': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', '2fa'); },
-    'audit-logs': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'audit'); }
+    'audit-logs': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'audit'); },
+    'wn-dashboard': pgClientWnDashboard,
+    'wn-ranges': pgClientWnRanges,
+    'wn-numbers': pgClientWnNumbers,
+    'wn-cdr': pgClientWnCdr,
+    'wn-payments': pgClientWnPayments,
+    'wn-credit-notes': pgClientWnCreditNotes
   };
   const prev = loadPage;
   loadPage = function (page) {
+    if (page === 'wn-workspace-enter') {
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+        window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+      }
+      return;
+    }
+    if (page === 'ws-switch-main') {
+      if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+        window.ZyWorkspace.set('main', 'dashboard');
+      }
+      return;
+    }
     if (window._zyAuthMeLoaded && (
-      (page === 'cdr2' && !window.ZY_WHITENOISE_ACCESS) ||
+      ((page === 'cdr2' || String(page || '').startsWith('wn-')) && !window.ZY_WHITENOISE_ACCESS) ||
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
       (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
       (page === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE)
     )) {
+      if (String(page || '').startsWith('wn-') && window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+        window.ZyWorkspace.set('main', 'dashboard');
+        return;
+      }
       page = 'dashboard';
     }
     if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();

@@ -98,6 +98,18 @@ async function main() {
         }));
       }
 
+      if (lamixNumbersPhase === 'lamix_blocked') {
+        return res.end(JSON.stringify({
+          count: 3,
+          nextCursor: null,
+          records: [
+            { number: '+923001112201', range: 'PK_Jazz_A', rangeId: 'lx-rng-1', status: 'blocked', payoutRate: 0.045 },
+            { number: '+923451112202', range: 'PK_Telenor_A', rangeId: 'lx-rng-3', status: 'assigned', payoutRate: 0.046 },
+            { number: '+923331112203', range: 'PK_Ufone_A', rangeId: 'lx-rng-5', status: 'assigned', payoutRate: 0.045 }
+          ]
+        }));
+      }
+
       // 'reclaimed' phase: +923001112201 was taken back by Lamix!
       return res.end(JSON.stringify({
         count: 2,
@@ -438,6 +450,45 @@ async function main() {
       nRestored.status === 'active' &&
       numsRestored.filter(n => String(n.number).includes('923001112201')).length === 1
     );
+
+    // 10a. Upstream Lamix blocked status withdraws assigned number from Agent & Client and displays strictly in Owner Blocked Numbers
+    await srv.api('POST', '/api/numbers/bulk-allocate', {
+      cookie: owner.cookie,
+      body: { target_type: 'agent', target_id: 1, range_id: unifiedRangeId, count: 1 }
+    });
+    await srv.api('POST', '/api/numbers/bulk-allocate', {
+      cookie: agent.cookie,
+      body: { target_type: 'client', target_id: 1, range_id: unifiedRangeId, count: 1, client_rate: 0.008 }
+    });
+    lamixNumbersPhase = 'lamix_blocked';
+    await sleep(1150);
+    await srv.api('POST', `/api/lamix-connections/${connId}/sync-inventory`, {
+      cookie: owner.cookie,
+      body: { immediate_reclaim: false }
+    });
+    const numsAfterLamixBlock = readJson(dir, 'numbers');
+    const nLamixBlocked = numsAfterLamixBlock.find(n => Number(n.id) === Number(targetNumObj.id));
+    const agNumsLamixBlocked = await srv.api('GET', '/api/numbers?limit=100', { cookie: agent.cookie });
+    const clNumsLamixBlocked = await srv.api('GET', '/api/numbers?limit=100', { cookie: client.cookie });
+    const ownerBlockedLamix = await srv.api('GET', '/api/numbers/blocked', { cookie: owner.cookie });
+    const ownerEntryLamixBlocked = (ownerBlockedLamix.data?.data || []).find(n => Number(n.id) === Number(targetNumObj.id));
+    check('Lamix blocked status withdraws number from Agent/Client pools and shows strictly to Owner',
+      nLamixBlocked.status === 'blocked' &&
+      nLamixBlocked.lamix_blocked === true &&
+      nLamixBlocked.agent_id === null &&
+      nLamixBlocked.client_id === null &&
+      !(agNumsLamixBlocked.data?.data || []).some(n => Number(n.id) === Number(targetNumObj.id)) &&
+      !(clNumsLamixBlocked.data?.data || []).some(n => Number(n.id) === Number(targetNumObj.id)) &&
+      !!ownerEntryLamixBlocked &&
+      ownerEntryLamixBlocked.lamix_blocked === true &&
+      ownerEntryLamixBlocked.agent_username === 'agent_one'
+    );
+    lamixNumbersPhase = 'restored';
+    await sleep(1150);
+    await srv.api('POST', `/api/lamix-connections/${connId}/sync-inventory`, {
+      cookie: owner.cookie,
+      body: {}
+    });
 
     // 10b. Test Lamix /clients (GET & POST) + /numbers/assign + /numbers/unassign
     await sleep(1150);

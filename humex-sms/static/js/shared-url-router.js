@@ -77,13 +77,24 @@
       'security-settings': 'SecuritySettings',
       'vps-health': 'VPSHealth',
       'system-health': 'SystemHealth',
-      'app-links': 'AppsLinks'
+      'app-links': 'AppsLinks',
+      'wn-dashboard': 'WhitenoiseDashboard',
+      'wn-cdr': 'WhitenoiseCDR',
+      'wn-panels': 'WhitenoiseExcel',
+      'wn-ranges': 'WhitenoiseRanges',
+      'wn-numbers': 'WhitenoiseNumbers',
+      'wn-bulk-allocation': 'WhitenoiseBulkAllocation',
+      'wn-blocked-numbers': 'WhitenoiseBlockedNumbers',
+      'wn-agent-requests': 'WhitenoiseAgentRequests',
+      'wn-agents': 'WhitenoiseAgents',
+      'wn-payout-requests': 'WhitenoisePayouts',
+      'wn-account-balances': 'WhitenoiseBalances',
+      'wn-credit-notes': 'WhitenoiseCreditNotes'
     },
     agent: {
       'dashboard': 'SMSDashboard',
       'live-chat': 'LiveChat',
       'my-sms-numbers': 'MySMSNumbers',
-      'blocked-numbers': 'BlockedNumbers',
       'bulk-add': 'BulkAllocation',
       'client-requests': 'NumberRequests',
       'sms-ranges': 'SMSRanges',
@@ -114,7 +125,18 @@
       'app-links': 'AppsLinks',
       'method-vault': 'MethodVault',
       'live-access': 'LiveAccess',
-      'top-leaderboard': 'TopLeaderboard'
+      'top-leaderboard': 'TopLeaderboard',
+      'wn-dashboard': 'WhitenoiseDashboard',
+      'wn-cdr': 'WhitenoiseCDR',
+      'wn-ranges': 'WhitenoiseRanges',
+      'wn-numbers': 'WhitenoiseNumbers',
+      'wn-bulk-add': 'WhitenoiseBulkAdd',
+      'wn-client-rate-set': 'WhitenoiseClientRateSet',
+      'wn-client-requests': 'WhitenoiseClientRequests',
+      'wn-payments': 'WhitenoisePayments',
+      'wn-client-payments': 'WhitenoiseClientPayments',
+      'wn-client-tracker': 'WhitenoiseClientTracker',
+      'wn-credit-notes': 'WhitenoiseCreditNotes'
     },
     client: {
       'dashboard': 'SMSDashboard',
@@ -137,7 +159,13 @@
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
       'live-access': 'LiveAccess',
-      'top-leaderboard': 'TopLeaderboard'
+      'top-leaderboard': 'TopLeaderboard',
+      'wn-dashboard': 'WhitenoiseDashboard',
+      'wn-cdr': 'WhitenoiseCDR',
+      'wn-ranges': 'WhitenoiseRanges',
+      'wn-numbers': 'WhitenoiseNumbers',
+      'wn-payments': 'WhitenoisePayments',
+      'wn-credit-notes': 'WhitenoiseCreditNotes'
     }
   };
   MAPS.admin = MAPS.owner;
@@ -242,11 +270,94 @@
     } catch (e) {}
   }
 
+  const WS_KEY = `humex_ws_${role}`;
+  const WN_PAGE_SET = new Set([
+    'wn-dashboard', 'wn-cdr', 'wn-panels', 'wn-ranges', 'wn-numbers',
+    'wn-bulk-allocation', 'wn-blocked-numbers', 'wn-agent-requests', 'wn-agents',
+    'wn-payout-requests', 'wn-account-balances', 'wn-credit-notes',
+    'wn-bulk-add', 'wn-client-rate-set', 'wn-client-requests',
+    'wn-payments', 'wn-client-payments', 'wn-client-tracker'
+  ]);
+  const SHARED_WS_PAGE_SET = new Set([
+    'live-chat', 'notifications', 'news', 'news-clients', 'my-profile', 'profile',
+    'profile-security', '2fa', 'audit-logs', 'login-activity', 'app-links',
+    'method-vault', 'apps-method', 'live-access', 'top-leaderboard'
+  ]);
+
+  function canAccessWhitenoiseWs() {
+    if (role === 'owner' || role === 'admin') return true;
+    if (!window._zyAuthMeLoaded) return true;
+    return Boolean(window.ZY_WHITENOISE_ACCESS);
+  }
+
+  function readWorkspaceMode() {
+    try {
+      const saved = String(sessionStorage.getItem(WS_KEY) || '').toLowerCase();
+      if (saved === 'whitenoise' && canAccessWhitenoiseWs()) return 'whitenoise';
+    } catch (_) {}
+    return 'main';
+  }
+
+  function syncWorkspaceBodyAttr(mode) {
+    try {
+      const m = mode || readWorkspaceMode();
+      if (document.body) {
+        document.body.dataset.zyWorkspace = m;
+        document.body.classList.toggle('zy-ws-whitenoise', m === 'whitenoise');
+        document.body.classList.toggle('zy-ws-main', m !== 'whitenoise');
+      }
+      if (typeof window.zyOnWorkspaceChange === 'function') {
+        window.zyOnWorkspaceChange(m);
+      }
+    } catch (_) {}
+  }
+
+  window.ZyWorkspace = {
+    get: readWorkspaceMode,
+    isWhitenoise: () => readWorkspaceMode() === 'whitenoise',
+    isWnPage: (p) => WN_PAGE_SET.has(String(p || '').toLowerCase().trim()),
+    isSharedPage: (p) => SHARED_WS_PAGE_SET.has(String(p || '').toLowerCase().trim()),
+    sync: syncWorkspaceBodyAttr,
+    set: function (mode, targetPage) {
+      const next = (String(mode || '').toLowerCase() === 'whitenoise' && canAccessWhitenoiseWs()) ? 'whitenoise' : 'main';
+      try { sessionStorage.setItem(WS_KEY, next); } catch (_) {}
+      syncWorkspaceBodyAttr(next);
+      const dest = targetPage || (next === 'whitenoise' ? 'wn-dashboard' : 'dashboard');
+      if (typeof window.zyCloseSidebar === 'function') window.zyCloseSidebar();
+      if (typeof window.loadPage === 'function') window.loadPage(dest);
+      return next;
+    }
+  };
+  syncWorkspaceBodyAttr(readWorkspaceMode());
+
+  function syncWorkspaceForPage(page) {
+    const p = String(page || 'dashboard').toLowerCase().trim();
+    if (WN_PAGE_SET.has(p)) {
+      if (!canAccessWhitenoiseWs()) {
+        try { sessionStorage.setItem(WS_KEY, 'main'); } catch (_) {}
+        syncWorkspaceBodyAttr('main');
+        return 'dashboard';
+      }
+      if (readWorkspaceMode() !== 'whitenoise') {
+        try { sessionStorage.setItem(WS_KEY, 'whitenoise'); } catch (_) {}
+        syncWorkspaceBodyAttr('whitenoise');
+      }
+      return p;
+    }
+    if (!SHARED_WS_PAGE_SET.has(p)) {
+      if (readWorkspaceMode() !== 'main') {
+        try { sessionStorage.setItem(WS_KEY, 'main'); } catch (_) {}
+        syncWorkspaceBodyAttr('main');
+      }
+    }
+    return p;
+  }
+
   function isFeaturePageBlocked(p) {
     if (role !== 'agent' && role !== 'client') return false;
     if (!window._zyAuthMeLoaded) return false;
     const k = String(p || '').toLowerCase();
-    if (k === 'cdr2') return !window.ZY_WHITENOISE_ACCESS;
+    if (WN_PAGE_SET.has(k) || k === 'cdr2') return !window.ZY_WHITENOISE_ACCESS;
     if (k === 'app-links') return !window.ZY_APP_LINKS_ACCESS;
     if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
     if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
@@ -314,7 +425,7 @@
   function syncBodyPageClass(page) {
     try {
       const p = String(page || 'dashboard').toLowerCase().trim();
-      const isDash = (!p || p === 'dashboard' || p === 'overview');
+      const isDash = (!p || p === 'dashboard' || p === 'overview' || p === 'wn-dashboard');
       const isLiveChat = (p === 'live-chat');
       if (document.body) {
         document.body.classList.toggle('zy-is-dashboard', isDash);
@@ -325,7 +436,12 @@
     } catch (e) {}
   }
   window.zySyncBodyPageClass = syncBodyPageClass;
-  syncBodyPageClass(pageFromUrl() || 'dashboard');
+  const _initPage = pageFromUrl() || 'dashboard';
+  if (WN_PAGE_SET.has(_initPage) && canAccessWhitenoiseWs()) {
+    try { sessionStorage.setItem(WS_KEY, 'whitenoise'); } catch (_) {}
+    syncWorkspaceBodyAttr('whitenoise');
+  }
+  syncBodyPageClass(_initPage);
 
   let isNavigatingHistory = false;
   let first = true;
@@ -381,6 +497,7 @@
       if (isFeaturePageBlocked(page)) {
         page = 'dashboard';
       }
+      page = syncWorkspaceForPage(page);
 
       const prevActivePage = activeRouterPage;
       activeRouterPage = page;
@@ -473,16 +590,17 @@
         if (activeRouterPage === 'live-chat' && page !== 'live-chat' && window.HumexLiveChat && typeof window.HumexLiveChat.unmount === 'function') {
           try { window.HumexLiveChat.unmount(); } catch (_) {}
         }
-        activeRouterPage = page;
-        syncBodyPageClass(page);
+        const safePopPage = syncWorkspaceForPage(page);
+        activeRouterPage = safePopPage;
+        syncBodyPageClass(safePopPage);
         if (window.ZyNavCtrl) {
-          window.ZyNavCtrl.begin(page);
+          window.ZyNavCtrl.begin(safePopPage);
           window.ZyNavCtrl.mountFreshHost('page-content');
         }
         if (typeof window.zyShowSkeleton === 'function') {
-          window.zyShowSkeleton(page);
+          window.zyShowSkeleton(safePopPage);
         }
-        prev(page);
+        prev(safePopPage);
         const label = resolveLabel(page);
         document.title = formatTitle(page);
         if (typeof window.zySyncAccordionActive === 'function') {

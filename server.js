@@ -1478,8 +1478,18 @@ function extractCrApiRate(row) {
   return undefined;
 }
 
+const WHITENOISE_FIXED_OWNER_COST_USD = 0.01;
+const WHITENOISE_FIXED_AGENT_RATE_USD = 0.008;
+const WHITENOISE_FIXED_CLIENT_RATE_PKR = 2;
+
+function getWhitenoiseClientRateUsd(fxOverride = null) {
+  const fx = Number(fxOverride) > 0 ? Number(fxOverride) : getUsdToPkrRate();
+  return round6(WHITENOISE_FIXED_CLIENT_RATE_PKR / fx);
+}
+
 function getRangeCompanyCost(rng) {
   if (!rng) return 0;
+  if (isWhitenoiseRecord(rng)) return WHITENOISE_FIXED_OWNER_COST_USD;
   const candidates = [rng.company_cost, rng.cost, rng.buy_rate, rng.carrier_rate, rng.company_rate];
   for (const c of candidates) {
     const v = parseRateValue(c);
@@ -1585,19 +1595,36 @@ function runPaytermMigration() {
     }
     if (settingsChanged) writeDb('settings', settings);
 
-    // 2. SMS Ranges -> enforce Whitenoise = Monthly only, Non-Whitenoise = Weekly only, remove Biweekly
+    // 2. SMS Ranges -> enforce Whitenoise = Monthly only (fixed $0.01 / $0.008), Non-Whitenoise = Weekly only, remove Biweekly
     let ranges = readDb('sms_ranges') || [];
     let rangesChanged = false;
     const wnTags = getWhitenoiseProviderTags();
+    const rMapMigration = buildRangesLookupMap(ranges);
+    const fxMigration = getUsdToPkrRate();
+    const wnClUsdMigration = getWhitenoiseClientRateUsd(fxMigration);
+    const wnRangeIds = new Set();
+    const wnRangeNames = new Set();
     ranges.forEach(r => {
       const isWn = isWhitenoiseRecord(r, null, wnTags);
       const ptInfo = resolveRangeActivePayterms(r, isWn);
       const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
+      if (isWn) {
+        if (r.id != null) wnRangeIds.add(Number(r.id));
+        const rN = String(r.range_name || r.name || '').trim().toLowerCase();
+        if (rN) wnRangeNames.add(rN);
+      }
+      const needsWnFixedRate = isWn && (
+        Number(r.company_cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+        Number(r.cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+        Number(r.payout) !== WHITENOISE_FIXED_AGENT_RATE_USD ||
+        Number(r.rate) !== WHITENOISE_FIXED_AGENT_RATE_USD
+      );
       if (
         r.payterm !== ptMeta.key ||
         r.payout_schedule !== ptMeta.schedule ||
         JSON.stringify(r.active_payterms || []) !== JSON.stringify(ptInfo.active_payterms) ||
-        JSON.stringify(r.payterms || {}) !== JSON.stringify(ptInfo.payterms)
+        JSON.stringify(r.payterms || {}) !== JSON.stringify(ptInfo.payterms) ||
+        needsWnFixedRate
       ) {
         r.payterm = ptMeta.key;
         r.active_payterms = ptInfo.active_payterms;
@@ -1605,13 +1632,19 @@ function runPaytermMigration() {
         r.payout_schedule = ptMeta.schedule;
         r.cycle_days = ptMeta.cycle_days;
         r.hold_days = ptMeta.hold_days;
-        if (isWn) r.is_whitenoise = true;
+        if (isWn) {
+          r.is_whitenoise = true;
+          r.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          r.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          r.payout = WHITENOISE_FIXED_AGENT_RATE_USD;
+          r.rate = WHITENOISE_FIXED_AGENT_RATE_USD;
+        }
         rangesChanged = true;
       }
     });
     if (rangesChanged) writeDb('sms_ranges', ranges);
 
-    // 3. Numbers -> migrate payterm & client_payterm cleanly (strip Biweekly -> Weekly)
+    // 3. Numbers -> migrate payterm & client_payterm cleanly, and lock fixed rates on all Whitenoise numbers
     let numbers = readDb('numbers') || [];
     let numbersChanged = false;
     numbers.forEach(n => {
@@ -1623,8 +1656,99 @@ function runPaytermMigration() {
         const norm = migrateLegacyPayterm(n.client_payterm);
         if (norm !== n.client_payterm) { n.client_payterm = norm; numbersChanged = true; }
       }
+      const isWnNum = isWhitenoiseRecord(n, rMapMigration, wnTags);
+      if (isWnNum) {
+        if (
+          n.is_whitenoise !== true ||
+          n.payterm !== 'Monthly' ||
+          n.client_payterm !== 'Monthly' ||
+          n.payout_schedule !== 'monthly30_5' ||
+          Number(n.cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.company_cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.company_rate) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.agent_rate) !== WHITENOISE_FIXED_AGENT_RATE_USD ||
+          Number(n.payout) !== WHITENOISE_FIXED_AGENT_RATE_USD
+        ) {
+          n.is_whitenoise = true;
+          n.payterm = 'Monthly';
+          n.client_payterm = 'Monthly';
+          n.payout_schedule = 'monthly30_5';
+          n.cycle_days = 30;
+          n.hold_days = 5;
+          n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.agent_rate = WHITENOISE_FIXED_AGENT_RATE_USD;
+          n.payout = WHITENOISE_FIXED_AGENT_RATE_USD;
+          numbersChanged = true;
+        }
+        if (n.client_id != null && n.client_id !== '' && (
+          Number(n.client_rate_pkr) !== WHITENOISE_FIXED_CLIENT_RATE_PKR ||
+          Number(n.client_rate) !== wnClUsdMigration ||
+          Number(n.client_payout) !== wnClUsdMigration
+        )) {
+          n.client_rate_pkr = WHITENOISE_FIXED_CLIENT_RATE_PKR;
+          n.client_rate = wnClUsdMigration;
+          n.client_payout = wnClUsdMigration;
+          n.client_currency = 'PKR';
+          n.fx_usd_to_pkr = fxMigration;
+          n.rate_source = 'whitenoise_fixed';
+          numbersChanged = true;
+        }
+      }
     });
     if (numbersChanged) writeDb('numbers', numbers);
+
+    // 4. Agent Client Rates -> lock existing Whitenoise ranges to fixed 2 PKR
+    let acrList = getAllAgentClientRates();
+    let acrChanged = false;
+    acrList.forEach(a => {
+      if (!a) return;
+      const aRName = String(a.range_name || '').trim().toLowerCase();
+      const isWnAcr = (a.range_id != null && wnRangeIds.has(Number(a.range_id))) || (aRName && wnRangeNames.has(aRName));
+      if (isWnAcr && (Number(a.client_rate_pkr) !== WHITENOISE_FIXED_CLIENT_RATE_PKR || Number(a.client_rate_usd_eq) !== wnClUsdMigration)) {
+        a.client_rate_pkr = WHITENOISE_FIXED_CLIENT_RATE_PKR;
+        a.client_rate_usd_eq = wnClUsdMigration;
+        a.fx_usd_to_pkr_at_save = fxMigration;
+        acrChanged = true;
+      }
+    });
+    if (acrChanged) writeDb('agent_client_rates', acrList);
+
+    // 5. Ownership Ledger -> align Whitenoise ownership events to fixed 0.01 / 0.008 / 2 PKR
+    let ledger = readDb('number_ownership_ledger') || [];
+    let ledgerChanged = false;
+    const wnNumDigits = new Set();
+    numbers.forEach(n => {
+      if (n && isWhitenoiseRecord(n, rMapMigration, wnTags)) {
+        const d = normalizePhoneDigits(n.number);
+        if (d) wnNumDigits.add(d);
+      }
+    });
+    ledger.forEach(e => {
+      if (!e) return;
+      const eRName = String(e.range_name || '').trim().toLowerCase();
+      const eDig = normalizePhoneDigits(e.number_digits || e.number);
+      const isWnEvt = (e.range_id != null && wnRangeIds.has(Number(e.range_id))) ||
+        (eRName && wnRangeNames.has(eRName)) ||
+        (eDig && wnNumDigits.has(eDig)) ||
+        isWhitenoiseRecord(e, rMapMigration, wnTags);
+      if (isWnEvt) {
+        const expAg = e.agent_id ? WHITENOISE_FIXED_AGENT_RATE_USD : 0;
+        const expCl = e.client_id ? WHITENOISE_FIXED_CLIENT_RATE_PKR : 0;
+        if (
+          Number(e.owner_cost_usd) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(e.agent_rate_usd) !== expAg ||
+          Number(e.client_rate_pkr) !== expCl
+        ) {
+          e.owner_cost_usd = WHITENOISE_FIXED_OWNER_COST_USD;
+          e.agent_rate_usd = expAg;
+          e.client_rate_pkr = expCl;
+          ledgerChanged = true;
+        }
+      }
+    });
+    if (ledgerChanged) writeDb('number_ownership_ledger', ledger);
   } catch (err) {
     console.error('Payterm migration error:', err);
   }
@@ -1632,6 +1756,7 @@ function runPaytermMigration() {
 
 function getRangeAgentRate(rng, payterm = 'Weekly') {
   if (!rng) return 0;
+  if (isWhitenoiseRecord(rng)) return WHITENOISE_FIXED_AGENT_RATE_USD;
   const normPt = normalizePaytermKey(payterm);
   if (rng.payterms && typeof rng.payterms === 'object') {
     if (rng.payterms[normPt] !== undefined && rng.payterms[normPt] !== 'NA' && !isNaN(Number(rng.payterms[normPt]))) {
@@ -1684,11 +1809,10 @@ function resolveRangeActivePayterms(rng, isWnOverride = null) {
   const fallbackRate = readNum(rng.payout) ?? readNum(rng.rate) ?? readNum(rng.sell_rate) ?? 0;
 
   if (isWn) {
-    const mRate = rawM !== null ? rawM : (rawW !== null ? rawW : fallbackRate);
     return {
       active_payterms: ['Monthly'],
       primary_payterm: 'Monthly',
-      payterms: { Monthly: mRate }
+      payterms: { Monthly: WHITENOISE_FIXED_AGENT_RATE_USD }
     };
   }
 
@@ -2268,7 +2392,22 @@ function enrichNumberClientRateForDisplay(numObj, ctx) {
   }
 
   const isWn = isWhitenoiseRecord(numObj, rangesMap, wnTags);
-  const payterm = isWn ? 'Monthly' : (numObj.client_payterm || numObj.payterm || 'Weekly');
+  if (isWn) {
+    const wnUsd = getWhitenoiseClientRateUsd(fx);
+    return {
+      ...numObj,
+      cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      company_rate: WHITENOISE_FIXED_OWNER_COST_USD,
+      agent_rate: WHITENOISE_FIXED_AGENT_RATE_USD,
+      payout: WHITENOISE_FIXED_AGENT_RATE_USD,
+      client_rate_pkr: WHITENOISE_FIXED_CLIENT_RATE_PKR,
+      client_rate: wnUsd,
+      client_payout: wnUsd,
+      fx_usd_to_pkr: fx
+    };
+  }
+  const payterm = numObj.client_payterm || numObj.payterm || 'Weekly';
 
   let acr = null;
   if (effAgentId && acrByAgent.has(effAgentId)) {
@@ -3306,8 +3445,27 @@ function getAgentClientWeeklyPkrStats(agentId) {
   };
 }
 
-function resolveClientRatePair({ agentId, rangeId, rangeName, payterm = 'Weekly', agentRateUsd = 0, explicitClientRate = null, clientRecord = null }) {
+function resolveClientRatePair({ agentId, rangeId, rangeName, payterm = 'Weekly', agentRateUsd = 0, explicitClientRate = null, clientRecord = null, isWhitenoise = null }) {
   const fx = getUsdToPkrRate();
+  let isWn = isWhitenoise === true || normalizePaytermKey(payterm) === 'Monthly';
+  if (!isWn) {
+    const rMap = buildRangesLookupMap();
+    const matchedRng = (rangeId != null && rMap.get(`id:${Number(rangeId)}`))
+      || (rangeName && rMap.get(`name:${String(rangeName).trim().toLowerCase()}`))
+      || null;
+    if (matchedRng && isWhitenoiseRecord(matchedRng, rMap)) isWn = true;
+    else if (rangeName && isWhitenoiseText(rangeName)) isWn = true;
+  }
+  if (isWn) {
+    return {
+      error: null,
+      client_rate: getWhitenoiseClientRateUsd(fx),
+      client_rate_pkr: WHITENOISE_FIXED_CLIENT_RATE_PKR,
+      client_currency: 'PKR',
+      fx_usd_to_pkr: fx,
+      source: 'whitenoise_fixed'
+    };
+  }
   if (explicitClientRate !== undefined && explicitClientRate !== null && explicitClientRate !== '' && !isNaN(Number(explicitClientRate))) {
     const usd = round6(explicitClientRate);
     return {
@@ -3444,17 +3602,26 @@ function ingestSms({
     const fallbackRange = (country && provider && country !== 'International') ? `${country} ${provider}` : (country || '');
     const rangeLabel = rawRange || fallbackRange;
 
+    const isWnTraffic = source === 'whitenoise' ||
+      isWhitenoiseRecord({ provider, source, panel_name, range: rangeLabel }) ||
+      isWhitenoiseRecord(rng) ||
+      isWhitenoiseRecord(numberRec);
+
     // ── STAGE C: Precise Ledger Stamping & Rate Calculations ──
-    // 1. Company Rate (Owner buy cost: custom override -> live CR API/Lamix/panel rate -> number override -> range -> rate card -> custom payout fallback)
+    // 1. Company Rate (Owner buy cost: fixed $0.01 for Whitenoise; custom/panel/range for standard routes)
     let company_rate = 0;
     const parsedCustomCompanyRate = parseRateValue(customCompanyRate);
     const parsedCustomPayout = parseRateValue(customPayout);
     if (!zero_earning) {
-      if (parsedCustomCompanyRate != null && parsedCustomCompanyRate > 0) {
-        company_rate = round6(parsedCustomCompanyRate);
-      }
-      if (!company_rate && (source === 'cr_api' || source === 'login_panel' || source === 'lamix_api') && parsedCustomPayout != null && parsedCustomPayout > 0) {
-        company_rate = round6(parsedCustomPayout);
+      if (isWnTraffic) {
+        company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
+      } else {
+        if (parsedCustomCompanyRate != null && parsedCustomCompanyRate > 0) {
+          company_rate = round6(parsedCustomCompanyRate);
+        }
+        if (!company_rate && (source === 'cr_api' || source === 'login_panel' || source === 'lamix_api') && parsedCustomPayout != null && parsedCustomPayout > 0) {
+          company_rate = round6(parsedCustomPayout);
+        }
       }
     }
     if (!zero_earning && !company_rate && numberRec) {
@@ -3477,30 +3644,30 @@ function ingestSms({
       company_rate = round6(parsedCustomPayout);
     }
 
-    // 2. Payterm & Agent Rate (number override -> range -> rate card; Monthly 30/5 {W} locked for Whitenoise)
-    const isWnTraffic = source === 'whitenoise' ||
-      isWhitenoiseRecord({ provider, source, panel_name, range: rangeLabel }) ||
-      isWhitenoiseRecord(rng) ||
-      isWhitenoiseRecord(numberRec);
+    // 2. Payterm & Agent Rate (fixed $0.008 & Monthly 30/5 {W} for Whitenoise)
     const payterm = isWnTraffic ? 'Monthly' : migrateLegacyPayterm((numberRec && (numberRec.payterm || numberRec.payterms)) || 'Weekly');
     const ptMeta = getPaytermMeta(payterm);
     let agent_rate = 0;
     if (!zero_earning) {
-      if (customAgentRate !== undefined && customAgentRate !== null && !isNaN(Number(customAgentRate)) && Number(customAgentRate) > 0) {
-        agent_rate = round6(customAgentRate);
-      }
-      if (!agent_rate && numberRec && numberRec.agent_rate != null && Number(numberRec.agent_rate) > 0) {
-        agent_rate = round6(numberRec.agent_rate);
-      }
-      if (!agent_rate && rng) {
-        agent_rate = round6(getRangeAgentRate(rng, payterm));
-      }
-      if (!agent_rate) {
-        const rc = rateCard.find(c => c && c.active && (
-          (country && c.country && String(c.country).toLowerCase() === String(country).toLowerCase()) ||
-          (provider && c.provider && String(c.provider).toLowerCase() === String(provider).toLowerCase())
-        ));
-        if (rc && rc.sell_rate != null) agent_rate = round6(rc.sell_rate);
+      if (isWnTraffic) {
+        agent_rate = WHITENOISE_FIXED_AGENT_RATE_USD;
+      } else {
+        if (customAgentRate !== undefined && customAgentRate !== null && !isNaN(Number(customAgentRate)) && Number(customAgentRate) > 0) {
+          agent_rate = round6(customAgentRate);
+        }
+        if (!agent_rate && numberRec && numberRec.agent_rate != null && Number(numberRec.agent_rate) > 0) {
+          agent_rate = round6(numberRec.agent_rate);
+        }
+        if (!agent_rate && rng) {
+          agent_rate = round6(getRangeAgentRate(rng, payterm));
+        }
+        if (!agent_rate) {
+          const rc = rateCard.find(c => c && c.active && (
+            (country && c.country && String(c.country).toLowerCase() === String(country).toLowerCase()) ||
+            (provider && c.provider && String(c.provider).toLowerCase() === String(provider).toLowerCase())
+          ));
+          if (rc && rc.sell_rate != null) agent_rate = round6(rc.sell_rate);
+        }
       }
     }
 
@@ -3532,7 +3699,7 @@ function ingestSms({
     const hasClient = Boolean(resolvedClientId);
     const hasAgent = Boolean(resolvedAgentId);
 
-    // 3. Client Rate (number override / agent_client_rates -> client record -> range/card fallback)
+    // 3. Client Rate (fixed 2 PKR for Whitenoise; number override / agent_client_rates / fallback for standard)
     const fxUsdToPkr = getUsdToPkrRate();
     const acrRec = (hasClient && hasAgent)
       ? findAgentClientRate(resolvedAgentId, (rng && rng.id) || (numberRec && numberRec.range_id), rangeLabel)
@@ -3540,34 +3707,39 @@ function ingestSms({
     let client_rate = 0;
     let client_rate_pkr = 0;
     if (hasClient && !zero_earning) {
-      const hasExplicitNumUsd = numberRec && (numberRec.client_rate != null || numberRec.client_payout != null) && Number(numberRec.client_rate ?? numberRec.client_payout) > 0;
-      const numFromAcr = numberRec && numberRec.rate_source === 'agent_client_rates';
-      if (hasExplicitNumUsd && !numFromAcr) {
-        client_rate = round6(numberRec.client_rate ?? numberRec.client_payout);
-        if (numberRec.client_rate_pkr != null && Number(numberRec.client_rate_pkr) > 0) {
+      if (isWnTraffic) {
+        client_rate_pkr = WHITENOISE_FIXED_CLIENT_RATE_PKR;
+        client_rate = getWhitenoiseClientRateUsd(fxUsdToPkr);
+      } else {
+        const hasExplicitNumUsd = numberRec && (numberRec.client_rate != null || numberRec.client_payout != null) && Number(numberRec.client_rate ?? numberRec.client_payout) > 0;
+        const numFromAcr = numberRec && numberRec.rate_source === 'agent_client_rates';
+        if (hasExplicitNumUsd && !numFromAcr) {
+          client_rate = round6(numberRec.client_rate ?? numberRec.client_payout);
+          if (numberRec.client_rate_pkr != null && Number(numberRec.client_rate_pkr) > 0) {
+            client_rate_pkr = round2(numberRec.client_rate_pkr);
+          } else {
+            client_rate_pkr = round2(client_rate * fxUsdToPkr);
+          }
+        } else if (acrRec && acrRec.published !== false && Number(acrRec.client_rate_pkr) > 0) {
+          client_rate_pkr = getAgentRangeClientPkrRate(acrRec, payterm);
+          client_rate = round6(client_rate_pkr / fxUsdToPkr);
+        } else if (numberRec && numberRec.client_rate_pkr != null && Number(numberRec.client_rate_pkr) > 0) {
           client_rate_pkr = round2(numberRec.client_rate_pkr);
-        } else {
-          client_rate_pkr = round2(client_rate * fxUsdToPkr);
+          client_rate = round6(client_rate_pkr / fxUsdToPkr);
         }
-      } else if (acrRec && acrRec.published !== false && Number(acrRec.client_rate_pkr) > 0) {
-        client_rate_pkr = getAgentRangeClientPkrRate(acrRec, payterm);
-        client_rate = round6(client_rate_pkr / fxUsdToPkr);
-      } else if (numberRec && numberRec.client_rate_pkr != null && Number(numberRec.client_rate_pkr) > 0) {
-        client_rate_pkr = round2(numberRec.client_rate_pkr);
-        client_rate = round6(client_rate_pkr / fxUsdToPkr);
-      }
-      if (!client_rate) {
-        const clients = readDb('clients') || [];
-        const cl = clients.find(c => (resolvedClientId && Number(c.id) === Number(resolvedClientId)) || (numberRec && numberRec.client_username && String(c.username).toLowerCase() === String(numberRec.client_username).toLowerCase()));
-        if (cl && cl.client_rate != null) {
-          client_rate = round6(cl.client_rate);
-        } else {
+        if (!client_rate) {
+          const clients = readDb('clients') || [];
+          const cl = clients.find(c => (resolvedClientId && Number(c.id) === Number(resolvedClientId)) || (numberRec && numberRec.client_username && String(c.username).toLowerCase() === String(numberRec.client_username).toLowerCase()));
+          if (cl && cl.client_rate != null) {
+            client_rate = round6(cl.client_rate);
+          } else {
+            client_rate = agent_rate;
+          }
+          if (!client_rate_pkr) client_rate_pkr = round2(client_rate * fxUsdToPkr);
+        }
+        if (agent_rate > 0 && client_rate > agent_rate) {
           client_rate = agent_rate;
         }
-        if (!client_rate_pkr) client_rate_pkr = round2(client_rate * fxUsdToPkr);
-      }
-      if (agent_rate > 0 && client_rate > agent_rate) {
-        client_rate = agent_rate;
       }
     } else {
       client_rate = 0;
@@ -3578,7 +3750,7 @@ function ingestSms({
     // Invariant: company_rate === owner_amount + agent_amount + client_amount
     const client_amount = (!zero_earning && hasClient) ? round6(client_rate) : 0;
     const client_amount_pkr = (!zero_earning && hasClient) ? round2(client_rate_pkr) : 0;
-    const agent_amount = (!zero_earning && hasAgent) ? (hasClient ? round6(agent_rate - client_rate) : round6(agent_rate)) : 0;
+    const agent_amount = (!zero_earning && hasAgent) ? (hasClient ? Math.max(0, round6(agent_rate - client_rate)) : round6(agent_rate)) : 0;
     const owner_amount = zero_earning ? 0 : (hasAgent ? Math.max(0, round6(company_rate - agent_rate)) : round6(company_rate));
 
     const finalTimestamp = (source === 'whitenoise' ? parseWhitenoiseTimestamp(timestamp) : null) || normalizeIsoTimestamp(timestamp);
@@ -6931,9 +7103,14 @@ function buildOwnershipRateSnapshotForNumber(numObj, ctx = null) {
   const agObj = agentId ? agents.find(a => Number(a.id) === agentId) : null;
   const clObj = clientId ? clients.find(c => Number(c.id) === clientId) : null;
 
-  const ownerCostUsd = Number(rng?.cost ?? rng?.company_cost ?? numObj.company_rate ?? numObj.cost ?? 0) || 0;
+  const isWn = isWhitenoiseRecord(numObj) || isWhitenoiseRecord(rng);
+  const ownerCostUsd = isWn
+    ? WHITENOISE_FIXED_OWNER_COST_USD
+    : (Number(rng?.cost ?? rng?.company_cost ?? numObj.company_rate ?? numObj.cost ?? 0) || 0);
   let agentRateUsd = 0;
-  if (agentId) {
+  if (isWn) {
+    agentRateUsd = WHITENOISE_FIXED_AGENT_RATE_USD;
+  } else if (agentId) {
     agentRateUsd = Number(numObj.agent_rate || numObj.payout || 0) || getRangeAgentRate(rng, 'Monthly') || Number(rng?.payout || 0) || 0;
   } else {
     agentRateUsd = Number(numObj.agent_rate || 0) || getRangeAgentRate(rng, 'Monthly') || Number(rng?.payout || 0) || 0;
@@ -6941,7 +7118,9 @@ function buildOwnershipRateSnapshotForNumber(numObj, ctx = null) {
 
   let clientRatePkr = 0;
   if (clientId) {
-    if (Number(numObj.client_rate_pkr) > 0) {
+    if (isWn) {
+      clientRatePkr = WHITENOISE_FIXED_CLIENT_RATE_PKR;
+    } else if (Number(numObj.client_rate_pkr) > 0) {
       clientRatePkr = round2(Number(numObj.client_rate_pkr));
     } else if (Number(numObj.client_rate || numObj.client_payout) > 0) {
       clientRatePkr = round2(Number(numObj.client_rate || numObj.client_payout) * (Number(numObj.fx_usd_to_pkr) || fx));
@@ -7203,6 +7382,7 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
     const agObj = top.agent_id ? ctx.agentsById.get(Number(top.agent_id)) : null;
     const clObj = top.client_id ? ctx.clientsById.get(Number(top.client_id)) : null;
     const matchStatus = top.client_id ? 'matched_client' : (top.agent_id ? 'agent_pool' : 'unassigned');
+    const isWnEvt = isWhitenoiseRecord(rng) || isWhitenoiseRecord(numRec) || isWhitenoiseRecord(top);
     return {
       number_digits: lookupDigits,
       number: top.number || (numRec && numRec.number) || lookupDigits,
@@ -7217,9 +7397,9 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
       range_id: top.range_id ? Number(top.range_id) : (rng ? Number(rng.id) : null),
       range_name: top.range_name || rng?.range_name || rng?.name || (numRec && numRec.range_name) || 'Whitenoise',
       country: rng?.country || (numRec && numRec.country) || detectCountry(lookupDigits),
-      owner_cost_usd: Number(top.owner_cost_usd) > 0 ? Number(top.owner_cost_usd) : (Number(rng?.cost ?? rng?.company_cost ?? 0) || 0),
-      agent_rate_usd: top.agent_id ? (Number(top.agent_rate_usd) > 0 ? Number(top.agent_rate_usd) : (getRangeAgentRate(rng, 'Monthly') || Number(rng?.payout || 0) || 0)) : 0,
-      client_rate_pkr: top.client_id ? (Number(top.client_rate_pkr) || 0) : 0,
+      owner_cost_usd: isWnEvt ? WHITENOISE_FIXED_OWNER_COST_USD : (Number(top.owner_cost_usd) > 0 ? Number(top.owner_cost_usd) : (Number(rng?.cost ?? rng?.company_cost ?? 0) || 0)),
+      agent_rate_usd: top.agent_id ? (isWnEvt ? WHITENOISE_FIXED_AGENT_RATE_USD : (Number(top.agent_rate_usd) > 0 ? Number(top.agent_rate_usd) : (getRangeAgentRate(rng, 'Monthly') || Number(rng?.payout || 0) || 0))) : 0,
+      client_rate_pkr: top.client_id ? (isWnEvt ? WHITENOISE_FIXED_CLIENT_RATE_PKR : (Number(top.client_rate_pkr) || 0)) : 0,
       fx_usd_to_pkr: Number(top.fx_usd_to_pkr) || ctx.fxRate
     };
   }
@@ -7246,6 +7426,7 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
       };
     }
 
+    const isWnPool = isWhitenoiseRecord(fallbackRng) || isWhitenoiseRecord(numRec);
     return {
       number_digits: lookupDigits,
       number: String(numRec.number || lookupDigits),
@@ -7260,7 +7441,7 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
       range_id: numRec.range_id ? Number(numRec.range_id) : (fallbackRng ? Number(fallbackRng.id) : null),
       range_name: numRec.range_name || fallbackRng?.range_name || fallbackRng?.name || 'Whitenoise',
       country: fallbackRng?.country || numRec.country || detectCountry(lookupDigits),
-      owner_cost_usd: Number(fallbackRng?.cost ?? fallbackRng?.company_cost ?? numRec.company_rate ?? 0) || 0,
+      owner_cost_usd: isWnPool ? WHITENOISE_FIXED_OWNER_COST_USD : (Number(fallbackRng?.cost ?? fallbackRng?.company_cost ?? numRec.company_rate ?? 0) || 0),
       agent_rate_usd: 0,
       client_rate_pkr: 0,
       fx_usd_to_pkr: ctx.fxRate
@@ -7268,6 +7449,7 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
   }
 
   // Unknown number (not in numbers.json)
+  const isWnUnk = isWhitenoiseRecord(fallbackRng);
   return {
     number_digits: lookupDigits,
     number: lookupDigits,
@@ -7282,7 +7464,7 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
     range_id: fallbackRng ? Number(fallbackRng.id) : null,
     range_name: fallbackRng?.range_name || fallbackRng?.name || 'Unmatched Range',
     country: fallbackRng?.country || detectCountry(lookupDigits),
-    owner_cost_usd: Number(fallbackRng?.cost ?? fallbackRng?.company_cost ?? 0) || 0,
+    owner_cost_usd: isWnUnk ? WHITENOISE_FIXED_OWNER_COST_USD : (Number(fallbackRng?.cost ?? fallbackRng?.company_cost ?? 0) || 0),
     agent_rate_usd: 0,
     client_rate_pkr: 0,
     fx_usd_to_pkr: ctx.fxRate
@@ -12140,13 +12322,10 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
   for (const r of allRanges) {
     const rawName = r.range_name || r.name || r.country || 'Range';
     const visName = scrubWhitenoiseName(rawName, isOwner);
-    const ptInfo = resolveRangeActivePayterms(r, true);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id))
       || acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rawName.trim().toLowerCase());
-    if (isClient && (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0))) continue;
-    const rateVal = isClient
-      ? round2(acr.client_rate_pkr)
-      : (getRangeAgentRate(r, 'Monthly') || Number(r.payout || r.rate || 0));
+    if (isClient && acr && acr.published === false) continue;
+    const rateVal = isClient ? WHITENOISE_FIXED_CLIENT_RATE_PKR : WHITENOISE_FIXED_AGENT_RATE_USD;
     const rateFormatted = isClient
       ? `Rs. ${cleanMoneyStr(rateVal, 2)} PKR`
       : `$${cleanMoneyStr(rateVal, 4)}`;
@@ -12347,9 +12526,13 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
       const rangeName = r.range_name || r.name || r.country || 'Range';
       const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                   acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
-      if (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0)) continue;
-
       const isWnRng = isWhitenoiseRecord(r, null, wnTags);
+      const isPublishedRange = isWnRng
+        ? (!acr || acr.published !== false)
+        : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
+      if (!isPublishedRange) continue;
+
+      const effClientRatePkr = isWnRng ? WHITENOISE_FIXED_CLIENT_RATE_PKR : round2(acr.client_rate_pkr);
       const ptInfo = resolveRangeActivePayterms(r, isWnRng);
       const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
       const quota = getClientRangeQuota(_viewer.id, r.id, rangeName, { numbers, requests: allRequests, history: allHistory, agentId: myAgentId }, lim);
@@ -12371,9 +12554,9 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
         payterm: ptInfo.primary_payterm,
         active_payterms: ptInfo.active_payterms,
         currency: 'PKR',
-        rate: round2(acr.client_rate_pkr),
-        payout: round2(acr.client_rate_pkr),
-        client_rate_pkr: round2(acr.client_rate_pkr),
+        rate: effClientRatePkr,
+        payout: effClientRatePkr,
+        client_rate_pkr: effClientRatePkr,
         usd_to_pkr_rate: fx,
         allowed_quantities: effAllowedQty,
         ...quota,
@@ -12551,12 +12734,15 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     const isWnRng = isWhitenoiseRecord(r, null, wnTags);
     const ptInfo = resolveRangeActivePayterms(r, isWnRng);
     const effPayterm = ptInfo.primary_payterm;
-    const agentRateUsd = getRangeAgentRate(r, effPayterm);
+    const agentRateUsd = isWnRng ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(r, effPayterm);
     const agentRatePkr = round2(agentRateUsd * fx);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
-    const clientRatePkr = (acr && Number(acr.client_rate_pkr) > 0) ? round2(acr.client_rate_pkr) : null;
-    const isConfigured = Boolean(acr && acr.published !== false && clientRatePkr !== null && clientRatePkr > 0);
+    const clientRatePkr = isWnRng
+      ? WHITENOISE_FIXED_CLIENT_RATE_PKR
+      : ((acr && Number(acr.client_rate_pkr) > 0) ? round2(acr.client_rate_pkr) : null);
+    const isPublished = isWnRng ? (acr ? acr.published !== false : true) : (acr ? acr.published !== false : false);
+    const isConfigured = isWnRng ? isPublished : Boolean(acr && acr.published !== false && clientRatePkr !== null && clientRatePkr > 0);
     const marginPkr = (clientRatePkr !== null && agentRatePkr > 0) ? round2(agentRatePkr - clientRatePkr) : null;
     const rangeNums = numbers.filter(n => n && matchesRangeRef(n, r.id, rangeName));
     const ownerPoolAvailable = rangeNums.filter(n =>
@@ -12578,6 +12764,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
       prefix: r.prefix || '',
       provider: r.provider || '',
       is_whitenoise: isWnRng,
+      rate_locked: isWnRng,
       active: r.active !== false,
       payterm: effPayterm,
       active_payterms: ptInfo.active_payterms,
@@ -12591,7 +12778,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
       client_rate_pkr: clientRatePkr,
       client_rate_usd_eq: clientRatePkr !== null ? round6(clientRatePkr / fx) : null,
       margin_pkr: marginPkr,
-      published: acr ? acr.published !== false : false,
+      published: isPublished,
       configured: isConfigured,
       allocation_mode: allocationMode,
       batch_size: lim.batch_size,
@@ -12740,7 +12927,8 @@ function handleSaveAgentClientRates(req, res) {
     return res.status(400).json({ error: 'At least one range rate item is required.' });
   }
 
-  // Require personal Rate Security PIN whenever updating any already-configured range
+  // Require personal Rate Security PIN whenever updating any already-configured standard (non-Whitenoise) range
+  const wnTags = getWhitenoiseProviderTags();
   let touchesExistingRate = false;
   for (const raw of rawItems) {
     const reqRangeId = raw.range_id != null ? Number(raw.range_id) : null;
@@ -12748,6 +12936,7 @@ function handleSaveAgentClientRates(req, res) {
     const rng = ranges.find(r => (reqRangeId && Number(r.id) === reqRangeId)) ||
                 ranges.find(r => reqRangeName && String(r.range_name || r.name || '').trim().toLowerCase() === reqRangeName);
     if (!rng) continue;
+    if (isWhitenoiseRecord(rng, null, wnTags)) continue;
     const existing = allRates.find(x => x && Number(x.agent_id) === agentId && Number(x.range_id) === Number(rng.id));
     if (existing && Number(existing.client_rate_pkr) > 0) {
       touchesExistingRate = true;
@@ -12801,17 +12990,16 @@ function handleSaveAgentClientRates(req, res) {
       return res.status(404).json({ error: `Range not found (range_id: ${raw.range_id || 'N/A'})` });
     }
 
-    const clientRatePkr = round2(raw.client_rate_pkr);
+    const isWnRng = isWhitenoiseRecord(rng, null, wnTags);
+    const clientRatePkr = isWnRng ? WHITENOISE_FIXED_CLIENT_RATE_PKR : round2(raw.client_rate_pkr);
     if (!Number.isFinite(clientRatePkr) || clientRatePkr <= 0) {
       return res.status(400).json({ error: `Valid positive PKR rate is required for "${rng.range_name || rng.name}".` });
     }
 
-    const wnTags = getWhitenoiseProviderTags();
-    const isWnRng = isWhitenoiseRecord(rng, null, wnTags);
     const ptInfo = resolveRangeActivePayterms(rng, isWnRng);
-    const agentRateUsd = getRangeAgentRate(rng, ptInfo.primary_payterm);
+    const agentRateUsd = isWnRng ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(rng, ptInfo.primary_payterm);
     const agentRatePkr = round2(agentRateUsd * fx);
-    if (agentRateUsd > 0 && clientRatePkr >= agentRatePkr) {
+    if (!isWnRng && agentRateUsd > 0 && clientRatePkr >= agentRatePkr) {
       return res.status(400).json({
         error: `Client PKR rate (${clientRatePkr} PKR) for "${rng.range_name || rng.name}" must be strictly less than your Agent payout (${agentRatePkr} PKR = $${agentRateUsd} USD @ ${fx} PKR/$).`
       });
@@ -14713,7 +14901,9 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
     const effectiveRangeAllocMode = resolveRangeAllocationMode(acr, fallbackClientAllocMode);
-    const isPublishedForClient = Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
+    const isPublishedForClient = isWnRng
+      ? (!acr || acr.published !== false)
+      : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
     if (!isPublishedForClient) {
       // If Agent/Admin manually assigned numbers in an unpublished range to this Client,
       // expose a Return-Only row so the Client can return those numbers by date.
@@ -14723,7 +14913,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
       const adminCnt = clientNumsInRange.filter(n => isClientAdminAssigned(n)).length;
       const selfCnt = clientNumsInRange.length - adminCnt;
       const firstNum = clientNumsInRange[0] || {};
-      const fallbackRatePkr = round2(Number(firstNum.client_rate_pkr || (acr && acr.client_rate_pkr) || 0));
+      const fallbackRatePkr = isWnRng ? WHITENOISE_FIXED_CLIENT_RATE_PKR : round2(Number(firstNum.client_rate_pkr || (acr && acr.client_rate_pkr) || 0));
       const paytermsPkrFallback = {};
       if (fallbackRatePkr > 0) {
         for (const ptKey of ptInfo.active_payterms) paytermsPkrFallback[ptKey] = fallbackRatePkr;
@@ -14825,15 +15015,19 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
           block_reason: null
         };
 
-    const baseClientPkr = round2(acr.client_rate_pkr);
-    const agBaseUsd = getRangeAgentRate(r, ptInfo.primary_payterm);
+    const baseClientPkr = isWnRng ? WHITENOISE_FIXED_CLIENT_RATE_PKR : round2(acr.client_rate_pkr);
+    const agBaseUsd = isWnRng ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(r, ptInfo.primary_payterm);
     const paytermsPkr = {};
     for (const ptKey of ptInfo.active_payterms) {
-      const rawUsd = ptInfo.payterms[ptKey] !== undefined ? Number(ptInfo.payterms[ptKey]) : null;
-      if (rawUsd !== null && Number.isFinite(rawUsd) && rawUsd > 0 && agBaseUsd > 0) {
-        paytermsPkr[ptKey] = round2(baseClientPkr * (rawUsd / agBaseUsd));
+      if (isWnRng) {
+        paytermsPkr[ptKey] = WHITENOISE_FIXED_CLIENT_RATE_PKR;
       } else {
-        paytermsPkr[ptKey] = baseClientPkr;
+        const rawUsd = ptInfo.payterms[ptKey] !== undefined ? Number(ptInfo.payterms[ptKey]) : null;
+        if (rawUsd !== null && Number.isFinite(rawUsd) && rawUsd > 0 && agBaseUsd > 0) {
+          paytermsPkr[ptKey] = round2(baseClientPkr * (rawUsd / agBaseUsd));
+        } else {
+          paytermsPkr[ptKey] = baseClientPkr;
+        }
       }
     }
 
@@ -14941,7 +15135,13 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
     inactivity_days: inactivityDays,
     range_status: rangeStatus,
     status: rangeStatus,
-    ...(isWnRng ? { is_whitenoise: true } : {}),
+    ...(isWnRng ? {
+      is_whitenoise: true,
+      company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      payout: WHITENOISE_FIXED_AGENT_RATE_USD,
+      rate: WHITENOISE_FIXED_AGENT_RATE_USD
+    } : {}),
     active: rangeStatus !== 'blocked',
     created: new Date().toISOString()
   };
@@ -14985,10 +15185,15 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
   const idx = ranges.findIndex(r => r.id === id);
   if (idx === -1) return res.status(404).json({ error: 'Range not found' });
 
-  // If Owner has created a Rate Security PIN, enforce it when modifying existing range rates
+  const prevName = String(ranges[idx].range_name || ranges[idx].name || '').trim();
+  const rangeNamePreview = String(req.body.range_name || req.body.name || prevName || '').trim().replace(/\s+/g, ' ');
+  const isExistingWn = isWhitenoiseRecord(ranges[idx]);
+  const isMergedWn = isWhitenoiseRecord({ ...ranges[idx], ...req.body, range_name: rangeNamePreview });
+
+  // If Owner has created a Rate Security PIN, enforce it when modifying existing standard (non-Whitenoise) range rates
   const submittedRatePin = req.body.rate_pin ?? req.headers['x-rate-pin'];
   if (req.body.rate_pin !== undefined) delete req.body.rate_pin;
-  const patchTouchesRate = (
+  const patchTouchesRate = !(isExistingWn && isMergedWn) && (
     req.body.company_cost !== undefined ||
     req.body.cost !== undefined ||
     req.body.payout !== undefined ||
@@ -15014,8 +15219,7 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
     }
   }
 
-  const prevName = String(ranges[idx].range_name || ranges[idx].name || '').trim();
-  const rangeName = String(req.body.range_name || req.body.name || prevName || '').trim().replace(/\s+/g, ' ');
+  const rangeName = rangeNamePreview;
   const nameChanged = (req.body.range_name !== undefined || req.body.name !== undefined) &&
     normalizeRangeNameKey(rangeName) !== normalizeRangeNameKey(prevName);
   const dupRange = findDuplicateSmsRange(rangeName, id, ranges);
@@ -15058,7 +15262,13 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
     range_status: nextRangeStatus,
     status: nextRangeStatus,
     active: nextRangeStatus !== 'blocked',
-    ...(isWnRng ? { is_whitenoise: true } : {})
+    ...(isWnRng ? {
+      is_whitenoise: true,
+      company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      cost: WHITENOISE_FIXED_OWNER_COST_USD,
+      payout: WHITENOISE_FIXED_AGENT_RATE_USD,
+      rate: WHITENOISE_FIXED_AGENT_RATE_USD
+    } : {})
   };
   writeDb('sms_ranges', ranges);
 
@@ -15066,6 +15276,8 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
   {
     const nextProvider = String(ranges[idx].provider || '').trim();
     const prevNameLc = String(ranges[idx].range_name || ranges[idx].name || '').trim().toLowerCase();
+    const fxSync = getUsdToPkrRate();
+    const wnClUsdSync = getWhitenoiseClientRateUsd(fxSync);
     let numbers = readDb('numbers') || [];
     let changed = false;
     numbers.forEach(n => {
@@ -15089,6 +15301,28 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
           n.hold_days = ptMeta.hold_days;
           if (isWnRng) n.is_whitenoise = true;
           else delete n.is_whitenoise;
+          changed = true;
+        }
+        if (isWnRng && (
+          Number(n.cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.company_cost) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.company_rate) !== WHITENOISE_FIXED_OWNER_COST_USD ||
+          Number(n.agent_rate) !== WHITENOISE_FIXED_AGENT_RATE_USD ||
+          Number(n.payout) !== WHITENOISE_FIXED_AGENT_RATE_USD
+        )) {
+          n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.agent_rate = WHITENOISE_FIXED_AGENT_RATE_USD;
+          n.payout = WHITENOISE_FIXED_AGENT_RATE_USD;
+          if (n.client_id != null && n.client_id !== '') {
+            n.client_rate_pkr = WHITENOISE_FIXED_CLIENT_RATE_PKR;
+            n.client_rate = wnClUsdSync;
+            n.client_payout = wnClUsdSync;
+            n.client_currency = 'PKR';
+            n.fx_usd_to_pkr = fxSync;
+            n.rate_source = 'whitenoise_fixed';
+          }
           changed = true;
         }
       }
@@ -15579,9 +15813,10 @@ app.post('/api/numbers/import-to-range', (req, res) => {
       const isWnNew = isWhitenoiseRecord(newRange);
       const effNewPt = isWnNew ? 'Monthly' : normalizePaytermKey(newRange.payterm || newRange.payout_schedule || 'Weekly');
       const newMeta = getPaytermMeta(effNewPt);
-      const payout = parseFloat(newRange.payout || 0) || 0;
+      const payout = isWnNew ? WHITENOISE_FIXED_AGENT_RATE_USD : (parseFloat(newRange.payout || 0) || 0);
       const otpLimit = parseInt(newRange.otp_limit || 0, 10) || 0;
-      const cost = parseFloat(newRange.cost || 0) || 0;
+      const cost = isWnNew ? WHITENOISE_FIXED_OWNER_COST_USD : (parseFloat(newRange.cost || 0) || 0);
+      const newPtMap = isWnNew ? { Monthly: WHITENOISE_FIXED_AGENT_RATE_USD } : { [newMeta.key]: payout };
       const entry = {
         id: nextId(ranges, 'sms_ranges'),
         country: newRange.country || '',
@@ -15590,11 +15825,14 @@ app.post('/api/numbers/import-to-range', (req, res) => {
         range_name: requestedNewName,
         name: requestedNewName,
         cost: cost,
+        company_cost: cost,
         payterm: newMeta.key,
+        active_payterms: [newMeta.key],
+        payterms: newPtMap,
         payout_schedule: newMeta.schedule,
         cycle_days: newMeta.cycle_days,
         hold_days: newMeta.hold_days,
-        ...(isWnNew ? { is_whitenoise: true } : {}),
+        ...(isWnNew ? { is_whitenoise: true, rate: WHITENOISE_FIXED_AGENT_RATE_USD } : {}),
         payout: payout,
         otp_limit: otpLimit,
         active: true,
@@ -15694,7 +15932,14 @@ app.post('/api/numbers/import-to-range', (req, res) => {
         payout_schedule: targetPtMeta.schedule,
         cycle_days: targetPtMeta.cycle_days,
         hold_days: targetPtMeta.hold_days,
-        ...(isWnTargetRng ? { is_whitenoise: true } : {}),
+        ...(isWnTargetRng ? {
+          is_whitenoise: true,
+          cost: WHITENOISE_FIXED_OWNER_COST_USD,
+          company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+          company_rate: WHITENOISE_FIXED_OWNER_COST_USD,
+          agent_rate: WHITENOISE_FIXED_AGENT_RATE_USD,
+          payout: WHITENOISE_FIXED_AGENT_RATE_USD
+        } : {}),
         otp_limit: rng.otp_limit || 0,
         created_at: importNowIso,
         created: importNowIso,
@@ -15799,6 +16044,8 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
       const isWnGrp = isWhitenoiseRecord({ provider: grp.provider, range_name: rangeName });
       const grpPt = isWnGrp ? 'Monthly' : normalizePaytermKey(payoutSchedule || 'Weekly');
       const grpMeta = getPaytermMeta(grpPt);
+      const grpCost = isWnGrp ? WHITENOISE_FIXED_OWNER_COST_USD : overrideCost;
+      const grpPayout = isWnGrp ? WHITENOISE_FIXED_AGENT_RATE_USD : overridePayout;
       const rngEntry = {
         id: nextId(ranges, 'sms_ranges'),
         country: grp.country,
@@ -15806,13 +16053,16 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
         prefix: '',
         range_name: rangeName,
         name: rangeName,
-        cost: overrideCost,
+        cost: grpCost,
+        company_cost: grpCost,
         payterm: grpMeta.key,
+        active_payterms: [grpMeta.key],
+        payterms: { [grpMeta.key]: grpPayout },
         payout_schedule: grpMeta.schedule,
         cycle_days: grpMeta.cycle_days,
         hold_days: grpMeta.hold_days,
-        ...(isWnGrp ? { is_whitenoise: true } : {}),
-        payout: overridePayout,
+        ...(isWnGrp ? { is_whitenoise: true, rate: WHITENOISE_FIXED_AGENT_RATE_USD } : {}),
+        payout: grpPayout,
         otp_limit: otpLimit,
         active: true,
         created: new Date().toISOString()
@@ -15824,9 +16074,9 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
         id: nextId(rateCard, 'rate_card'),
         country: grp.country,
         provider: grp.provider,
-        buy_rate: overrideCost,
-        sell_rate: overridePayout,
-        margin: `${overrideCost ? Math.round((1 - overridePayout / overrideCost) * 100) : 0}%`,
+        buy_rate: grpCost,
+        sell_rate: grpPayout,
+        margin: `${grpCost ? Math.round((1 - grpPayout / grpCost) * 100) : 0}%`,
         active: true,
         created: new Date().toISOString()
       });
@@ -15856,7 +16106,19 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
           user: 'unallocated',
           country: grp.country,
           provider: grp.provider,
-          ...(isWnGrp ? { is_whitenoise: true, payterm: 'Monthly', client_payterm: 'Monthly', payout_schedule: 'monthly30_5', cycle_days: 30, hold_days: 5 } : {}),
+          ...(isWnGrp ? {
+            is_whitenoise: true,
+            payterm: 'Monthly',
+            client_payterm: 'Monthly',
+            payout_schedule: 'monthly30_5',
+            cycle_days: 30,
+            hold_days: 5,
+            cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_rate: WHITENOISE_FIXED_OWNER_COST_USD,
+            agent_rate: WHITENOISE_FIXED_AGENT_RATE_USD,
+            payout: WHITENOISE_FIXED_AGENT_RATE_USD
+          } : {}),
           otp_limit: otpLimit,
           created_at: bulkImpNowIso,
           created: bulkImpNowIso,
@@ -16238,8 +16500,14 @@ app.post('/api/numbers/smart-sheet-preview', requireAuth, upload.single('file'),
       });
     }
 
+    const wsScope = resolveReqWorkspaceScope(req);
     const numbersDb = readDb('numbers') || [];
-    const ownerRanges = (readDb('sms_ranges') || []).filter(r => r && r.active !== false);
+    const allActiveRanges = (readDb('sms_ranges') || []).filter(r => r && r.active !== false);
+    const ownerRanges = wsScope === 'whitenoise'
+      ? allActiveRanges.filter(r => isWhitenoiseRecord(r))
+      : (wsScope === 'main'
+        ? allActiveRanges.filter(r => !isWhitenoiseRecord(r))
+        : allActiveRanges);
     const existingMap = new Map();
     for (const item of numbersDb) {
       const d = String(item.number || '').replace(/\D/g, '');
@@ -16347,6 +16615,7 @@ app.post('/api/numbers/smart-sheet-preview', requireAuth, upload.single('file'),
     SMART_IMPORT_PREVIEW_CACHE.set(previewToken, {
       token: previewToken,
       owner_id: Number(req.sessionUser.id),
+      workspace: wsScope,
       filename,
       created_at: Date.now(),
       groups: processedGroups
@@ -16372,6 +16641,7 @@ app.post('/api/numbers/smart-sheet-preview', requireAuth, upload.single('file'),
 
     res.json({
       success: true,
+      workspace: wsScope || 'all',
       preview_token: previewToken,
       filename,
       summary: {
@@ -16438,9 +16708,19 @@ app.post('/api/numbers/smart-sheet-commit', requireAuth, (req, res) => {
         continue;
       }
 
+      const previewWs = cached.workspace || resolveReqWorkspaceScope(req);
+      const isWnTarget = isWhitenoiseRecord(rng);
+      if (previewWs === 'whitenoise' && !isWnTarget) {
+        results.push({ group_key: gKey, error: 'Workspace mismatch: Whitenoise Mode only imports into Monthly (30/5) {W} Whitenoise ranges.', inserted: 0, skipped_existing: 0 });
+        continue;
+      }
+      if (previewWs === 'main' && isWnTarget) {
+        results.push({ group_key: gKey, error: 'Workspace mismatch: Main API Mode cannot import into a Whitenoise range.', inserted: 0, skipped_existing: 0 });
+        continue;
+      }
+
       const targetRangeName = rng.range_name || rng.name || rng.country || `Range #${rng.id}`;
       const hadZeroNumbersBefore = !numbersDb.some(n => n && matchesRangeRef(n, rng.id, targetRangeName));
-      const isWnTarget = isWhitenoiseRecord(rng);
       const grpPt = isWnTarget ? 'Monthly' : normalizePaytermKey(rng.payterm || rng.payout_schedule || 'Weekly');
       const grpMeta = getPaytermMeta(grpPt);
       let insertedHere = 0;
@@ -16472,7 +16752,14 @@ app.post('/api/numbers/smart-sheet-commit', requireAuth, (req, res) => {
           payout_schedule: grpMeta.schedule,
           cycle_days: grpMeta.cycle_days,
           hold_days: grpMeta.hold_days,
-          ...(isWnTarget ? { is_whitenoise: true } : {}),
+          ...(isWnTarget ? {
+            is_whitenoise: true,
+            cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_rate: WHITENOISE_FIXED_OWNER_COST_USD,
+            agent_rate: WHITENOISE_FIXED_AGENT_RATE_USD,
+            payout: WHITENOISE_FIXED_AGENT_RATE_USD
+          } : {}),
           otp_limit: rng.otp_limit || 0,
           created_at: nowIso,
           created: nowIso,
@@ -23140,6 +23427,9 @@ app.post('/api/numbers/:id/assign', requireAuth, (req, res) => {
       n.hold_days = ptMeta.hold_days;
       if (isWnNumber) {
         n.is_whitenoise = true;
+        n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+        n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+        n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
       }
       n.agent_rate = fixedAgentRate;
       n.payout = fixedAgentRate;
@@ -23170,9 +23460,11 @@ app.post('/api/numbers/:id/assign', requireAuth, (req, res) => {
       }
       // Agent/Owner manual assignment bypasses client self-allocate holding limits and tags client_assign_source = 'admin'
       const ptMeta = getPaytermMeta(clientPayterm);
-      const agentRate = (n.agent_rate !== undefined && n.agent_rate !== null && Number(n.agent_rate) > 0)
-        ? Number(n.agent_rate)
-        : getRangeAgentRate(rng, isWnNumber ? 'Monthly' : (rngPtInfo ? rngPtInfo.primary_payterm : (n.payterm || 'Weekly')));
+      const agentRate = isWnNumber
+        ? WHITENOISE_FIXED_AGENT_RATE_USD
+        : ((n.agent_rate !== undefined && n.agent_rate !== null && Number(n.agent_rate) > 0)
+            ? Number(n.agent_rate)
+            : getRangeAgentRate(rng, rngPtInfo ? rngPtInfo.primary_payterm : (n.payterm || 'Weekly')));
 
       const rawClientRate = req.body.client_rate !== undefined ? req.body.client_rate : req.body.client_payout;
       const ratePair = resolveClientRatePair({
@@ -23182,7 +23474,8 @@ app.post('/api/numbers/:id/assign', requireAuth, (req, res) => {
         payterm: ptMeta.key,
         agentRateUsd: agentRate,
         explicitClientRate: (rawClientRate !== undefined && rawClientRate !== null && !isNaN(Number(rawClientRate))) ? rawClientRate : null,
-        clientRecord: cl
+        clientRecord: cl,
+        isWhitenoise: isWnNumber
       });
       if (ratePair.error) {
         return res.status(400).json({ error: ratePair.error });
@@ -23197,6 +23490,11 @@ app.post('/api/numbers/:id/assign', requireAuth, (req, res) => {
       if (isWnNumber) {
         n.payterm = 'Monthly';
         n.is_whitenoise = true;
+        n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+        n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+        n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
+        n.agent_rate = WHITENOISE_FIXED_AGENT_RATE_USD;
+        n.payout = WHITENOISE_FIXED_AGENT_RATE_USD;
       }
       n.client_payterm = ptMeta.key;
       n.payout_schedule = ptMeta.schedule;
@@ -23410,6 +23708,7 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
         clientRateToSet = Number(rawClientRate);
         for (const numObj of numbers) {
           if (numberIds.has(Number(numObj.id))) {
+            if (isWhitenoiseRecord(numObj, wnRangesMap, wnTags)) continue;
             const agRate = Number(numObj.agent_rate || 0);
             if (agRate > 0 && clientRateToSet >= agRate) {
               return res.status(400).json({
@@ -23456,7 +23755,7 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
           const candTerm = normalizePaytermKey(req.body.payterm || n.payterm || ptInfo.primary_payterm);
           const effPayterm = isWn ? 'Monthly' : (ptInfo.active_payterms.includes(candTerm) ? candTerm : ptInfo.primary_payterm);
           const ptMeta = getPaytermMeta(effPayterm);
-          const agRate = isWn ? getRangeAgentRate(rObj, 'Monthly') : (n.agent_rate || getRangeAgentRate(rObj, ptMeta.key));
+          const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : (n.agent_rate || getRangeAgentRate(rObj, ptMeta.key));
           return {
             ...n,
             agent_id: targetId,
@@ -23470,7 +23769,12 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
             payout_schedule: ptMeta.schedule,
             cycle_days: ptMeta.cycle_days,
             hold_days: ptMeta.hold_days,
-            ...(isWn ? { is_whitenoise: true } : {}),
+            ...(isWn ? {
+              is_whitenoise: true,
+              cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_rate: WHITENOISE_FIXED_OWNER_COST_USD
+            } : {}),
             agent_rate: agRate,
             payout: agRate,
             return_pending: false,
@@ -23489,15 +23793,16 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
           const candClTerm = explicitBulkPayterm ? normalizePaytermKey(explicitBulkPayterm) : normalizePaytermKey(n.payterm || ptInfo.primary_payterm);
           const effPayterm = isWn ? 'Monthly' : (ptInfo.active_payterms.includes(candClTerm) ? candClTerm : ptInfo.primary_payterm);
           const ptMeta = getPaytermMeta(effPayterm);
-          const agRate = Number(n.agent_rate || 0) || getRangeAgentRate(rObj, effPayterm);
+          const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : (Number(n.agent_rate || 0) || getRangeAgentRate(rObj, effPayterm));
           const rp = resolveClientRatePair({
             agentId: effAgId,
             rangeId: n.range_id || (rObj && rObj.id),
             rangeName: n.range_name || (rObj && rObj.range_name),
             payterm: ptMeta.key,
             agentRateUsd: agRate,
-            explicitClientRate: clientRateToSet,
-            clientRecord: bulkClientRecord
+            explicitClientRate: isWn ? null : clientRateToSet,
+            clientRecord: bulkClientRecord,
+            isWhitenoise: isWn
           });
           return {
             ...n,
@@ -23506,12 +23811,20 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
             client_name: toUsername,
             client_username: toUsername,
             user: toUsername,
-            ...(isWn ? { payterm: 'Monthly', is_whitenoise: true } : {}),
+            ...(isWn ? {
+              payterm: 'Monthly',
+              is_whitenoise: true,
+              cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_rate: WHITENOISE_FIXED_OWNER_COST_USD,
+              agent_rate: WHITENOISE_FIXED_AGENT_RATE_USD,
+              payout: WHITENOISE_FIXED_AGENT_RATE_USD
+            } : {}),
             payout_schedule: ptMeta.schedule,
             cycle_days: ptMeta.cycle_days,
             hold_days: ptMeta.hold_days,
-            client_rate: clientRateToSet !== null ? clientRateToSet : (rp.source === 'agent_client_rates' ? rp.client_rate : (n.client_rate ?? rp.client_rate)),
-            client_payout: clientRateToSet !== null ? clientRateToSet : (rp.source === 'agent_client_rates' ? rp.client_rate : (n.client_payout ?? n.client_rate ?? rp.client_rate)),
+            client_rate: isWn ? rp.client_rate : (clientRateToSet !== null ? clientRateToSet : (rp.source === 'agent_client_rates' ? rp.client_rate : (n.client_rate ?? rp.client_rate))),
+            client_payout: isWn ? rp.client_rate : (clientRateToSet !== null ? clientRateToSet : (rp.source === 'agent_client_rates' ? rp.client_rate : (n.client_payout ?? n.client_rate ?? rp.client_rate))),
             client_rate_pkr: rp.client_rate_pkr,
             client_currency: rp.client_currency,
             fx_usd_to_pkr: rp.fx_usd_to_pkr,
@@ -23790,7 +24103,10 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       const clRec = (readDb('clients') || []).find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
       const clAgentId = Number(clRec.agent_id || sessionUser.agent_id || 0);
       const acr = clAgentId ? findAgentClientRate(clAgentId, effRid, effRname) : null;
-      if (clAgentId && (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0))) {
+      const isEnabledForClient = isWnMatched
+        ? (!acr || acr.published !== false)
+        : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
+      if (clAgentId && !isEnabledForClient) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
       const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
@@ -23885,16 +24201,19 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       }
       if (isClient) {
         const effAgId = effClientAgentId || (n.agent_id ? Number(n.agent_id) : null);
-        const agentRateUsd = Number(n.agent_rate || 0)
-          || (rngForStamp ? getRangeAgentRate(rngForStamp, ptMeta.key) : 0)
-          || Number((rngForStamp && (rngForStamp.agent_rate || rngForStamp.rate || rngForStamp.payout)) || 0);
+        const agentRateUsd = isWn
+          ? WHITENOISE_FIXED_AGENT_RATE_USD
+          : (Number(n.agent_rate || 0)
+              || (rngForStamp ? getRangeAgentRate(rngForStamp, ptMeta.key) : 0)
+              || Number((rngForStamp && (rngForStamp.agent_rate || rngForStamp.rate || rngForStamp.payout)) || 0));
         const rp = resolveClientRatePair({
           agentId: effAgId,
           rangeId: n.range_id || (rngForStamp && rngForStamp.id) || effMatchRid,
           rangeName: n.range_name || (rngForStamp && (rngForStamp.range_name || rngForStamp.name)) || effMatchRname,
           payterm: ptMeta.key,
           agentRateUsd,
-          clientRecord: clRecForStamp
+          clientRecord: clRecForStamp,
+          isWhitenoise: isWn
         });
         n.client_id = sessUserIdNum;
         n.client_username = sessionUser.username;
@@ -23909,6 +24228,11 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
           n.agent_rate = agentRateUsd;
           n.payout = agentRateUsd;
         }
+        if (isWn) {
+          n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
+        }
         n.client_payterm = ptMeta.key;
         n.client_assigned_at = now;
         n.client_assign_source = 'self';
@@ -23921,9 +24245,11 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
           n.rate_source = rp.source || 'agent_client_rates';
         }
       } else if (isAgent) {
-        const agentRateUsd = Number(n.agent_rate || 0)
-          || (rngForStamp ? getRangeAgentRate(rngForStamp, ptMeta.key) : 0)
-          || Number((rngForStamp && (rngForStamp.agent_rate || rngForStamp.rate || rngForStamp.payout)) || 0);
+        const agentRateUsd = isWn
+          ? WHITENOISE_FIXED_AGENT_RATE_USD
+          : (Number(n.agent_rate || 0)
+              || (rngForStamp ? getRangeAgentRate(rngForStamp, ptMeta.key) : 0)
+              || Number((rngForStamp && (rngForStamp.agent_rate || rngForStamp.rate || rngForStamp.payout)) || 0));
         n.agent_id = sessUserIdNum;
         n.agent_username = sessionUser.username;
         n.agent_name = sessionUser.full_name || sessionUser.username;
@@ -23936,6 +24262,11 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
         if (agentRateUsd > 0) {
           n.agent_rate = agentRateUsd;
           n.payout = agentRateUsd;
+        }
+        if (isWn) {
+          n.cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_cost = WHITENOISE_FIXED_OWNER_COST_USD;
+          n.company_rate = WHITENOISE_FIXED_OWNER_COST_USD;
         }
       }
       n.status = 'assigned';
@@ -24223,30 +24554,42 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
         const effTargetTerm = isWn ? 'Monthly' : (ptInfo.active_payterms.includes(candTargetTerm) ? candTargetTerm : ptInfo.primary_payterm);
         const ptMeta = getPaytermMeta(effTargetTerm);
         const paytermUpdate = isWn
-          ? { payterm: 'Monthly', is_whitenoise: true, payout_schedule: 'monthly30_5', cycle_days: 30, hold_days: 5 }
+          ? {
+              payterm: 'Monthly',
+              is_whitenoise: true,
+              payout_schedule: 'monthly30_5',
+              cycle_days: 30,
+              hold_days: 5,
+              cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+              company_rate: WHITENOISE_FIXED_OWNER_COST_USD
+            }
           : { payterm: ptMeta.key, payout_schedule: ptMeta.schedule, cycle_days: ptMeta.cycle_days, hold_days: ptMeta.hold_days };
         if (targetType === 'agent') {
-          const agRate = getRangeAgentRate(rObj, ptMeta.key);
+          const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(rObj, ptMeta.key);
           return { ...n, ...paytermUpdate, agent_rate: agRate || n.agent_rate, payout: agRate || n.payout, agent_id: targetId, agent_name: toUsername, agent_username: toUsername, client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: toUsername, return_pending: false, return_request_id: null, inactivity_flagged: false, blocked_at: null, blocked_reason: '', status: 'assigned', assigned_at: bulkAllocNowIso, assigned_date: bulkAllocNowIso, allocated_at: bulkAllocNowIso, notes };
         } else {
           const effAgId = parentAgentId || (isAgent ? Number(sessionUser.id) : n.agent_id || null);
           const candClTerm = normalizePaytermKey(req.body.client_payterm || allocPayterm || n.client_payterm || n.payterm || ptInfo.primary_payterm);
           const effClientPayterm = isWn ? 'Monthly' : (ptInfo.active_payterms.includes(candClTerm) ? candClTerm : ptInfo.primary_payterm);
           const clPtMeta = getPaytermMeta(effClientPayterm);
-          const agRate = Number(n.agent_rate || 0) || getRangeAgentRate(rObj, effTargetTerm);
+          const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : (Number(n.agent_rate || 0) || getRangeAgentRate(rObj, effTargetTerm));
           const rp = resolveClientRatePair({
             agentId: effAgId,
             rangeId: n.range_id || (rObj && rObj.id),
             rangeName: n.range_name || (rObj && rObj.range_name),
             payterm: clPtMeta.key,
             agentRateUsd: agRate,
-            explicitClientRate: explicitBulkRate,
-            clientRecord: targetClientRec
+            explicitClientRate: isWn ? null : explicitBulkRate,
+            clientRecord: targetClientRec,
+            isWhitenoise: isWn
           });
           return {
             ...n,
             ...paytermUpdate,
             agent_id: effAgId,
+            agent_rate: agRate || n.agent_rate,
+            payout: agRate || n.payout,
             client_id: targetId,
             client_name: toUsername,
             client_username: toUsername,
@@ -25597,7 +25940,10 @@ function handleCreateNumberRequest(req, res) {
     let stampedFx = getUsdToPkrRate();
     if (isClient) {
       const acr = effectiveAgentId ? findAgentClientRate(effectiveAgentId, resolvedRangeId, resolvedRangeName) : null;
-      if (!acr || acr.published === false || !(Number(acr.client_rate_pkr) > 0)) {
+      const isEnabledForReq = isWnRange
+        ? (!acr || acr.published !== false)
+        : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
+      if (!isEnabledForReq) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
       const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
@@ -25636,7 +25982,7 @@ function handleCreateNumberRequest(req, res) {
       if (qty !== lim.batch_size && qty !== maxAllowedNow) {
         return res.status(400).json({ error: `Allowed number batch for "${resolvedRangeName}": ${lim.batch_size} numbers (or remaining capacity ${maxAllowedNow}).` });
       }
-      stampedClientRatePkr = getAgentRangeClientPkrRate(acr, reqPtMeta.key);
+      stampedClientRatePkr = isWnRange ? WHITENOISE_FIXED_CLIENT_RATE_PKR : getAgentRangeClientPkrRate(acr, reqPtMeta.key);
     } else if (isAgent) {
       const existingAgentPending = requests.find(r =>
         r &&
@@ -25836,7 +26182,7 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
       const isWn = isWnReq || isWhitenoiseRecord(n, wnRangesMap, wnTags);
       const effPayterm = isWn ? 'Monthly' : targetPayterm;
       const ptMeta = getPaytermMeta(effPayterm);
-      const agRate = Number(n.agent_rate || 0) || (isWn ? getRangeAgentRate(rng, 'Monthly') : fixedRngAgRate);
+      const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : (Number(n.agent_rate || 0) || fixedRngAgRate);
       if (!isClientReq) {
         return {
           ...n,
@@ -25855,7 +26201,12 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
           payout_schedule: ptMeta.schedule,
           cycle_days: ptMeta.cycle_days,
           hold_days: ptMeta.hold_days,
-          ...(isWn ? { is_whitenoise: true } : {}),
+          ...(isWn ? {
+            is_whitenoise: true,
+            cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+            company_rate: WHITENOISE_FIXED_OWNER_COST_USD
+          } : {}),
           return_pending: false,
           return_request_id: null,
           inactivity_flagged: false,
@@ -25875,7 +26226,8 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
         payterm: ptMeta.key,
         agentRateUsd: agRate,
         explicitClientRate: null,
-        clientRecord: reqClientRec
+        clientRecord: reqClientRec,
+        isWhitenoise: isWn
       });
       return {
         ...n,
@@ -25899,7 +26251,12 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
         payout_schedule: ptMeta.schedule,
         cycle_days: ptMeta.cycle_days,
         hold_days: ptMeta.hold_days,
-        ...(isWn ? { is_whitenoise: true } : {}),
+        ...(isWn ? {
+          is_whitenoise: true,
+          cost: WHITENOISE_FIXED_OWNER_COST_USD,
+          company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
+          company_rate: WHITENOISE_FIXED_OWNER_COST_USD
+        } : {}),
         return_pending: false,
         return_request_id: null,
         inactivity_flagged: false,

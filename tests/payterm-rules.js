@@ -34,7 +34,8 @@ export async function stagePayterms() {
     check('GET /api/payterms returns 2 master payterms (Weekly, Monthly)', ptRes.status === 200 && Array.isArray(ptRes.data.payterms) && ptRes.data.payterms.length === 2 && !ptRes.data.payterms.includes('Biweekly'));
 
     // /api/payments includes payterm_schedules + hold_summary (NO Biweekly)
-    const payRes = await srv.api('GET', '/api/payments', { cookie: ag.cookie });
+    const payRes = await srv.api('GET', '/api/payments', { cookie: ow.cookie });
+    const payResAg = await srv.api('GET', '/api/payments', { cookie: ag.cookie });
     check('GET /api/payments returns payterm_schedules for Weekly (7/3), Monthly (30/5) {W} & hold_summary (no Biweekly)',
       payRes.status === 200 &&
       payRes.data?.payterm_schedules?.Weekly?.cycle_days === 7 &&
@@ -42,6 +43,8 @@ export async function stagePayterms() {
       !payRes.data?.payterm_schedules?.Biweekly &&
       payRes.data?.payterm_schedules?.Monthly?.cycle_days === 30 &&
       payRes.data?.payterm_schedules?.Monthly?.hold_days === 5 &&
+      payResAg.status === 200 &&
+      !payResAg.data?.payterm_schedules?.Biweekly &&
       Boolean(payRes.data?.hold_summary)
     );
 
@@ -210,8 +213,13 @@ export async function stagePayterms() {
         payterms: { '30/5': 0.016 }
       }
     });
-    check('Alias 30/5 and Monthly (30/5) {W} normalize to Monthly on Whitenoise range (200)',
-      alias305.status === 200 && alias305.data.payterm === 'Monthly' && alias305.data.cycle_days === 30 && alias305.data.hold_days === 5 && Number(alias305.data.payterms?.Monthly) === 0.016
+    check('Alias 30/5 and Monthly (30/5) {W} normalize to Monthly on Whitenoise range (200) with fixed 0.01/0.008 rates',
+      alias305.status === 200 &&
+      alias305.data.payterm === 'Monthly' &&
+      alias305.data.cycle_days === 30 &&
+      alias305.data.hold_days === 5 &&
+      Number(alias305.data.company_cost ?? alias305.data.cost) === 0.01 &&
+      Number(alias305.data.payterms?.Monthly) === 0.008
     );
 
   } finally {

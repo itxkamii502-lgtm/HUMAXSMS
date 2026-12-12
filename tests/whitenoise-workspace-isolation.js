@@ -361,6 +361,118 @@ function ymdOffset(daysOffset) {
       !hostEl.innerHTML.includes('Today SMS')
     );
 
+    // 8. Smart Excel Import strictly isolates owner_ranges & rejects cross-workspace commits
+    const csvBuf = Buffer.from('Range,Number\nUK Test New,447711223344\nUSA WN Test,+15557778899\n', 'utf8');
+    const previewMainForm = new FormData();
+    previewMainForm.append('file', new Blob([csvBuf], { type: 'text/csv' }), 'numbers.csv');
+    const prevMainRes = await fetch(`${srv.base}/api/numbers/smart-sheet-preview?workspace=main`, {
+      method: 'POST',
+      headers: { Cookie: owner.cookie },
+      body: previewMainForm
+    });
+    const prevMain = await prevMainRes.json();
+
+    const previewWnForm = new FormData();
+    previewWnForm.append('file', new Blob([csvBuf], { type: 'text/csv' }), 'numbers.csv');
+    const prevWnRes = await fetch(`${srv.base}/api/numbers/smart-sheet-preview?workspace=whitenoise`, {
+      method: 'POST',
+      headers: { Cookie: owner.cookie },
+      body: previewWnForm
+    });
+    const prevWn = await prevWnRes.json();
+
+    check('Smart Excel Import workspace=main returns ONLY Main Weekly ranges; workspace=whitenoise returns ONLY WN Monthly ranges',
+      prevMainRes.status === 200 && prevWnRes.status === 200 &&
+      (prevMain.owner_ranges || []).some(r => r.id === 10) &&
+      !(prevMain.owner_ranges || []).some(r => r.id === 20) &&
+      (prevWn.owner_ranges || []).some(r => r.id === 20) &&
+      !(prevWn.owner_ranges || []).some(r => r.id === 10)
+    );
+
+    // Try committing Whitenoise preview into Main range #10 -> must block mismatch!
+    const crossCommit = await srv.api('POST', '/api/numbers/smart-sheet-commit', {
+      cookie: owner.cookie,
+      body: {
+        preview_token: prevWn.preview_token,
+        workspace: 'whitenoise',
+        group_key: prevWn.groups?.[0]?.group_key,
+        target_range_id: 10
+      }
+    });
+    check('Smart Excel Commit blocks cross-workspace import (WN preview -> Main range rejected)',
+      crossCommit.status === 200 &&
+      Number(crossCommit.data?.inserted || 0) === 0 &&
+      String(crossCommit.data?.results?.[0]?.error || '').toLowerCase().includes('workspace mismatch')
+    );
+
+    // 9. Zero Biweekly / 15/3 UI options anywhere in Owner, Agent, Client panels & wn-smart-import wired
+    const ownerEngineSrc = fs.readFileSync(path.resolve('humex-sms/static/js/owner-engine.js'), 'utf8');
+    const agentPagesSrc = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
+    const clientPagesSrc = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
+    const ownerShellSrc = fs.readFileSync(path.resolve('humex-sms/static/js/owner-shell.js'), 'utf8');
+    const routerSrc = fs.readFileSync(path.resolve('humex-sms/static/js/shared-url-router.js'), 'utf8');
+    const hasBiweeklyUi = /Biweekly\s*\(15\/3\)|value=["']Biweekly["']|15\/3/i.test(ownerEngineSrc + '\n' + agentPagesSrc + '\n' + clientPagesSrc);
+    check('Frontend UI contains ZERO Biweekly / 15/3 options and wires wn-smart-import across menu & router',
+      !hasBiweeklyUi &&
+      ownerShellSrc.includes("'wn-smart-import'") &&
+      ownerEngineSrc.includes("'wn-smart-import'") &&
+      routerSrc.includes("'wn-smart-import'")
+    );
+
+    // 10. Fixed Whitenoise Rates: Old migrated + New created (Owner $0.01, Agent $0.008, Client 2 PKR), Main API unchanged
+    const wnRangeOld = wnRanges.data.find(r => Number(r.id) === 20);
+    const mainRangeOld = mainRanges.data.find(r => Number(r.id) === 10);
+    const wnNumOld = wnNumRows.find(n => Number(n.id) === 201);
+    const clRcWnOld = (clRcWn.data?.ranges || []).find(r => Number(r.range_id || r.id) === 20);
+    const clRcMainOld = (clRcMain.data?.ranges || []).find(r => Number(r.range_id || r.id) === 10);
+    check('Boot migration forces old WN range/number/rate-card to 0.01 / 0.008 / 2 PKR while Main API stays custom (0.03 / 0.02 / 3.5)',
+      Number(wnRangeOld?.company_cost ?? wnRangeOld?.cost) === 0.01 &&
+      Number(wnRangeOld?.payout) === 0.008 &&
+      Number(wnNumOld?.agent_rate) === 0.008 &&
+      Number(wnNumOld?.client_rate_pkr) === 2 &&
+      Number(clRcWnOld?.client_rate_pkr) === 2 &&
+      Number(mainRangeOld?.company_cost ?? mainRangeOld?.cost) === 0.03 &&
+      Number(mainRangeOld?.payout) === 0.02 &&
+      Number(clRcMainOld?.client_rate_pkr) === 3.5
+    );
+
+    const newWnRange = await srv.api('POST', '/api/numbers/sms-ranges', {
+      cookie: owner.cookie,
+      body: {
+        range_name: 'Germany Whitenoise New',
+        country: 'Germany',
+        provider: 'Whitenoise',
+        prefix: '4915',
+        company_cost: 0.09,
+        payterm: 'Monthly',
+        payterms: { Monthly: 0.05 }
+      }
+    });
+    const newWnId = newWnRange.data?.id;
+    const clRcWnAfterNew = await srv.api('GET', '/api/client/rate-card?workspace=whitenoise', { cookie: wnClient.cookie });
+    const autoPublishedNewWn = (clRcWnAfterNew.data?.ranges || []).find(r => Number(r.range_id || r.id) === Number(newWnId));
+    const saveWnLimitsNoPin = await srv.api('PUT', '/api/agent/client-rates', {
+      cookie: wnAgent.cookie,
+      body: {
+        range_id: newWnId,
+        client_rate_pkr: 9.9,
+        batch_size: 40,
+        daily_request_limit: 2,
+        max_hold_limit: 80,
+        allocation_mode: 'self_allocate',
+        published: true
+      }
+    });
+    check('New WN range overrides custom rates to 0.01/0.008, auto-publishes at 2 PKR to Client, and saves Agent limits without PIN',
+      newWnRange.status === 200 &&
+      Number(newWnRange.data?.company_cost ?? newWnRange.data?.cost) === 0.01 &&
+      Number(newWnRange.data?.payout) === 0.008 &&
+      Number(autoPublishedNewWn?.client_rate_pkr) === 2 &&
+      saveWnLimitsNoPin.status === 200 &&
+      Number(saveWnLimitsNoPin.data?.item?.client_rate_pkr ?? 2) === 2 &&
+      Number(saveWnLimitsNoPin.data?.item?.batch_size) === 40
+    );
+
     const ok = summary('Whitenoise Workspace Isolation');
     await srv.stop();
     fs.rmSync(dir, { recursive: true, force: true });

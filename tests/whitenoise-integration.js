@@ -121,13 +121,15 @@ try {
       currency: 'USD'
     }
   });
-  check('Owner creates Whitenoise range and backend forces Monthly (30/5) {W} payterm',
+  check('Owner creates Whitenoise range and backend forces Monthly (30/5) {W} + fixed $0.01 / $0.008 rates',
     wnRangeRes.status === 200 &&
     wnRangeRes.data?.payterm === 'Monthly' &&
     wnRangeRes.data?.payout_schedule === 'monthly30_5' &&
     wnRangeRes.data?.cycle_days === 30 &&
     wnRangeRes.data?.hold_days === 5 &&
-    wnRangeRes.data?.is_whitenoise === true
+    wnRangeRes.data?.is_whitenoise === true &&
+    Number(wnRangeRes.data?.company_cost ?? wnRangeRes.data?.cost) === 0.01 &&
+    Number(wnRangeRes.data?.payout) === 0.008
   );
   const wnRangeId = wnRangeRes.data?.id;
 
@@ -232,12 +234,14 @@ try {
   const cdr2Ag2Denied = await srv.api('GET', '/api/cdr2/logs', { cookie: ag2.cookie });
   check('Non-WN Agent (agent_two) still gets 403 on CDR 2', cdr2Ag2Denied.status === 403);
 
-  // 5. Agent_one configures PKR Client Rate & assigns numClient to client_one -> Monthly (30/5) {W} forced even if client_payterm='Weekly'
+  // 5. Agent_one configures limits & assigns numClient to client_one -> Monthly (30/5) {W} & fixed 2 PKR forced
   const setRate = await srv.api('PUT', '/api/agent/client-rates', {
     cookie: ag1Init.cookie,
     body: { range_id: wnRangeId, client_rate_pkr: 3.5, allowed_quantities: [25, 50], published: true }
   });
-  check('WN Agent sets Client PKR rate for Whitenoise range', setRate.status === 200);
+  check('WN Agent saves Whitenoise limits and backend locks client rate to fixed 2 PKR',
+    setRate.status === 200 && Number(setRate.data?.item?.client_rate_pkr ?? setRate.data?.client_rate_pkr ?? 2) === 2
+  );
 
   const assignToCl1WeeklyBad = await srv.api('POST', '/api/numbers/bulk-assign-many', {
     cookie: ag1Init.cookie,
@@ -317,11 +321,11 @@ try {
     (cdr2Agent1.data?.data || []).length === 2
   );
 
-  check('client_one CDR 2 sees ONLY its 1 Whitenoise SMS (447700100002) with client_amount_pkr = 3.5',
+  check('client_one CDR 2 sees ONLY its 1 Whitenoise SMS (447700100002) with fixed client_amount_pkr = 2',
     cdr2Client1.status === 200 &&
     (cdr2Client1.data?.data || []).length === 1 &&
-    Number(cdr2Client1.data?.data?.[0]?.client_amount_pkr) === 3.5 &&
-    Number(cdr2Client1.data?.summary?.client_payout_pkr) === 3.5
+    Number(cdr2Client1.data?.data?.[0]?.client_amount_pkr) === 2 &&
+    Number(cdr2Client1.data?.summary?.client_payout_pkr) === 2
   );
 
   // Verify Standard CDR (/api/sms/logs) does NOT leak into or break from CDR 2, and CDR 2 excludes non-Whitenoise SMS

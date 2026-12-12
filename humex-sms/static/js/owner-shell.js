@@ -87,6 +87,7 @@ const ZY_ADMIN_WN_MENU = [
   { t: "WHITENOISE RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['WN Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
       ['WN Ranges Add', 'wn-ranges', 'fa-table-list'],
+      ['WN Smart Excel Import', 'wn-smart-import', 'fa-file-excel'],
       ['WN Bulk Allocation', 'wn-bulk-allocation', 'fa-diagram-project'],
       ['WN Blocked Numbers', 'wn-blocked-numbers', 'fa-ban'],
   ] },
@@ -314,6 +315,7 @@ const ZY_ADMIN_LABELS = {
   'live-access': 'Live Access',
   'vps-health': 'VPS Health',
   'smart-sheet-import': 'Smart Excel Import',
+  'wn-smart-import': 'WN Smart Excel Import',
   'bulk-allocation': 'Bulk Allocation',
   'verify-numbers': 'Number Verify',
   'revoke-numbers': 'Blocked Numbers',

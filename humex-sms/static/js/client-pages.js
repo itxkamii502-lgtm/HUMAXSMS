@@ -51,8 +51,10 @@ async function pgSmsRanges(opts) {
     if (!host) return;
     if (!list.length) {
       host.innerHTML = typeof zyEmptyState === 'function'
-        ? zyEmptyState('fa-layer-group', 'No Published PKR Ranges Yet', 'Your Agent has not set PKR client rates for any range yet. Once your Agent publishes a range rate, it will appear here.')
-        : `<div style="padding:36px 20px;text-align:center;color:#64748b;">No ranges published by your Agent yet.</div>`;
+        ? (isWnWs
+          ? zyEmptyState('fa-tower-cell', 'No Whitenoise Ranges Available Yet', 'No Monthly (30/5) {W} Whitenoise ranges are published right now. All Whitenoise ranges carry a fixed 2.00 PKR / SMS client rate.')
+          : zyEmptyState('fa-layer-group', 'No Published PKR Ranges Yet', 'Your Agent has not set PKR client rates for any range yet. Once your Agent publishes a range rate, it will appear here.'))
+        : `<div style="padding:36px 20px;text-align:center;color:#64748b;">No ranges published right now.</div>`;
       return;
     }
 

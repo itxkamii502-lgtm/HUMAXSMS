@@ -326,7 +326,7 @@ async function pgClientRateSet(opts = {}) {
           <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-tags'}" style="color:${isWnWs ? '#0d9488' : 'var(--sp-primary)'};margin-right:6px;"></i> ${isWnWs ? 'WN Client Rate Set (PKR)' : 'Client Rate Set (PKR)'}
         </div>
         <div class="page-subtitle" style="font-size:12.5px;color:var(--sp-text-secondary);">
-          ${isWnWs ? 'Set your per-range Whitenoise Monthly (30/5) {W} client payout rates in PKR.' : 'Set your per-range API client payout rates in PKR. Unconfigured ranges stay hidden from your clients\' Rate Card.'}
+          ${isWnWs ? 'All Whitenoise Monthly (30/5) {W} ranges carry a fixed client payout of Rs. 2.00 PKR / SMS and auto-publish to clients. Batch Size, Daily Limit, Max Hold &amp; Client Mode remain editable.' : 'Set your per-range API client payout rates in PKR. Unconfigured ranges stay hidden from your clients\' Rate Card.'}
         </div>
       </div>
       <div id="crs-fx-header" style="font-size:12.5px;color:var(--sp-text-secondary);background:var(--sp-bg-surface);border:1px solid var(--sp-border);border-radius:8px;padding:7px 12px;">
@@ -555,12 +555,18 @@ function zyCrsSyncSaveAllBtn() {
 
 function zyCrsGetRowDraft(r) {
   const dirty = (window._zyCrsState.dirty || {})[r.range_id];
+  const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
   const baseBatch = Math.max(1, parseInt(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25), 10) || 25);
   const baseDaily = Math.max(1, parseInt(r.daily_request_limit, 10) || 1);
   const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 25));
   const baseAllocMode = r.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
-  return dirty || {
-    client_rate_pkr: r.client_rate_pkr != null ? String(r.client_rate_pkr) : '',
+  const baseRate = isWnRow ? '2' : (r.client_rate_pkr != null ? String(r.client_rate_pkr) : '');
+  if (dirty) {
+    if (isWnRow) dirty.client_rate_pkr = '2';
+    return dirty;
+  }
+  return {
+    client_rate_pkr: baseRate,
     batch_size: baseBatch,
     allowed_quantities: [baseBatch],
     daily_request_limit: baseDaily,
@@ -574,12 +580,13 @@ function zyCrsEnsureDirty(rangeId) {
   if (!st.dirty[rangeId]) {
     const base = (st.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
     if (!base) return null;
+    const isWnRow = Boolean(base.is_whitenoise || base.rate_locked || String(base.provider || '').toLowerCase().includes('whitenoise') || String(base.payout_schedule || '').toLowerCase() === 'monthly30_5');
     const baseBatch = Math.max(1, parseInt(base.batch_size || (Array.isArray(base.allowed_quantities) ? base.allowed_quantities[0] : 25), 10) || 25);
     const baseDaily = Math.max(1, parseInt(base.daily_request_limit, 10) || 1);
     const baseMaxHold = Math.max(baseBatch, parseInt(base.max_hold_limit, 10) || Math.max(baseBatch, 25));
     const baseAllocMode = base.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     st.dirty[rangeId] = {
-      client_rate_pkr: base.client_rate_pkr != null ? String(base.client_rate_pkr) : '',
+      client_rate_pkr: isWnRow ? '2' : (base.client_rate_pkr != null ? String(base.client_rate_pkr) : ''),
       batch_size: baseBatch,
       allowed_quantities: [baseBatch],
       daily_request_limit: baseDaily,
@@ -590,30 +597,38 @@ function zyCrsEnsureDirty(rangeId) {
   return st.dirty[rangeId];
 }
 
-function zyCrsFormatMarginHtml(agentPkr, valStr) {
-  const v = parseFloat(valStr);
-  if (valStr === '' || isNaN(v)) {
+function zyCrsFormatMarginHtml(agentPkr, valStr, isWnRow = false) {
+  const v = isWnRow ? 2 : parseFloat(valStr);
+  if (!isWnRow && (valStr === '' || isNaN(v))) {
     return `<span style="color:var(--sp-text-muted);font-size:11px;">Not set</span>`;
   }
   if (v <= 0) {
     return `<span style="color:var(--sp-danger);font-size:11px;font-weight:700;">Must be &gt; 0</span>`;
   }
-  if (agentPkr > 0 && v >= agentPkr) {
+  if (!isWnRow && agentPkr > 0 && v >= agentPkr) {
     return `<span style="color:var(--sp-danger);font-size:11px;font-weight:700;">Exceeds max (&lt; Rs. ${zyFmtMoney(agentPkr, 4)})</span>`;
   }
   if (agentPkr <= 0) {
     return `<span class="zy-crs-num" style="color:var(--sp-text-secondary);font-size:11px;">Set</span>`;
   }
   const margin = agentPkr - v;
+  if (isWnRow && margin <= 0) {
+    return `<span class="zy-crs-num" style="color:#4338ca;font-size:11px;font-weight:700;">Fixed 2 PKR</span>`;
+  }
   const pct = (margin / agentPkr) * 100;
   return `<span class="zy-crs-num" style="color:var(--sp-success);font-weight:700;font-size:11.5px;">+Rs. ${zyFmtMoney(margin, 2)} (${pct.toFixed(1)}%)</span>`;
 }
 
 window.zyCrsOnRateInput = function(rangeId, inpEl) {
+  const r = (window._zyCrsState.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
+  const isWnRow = Boolean(r && (r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'));
+  if (isWnRow) {
+    inpEl.value = '2';
+    return;
+  }
   const draft = zyCrsEnsureDirty(rangeId);
   if (!draft) return;
   draft.client_rate_pkr = inpEl.value;
-  const r = (window._zyCrsState.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
   const fx = window._zyCrsState.fx || 280;
   const agentPkr = Number(r?.agent_rate_pkr || 0);
   const v = parseFloat(inpEl.value);
@@ -622,7 +637,7 @@ window.zyCrsOnRateInput = function(rangeId, inpEl) {
   inpEl.classList.add('is-dirty');
 
   const mEl = document.getElementById(`crs-margin-${rangeId}`);
-  if (mEl) mEl.innerHTML = zyCrsFormatMarginHtml(agentPkr, inpEl.value);
+  if (mEl) mEl.innerHTML = zyCrsFormatMarginHtml(agentPkr, inpEl.value, false);
   const eqEl = document.getElementById(`crs-usdeq-${rangeId}`);
   if (eqEl) eqEl.textContent = (!isNaN(v) && v > 0) ? `≈ $${zyFmtMoney((v / fx), 4)} USD` : 'Hidden from clients';
   zyCrsSyncSaveAllBtn();
@@ -720,17 +735,18 @@ function zyCrsRenderTable() {
         </thead>
         <tbody>
           ${rows.map(r => {
+            const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
             const draft = zyCrsGetRowDraft(r);
             const isDirty = Boolean(st.dirty[r.range_id]);
             const agentUsd = Number(r.agent_rate_usd || 0);
             const agentPkr = Number(r.agent_rate_pkr || 0);
-            const valNum = parseFloat(draft.client_rate_pkr);
+            const rateDisplayStr = isWnRow ? '2' : draft.client_rate_pkr;
+            const valNum = isWnRow ? 2 : parseFloat(rateDisplayStr);
             const usdEqText = (!isNaN(valNum) && valNum > 0) ? `≈ $${zyFmtMoney((valNum / fx), 4)} USD` : 'Hidden from clients';
-            const isInvalid = draft.client_rate_pkr !== '' && (isNaN(valNum) || valNum <= 0 || (agentPkr > 0 && valNum >= agentPkr));
+            const isInvalid = !isWnRow && rateDisplayStr !== '' && (isNaN(valNum) || valNum <= 0 || (agentPkr > 0 && valNum >= agentPkr));
             const statusText = r.configured
               ? `<span style="color:var(--sp-success);font-weight:700;font-size:12px;">Published</span>`
               : `<span style="color:#d97706;font-weight:700;font-size:12px;">Pending Setup</span>`;
-            const isWnRow = Boolean(r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
             return `
               <tr class="${!r.configured ? 'zy-crs-row-pending' : ''}">
                 <td>
@@ -744,13 +760,17 @@ function zyCrsRenderTable() {
                   <div class="zy-crs-num" style="font-size:11px;color:var(--sp-text-muted);">$${zyFmtMoney(agentUsd, 4)} USD</div>
                 </td>
                 <td>
-                  <input type="number" id="crs-inp-${r.range_id}" class="zy-crs-rate-inp ${isDirty ? 'is-dirty' : ''} ${isInvalid ? 'is-invalid' : ''}"
-                         step="0.01" min="0.01" value="${zyEsc(draft.client_rate_pkr)}"
-                         placeholder="${agentPkr > 0 ? zyFmtMoney((agentPkr * 0.8), 4) : '0.50'}"
-                         oninput="zyCrsOnRateInput(${Number(r.range_id)}, this)">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <input type="number" id="crs-inp-${r.range_id}" class="zy-crs-rate-inp ${isDirty && !isWnRow ? 'is-dirty' : ''} ${isInvalid ? 'is-invalid' : ''}"
+                           step="0.01" min="0.01" value="${zyEsc(rateDisplayStr)}"
+                           ${isWnRow ? 'readonly style="background:#f1f5f9;font-weight:800;color:#1e293b;"' : ''}
+                           placeholder="${agentPkr > 0 ? zyFmtMoney((agentPkr * 0.8), 4) : '0.50'}"
+                           oninput="zyCrsOnRateInput(${Number(r.range_id)}, this)">
+                    ${isWnRow ? `<span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;font-weight:700;white-space:nowrap;"><i class="fas fa-lock"></i> Fixed 2 PKR</span>` : ''}
+                  </div>
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;">
                     <span id="crs-usdeq-${r.range_id}" class="zy-crs-num" style="font-size:11px;color:var(--sp-text-muted);">${usdEqText}</span>
-                    <span id="crs-margin-${r.range_id}">${zyCrsFormatMarginHtml(agentPkr, draft.client_rate_pkr)}</span>
+                    <span id="crs-margin-${r.range_id}">${zyCrsFormatMarginHtml(agentPkr, rateDisplayStr, isWnRow)}</span>
                   </div>
                 </td>
                 <td>
@@ -821,7 +841,7 @@ window.zyCrsViewRangeSpec = function(rangeId) {
   const agentUsd = Number(r.agent_rate_usd || 0);
   const agentPkr = Number(r.agent_rate_pkr || 0);
   const draft = zyCrsGetRowDraft(r);
-  const clPkr = Number(draft.client_rate_pkr || r.client_rate_pkr || 0);
+  const clPkr = ptInfo.isWn ? 2 : Number(draft.client_rate_pkr || r.client_rate_pkr || 0);
   const batchSize = Number(draft.batch_size || r.batch_size || 25);
   const dailyAdds = Number(draft.daily_request_limit || r.daily_request_limit || 1);
   const maxHold = Math.max(batchSize, Number(draft.max_hold_limit || r.max_hold_limit || 25));
@@ -866,8 +886,8 @@ window.zyCrsViewRangeSpec = function(rangeId) {
           <tbody>
             <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Agent Payout (USD)</td><td style="text-align:right;font-weight:700;font-family:monospace;">$${zyFmtMoney(agentUsd, 4)}</td></tr>
             <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Agent Payout (PKR)</td><td style="text-align:right;font-weight:700;font-family:monospace;">Rs. ${zyFmtMoney(agentPkr, 4)}</td></tr>
-            <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Client Rate (PKR)</td><td style="text-align:right;font-weight:800;color:#059669;font-family:monospace;">${clPkr > 0 ? 'Rs. ' + zyFmtMoney(clPkr, 4) : 'Not Set'}</td></tr>
-            <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Your Margin / SMS</td><td style="text-align:right;font-weight:700;color:#2563eb;font-family:monospace;">${clPkr > 0 && agentPkr > 0 ? '+Rs. ' + zyFmtMoney((agentPkr - clPkr), 4) : '—'}</td></tr>
+            <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Client Rate (PKR)${ptInfo.isWn ? ' <small style="color:#4338ca;font-weight:700;">(Fixed)</small>' : ''}</td><td style="text-align:right;font-weight:800;color:#059669;font-family:monospace;">${clPkr > 0 ? 'Rs. ' + zyFmtMoney(clPkr, 4) : 'Not Set'}</td></tr>
+            <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Your Margin / SMS</td><td style="text-align:right;font-weight:700;color:#2563eb;font-family:monospace;">${clPkr > 0 && agentPkr > clPkr ? '+Rs. ' + zyFmtMoney((agentPkr - clPkr), 4) : '—'}</td></tr>
             <tr style="border-bottom:1px dashed #e2e8f0;"><td style="padding:4px 0;">Weekly (7/3 USD)</td><td style="text-align:right;font-family:monospace;">${wUsd !== null ? '$' + zyFmtMoney(wUsd, 4) : naCell}</td></tr>
             <tr><td style="padding:4px 0;">Monthly (30/5) {W} USD</td><td style="text-align:right;font-family:monospace;">${mUsd !== null ? '$' + zyFmtMoney(mUsd, 4) : naCell}</td></tr>
           </tbody>
@@ -1182,15 +1202,18 @@ window.zyCrsSaveRow = async function(rangeId) {
   const st = window._zyCrsState;
   const r = (st.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
   if (!r) return;
+  const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
   const draft = zyCrsGetRowDraft(r);
-  const pkr = parseFloat(draft.client_rate_pkr);
-  if (isNaN(pkr) || pkr <= 0) {
-    toast(`Enter a valid positive PKR rate for ${r.range_name}`, 'error');
-    return;
-  }
-  if (Number(r.agent_rate_pkr) > 0 && pkr >= Number(r.agent_rate_pkr)) {
-    toast(`Client PKR rate (Rs. ${zyFmtMoney(pkr, 4)}) must be strictly less than Rs. ${zyFmtMoney(Number(r.agent_rate_pkr), 4)}`, 'error');
-    return;
+  const pkr = isWnRow ? 2 : parseFloat(draft.client_rate_pkr);
+  if (!isWnRow) {
+    if (isNaN(pkr) || pkr <= 0) {
+      toast(`Enter a valid positive PKR rate for ${r.range_name}`, 'error');
+      return;
+    }
+    if (Number(r.agent_rate_pkr) > 0 && pkr >= Number(r.agent_rate_pkr)) {
+      toast(`Client PKR rate (Rs. ${zyFmtMoney(pkr, 4)}) must be strictly less than Rs. ${zyFmtMoney(Number(r.agent_rate_pkr), 4)}`, 'error');
+      return;
+    }
   }
   const batchSize = Math.min(1000, Math.max(1, parseInt(draft.batch_size, 10) || 25));
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
@@ -1206,7 +1229,7 @@ window.zyCrsSaveRow = async function(rangeId) {
     allocation_mode: allocMode,
     published: true
   };
-  const alreadySet = Boolean(r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0));
+  const alreadySet = !isWnRow && Boolean(r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0));
   const runSave = async (pinVal, onInlineErr) => {
     const payload = pinVal ? { ...basePayload, rate_pin: pinVal } : basePayload;
     const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
@@ -1236,16 +1259,17 @@ window.zyCrsSaveAllModified = async function() {
     const rid = Number(idStr);
     const r = (st.ranges || []).find(x => Number(x.range_id) === rid);
     const d = st.dirty[idStr];
-    const pkr = parseFloat(d.client_rate_pkr);
-    if (!r || isNaN(pkr) || pkr <= 0) {
+    const isWnRow = Boolean(r && (r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'));
+    const pkr = isWnRow ? 2 : parseFloat(d.client_rate_pkr);
+    if (!r || (!isWnRow && (isNaN(pkr) || pkr <= 0))) {
       toast(`Invalid PKR rate on ${r?.range_name || 'range #' + rid}`, 'error');
       return;
     }
-    if (Number(r.agent_rate_pkr) > 0 && pkr >= Number(r.agent_rate_pkr)) {
+    if (!isWnRow && Number(r.agent_rate_pkr) > 0 && pkr >= Number(r.agent_rate_pkr)) {
       toast(`${r.range_name}: Rs. ${zyFmtMoney(pkr, 4)} must be less than Rs. ${zyFmtMoney(Number(r.agent_rate_pkr), 4)}`, 'error');
       return;
     }
-    if (r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0)) {
+    if (!isWnRow && (r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0))) {
       touchesExisting = true;
     }
     const batchSize = Math.min(1000, Math.max(1, parseInt(d.batch_size, 10) || 25));
@@ -1765,7 +1789,15 @@ async function zyActionAllocate() {
         ? `<small style="display:block;margin-top:4px;color:#4338ca;font-weight:600;font-size:11px;">Monthly (30/5) {W} routes are locked to 5 day hold.</small>`
         : `<small style="display:block;margin-top:4px;color:#475569;font-weight:600;font-size:11px;">Standard routes are locked to Weekly (7/3) — 3 day hold.</small>`}
     </div>
-    ${hasAutoRate ? `
+    ${hasWn ? `
+      <div style="background:rgba(67,56,202,0.08);border:1px solid rgba(67,56,202,0.28);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;">
+        <div style="font-weight:700;color:#4338ca;"><i class="fas fa-lock"></i> Fixed Whitenoise Client Rate</div>
+        <div class="zy-crs-num" style="margin-top:3px;font-weight:700;color:var(--sp-text-primary);">
+          Rs. 2.0000 PKR / SMS
+          <span style="font-size:11.5px;font-weight:500;color:var(--sp-text-secondary);">(≈ $${zyFmtMoney((2 / fx), 4)} @ ${fx} FX)</span>
+        </div>
+      </div>
+    ` : (hasAutoRate ? `
       <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;">
         <div style="font-weight:700;color:#059669;">Auto-Inherited from Client Rate Set</div>
         <div class="zy-crs-num" style="margin-top:3px;font-weight:700;color:var(--sp-text-primary);">
@@ -1782,14 +1814,14 @@ async function zyActionAllocate() {
         <span>No Client Rate Set for this range yet.</span>
         <button type="button" class="btn btn-outline btn-xs" onclick="closeModal();loadPage('client-rate-set')">Configure PKR Rate</button>
       </div>
-    `}
-    <div class="form-group" id="alloc-override-wrap" style="margin-bottom:12px;display:${hasAutoRate ? 'none' : 'block'};">
+    `)}
+    ${hasWn ? '' : `<div class="form-group" id="alloc-override-wrap" style="margin-bottom:12px;display:${hasAutoRate ? 'none' : 'block'};">
       <label class="zy-lbl" style="font-weight:600;">Custom Client Rate (client_rate USD) *</label>
       <input type="number" id="alloc-client-rate" class="zy-input zy-crs-num" step="0.0001" value="${zyFmtMoney(safeDefaultUsd, 4)}" style="width:100%;height:34px;">
       <small class="text-muted" style="display:block;margin-top:4px;font-size:11px;">
         Must be strictly below your Agent Rate (<span id="alloc-cap-hint">$${zyFmtMoney(initialAgentRate, 4)}</span>).
       </small>
-    </div>
+    </div>`}
   `, `
     <button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
     <button class="zy-btn-blue" id="btn-do-allocate" onclick="zySubmitAllocate()"><i class="fas fa-check"></i> Allocate</button>
@@ -1830,7 +1862,7 @@ function zyOnAllocPaytermChange() {
 async function zySubmitAllocate() {
   const clientId = document.getElementById('alloc-client-id')?.value;
   const clientPayterm = document.getElementById('alloc-client-payterm')?.value || 'Weekly';
-  const useOverride = !window._allocHasRateSet || Boolean(document.getElementById('alloc-use-override')?.checked);
+  const useOverride = window._allocIsWhitenoise ? false : (!window._allocHasRateSet || Boolean(document.getElementById('alloc-use-override')?.checked));
   const clientRate = parseFloat(document.getElementById('alloc-client-rate')?.value);
   const selected = window._allocSelectedNums || [];
 
@@ -5647,13 +5679,13 @@ async function pgBulkAdd(opts = {}) {
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>
                   <div style="font-size:11.5px;font-weight:700;color:var(--sp-text-secondary);">Client Rate Mode</div>
-                  <div id="ba-rate-auto-info" style="font-size:12.5px;font-weight:700;color:#059669;margin-top:2px;">
-                    Auto-Inherited from ${isWnWs ? 'WN Client Rate Set' : 'Client Rate Set'} (PKR)
+                  <div id="ba-rate-auto-info" style="font-size:12.5px;font-weight:700;color:${isWnWs ? '#4338ca' : '#059669'};margin-top:2px;">
+                    ${isWnWs ? '<i class="fas fa-lock"></i> Fixed Whitenoise Client Rate: Rs. 2.0000 PKR / SMS' : 'Auto-Inherited from Client Rate Set (PKR)'}
                   </div>
                 </div>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;color:var(--sp-text-secondary);">
+                ${isWnWs ? '' : `<label id="ba-override-wrap" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;color:var(--sp-text-secondary);">
                   <input type="checkbox" id="ba-override-rate" onchange="zyToggleBulkOverride(this.checked)"> Custom Rate Override ($)
-                </label>
+                </label>`}
               </div>
               <div id="ba-rate-wrap" style="display:none;margin-top:10px;">
                 <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;color:var(--sp-text-secondary);">Custom Client Rate (client_rate USD) *</label>
@@ -5747,7 +5779,9 @@ window.zyUpdateBulkPoolStat = function() {
   if (rateInfo) {
     const crData = window._zyBulkClientRatesData;
     const fx = Number(crData?.usd_to_pkr_rate || 280);
-    if (!rangeId) {
+    if (isWnRange || window._zyAgtBulkWorkspace === 'whitenoise') {
+      rateInfo.innerHTML = `<span class="zy-crs-num" style="color:#4338ca;"><i class="fas fa-lock"></i> Fixed Whitenoise Rate: Rs. 2.0000 PKR (≈ $${zyFmtMoney((2 / fx), 4)})</span>`;
+    } else if (!rangeId) {
       rateInfo.innerHTML = `Auto-Inherited per number from <a href="javascript:void(0)" onclick="loadPage('client-rate-set')" style="text-decoration:underline;color:var(--sp-primary);">Client Rate Set (PKR)</a>`;
     } else {
       const acr = zyFindClientRateForRange(crData, rangeId, rangeName);
@@ -5777,7 +5811,8 @@ window.zySubmitBulkAdd = async function() {
   const rangeName = rangeSel?.options[rangeSel.selectedIndex]?.text || 'All Ranges';
   const count = Number(document.getElementById('ba-count')?.value) || 0;
   const payterm = document.getElementById('ba-payterm')?.value || 'Weekly';
-  const useOverride = Boolean(document.getElementById('ba-override-rate')?.checked);
+  const isWnBulk = window._zyAgtBulkWorkspace === 'whitenoise' || payterm === 'Monthly';
+  const useOverride = isWnBulk ? false : Boolean(document.getElementById('ba-override-rate')?.checked);
   const rate = parseFloat(document.getElementById('ba-rate')?.value);
   const isRandom = document.getElementById('ba-random')?.checked;
 

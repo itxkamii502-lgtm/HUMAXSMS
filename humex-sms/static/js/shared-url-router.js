@@ -82,6 +82,7 @@
       'wn-cdr': 'WhitenoiseCDR',
       'wn-panels': 'WhitenoiseExcel',
       'wn-ranges': 'WhitenoiseRanges',
+      'wn-smart-import': 'WhitenoiseSmartImport',
       'wn-numbers': 'WhitenoiseNumbers',
       'wn-bulk-allocation': 'WhitenoiseBulkAllocation',
       'wn-blocked-numbers': 'WhitenoiseBlockedNumbers',

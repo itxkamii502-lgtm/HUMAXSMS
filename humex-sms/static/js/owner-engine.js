@@ -615,6 +615,7 @@ function loadPage(page) {
     'wn-panels': renderWhitenoisePanels,
     'wn-cdr': () => renderOwnerCdr2(),
     'wn-ranges': () => renderSmsRanges({ workspace: 'whitenoise' }),
+    'wn-smart-import': () => renderSmartSheetImport({ workspace: 'whitenoise' }),
     'wn-numbers': () => renderMyNumbers(1, '', '', { workspace: 'whitenoise' }),
     'wn-bulk-allocation': () => renderBulkAllocation({ workspace: 'whitenoise' }),
     'wn-blocked-numbers': () => renderBlockedNumbers({ workspace: 'whitenoise' }),
@@ -632,9 +633,9 @@ function loadPage(page) {
     'lamix-ranges': renderLamixRanges,
     'sms-rate-card': () => renderSmsRanges({ workspace: 'main' }),
     'live-access': () => { if (typeof window.zyRenderLiveAccessPage === 'function') window.zyRenderLiveAccessPage({ role: 'owner' }); },
-    'upload-numbers': () => renderUploadNumbers('existing'),
-    'smart-sheet-import': renderSmartSheetImport,
-    'bulk-range-import': renderBulkRangeImport,
+    'upload-numbers': () => renderUploadNumbers('existing', { workspace: 'main' }),
+    'smart-sheet-import': () => renderSmartSheetImport({ workspace: 'main' }),
+    'bulk-range-import': () => renderUploadNumbers('bulk', { workspace: 'main' }),
     'blacklist-management': renderBlacklist,
     'revoke-numbers': () => renderBlockedNumbers({ workspace: 'main' }),
     'blocked-numbers': () => renderBlockedNumbers({ workspace: 'main' }),
@@ -655,10 +656,10 @@ function loadPage(page) {
     'payout-requests': () => renderPayoutRequests('all', { workspace: 'main' }),
     'agent-requests': () => renderAgentRequests({ workspace: 'main' }),
     'number-requests': () => renderAgentRequests({ workspace: 'main' }),
-    'statements': () => renderStatementsHub('USD'),
-    'usd-statements': () => renderStatementsHub('USD'),
-    'eur-statements': () => renderStatementsHub('EUR'),
-    'gbp-statements': () => renderStatementsHub('GBP'),
+    'statements': () => renderStatementsHub('USD', '', { workspace: 'main' }),
+    'usd-statements': () => renderStatementsHub('USD', '', { workspace: 'main' }),
+    'eur-statements': () => renderStatementsHub('EUR', '', { workspace: 'main' }),
+    'gbp-statements': () => renderStatementsHub('GBP', '', { workspace: 'main' }),
     'credit-notes': () => renderCreditNotesHub({ workspace: 'main' }),
     'users': renderUsers,
     'agents': () => renderAdminAgents(1, '', { workspace: 'main' }),
@@ -678,7 +679,7 @@ function loadPage(page) {
     'profile': () => renderMyProfile('details'),
     'profile-security': () => renderMyProfile('security'),
     '2fa': () => renderMyProfile('2fa'),
-    'my-payouts': renderMyPayouts,
+    'my-payouts': () => renderMyPayouts({ workspace: 'main' }),
     'firewall-dashboard': renderFirewallDashboard,
     'blocked-ips': renderBlockedIps,
     'firewall-events': renderFirewallEvents,
@@ -3554,11 +3555,14 @@ function zyOwnerAllocateAll() {
       </div>
 
       <label class="zy-lbl" style="font-weight:700;margin-bottom:4px;display:block;">Payterm</label>
-      <select id="al-owner-pay" class="zy-input" style="height:34px;margin-bottom:12px;">
-        <option value="Weekly" selected>Weekly (7/3) — 3 Day Hold</option>
-        <option value="Biweekly">Biweekly (15/3) — 3 Day Hold</option>
-        <option value="Monthly">Monthly (30/5) {W} — 5 Day Hold</option>
-      </select>
+      ${(() => {
+        const isWn = (window._zyOwnerNumWorkspace === 'whitenoise') || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
+        return `<select id="al-owner-pay" class="zy-input" style="height:34px;margin-bottom:12px;">
+          ${isWn
+            ? `<option value="Monthly" selected>Monthly (30/5) {W} — 5 Day Hold</option>`
+            : `<option value="Weekly" selected>Weekly (7/3) — 3 Day Hold</option>`}
+        </select>`;
+      })()}
     </div>
   `;
 
@@ -3644,11 +3648,14 @@ function zyOwnerAllocateOne(numberId) {
       </div>
 
       <label class="zy-lbl" style="font-weight:700;margin-bottom:4px;display:block;">Payterm</label>
-      <select id="al-single-pay" class="zy-input" style="height:34px;margin-bottom:12px;">
-        <option value="Weekly" selected>Weekly (7/3) — 3 Day Hold</option>
-        <option value="Biweekly">Biweekly (15/3) — 3 Day Hold</option>
-        <option value="Monthly">Monthly (30/5) {W} — 5 Day Hold</option>
-      </select>
+      ${(() => {
+        const isWn = Boolean(n.is_whitenoise) || (window._zyOwnerNumWorkspace === 'whitenoise') || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
+        return `<select id="al-single-pay" class="zy-input" style="height:34px;margin-bottom:12px;">
+          ${isWn
+            ? `<option value="Monthly" selected>Monthly (30/5) {W} — 5 Day Hold</option>`
+            : `<option value="Weekly" selected>Weekly (7/3) — 3 Day Hold</option>`}
+        </select>`;
+      })()}
     </div>
   `;
 
@@ -4373,7 +4380,7 @@ async function openAuraAddNumberModal() {
           </div>
           <div class="form-group" style="margin-bottom:8px;">
             <label class="form-label" style="font-size:11px;font-weight:700;">Custom Agent Rate (Optional)</label>
-            <input type="number" id="aura-num-rate" class="form-control" placeholder="Inherit from Range" step="0.0001" style="width:100%;height:30px;font-size:12px;font-family:monospace;">
+            <input type="number" id="aura-num-rate" class="form-control" placeholder="${isWnWs ? 'Fixed $0.008 (Whitenoise)' : 'Inherit from Range'}" value="${isWnWs ? '0.008' : ''}" ${isWnWs ? 'readonly' : ''} step="0.0001" style="width:100%;height:30px;font-size:12px;font-family:monospace;${isWnWs ? 'background:#f1f5f9;font-weight:700;' : ''}">
           </div>
         </div>
       </div>
@@ -4389,9 +4396,25 @@ async function openAuraAddNumberModal() {
 window.zySyncAuraRangePayterm = function(rangeId) {
   const r = (window._auraModalRangesById || {})[String(rangeId)];
   const ptEl = document.getElementById('aura-num-payterm');
+  const rateEl = document.getElementById('aura-num-rate');
   if (!r || !ptEl) return;
   const resolved = typeof zyResolveRangePaytermRates === 'function' ? zyResolveRangePaytermRates(r) : { isWn: Boolean(r.is_whitenoise) };
   ptEl.value = resolved.isWn ? 'Monthly' : 'Weekly';
+  if (rateEl) {
+    if (resolved.isWn) {
+      rateEl.value = '0.008';
+      rateEl.readOnly = true;
+      rateEl.style.background = '#f1f5f9';
+      rateEl.style.fontWeight = '700';
+      rateEl.title = 'Fixed Whitenoise Agent Rate ($0.008)';
+    } else {
+      rateEl.readOnly = false;
+      rateEl.style.background = '';
+      rateEl.style.fontWeight = '';
+      rateEl.title = '';
+      if (rateEl.value === '0.008') rateEl.value = '';
+    }
+  }
 };
 
 window.switchAuraNumMode = function(mode) {
@@ -4465,7 +4488,7 @@ async function submitAuraAddNumber(event) {
       payterm: isMonthlyPt ? 'Monthly' : 'Weekly',
       payout_schedule: isMonthlyPt ? 'monthly30_5' : 'weekly7_3',
       is_whitenoise: isMonthlyPt,
-      agent_rate: parseFloat(document.getElementById('aura-num-rate')?.value) || 0
+      agent_rate: isMonthlyPt ? 0.008 : (parseFloat(document.getElementById('aura-num-rate')?.value) || 0)
     };
 
     const res = await apiFetch('/api/numbers/import-to-range', {
@@ -4574,9 +4597,9 @@ async function renderBulkAllocation(opts = {}) {
               <select id="alloc-payterm">
                 ${isWnWs
                   ? `<option value="Monthly" selected>Monthly (30/5) {W} — 5 Day Hold</option><option value="From range">From range (inherit WN monthly)</option>`
-                  : `<option value="From range">From range (inherit range payterm)</option><option value="Weekly">Weekly (7/3) — 3 Day Hold</option><option value="Biweekly">Biweekly (15/3) — 3 Day Hold</option>`}
+                  : `<option value="From range">From range (inherit range payterm)</option><option value="Weekly">Weekly (7/3) — 3 Day Hold</option>`}
               </select>
-              <small style="display:block;margin-top:4px;color:var(--text-muted);">${isWnWs ? 'Whitenoise uses Monthly (30/5) {W} 5-day hold settlement.' : 'Weekly (7/3) or Biweekly (15/3) settlement schedule for this batch.'}</small>
+              <small style="display:block;margin-top:4px;color:var(--text-muted);">${isWnWs ? 'Whitenoise uses Monthly (30/5) {W} 5-day hold settlement.' : 'Weekly (7/3) 3-day hold settlement schedule for this batch.'}</small>
             </div>
             <div class="form-group">
               <label class="form-label">Amount (how many numbers)</label>
@@ -5362,8 +5385,8 @@ function openAddRangeModal() {
             </select>
           </div>
           <div class="form-group" style="margin-bottom:8px;">
-            <label class="form-label" style="font-size:11px;font-weight:700;color:#0f766e;"><i class="fas fa-lock"></i> My Wholesale Payout / Buy Rate *</label>
-            <input type="number" id="range-company-cost" class="form-control" placeholder="0.02" step="0.0001" value="0.02" required style="width:100%;height:30px;font-family:monospace;font-weight:700;font-size:12px;">
+            <label class="form-label" style="font-size:11px;font-weight:700;color:#0f766e;"><i class="fas fa-lock"></i> My Wholesale Payout / Buy Rate *${isWnWs ? ' (Fixed $0.01)' : ''}</label>
+            <input type="number" id="range-company-cost" class="form-control" placeholder="${isWnWs ? '0.01' : '0.02'}" step="0.0001" value="${isWnWs ? '0.01' : '0.02'}" ${isWnWs ? 'readonly' : ''} required style="width:100%;height:30px;font-family:monospace;font-weight:700;font-size:12px;${isWnWs ? 'background:#f1f5f9;color:#0f172a;' : ''}">
           </div>
         </div>
 
@@ -5394,23 +5417,28 @@ function openAddRangeModal() {
           </div>
         </div>
 
-        <!-- Col 3: Payterm Agent Payout Matrix (Leave blank for N/A) -->
+        <!-- Col 3: Payterm Agent Payout Matrix (Workspace Locked) -->
         <div style="background:#f8fafc;padding:12px;border:1px solid #cbd5e1;border-radius:4px;">
           <h5 style="margin:0 0 10px 0;font-size:12px;text-transform:uppercase;border-bottom:1px solid #e2e8f0;padding-bottom:6px;">
-            <i class="fas fa-coins"></i> Your Agent's Payouts
+            <i class="fas fa-coins"></i> Your Agent's Payout
           </h5>
-          <div style="font-size:10.5px;margin-bottom:8px;">Standard routes lock to <b>Weekly (7/3)</b> · Whitenoise routes lock to <b>Monthly (30/5) {W}</b>.</div>
+          <div style="font-size:10.5px;margin-bottom:8px;">${isWnWs ? 'Whitenoise routes lock to <b>Monthly (30/5) {W}</b> (30d cycle + 5d hold).' : 'Standard API routes lock to <b>Weekly (7/3)</b> (7d cycle + 3d hold).'}</div>
           <table style="width:100%;font-size:11.5px;border-collapse:collapse;">
-            <tr style="border-bottom:1px solid #e2e8f0;">
-              <td style="padding:6px 0;"><b>Weekly (7/3)</b><div style="font-size:10px;">Standard routes · 3 day hold</div></td>
-              <td align="right"><input type="number" id="pt-weekly" value="${isWnWs ? '' : '0.012'}" placeholder="N/A" step="0.0001" style="width:90px;height:26px;font-family:monospace;font-size:11.5px;text-align:right;"></td>
-            </tr>
-            <tr>
-              <td style="padding:6px 0;"><b>Monthly (30/5) {W}</b><div style="font-size:10px;">Whitenoise routes · 5 day hold</div></td>
-              <td align="right"><input type="number" id="pt-monthly" value="${isWnWs ? '0.012' : ''}" placeholder="N/A" step="0.0001" style="width:90px;height:26px;font-family:monospace;font-size:11.5px;text-align:right;"></td>
-            </tr>
+            ${isWnWs ? `
+              <tr>
+                <td style="padding:6px 0;"><b>Monthly (30/5) {W}</b><div style="font-size:10px;">Whitenoise routes · Fixed $0.008</div></td>
+                <td align="right"><input type="number" id="pt-monthly" value="0.008" readonly step="0.0001" required style="width:90px;height:26px;font-family:monospace;font-size:11.5px;text-align:right;background:#f1f5f9;font-weight:700;color:#0f172a;"></td>
+              </tr>
+            ` : `
+              <tr>
+                <td style="padding:6px 0;"><b>Weekly (7/3)</b><div style="font-size:10px;">Standard routes · 3 day hold</div></td>
+                <td align="right"><input type="number" id="pt-weekly" value="0.012" placeholder="0.012" step="0.0001" required style="width:90px;height:26px;font-family:monospace;font-size:11.5px;text-align:right;"></td>
+              </tr>
+            `}
           </table>
-          <div style="font-size:10.5px;margin-top:8px;"><i class="fas fa-calendar-check"></i> Provider <b>Whitenoise</b> uses <b>Monthly (30/5) {W}</b> only; all other providers use <b>Weekly (7/3)</b> only.</div>
+          ${isWnWs
+            ? `<div style="font-size:10.5px;margin-top:8px;padding:6px 8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;color:#1e3a8a;"><i class="fas fa-lock"></i> Fixed Whitenoise Rates: <b>Owner $0.01 · Agent $0.008 · Client 2 PKR</b>.</div>`
+            : `<div style="font-size:10.5px;margin-top:8px;"><i class="fas fa-calendar-check"></i> Strictly <b>Main API Mode · Weekly (7/3)</b> only.</div>`}
         </div>
       </div>
 
@@ -5433,7 +5461,7 @@ async function submitAddRange(event) {
     const prefix = document.getElementById('range-prefix').value.trim();
     const currency = document.getElementById('range-currency')?.value || 'USD';
     const memo = document.getElementById('range-memo')?.value || '';
-    const companyCost = parseFloat(document.getElementById('range-company-cost').value) || 0;
+    let companyCost = parseFloat(document.getElementById('range-company-cost').value) || 0;
 
     const rawW = (document.getElementById('pt-weekly')?.value ?? '').trim();
     const rawM = (document.getElementById('pt-monthly')?.value ?? '').trim();
@@ -5446,6 +5474,8 @@ async function submitAddRange(event) {
     const parsedW = rawW !== '' && !isNaN(parseFloat(rawW)) ? parseFloat(rawW) : null;
     const parsedM = rawM !== '' && !isNaN(parseFloat(rawM)) ? parseFloat(rawM) : null;
     const isWn = Boolean(
+      window._zyOwnerRangesWorkspace === 'whitenoise' ||
+      (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise()) ||
       provider.toLowerCase().includes('whitenoise') ||
       range_name.toLowerCase().includes('whitenoise') ||
       (parsedM !== null && parsedW === null)
@@ -5453,12 +5483,8 @@ async function submitAddRange(event) {
     const payterms = {};
 
     if (isWn) {
-      const wnRate = parsedM !== null ? parsedM : parsedW;
-      if (wnRate === null) {
-        toast('Please enter the Monthly (30/5) {W} payout rate', 'error');
-        return;
-      }
-      payterms['Monthly'] = wnRate;
+      companyCost = 0.01;
+      payterms['Monthly'] = 0.008;
     } else {
       const wkRate = parsedW !== null ? parsedW : parsedM;
       if (wkRate === null) {
@@ -5583,11 +5609,19 @@ function openViewRangeModal(r) {
 
 function openEditRangeModal(r) {
   const resolved = zyResolveRangePaytermRates(r);
+  const isWnRange = Boolean(
+    resolved.isWn ||
+    r.is_whitenoise ||
+    String(r.provider || '').toLowerCase().includes('whitenoise') ||
+    String(r.range_name || r.name || '').toLowerCase().includes('whitenoise') ||
+    String(r.payout_schedule || '').toLowerCase() === 'monthly30_5' ||
+    String(r.payterm || '').toLowerCase().includes('month')
+  );
   const weeklyVal = resolved.Weekly !== null ? resolved.Weekly : '';
-  const monthlyVal = resolved.Monthly !== null ? resolved.Monthly : '';
-  const compCost = r.company_cost !== undefined ? r.company_cost : (r.cost ?? 0);
+  const monthlyVal = isWnRange ? 0.008 : (resolved.Monthly !== null ? resolved.Monthly : '');
+  const compCost = isWnRange ? 0.01 : (r.company_cost !== undefined ? r.company_cost : (r.cost ?? 0));
 
-  openModal('Edit Range & Rate Card (AURA Standard)', `
+  openModal(isWnRange ? 'Edit Whitenoise Range (Fixed Rates)' : 'Edit Range & Rate Card (AURA Standard)', `
     <form id="edit-range-form" onsubmit="submitEditRange(event, ${r.id})">
       <div class="aura-modal-3col">
         <!-- Col 1: General Info -->
@@ -5615,8 +5649,8 @@ function openEditRangeModal(r) {
             <input id="er-prefix" class="form-control" value="${escapeHtml(r.prefix || '')}" required style="width:100%;height:30px;font-size:12px;">
           </div>
           <div class="form-group" style="margin-bottom:8px;">
-            <label class="form-label" style="font-size:11px;font-weight:700;"><i class="fas fa-lock"></i> Company Wholesale Cost *</label>
-            <input type="number" id="er-company-cost" class="form-control" value="${compCost}" step="0.0001" required style="width:100%;height:30px;font-family:monospace;font-weight:700;font-size:12px;">
+            <label class="form-label" style="font-size:11px;font-weight:700;"><i class="fas fa-lock"></i> Company Wholesale Cost *${isWnRange ? ' (Fixed $0.01)' : ''}</label>
+            <input type="number" id="er-company-cost" class="form-control" value="${compCost}" step="0.0001" ${isWnRange ? 'readonly' : ''} required style="width:100%;height:30px;font-family:monospace;font-weight:700;font-size:12px;${isWnRange ? 'background:#f1f5f9;color:#0f172a;' : ''}">
           </div>
         </div>
 
@@ -5643,22 +5677,26 @@ function openEditRangeModal(r) {
           </div>
         </div>
 
-        <!-- Col 3: Payterm Rates Matrix (Leave blank for N/A) -->
+        <!-- Col 3: Payterm Rate Card (Locked to Range Workspace) -->
         <div style="background:#f8fafc;padding:12px;border:1px solid #cbd5e1;border-radius:4px;">
           <h5 style="margin:0 0 10px 0;font-size:12px;text-transform:uppercase;border-bottom:1px solid #e2e8f0;padding-bottom:6px;">
-            <i class="fas fa-coins"></i> Payterm Rates ($)
+            <i class="fas fa-coins"></i> Payterm Rate ($)
           </h5>
-          <div style="font-size:10.5px;margin-bottom:8px;">Standard routes lock to <b>Weekly (7/3)</b> · Whitenoise routes lock to <b>Monthly (30/5) {W}</b>.</div>
+          <div style="font-size:10.5px;margin-bottom:8px;">${isWnRange ? 'Whitenoise route locked to <b>Monthly (30/5) {W}</b>.' : 'Standard API route locked to <b>Weekly (7/3)</b>.'}</div>
           <table style="width:100%;font-size:11.5px;border-collapse:collapse;">
-            <tr style="border-bottom:1px solid #e2e8f0;">
-              <td style="padding:6px 0;"><b>Weekly (7/3)</b><div style="font-size:10px;">Standard routes · 3d hold</div></td>
-              <td align="right"><input type="number" id="er-pt-weekly" value="${weeklyVal}" placeholder="N/A" step="0.0001" style="width:85px;height:26px;font-family:monospace;font-size:11px;text-align:right;"></td>
-            </tr>
-            <tr>
-              <td style="padding:6px 0;"><b>Monthly (30/5) {W}</b><div style="font-size:10px;">Whitenoise routes · 5d hold</div></td>
-              <td align="right"><input type="number" id="er-pt-monthly" value="${monthlyVal}" placeholder="N/A" step="0.0001" style="width:85px;height:26px;font-family:monospace;font-size:11px;text-align:right;"></td>
-            </tr>
+            ${isWnRange ? `
+              <tr>
+                <td style="padding:6px 0;"><b>Monthly (30/5) {W}</b><div style="font-size:10px;">Whitenoise routes · Fixed $0.008</div></td>
+                <td align="right"><input type="number" id="er-pt-monthly" value="0.008" readonly step="0.0001" required style="width:85px;height:26px;font-family:monospace;font-size:11px;text-align:right;background:#f1f5f9;font-weight:700;color:#0f172a;"></td>
+              </tr>
+            ` : `
+              <tr>
+                <td style="padding:6px 0;"><b>Weekly (7/3)</b><div style="font-size:10px;">Standard routes · 3d hold</div></td>
+                <td align="right"><input type="number" id="er-pt-weekly" value="${weeklyVal}" placeholder="0.012" step="0.0001" required style="width:85px;height:26px;font-family:monospace;font-size:11px;text-align:right;"></td>
+              </tr>
+            `}
           </table>
+          ${isWnRange ? `<div style="font-size:10.5px;margin-top:8px;padding:6px 8px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;color:#1e3a8a;"><i class="fas fa-lock"></i> Fixed Whitenoise Rates: <b>Owner $0.01 · Agent $0.008 · Client 2 PKR</b>.</div>` : ''}
         </div>
       </div>
 
@@ -5676,12 +5714,14 @@ async function submitEditRange(event, rangeId) {
   try {
     const range_name = document.getElementById('er-name').value.trim();
     const providerVal = document.getElementById('er-provider').value.trim() || 'Manual';
-    const companyCost = parseFloat(document.getElementById('er-company-cost').value) || 0;
+    let companyCost = parseFloat(document.getElementById('er-company-cost').value) || 0;
     const rawW = (document.getElementById('er-pt-weekly')?.value ?? '').trim();
     const rawM = (document.getElementById('er-pt-monthly')?.value ?? '').trim();
     const parsedW = rawW !== '' && !isNaN(parseFloat(rawW)) ? parseFloat(rawW) : null;
     const parsedM = rawM !== '' && !isNaN(parseFloat(rawM)) ? parseFloat(rawM) : null;
+    const existingR = (window._zyOwnerRangesById && window._zyOwnerRangesById[rangeId]) || null;
     const isWn = Boolean(
+      (existingR && existingR.is_whitenoise) ||
       providerVal.toLowerCase().includes('whitenoise') ||
       range_name.toLowerCase().includes('whitenoise') ||
       (parsedM !== null && parsedW === null)
@@ -5689,12 +5729,8 @@ async function submitEditRange(event, rangeId) {
     const payterms = {};
 
     if (isWn) {
-      const wnRate = parsedM !== null ? parsedM : parsedW;
-      if (wnRate === null) {
-        toast('Please enter the Monthly (30/5) {W} payout rate', 'error');
-        return;
-      }
-      payterms['Monthly'] = wnRate;
+      companyCost = 0.01;
+      payterms['Monthly'] = 0.008;
     } else {
       const wkRate = parsedW !== null ? parsedW : parsedM;
       if (wkRate === null) {
@@ -5812,15 +5848,18 @@ let _uploadTab = 'existing';
 function renderBulkRangeImport() {
   return renderUploadNumbers('bulk');
 }
-async function renderUploadNumbers(mode = 'existing') {
+async function renderUploadNumbers(mode = 'existing', opts = {}) {
+  const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+  const isWnWs = ws === 'whitenoise';
+  window._zyUploadWorkspace = ws;
   _uploadTab = (mode === 'bulk') ? 'bulk' : 'existing';
-  const ranges = await apiFetch('/api/numbers/sms-ranges') || [];
+  const ranges = await apiFetch(`/api/numbers/sms-ranges?workspace=${encodeURIComponent(ws)}`) || [];
   const c = document.getElementById('page-content');
   c.innerHTML = `
     <div class="page-header">
       <div><div class="page-title">${_uploadTab === 'bulk' ? 'Bulk Range Import' : 'Upload Numbers'}</div></div>
     </div>
-    ${renderOwnerHubTabs('upload', _uploadTab === 'bulk' ? 'bulk-range-import' : 'upload-numbers')}
+    ${isWnWs ? '' : renderOwnerHubTabs('upload', _uploadTab === 'bulk' ? 'bulk-range-import' : 'upload-numbers')}
     <div id="upload-tab-content"></div>
   `;
   window._uploadRangesCache = ranges;
@@ -5830,6 +5869,7 @@ async function renderUploadNumbers(mode = 'existing') {
 function renderUploadTabContent() {
   const wrap = document.getElementById('upload-tab-content');
   const ranges = window._uploadRangesCache || [];
+  const isWnWs = window._zyUploadWorkspace === 'whitenoise';
   if (_uploadTab === 'existing') {
     wrap.innerHTML = `
       <div class="card">
@@ -5863,20 +5903,22 @@ function renderUploadTabContent() {
           <div class="form-row">
             <div class="form-group"><label class="form-label">Prefix</label>
               <input id="nr-prefix" placeholder="e.g. 9377056"></div>
-            <div class="form-group"><label class="form-label">Carrier Rate — what they pay you ($)</label>
-              <input id="nr-cost" type="number" step="0.0001" placeholder="0.004"></div>
+            <div class="form-group"><label class="form-label">Carrier Rate — what they pay you ($)${isWnWs ? ' (Fixed $0.01)' : ''}</label>
+              <input id="nr-cost" type="number" step="0.0001" placeholder="${isWnWs ? '0.01' : '0.004'}" value="${isWnWs ? '0.01' : ''}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''}></div>
           </div>
           <div class="form-group">
             <label class="form-label">Payment Term *</label>
             <select id="nr-term" onchange="toggleNrTermRate()">
-              <option value="Weekly" selected>Weekly (7/3) — 3d Hold</option>
-              <option value="Monthly">Monthly (30/5) {W} — 5d Hold</option>
+              ${isWnWs
+                ? `<option value="Monthly" selected>Monthly (30/5) {W} — 5d Hold</option>`
+                : `<option value="Weekly" selected>Weekly (7/3) — 3d Hold</option>`}
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label" id="nr-term-rate-label">Weekly (7/3) Payment ($) *</label>
-            <input id="nr-term-rate" type="number" step="0.0001" placeholder="0.012">
+            <label class="form-label" id="nr-term-rate-label">${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'} Payment ($) *${isWnWs ? ' (Fixed $0.008)' : ''}</label>
+            <input id="nr-term-rate" type="number" step="0.0001" placeholder="${isWnWs ? '0.008' : '0.012'}" value="${isWnWs ? '0.008' : ''}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''}>
           </div>
+          ${isWnWs ? `<div style="font-size:11.5px;margin-bottom:10px;padding:7px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;color:#1e3a8a;"><i class="fas fa-lock"></i> Fixed Whitenoise Rates: <b>Owner $0.01 · Agent $0.008 · Client 2 PKR</b></div>` : ''}
           <div class="form-group">
             <label class="form-label">OTP Limit (per number)</label>
             <input id="nr-otp-limit" type="number" min="1" placeholder="e.g. 10">
@@ -5904,25 +5946,27 @@ function renderUploadTabContent() {
         </div>
         <div class="form-group">
           <label class="form-label">Provider Name (required for plain TXT, optional for CSV/Excel)</label>
-          <input id="bri-provider" placeholder="e.g. IPRN, Telecom1…">
+          <input id="bri-provider" value="${isWnWs ? 'Whitenoise' : ''}" placeholder="e.g. IPRN, Telecom1…">
         </div>
         <div class="form-row" style="margin-bottom:16px;">
           <div class="form-group">
-            <label class="form-label">Carrier Rate — what they pay you ($) *</label>
-            <input id="bri-cost" type="number" step="0.0001" placeholder="e.g. 0.02" required>
+            <label class="form-label">Carrier Rate — what they pay you ($) *${isWnWs ? ' (Fixed $0.01)' : ''}</label>
+            <input id="bri-cost" type="number" step="0.0001" placeholder="${isWnWs ? '0.01' : 'e.g. 0.02'}" value="${isWnWs ? '0.01' : ''}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''} required>
           </div>
         </div>
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">Payment Term *</label>
           <select id="bri-term" onchange="toggleBriTermRate()">
-            <option value="Weekly" selected>Weekly (7/3) — 3d Hold</option>
-            <option value="Monthly">Monthly (30/5) {W} — 5d Hold</option>
+            ${isWnWs
+              ? `<option value="Monthly" selected>Monthly (30/5) {W} — 5d Hold</option>`
+              : `<option value="Weekly" selected>Weekly (7/3) — 3d Hold</option>`}
           </select>
         </div>
         <div class="form-group" style="margin-bottom:16px;">
-          <label class="form-label" id="bri-term-rate-label">Weekly (7/3) Payment ($) *</label>
-          <input id="bri-term-rate" type="number" step="0.0001" placeholder="e.g. 0.01">
+          <label class="form-label" id="bri-term-rate-label">${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'} Payment ($) *${isWnWs ? ' (Fixed $0.008)' : ''}</label>
+          <input id="bri-term-rate" type="number" step="0.0001" placeholder="${isWnWs ? '0.008' : 'e.g. 0.01'}" value="${isWnWs ? '0.008' : ''}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''}>
         </div>
+        ${isWnWs ? `<div style="font-size:12px;margin-bottom:14px;padding:8px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;color:#1e3a8a;"><i class="fas fa-lock"></i> Fixed Whitenoise Rates applied automatically: <b>Owner $0.01 · Agent $0.008 · Client 2 PKR</b></div>` : ''}
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">OTP Limit (per number)</label>
           <input id="bri-otp-limit" type="number" min="1" placeholder="e.g. 10">
@@ -5994,17 +6038,20 @@ async function submitImportToRange() {
   if (rangeSel === '__new__') {
     const name = document.getElementById('nr-name')?.value.trim();
     const country = document.getElementById('nr-country')?.value.trim();
-    const term = document.getElementById('nr-term')?.value || 'Weekly';
-    const rate = document.getElementById('nr-term-rate')?.value;
+    const isWnMode = (window._zyUploadWorkspace === 'whitenoise') || String(name || '').toLowerCase().includes('whitenoise') || (document.getElementById('nr-term')?.value === 'Monthly');
+    const term = isWnMode ? 'Monthly' : (document.getElementById('nr-term')?.value || 'Weekly');
+    const rate = isWnMode ? 0.008 : document.getElementById('nr-term-rate')?.value;
+    const costVal = isWnMode ? 0.01 : (document.getElementById('nr-cost')?.value || 0);
     if (!name || !country) { toast('Range name and country are required', 'error'); return; }
-    if (!rate) { toast(`Set the ${term} payment amount`, 'error'); return; }
+    if (!isWnMode && !rate) { toast(`Set the ${term} payment amount`, 'error'); return; }
     payload.new_range = {
       name, country,
-      provider: 'Manual',
+      provider: isWnMode ? 'Whitenoise' : 'Manual',
       prefix: document.getElementById('nr-prefix')?.value.trim() || '',
-      cost: document.getElementById('nr-cost')?.value || 0,
+      cost: costVal,
       payterm: term,
       payout_schedule: term === 'Monthly' ? 'monthly30_5' : 'weekly7_3',
+      is_whitenoise: isWnMode,
       payout: rate,
       otp_limit: document.getElementById('nr-otp-limit')?.value || 0
     };
@@ -6019,7 +6066,7 @@ async function submitImportToRange() {
     uploadMsg += ` (${result.skipped_duplicates} duplicate(s) skipped)`;
   }
   toast(uploadMsg, (result.imported > 0 || !result.skipped_duplicates) ? 'success' : 'warning');
-  renderUploadNumbers();
+  renderUploadNumbers(_uploadTab, { workspace: window._zyUploadWorkspace || 'main' });
 }
 
 function submitBulkRangeImport(input) {
@@ -6030,10 +6077,11 @@ function submitBulkRangeImport(input) {
 async function submitBulkRangeImportFile(file) {
   const res = document.getElementById('bri-result');
   const mode = 'iprn';
-  const providerName = document.getElementById('bri-provider')?.value.trim() || '';
-  const myCost = document.getElementById('bri-cost')?.value || '';
-  const term = document.getElementById('bri-term')?.value || 'Weekly';
-  const rate = document.getElementById('bri-term-rate')?.value || '';
+  const isWnMode = (window._zyUploadWorkspace === 'whitenoise') || (document.getElementById('bri-term')?.value === 'Monthly');
+  const providerName = (document.getElementById('bri-provider')?.value.trim() || '') || (isWnMode ? 'Whitenoise' : '');
+  const myCost = isWnMode ? '0.01' : (document.getElementById('bri-cost')?.value || '');
+  const term = isWnMode ? 'Monthly' : (document.getElementById('bri-term')?.value || 'Weekly');
+  const rate = isWnMode ? '0.008' : (document.getElementById('bri-term-rate')?.value || '');
 
   if (!myCost) {
     toast('Please enter your Carrier Rate before uploading', 'error');
@@ -8194,16 +8242,18 @@ async function markPayoutPending(id) {
 let _lastStatementRows = [];
 let _lastStatementCurrency = 'USD';
 
-async function renderStatementsHub(currency = 'USD', agentId = '') {
+async function renderStatementsHub(currency = 'USD', agentId = '', opts = {}) {
   try {
+    const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+    window._zyOwnerStmtWorkspace = ws;
     const cur = ['USD', 'EUR', 'GBP'].includes(String(currency).toUpperCase()) ? String(currency).toUpperCase() : 'USD';
     _lastStatementCurrency = cur;
-    const params = new URLSearchParams({ currency: cur });
+    const params = new URLSearchParams({ currency: cur, workspace: ws });
     if (agentId) params.append('agent_id', agentId);
 
     const [res, agentsRes] = await Promise.all([
       apiFetch(`/api/statements?${params.toString()}`),
-      apiFetch('/api/agents?limit=500').catch(() => ({ data: [] }))
+      apiFetch(`/api/agents?limit=500&workspace=${encodeURIComponent(ws)}`).catch(() => ({ data: [] }))
     ]);
     const rows = (res && res.data) || [];
     _lastStatementRows = rows;
@@ -10085,11 +10135,13 @@ function renderMyProfile(tab = 'details') {
 }
 
 // ─── MY PAYOUTS ───────────────────────────────────────────────────
-async function renderMyPayouts() {
+async function renderMyPayouts(opts = {}) {
   const c = document.getElementById('page-content');
   c.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
   try {
-    const data = await apiFetch('/api/payout-requests');
+    const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+    const isWnWs = ws === 'whitenoise';
+    const data = await apiFetch(`/api/payout-requests?workspace=${encodeURIComponent(ws)}`);
     const requests = data?.data || [];
 
     const paid = requests.filter(r => r.status === 'paid' || r.status === 'approved');
@@ -10104,7 +10156,7 @@ async function renderMyPayouts() {
 
     c.innerHTML = `
       <div class="page-header">
-        <div><div class="page-title">Payouts Overview</div><div class="page-subtitle">Real payout activity across your whole system</div></div>
+        <div><div class="page-title">${isWnWs ? 'Whitenoise Payouts Overview' : 'Payouts Overview'}</div><div class="page-subtitle">${isWnWs ? 'Monthly (30/5) {W} Whitenoise payout activity' : 'Main API Weekly (7/3) payout activity'}</div></div>
       </div>
       <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);">
         ${statCard('Total Paid Out', 'fas fa-coins', '$' + zyFmtMoney(totalPaid, 2), 'blue', 'All time')}
@@ -12788,7 +12840,13 @@ function resetIdleTimer() {
 // ══════════════════════════════════════════════════════════════════
 //  SMART MULTI-COUNTRY / MULTI-RANGE EXCEL NUMBER SHEET IMPORTER
 // ══════════════════════════════════════════════════════════════════
+let _smartImportStates = { main: null, whitenoise: null };
+let _smartImportWorkspace = 'main';
 let _smartImportState = null;
+
+function zyGetSmartImportWorkspace() {
+  return _smartImportWorkspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+}
 
 function _safeHttpUrlFrontend(raw) {
   const s = String(raw || '').trim();
@@ -12796,31 +12854,48 @@ function _safeHttpUrlFrontend(raw) {
   return s;
 }
 
-async function renderSmartSheetImport() {
+async function renderSmartSheetImport(opts = {}) {
+  const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+  _smartImportWorkspace = ws;
+  _smartImportState = _smartImportStates[ws] || null;
+  const isWnWs = ws === 'whitenoise';
+  if (typeof zyCrumb === 'function') {
+    zyCrumb([isWnWs ? 'WHITENOISE RANGES' : 'SMS RANGES', isWnWs ? 'WN Smart Excel Import' : 'Smart Excel Import']);
+  }
   const c = document.getElementById('page-content');
   if (!c) return;
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas fa-file-excel" style="color:#059669;margin-right:8px;"></i>Smart Excel Sheet Import</div>
-        <div class="page-subtitle">Upload any multi-country / multi-range Excel or CSV sheet — verify duplicates instantly and import each range in 1 click.</div>
+        <div class="page-title"><i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};margin-right:8px;"></i>${isWnWs ? 'Whitenoise Smart Excel Sheet Import (Monthly 30/5 {W})' : 'Smart Excel Sheet Import (Weekly 7/3)'}</div>
+        <div class="page-subtitle">${isWnWs
+          ? 'Upload any Whitenoise multi-country / multi-range Excel sheet — auto-detects ranges, checks duplicates, lets you Create WN Ranges inline or map any detected group to any Monthly (30/5) {W} range.'
+          : 'Upload any API multi-country / multi-range Excel or CSV sheet — verify duplicates instantly, create Weekly (7/3) ranges inline, or add into any existing range.'}</div>
       </div>
-      <div class="page-actions">
+      <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span class="badge" style="${isWnWs ? 'background:#ccfbf1;color:#0f766e;' : 'background:#dbeafe;color:#1d4ed8;'}font-weight:700;">
+          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-calendar-week'}"></i> ${isWnWs ? 'Whitenoise · Monthly (30/5) {W} Only' : 'Main API · Weekly (7/3) Only'}
+        </span>
         ${_smartImportState ? `<button type="button" class="btn btn-outline btn-sm" onclick="zyResetSmartSheetImport()"><i class="fas fa-rotate-left"></i> Upload Another Sheet</button>` : ''}
       </div>
     </div>
-    ${renderOwnerHubTabs('upload', 'smart-sheet-import')}
+    ${isWnWs ? '' : renderOwnerHubTabs('upload', 'smart-sheet-import')}
     <div id="smart-import-host"></div>
   `;
   renderSmartSheetImportBody();
 }
 
 function zyResetSmartSheetImport() {
+  const ws = zyGetSmartImportWorkspace();
+  _smartImportStates[ws] = null;
   _smartImportState = null;
-  renderSmartSheetImport();
+  renderSmartSheetImport({ workspace: ws });
 }
 
 function renderSmartSheetImportBody() {
+  const ws = zyGetSmartImportWorkspace();
+  const isWnWs = ws === 'whitenoise';
+  _smartImportState = _smartImportStates[ws] || _smartImportState || null;
   const host = document.getElementById('smart-import-host');
   if (!host) return;
 
@@ -12829,17 +12904,19 @@ function renderSmartSheetImportBody() {
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="card-title">1-Click Multi-Range Number Sheet Analyzer</div>
+            <div class="card-title">${isWnWs ? 'Whitenoise Multi-Range Number Sheet Analyzer' : '1-Click Multi-Range Number Sheet Analyzer'}</div>
             <p class="text-muted fs-12" style="margin:4px 0 0;">
-              Automatically reads multi-sheet workbooks, multi-column range matrices, tabular Range+Number files, and Whitenoise sheets — checks every number against your live pool before importing.
+              ${isWnWs
+                ? 'Strictly isolated for Whitenoise Monthly (30/5) {W} ranges. Auto-detects sheet ranges, checks duplicates across the live pool, lets you Create WN Range right inline or map detected groups below.'
+                : 'Strictly isolated for Main API Weekly (7/3) ranges. Reads multi-sheet workbooks and checks every number against your live pool before importing.'}
             </p>
           </div>
           <span class="badge badge-green">AUTO DEDUP &amp; MATCH</span>
         </div>
         <div class="upload-zone zy-smart-dropzone" id="smart-sheet-dropzone" onclick="document.getElementById('smart-sheet-file').click()">
-          <i class="fas fa-file-excel" style="color:#059669;"></i>
-          <p id="smart-sheet-file-label">Drop Excel / CSV / TXT file here or click to browse</p>
-          <small>Supports .xlsx, .xls, .csv, .txt · Multi-country &amp; Whitenoise sheets · Zero duplicate guarantee</small>
+          <i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};"></i>
+          <p id="smart-sheet-file-label">Drop ${isWnWs ? 'Whitenoise ' : ''}Excel / CSV / TXT file here or click to browse</p>
+          <small>Supports .xlsx, .xls, .csv, .txt · Auto range detection · Create new ranges inline or add into existing ranges below</small>
         </div>
         <input type="file" id="smart-sheet-file" accept=".xlsx,.xls,.csv,.txt" style="display:none;" onchange="zyHandleSmartSheetSelected(this)">
         <div id="smart-sheet-loading" style="display:none;margin-top:14px;text-align:center;padding:16px;">
@@ -12869,12 +12946,13 @@ function renderSmartSheetImportBody() {
   const pendingMatchedNewTotal = pendingMatched.reduce((acc, g) => acc + Number(g.new_count || 0), 0);
 
   const rangeOptionsHtml = (selectedId) => {
-    const opts = [`<option value="">-- Select Target Range --</option>`];
+    const opts = [`<option value="">-- Select ${isWnWs ? 'Whitenoise ' : 'Main API '}Target Range --</option>`];
     for (const r of ownerRanges) {
       const wnTag = r.is_whitenoise ? ' [Monthly {W}]' : ` [${r.payterm || 'Weekly'}]`;
       const prefTag = r.prefix ? ` (+${r.prefix})` : '';
+      const newBadge = r._justCreated ? '★ NEW · ' : '';
       const sel = (selectedId != null && Number(selectedId) === Number(r.id)) ? ' selected' : '';
-      opts.push(`<option value="${Number(r.id)}"${sel}>${escapeHtml(r.range_name)}${escapeHtml(prefTag)}${escapeHtml(wnTag)}</option>`);
+      opts.push(`<option value="${Number(r.id)}"${sel}>${newBadge}${escapeHtml(r.range_name)}${escapeHtml(prefTag)}${escapeHtml(wnTag)}</option>`);
     }
     return opts.join('');
   };
@@ -12911,7 +12989,7 @@ function renderSmartSheetImportBody() {
         <div class="zy-smart-group-head">
           <div class="zy-smart-group-title-wrap">
             <div class="zy-smart-group-title">
-              <i class="fas ${isImported ? 'fa-circle-check' : 'fa-layer-group'}" style="color:${isImported ? '#059669' : '#1d4ed8'};"></i>
+              <i class="fas ${isImported ? 'fa-circle-check' : 'fa-layer-group'}" style="color:${isImported ? '#059669' : (isWnWs ? '#0d9488' : '#1d4ed8')};"></i>
               <span>${escapeHtml(g.label)}</span>
               ${g.sheet_name && g.sheet_name !== g.label ? `<span class="zy-smart-sheet-tag">Sheet: ${escapeHtml(g.sheet_name)}</span>` : ''}
             </div>
@@ -12941,14 +13019,14 @@ function renderSmartSheetImportBody() {
             </div>
           ` : `
             <div class="zy-smart-range-picker">
-              <label class="form-label" style="margin-bottom:4px;font-size:11.5px;">Target Owner Range ${g.match_reason ? `<span class="text-muted">(${escapeHtml(g.match_reason)})</span>` : ''}</label>
+              <label class="form-label" style="margin-bottom:4px;font-size:11.5px;">Target ${isWnWs ? 'Whitenoise' : 'Main API'} Range ${g.match_reason ? `<span class="text-muted">(${escapeHtml(g.match_reason)})</span>` : ''}</label>
               <select class="zy-smart-range-select" id="smart-sel-${escapeHtml(g.group_key)}" onchange="zySmartSelectGroupRange('${escapeHtml(g.group_key)}', this.value)">
                 ${rangeOptionsHtml(activeTargetId)}
               </select>
             </div>
             <div class="zy-smart-actions-btns">
-              <button type="button" class="btn btn-outline zy-smart-create-btn" onclick="zyOpenSmartQuickCreateRange('${escapeHtml(g.group_key)}')" title="Create a new Range with this sheet name right here">
-                <i class="fas fa-folder-plus"></i> Create Range
+              <button type="button" class="btn btn-outline zy-smart-create-btn" onclick="zyOpenSmartQuickCreateRange('${escapeHtml(g.group_key)}')" title="Create a new ${isWnWs ? 'Whitenoise Monthly (30/5) {W}' : 'Weekly (7/3)'} Range right here — immediately available in all dropdowns below">
+                <i class="fas fa-folder-plus"></i> Create ${isWnWs ? 'WN ' : ''}Range
               </button>
               <button type="button" class="btn btn-primary zy-smart-commit-btn" id="smart-btn-${escapeHtml(g.group_key)}" onclick="zyCommitSmartGroup('${escapeHtml(g.group_key)}')">
                 <i class="fas fa-plus-circle"></i> Add ${g.new_count} New Numbers
@@ -12987,8 +13065,8 @@ function renderSmartSheetImportBody() {
     <div class="card" style="margin-bottom:14px;">
       <div class="zy-smart-toolbar">
         <div>
-          <div class="fw-700 fs-14"><i class="fas fa-file-excel" style="color:#059669;margin-right:6px;"></i>${escapeHtml(st.filename || 'Uploaded Sheet')}</div>
-          <div class="fs-12 text-muted">Click any range below to import its verified new numbers one by one, or import all matched ranges at once.</div>
+          <div class="fw-700 fs-14"><i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};margin-right:6px;"></i>${escapeHtml(st.filename || 'Uploaded Sheet')}</div>
+          <div class="fs-12 text-muted">Click <strong>Create ${isWnWs ? 'WN ' : ''}Range</strong> on any group or select any existing / newly created ${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'} range from any dropdown below to import.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           ${pendingMatched.length > 1 ? `
@@ -13015,6 +13093,7 @@ function zyHandleSmartSheetSelected(input) {
 }
 
 async function zyAnalyzeSmartSheetFile(file) {
+  const ws = zyGetSmartImportWorkspace();
   const lbl = document.getElementById('smart-sheet-file-label');
   const loader = document.getElementById('smart-sheet-loading');
   if (lbl) lbl.textContent = `Analyzing: ${file.name}…`;
@@ -13023,19 +13102,21 @@ async function zyAnalyzeSmartSheetFile(file) {
   try {
     const fd = new FormData();
     fd.append('file', file);
-    const data = await apiFetch('/api/numbers/smart-sheet-preview', { method: 'POST', body: fd });
+    const data = await apiFetch(`/api/numbers/smart-sheet-preview?workspace=${encodeURIComponent(ws)}`, { method: 'POST', body: fd });
     if (!data || !data.preview_token) {
       if (loader) loader.style.display = 'none';
       if (lbl) lbl.textContent = 'Drop Excel / CSV / TXT file here or click to browse';
       return;
     }
+    data.workspace = ws;
     data.groups = (data.groups || []).map(g => ({
       ...g,
       selected_range_id: g.suggested_range_id ?? null
     }));
+    _smartImportStates[ws] = data;
     _smartImportState = data;
     toast(`Verified ${data.summary?.verified_new || 0} new number(s) across ${data.summary?.groups_count || 0} range(s).`, 'success');
-    renderSmartSheetImport();
+    renderSmartSheetImport({ workspace: ws });
   } catch (err) {
     if (loader) loader.style.display = 'none';
     if (lbl) lbl.textContent = 'Drop Excel / CSV / TXT file here or click to browse';
@@ -13044,16 +13125,19 @@ async function zyAnalyzeSmartSheetFile(file) {
 }
 
 function zySmartSelectGroupRange(groupKey, val) {
-  if (!_smartImportState) return;
-  const grp = (_smartImportState.groups || []).find(g => g.group_key === groupKey);
+  const st = _smartImportStates[zyGetSmartImportWorkspace()] || _smartImportState;
+  if (!st) return;
+  const grp = (st.groups || []).find(g => g.group_key === groupKey);
   if (grp) {
     grp.selected_range_id = val ? Number(val) : null;
   }
 }
 
 async function zyCommitSmartGroup(groupKey) {
-  if (!_smartImportState) return;
-  const grp = (_smartImportState.groups || []).find(g => g.group_key === groupKey);
+  const ws = zyGetSmartImportWorkspace();
+  const st = _smartImportStates[ws] || _smartImportState;
+  if (!st) return;
+  const grp = (st.groups || []).find(g => g.group_key === groupKey);
   if (!grp) return;
   const selEl = document.getElementById(`smart-sel-${groupKey}`);
   const targetRangeId = selEl ? Number(selEl.value) : Number(grp.selected_range_id || grp.suggested_range_id || 0);
@@ -13068,7 +13152,8 @@ async function zyCommitSmartGroup(groupKey) {
   const res = await apiFetch('/api/numbers/smart-sheet-commit', {
     method: 'POST',
     body: JSON.stringify({
-      preview_token: _smartImportState.preview_token,
+      preview_token: st.preview_token,
+      workspace: ws,
       group_key: groupKey,
       target_range_id: targetRangeId
     })
@@ -13078,6 +13163,11 @@ async function zyCommitSmartGroup(groupKey) {
     return;
   }
   const r0 = (res.results || [])[0] || {};
+  if (r0.error) {
+    toast(r0.error, 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fas fa-plus-circle"></i> Add ${grp.new_count} New Numbers`; }
+    return;
+  }
   grp.imported = true;
   grp.imported_count = r0.inserted ?? res.inserted ?? 0;
   grp.imported_range_name = r0.target_range_name || 'Selected Range';
@@ -13086,8 +13176,10 @@ async function zyCommitSmartGroup(groupKey) {
 }
 
 async function zyCommitAllMatchedSmartGroups() {
-  if (!_smartImportState) return;
-  const items = (_smartImportState.groups || [])
+  const ws = zyGetSmartImportWorkspace();
+  const st = _smartImportStates[ws] || _smartImportState;
+  if (!st) return;
+  const items = (st.groups || [])
     .filter(g => !g.imported && g.new_count > 0 && (g.selected_range_id || g.suggested_range_id))
     .map(g => ({
       group_key: g.group_key,
@@ -13103,7 +13195,8 @@ async function zyCommitAllMatchedSmartGroups() {
   const res = await apiFetch('/api/numbers/smart-sheet-commit', {
     method: 'POST',
     body: JSON.stringify({
-      preview_token: _smartImportState.preview_token,
+      preview_token: st.preview_token,
+      workspace: ws,
       items
     })
   });
@@ -13112,7 +13205,7 @@ async function zyCommitAllMatchedSmartGroups() {
     return;
   }
   for (const r of (res.results || [])) {
-    const grp = (_smartImportState.groups || []).find(g => g.group_key === r.group_key);
+    const grp = (st.groups || []).find(g => g.group_key === r.group_key);
     if (grp && !r.error) {
       grp.imported = true;
       grp.imported_count = r.inserted || 0;
@@ -13123,8 +13216,11 @@ async function zyCommitAllMatchedSmartGroups() {
   renderSmartSheetImportBody();
 }
 
-// Remember last Provider / Currency / Payterm during a Smart Sheet session for ultra-fast multi-range creation
-let _smartQuickRangePrefs = { provider: '', currency: 'USD', payterm: '', cost: '', payout: '' };
+// Remember last Provider / Currency / Payterm per workspace during a Smart Sheet session
+let _smartQuickRangePrefsByWs = {
+  main: { provider: '', currency: 'USD', cost: '', payout: '' },
+  whitenoise: { provider: 'Whitenoise', currency: 'USD', cost: '', payout: '' }
+};
 
 function zyInferSmartGroupPrefix(grp) {
   if (grp && grp.detected_prefix) return String(grp.detected_prefix).replace(/\D/g, '');
@@ -13149,55 +13245,49 @@ function zyInferSmartGroupCountry(grp) {
   return clean.split(/\s+/).slice(0, 2).join(' ') || lbl;
 }
 
-function zySmartQuickSyncPayterm(fromProviderChange = false) {
-  const provVal = String(document.getElementById('sqr-provider')?.value || '').trim().toLowerCase();
-  const nameVal = String(document.getElementById('sqr-name')?.value || '').trim().toLowerCase();
-  const ptSel = document.getElementById('sqr-payterm');
+function zySmartQuickSyncPayterm() {
+  const ws = zyGetSmartImportWorkspace();
+  const isWnWs = ws === 'whitenoise';
   const payoutLbl = document.getElementById('sqr-payout-lbl');
-  if (!ptSel) return;
-  if (fromProviderChange) {
-    const looksWn = provVal.includes('whitenoise') || nameVal.includes('whitenoise');
-    ptSel.value = looksWn ? 'Monthly' : 'Weekly';
-  }
-  const isMonthly = ptSel.value === 'Monthly';
   if (payoutLbl) {
-    payoutLbl.innerHTML = isMonthly
+    payoutLbl.innerHTML = isWnWs
       ? '<i class="fas fa-coins"></i> Agent Payout — Monthly (30/5) {W} *'
       : '<i class="fas fa-coins"></i> Agent Payout — Weekly (7/3) *';
   }
 }
 
 function zyOpenSmartQuickCreateRange(groupKey) {
-  if (!_smartImportState) return;
-  const grp = (_smartImportState.groups || []).find(g => g.group_key === groupKey);
+  const ws = zyGetSmartImportWorkspace();
+  const isWnWs = ws === 'whitenoise';
+  const st = _smartImportStates[ws] || _smartImportState;
+  if (!st) return;
+  const grp = (st.groups || []).find(g => g.group_key === groupKey);
   if (!grp) return;
 
+  const prefs = _smartQuickRangePrefsByWs[ws] || { provider: isWnWs ? 'Whitenoise' : '', currency: 'USD', cost: '', payout: '' };
   const defaultName = String(grp.label || '').trim();
   const defaultPrefix = zyInferSmartGroupPrefix(grp);
   const defaultCountry = zyInferSmartGroupCountry(grp);
-  const isWnGuess = defaultName.toLowerCase().includes('whitenoise') ||
-    String(_smartQuickRangePrefs.provider || '').toLowerCase().includes('whitenoise');
-  const defaultPayterm = _smartQuickRangePrefs.payterm || (isWnGuess ? 'Monthly' : 'Weekly');
-  const defaultCurrency = _smartQuickRangePrefs.currency || 'USD';
+  const defaultCurrency = prefs.currency || 'USD';
 
-  openModal(`Create Range: ${escapeHtml(defaultName)}`, `
+  openModal(isWnWs ? `Create Whitenoise Range: ${escapeHtml(defaultName)}` : `Create Range: ${escapeHtml(defaultName)}`, `
     <form id="smart-quick-range-form" onsubmit="zySubmitSmartQuickCreateRange(event, '${escapeHtml(groupKey)}')">
       <div class="zy-sqr-banner">
         <i class="fas fa-wand-magic-sparkles"></i>
-        <span>Range name &amp; prefix auto-filled from sheet. Set <strong>Provider, Rates &amp; Payterm</strong> to create immediately.</span>
+        <span>Range name &amp; prefix auto-filled from sheet (${isWnWs ? '<b>Monthly 30/5 {W} · Fixed Owner $0.01 · Agent $0.008 · Client 2 PKR</b>' : '<b>Weekly 7/3</b>'}). Once created, this new range immediately appears in all range dropdowns below.</span>
       </div>
 
       <div class="zy-sqr-grid">
         <div class="form-group">
           <label class="form-label">Range Name *</label>
-          <input id="sqr-name" class="form-control" value="${escapeHtml(defaultName)}" required oninput="zySmartQuickSyncPayterm(false)">
+          <input id="sqr-name" class="form-control" value="${escapeHtml(defaultName)}" required>
         </div>
         <div class="form-group">
-          <label class="form-label">Provider (API / Manual) *</label>
-          <select id="sqr-provider-select" class="form-control" style="margin-bottom:6px;" onchange="zyOwnerOnProviderSelectChange('sqr-provider-select','sqr-provider');zySmartQuickSyncPayterm(true);">
-            <option value="__custom__">Loading API providers…</option>
+          <label class="form-label">Provider *</label>
+          <select id="sqr-provider-select" class="form-control" style="margin-bottom:6px;" onchange="zyOwnerOnProviderSelectChange('sqr-provider-select','sqr-provider');">
+            <option value="__custom__">Loading providers…</option>
           </select>
-          <input id="sqr-provider" class="form-control" value="${escapeHtml(_smartQuickRangePrefs.provider || '')}" placeholder="Select above or type provider (e.g. Whitenoise, MTN)" required oninput="zySmartQuickSyncPayterm(true)">
+          <input id="sqr-provider" class="form-control" value="${escapeHtml(prefs.provider || (isWnWs ? 'Whitenoise' : ''))}" placeholder="${isWnWs ? 'Whitenoise' : 'Select above or type provider (e.g. MTN)'}" required>
         </div>
       </div>
 
@@ -13214,8 +13304,8 @@ function zyOpenSmartQuickCreateRange(groupKey) {
 
       <div class="zy-sqr-grid">
         <div class="form-group">
-          <label class="form-label" style="color:#0f766e;"><i class="fas fa-lock"></i> Provider / Buy Rate *</label>
-          <input type="number" id="sqr-cost" class="form-control monospace" step="0.0001" min="0" value="${escapeHtml(_smartQuickRangePrefs.cost || '')}" placeholder="e.g. 0.0200" required>
+          <label class="form-label" style="color:#0f766e;"><i class="fas fa-lock"></i> Provider / Buy Rate *${isWnWs ? ' (Fixed $0.01)' : ''}</label>
+          <input type="number" id="sqr-cost" class="form-control monospace" step="0.0001" min="0" value="${escapeHtml(isWnWs ? '0.01' : (prefs.cost || ''))}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''} placeholder="e.g. 0.0200" required>
         </div>
         <div class="form-group">
           <label class="form-label">Currency</label>
@@ -13230,14 +13320,15 @@ function zyOpenSmartQuickCreateRange(groupKey) {
       <div class="zy-sqr-grid">
         <div class="form-group">
           <label class="form-label"><i class="fas fa-calendar-check"></i> Payterm *</label>
-          <select id="sqr-payterm" class="form-control" onchange="zySmartQuickSyncPayterm(false)">
-            <option value="Weekly"${defaultPayterm === 'Weekly' ? ' selected' : ''}>Weekly (7/3) — Standard Routes</option>
-            <option value="Monthly"${defaultPayterm === 'Monthly' ? ' selected' : ''}>Monthly (30/5) {W} — Whitenoise</option>
+          <select id="sqr-payterm" class="form-control">
+            ${isWnWs
+              ? `<option value="Monthly" selected>Monthly (30/5) {W} — Whitenoise Only</option>`
+              : `<option value="Weekly" selected>Weekly (7/3) — Standard Routes Only</option>`}
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label" id="sqr-payout-lbl"><i class="fas fa-coins"></i> Agent Payout Rate *</label>
-          <input type="number" id="sqr-payout" class="form-control monospace" step="0.0001" min="0" value="${escapeHtml(_smartQuickRangePrefs.payout || '')}" placeholder="e.g. 0.0120" required>
+          <label class="form-label" id="sqr-payout-lbl"><i class="fas fa-coins"></i> ${isWnWs ? 'Agent Payout — Monthly (30/5) {W} * (Fixed $0.008)' : 'Agent Payout — Weekly (7/3) *'}</label>
+          <input type="number" id="sqr-payout" class="form-control monospace" step="0.0001" min="0" value="${escapeHtml(isWnWs ? '0.008' : (prefs.payout || ''))}" ${isWnWs ? 'readonly style="background:#f1f5f9;font-weight:700;"' : ''} placeholder="e.g. 0.0120" required>
         </div>
       </div>
 
@@ -13249,40 +13340,45 @@ function zyOpenSmartQuickCreateRange(groupKey) {
       <div class="form-actions" style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary btn-sm" id="sqr-submit-btn">
-          <i class="fas fa-plus-circle"></i> Create Range &amp; Save
+          <i class="fas fa-plus-circle"></i> Create ${isWnWs ? 'WN ' : ''}Range &amp; Save
         </button>
       </div>
     </form>
   `);
 
-  zySmartQuickSyncPayterm(false);
-  zyOwnerLoadProviderChoices('sqr-provider-select', 'sqr-provider', _smartQuickRangePrefs.provider || '', !_smartQuickRangePrefs.provider).then(() => {
-    if (!_smartQuickRangePrefs.payterm) zySmartQuickSyncPayterm(true);
-  });
+  zySmartQuickSyncPayterm();
+  zyOwnerLoadProviderChoices('sqr-provider-select', 'sqr-provider', prefs.provider || (isWnWs ? 'Whitenoise' : ''), !isWnWs && !prefs.provider);
   setTimeout(() => {
-    const costEl = document.getElementById('sqr-cost');
-    if (costEl) costEl.focus();
+    const focusEl = isWnWs ? document.getElementById('sqr-name') : document.getElementById('sqr-cost');
+    if (focusEl) focusEl.focus();
   }, 60);
 }
 
 async function zySubmitSmartQuickCreateRange(event, groupKey) {
   event.preventDefault();
-  if (!_smartImportState) return;
-  const grp = (_smartImportState.groups || []).find(g => g.group_key === groupKey);
+  const ws = zyGetSmartImportWorkspace();
+  const isWnWs = ws === 'whitenoise';
+  const st = _smartImportStates[ws] || _smartImportState;
+  if (!st) return;
+  const grp = (st.groups || []).find(g => g.group_key === groupKey);
   if (!grp) return;
 
   const range_name = String(document.getElementById('sqr-name')?.value || '').trim();
-  const provider = String(document.getElementById('sqr-provider')?.value || '').trim() || 'Manual';
+  const provider = String(document.getElementById('sqr-provider')?.value || '').trim() || (isWnWs ? 'Whitenoise' : 'Manual');
   const country = String(document.getElementById('sqr-country')?.value || '').trim();
   const prefix = String(document.getElementById('sqr-prefix')?.value || '').trim().replace(/^\++/, '');
   const currency = document.getElementById('sqr-currency')?.value || 'USD';
-  const paytermChoice = document.getElementById('sqr-payterm')?.value || 'Weekly';
   const rawCost = String(document.getElementById('sqr-cost')?.value ?? '').trim();
   const rawPayout = String(document.getElementById('sqr-payout')?.value ?? '').trim();
   const autoImport = Boolean(document.getElementById('sqr-auto-import')?.checked);
 
-  const companyCost = rawCost !== '' && !isNaN(parseFloat(rawCost)) ? parseFloat(rawCost) : null;
-  const payoutVal = rawPayout !== '' && !isNaN(parseFloat(rawPayout)) ? parseFloat(rawPayout) : null;
+  const isWn = Boolean(
+    isWnWs ||
+    provider.toLowerCase().includes('whitenoise') ||
+    range_name.toLowerCase().includes('whitenoise')
+  );
+  const companyCost = isWn ? 0.01 : (rawCost !== '' && !isNaN(parseFloat(rawCost)) ? parseFloat(rawCost) : null);
+  const payoutVal = isWn ? 0.008 : (rawPayout !== '' && !isNaN(parseFloat(rawPayout)) ? parseFloat(rawPayout) : null);
 
   if (!range_name || !country || !prefix) {
     toast('Please fill Range Name, Country, and Prefix.', 'error');
@@ -13297,11 +13393,6 @@ async function zySubmitSmartQuickCreateRange(event, groupKey) {
     return;
   }
 
-  const isWn = Boolean(
-    paytermChoice === 'Monthly' ||
-    provider.toLowerCase().includes('whitenoise') ||
-    range_name.toLowerCase().includes('whitenoise')
-  );
   const primaryPayterm = isWn ? 'Monthly' : 'Weekly';
   const payterms = { [primaryPayterm]: payoutVal };
 
@@ -13347,29 +13438,26 @@ async function zySubmitSmartQuickCreateRange(event, groupKey) {
       return;
     }
 
-    // Remember preferences for next range on this sheet
-    _smartQuickRangePrefs = {
+    _smartQuickRangePrefsByWs[ws] = {
       provider,
       currency,
-      payterm: primaryPayterm,
-      cost: rawCost,
-      payout: rawPayout
+      cost: isWn ? '0.01' : rawCost,
+      payout: isWn ? '0.008' : rawPayout
     };
 
-    // Add newly created range into the live Smart Sheet state so all dropdowns see it immediately
     const newOption = {
       id: Number(created.id),
       range_name: created.range_name || created.name || range_name,
       country: created.country || country,
       prefix: created.prefix || prefix,
       provider: created.provider || provider,
-      is_whitenoise: Boolean(created.is_whitenoise || isWn),
-      payterm: created.payterm || primaryPayterm
+      is_whitenoise: Boolean(created.is_whitenoise || isWnWs),
+      payterm: created.payterm || primaryPayterm,
+      _justCreated: true
     };
-    _smartImportState.owner_ranges = (_smartImportState.owner_ranges || []).filter(r => Number(r.id) !== newOption.id);
-    _smartImportState.owner_ranges.unshift(newOption);
+    st.owner_ranges = (st.owner_ranges || []).filter(r => Number(r.id) !== newOption.id);
+    st.owner_ranges.unshift(newOption);
 
-    // Automatically select this newly created range on the current sheet group
     grp.selected_range_id = newOption.id;
     grp.suggested_range_id = newOption.id;
     grp.suggested_range_name = newOption.range_name;
@@ -13377,7 +13465,7 @@ async function zySubmitSmartQuickCreateRange(event, groupKey) {
     grp.match_reason = 'Created from sheet';
 
     closeModal();
-    toast(`Range "${newOption.range_name}" created!`, 'success');
+    toast(`Range "${newOption.range_name}" created! Available in all dropdowns below.`, 'success');
     renderSmartSheetImportBody();
 
     if (autoImport && Number(grp.new_count || 0) > 0) {

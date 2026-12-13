@@ -6450,6 +6450,31 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
   const canEdit = Boolean(data && data.can_edit && !isClient);
   const renderView = (savedUrlRaw) => {
     const safeUrl = validateClientHttpUrl(savedUrlRaw);
+    const proxyEntrySrc = `/wn-portal-proxy/?v=${encodeURIComponent(String(data?.updated_at || Date.now()))}`;
+    const tabWindowName = (() => {
+      try {
+        return 'zy_wn_portal_' + btoa(new URL(safeUrl).origin).replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
+      } catch (_) {
+        return 'zy_wn_portal_tab';
+      }
+    })();
+
+    const actionBtnsHtml = safeUrl ? `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload website">
+          <i class="fas fa-rotate-right"></i>
+          <span>Reload</span>
+        </button>
+        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-fresh" title="Reset portal login session">
+          <i class="fas fa-right-from-bracket"></i>
+          <span>Fresh Login</span>
+        </button>
+        ${canEdit ? `
+          <a href="${zyEsc(safeUrl)}" target="${zyEsc(tabWindowName)}" rel="noopener noreferrer" class="zy-wn-sec-btn" id="zy-wn-portal-open-tab" title="Open or switch to panel tab in browser" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
+            <i class="fas fa-arrow-up-right-from-square"></i>
+            <span>Open Tab</span>
+          </a>` : ''}
+      </div>` : '';
 
     const toolbarHtml = canEdit
       ? `
@@ -6457,13 +6482,9 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
           <div class="zy-wn-portal-head">
             <div>
               <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise Web Portal</h2>
-              <p class="zy-wn-portal-hint">Paste your Whitenoise website login URL below. Members under your account will see only this page (no search or address bar).</p>
+              <p class="zy-wn-portal-hint">Paste your Whitenoise website login URL below. Members under your account will see only this page (no search or address bar), and login sessions stay active automatically.</p>
             </div>
-            ${safeUrl ? `
-              <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload website">
-                <i class="fas fa-rotate-right"></i>
-                <span>Reload</span>
-              </button>` : ''}
+            ${actionBtnsHtml}
           </div>
           <form id="zy-wn-portal-form" class="zy-wn-portal-form">
             <input type="url" id="zy-wn-portal-url-input" class="zy-wn-portal-input"
@@ -6485,11 +6506,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         <div class="zy-wn-portal-bar is-member">
           <div class="zy-wn-portal-head">
             <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise</h2>
-            ${safeUrl ? `
-              <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload">
-                <i class="fas fa-rotate-right"></i>
-                <span>Reload</span>
-              </button>` : ''}
+            ${actionBtnsHtml}
           </div>
         </div>`;
 
@@ -6498,9 +6515,10 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         <div class="zy-wn-portal-frame-box${canEdit ? '' : ' is-member'}">
           <iframe id="zy-wn-portal-frame"
                   class="zy-wn-portal-frame"
-                  src="${zyEsc(safeUrl)}"
+                  src="${zyEsc(proxyEntrySrc)}"
                   title="Whitenoise Portal"
-                  referrerpolicy="no-referrer-when-downgrade"
+                  sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-downloads allow-modals"
+                  referrerpolicy="same-origin"
                   allow="clipboard-read; clipboard-write"
                   loading="eager"></iframe>
         </div>`
@@ -6520,10 +6538,28 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
     container.innerHTML = `<div class="zy-wn-portal-wrap">${toolbarHtml}${frameHtml}</div>`;
 
     const reloadBtn = document.getElementById('zy-wn-portal-reload');
+    const freshBtn = document.getElementById('zy-wn-portal-fresh');
     const iframeEl = document.getElementById('zy-wn-portal-frame');
     if (reloadBtn && iframeEl && safeUrl) {
       reloadBtn.addEventListener('click', () => {
-        iframeEl.src = safeUrl;
+        try {
+          if (iframeEl.contentWindow && iframeEl.contentWindow.location && iframeEl.contentWindow.location.pathname.indexOf('/wn-portal-proxy') === 0) {
+            iframeEl.contentWindow.location.reload();
+            return;
+          }
+        } catch (_) {}
+        iframeEl.src = `/wn-portal-proxy/?ts=${Date.now()}`;
+      });
+    }
+    if (freshBtn && iframeEl && safeUrl) {
+      freshBtn.addEventListener('click', async () => {
+        freshBtn.disabled = true;
+        try {
+          await apiFetch('/api/whitenoise/portal/reset-session', { method: 'POST', silent: true });
+        } catch (_) {} finally {
+          freshBtn.disabled = false;
+        }
+        iframeEl.src = `/wn-portal-proxy/?fresh=1&ts=${Date.now()}`;
       });
     }
 

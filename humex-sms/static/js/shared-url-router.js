@@ -90,7 +90,10 @@
       'wn-agents': 'WhitenoiseAgents',
       'wn-payout-requests': 'WhitenoisePayouts',
       'wn-account-balances': 'WhitenoiseBalances',
-      'wn-credit-notes': 'WhitenoiseCreditNotes'
+      'wn-credit-notes': 'WhitenoiseCreditNotes',
+      'wn-analytics': 'WhitenoiseAnalytics',
+      'wn-profit-stats': 'WhitenoiseProfitStats',
+      'wn-business-reports': 'WhitenoiseBusinessReports'
     },
     agent: {
       'dashboard': 'SMSDashboard',
@@ -273,9 +276,10 @@
 
   const WS_KEY = `humex_ws_${role}`;
   const WN_PAGE_SET = new Set([
-    'wn-dashboard', 'wn-cdr', 'wn-panels', 'wn-ranges', 'wn-numbers',
-    'wn-bulk-allocation', 'wn-blocked-numbers', 'wn-agent-requests', 'wn-agents',
+    'wn-dashboard', 'wn-cdr', 'wn-panels', 'wn-ranges', 'wn-smart-import', 'smart-sheet-import',
+    'wn-numbers', 'wn-bulk-allocation', 'wn-blocked-numbers', 'wn-agent-requests', 'wn-agents',
     'wn-payout-requests', 'wn-account-balances', 'wn-credit-notes',
+    'wn-analytics', 'wn-profit-stats', 'wn-business-reports',
     'wn-bulk-add', 'wn-client-rate-set', 'wn-client-requests',
     'wn-payments', 'wn-client-payments', 'wn-client-tracker'
   ]);

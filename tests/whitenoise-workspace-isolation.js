@@ -505,6 +505,30 @@ function ymdOffset(daysOffset) {
         : (payoutAttempt.status === 400 && String(payoutAttempt.data?.error || '').includes('5th to 8th')))
     );
 
+    // 12. Owner SMS Stats, Business Reports, Blocked Numbers & No-Rate Ranges workspace isolation
+    const [statsMain, statsWn, repMain, repWn, blkMain, blkWn, noRateMain, noRateWn] = await Promise.all([
+      srv.api('GET', '/api/sms/stats?workspace=main', { cookie: owner.cookie }),
+      srv.api('GET', '/api/sms/stats?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/reports/business?workspace=main', { cookie: owner.cookie }),
+      srv.api('GET', '/api/reports/business?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/numbers/blocked?workspace=main', { cookie: owner.cookie }),
+      srv.api('GET', '/api/numbers/blocked?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/numbers/no-rate-ranges?workspace=main', { cookie: owner.cookie }),
+      srv.api('GET', '/api/numbers/no-rate-ranges?workspace=whitenoise', { cookie: owner.cookie })
+    ]);
+    check('Owner stats, business reports, blocked numbers & no-rate ranges stay strictly isolated per workspace',
+      statsMain.status === 200 && statsWn.status === 200 &&
+      repMain.status === 200 && repWn.status === 200 &&
+      blkMain.status === 200 && blkWn.status === 200 &&
+      noRateMain.status === 200 && noRateWn.status === 200 &&
+      Number(statsMain.data?.total_sms) === 1 &&
+      Number(statsWn.data?.total_sms) === 60 &&
+      Number(repMain.data?.total_sms) === 1 &&
+      Number(repWn.data?.total_sms) === 60 &&
+      (noRateMain.data?.ranges || []).every(r => Number(r.id) !== 20) &&
+      (noRateWn.data?.ranges || []).every(r => Number(r.id) !== 10)
+    );
+
     const ok = summary('Whitenoise Workspace Isolation');
     await srv.stop();
     fs.rmSync(dir, { recursive: true, force: true });

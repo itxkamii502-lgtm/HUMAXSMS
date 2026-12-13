@@ -17764,7 +17764,13 @@ app.get('/api/numbers/no-rate-ranges', requireAuth, (req, res) => {
   const isOwner = normRole(sessionUser.role) === 'owner';
   if (!isOwner) return res.status(403).json({ error: 'Forbidden. Owner only.' });
 
-  const ranges = readDb('sms_ranges') || [];
+  const wsScope = resolveReqWorkspaceScope(req);
+  const rawRanges = readDb('sms_ranges') || [];
+  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
+  const ranges = wsScope === 'main'
+    ? rawRanges.filter(r => !isWhitenoiseRecord(r, wnRangesMap, wnTags))
+    : (wsScope === 'whitenoise' ? rawRanges.filter(r => isWhitenoiseRecord(r, wnRangesMap, wnTags)) : rawRanges);
   const numbers = readDb('numbers') || [];
   const noRateList = [];
 
@@ -30532,10 +30538,19 @@ app.get('/api/numbers/blocked', requireAuth, (req, res) => {
   const agById = new Map(allAgents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
   const rngById = new Map(allRanges.map(r => [Number(r.id), r]));
 
+  const wsScope = resolveReqWorkspaceScope(req);
+  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
+
   const qRange = String(req.query.range || '').trim().toLowerCase();
   const qSearch = String(req.query.search || '').trim().toLowerCase();
 
-  const list = allNumbers.filter(n => isBlockedNumberRecord(n));
+  let list = allNumbers.filter(n => isBlockedNumberRecord(n));
+  if (wsScope === 'main') {
+    list = list.filter(n => !isWhitenoiseRecord(n, wnRangesMap, wnTags));
+  } else if (wsScope === 'whitenoise') {
+    list = list.filter(n => isWhitenoiseRecord(n, wnRangesMap, wnTags));
+  }
 
   const mapped = list.map(n => {
     const rng = n.range_id != null ? rngById.get(Number(n.range_id)) : null;
@@ -31682,67 +31697,71 @@ app.post('/api/numbers/:id/whitenoise-fetch', requireAuth, async (req, res) => {
 });
 
 app.get('/api/sms/stats', (req, res) => {
-  const sms = getScopedSmsList(req);
-  const delivered = sms.filter(s => s.status === 'delivered');
-  const failed = sms.filter(s => s.status === 'failed');
-
+  const wsScope = resolveReqWorkspaceScope(req);
   const sessionUser = getSessionUser(req);
   const sRole = (sessionUser?.role || '').toLowerCase();
+  let sms = getScopedSmsList(req);
+  if (wsScope === 'whitenoise' && (sRole === 'owner' || sRole === 'admin' || hasWhitenoiseAccess(sessionUser))) {
+    const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
+      agent_id: req.query?.agent_id,
+      client_id: req.query?.client_id
+    });
+    if (wnVirt.length) sms = [...sms, ...wnVirt];
+  }
 
+  let total_sms = 0;
+  let deliveredCount = 0;
+  let failedCount = 0;
   let total_profit = 0;
+  const daily_profit = Array.from({ length: 30 }, () => 0);
+  const hourly_traffic = Array.from({ length: 24 }, () => 0);
+  const app_breakdown = {};
+  const now = new Date();
+
   sms.forEach(s => {
-    if (sRole === 'owner' || sRole === 'admin') {
-      total_profit += (Number(s.owner_amount) || Number(s.profit) || 0);
-    } else if (sRole === 'agent') {
-      total_profit += (Number(s.agent_amount) || 0);
-    } else {
-      total_profit += (Number(s.client_amount) || Number(s.payout) || 0);
+    const rowCnt = s.record_type === 'excel_stat'
+      ? Math.max(0, Math.round(Number(s.sms_count) || 0))
+      : 1;
+    total_sms += rowCnt;
+    if (s.status === 'delivered' || s.status === 'success') deliveredCount += rowCnt;
+    else if (s.status === 'failed') failedCount += rowCnt;
+
+    let amt = 0;
+    if (sRole === 'owner' || sRole === 'admin') amt = Number(s.owner_amount) || Number(s.profit) || 0;
+    else if (sRole === 'agent') amt = Number(s.agent_amount) || 0;
+    else amt = Number(s.client_amount) || Number(s.payout) || 0;
+    total_profit += amt;
+
+    if (s.timestamp) {
+      const d = new Date(s.timestamp);
+      const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
+      if (diffDays >= 0 && diffDays < 30) {
+        const idx = 29 - diffDays;
+        daily_profit[idx] = Math.round((daily_profit[idx] + amt) * 10000) / 10000;
+      }
+      const hr = d.getHours();
+      if (hr >= 0 && hr < 24 && rowCnt > 0) {
+        hourly_traffic[hr] += rowCnt;
+      }
+    }
+
+    if (rowCnt > 0) {
+      const app = s.app || s.service || 'Other';
+      app_breakdown[app] = (app_breakdown[app] || 0) + rowCnt;
     }
   });
   total_profit = Math.round(total_profit * 10000) / 10000;
 
-  const daily_profit = Array.from({ length: 30 }, () => 0);
-  const now = new Date();
-  sms.forEach(s => {
-    if (!s.timestamp) return;
-    const d = new Date(s.timestamp);
-    const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
-    if (diffDays >= 0 && diffDays < 30) {
-      const idx = 29 - diffDays;
-      let amt = 0;
-      if (sRole === 'owner' || sRole === 'admin') amt = Number(s.owner_amount) || Number(s.profit) || 0;
-      else if (sRole === 'agent') amt = Number(s.agent_amount) || 0;
-      else amt = Number(s.client_amount) || Number(s.payout) || 0;
-      daily_profit[idx] = Math.round((daily_profit[idx] + amt) * 10000) / 10000;
-    }
-  });
-
-  const hourly_traffic = Array.from({ length: 24 }, () => 0);
-  sms.forEach(s => {
-    if (!s.timestamp) return;
-    const d = new Date(s.timestamp);
-    const hr = d.getHours();
-    if (hr >= 0 && hr < 24) {
-      hourly_traffic[hr]++;
-    }
-  });
-
-  const app_breakdown = {};
-  sms.forEach(s => {
-    const app = s.app || s.service || 'Other';
-    app_breakdown[app] = (app_breakdown[app] || 0) + 1;
-  });
-
   res.json({
-    total: sms.length,
-    total_sms: sms.length,
-    delivered: delivered.length,
-    failed: failed.length,
-    success_rate: sms.length ? Math.round((delivered.length / sms.length) * 100) : 0,
+    total: total_sms,
+    total_sms,
+    delivered: deliveredCount,
+    failed: failedCount,
+    success_rate: total_sms ? Math.round((deliveredCount / total_sms) * 100) : 0,
     total_profit,
     daily_profit,
     hourly_traffic,
-    app_breakdown: Object.keys(app_breakdown).length ? app_breakdown : { Direct: sms.length }
+    app_breakdown: Object.keys(app_breakdown).length ? app_breakdown : { Direct: total_sms }
   });
 });
 
@@ -32525,7 +32544,18 @@ app.get('/api/search', requireAuth, (req, res) => {
 });
 
 app.get('/api/reports/business', (req, res) => {
+  const wsScope = resolveReqWorkspaceScope(req);
+  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
   let sms = readDb('sms_log') || [];
+  if (wsScope === 'main') {
+    sms = sms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
+  } else if (wsScope === 'whitenoise') {
+    sms = sms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
+    const sessionUser = getSessionUser(req) || { role: 'Owner' };
+    const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
+    if (wnVirt.length) sms = [...sms, ...wnVirt];
+  }
   const { date_from, date_to } = req.query;
 
   if (date_from) {
@@ -32538,13 +32568,10 @@ app.get('/api/reports/business', (req, res) => {
     sms = sms.filter(s => (s.timestamp || '').replace('T', ' ') <= dt);
   }
 
-  const delivered = sms.filter(s => s.status === 'delivered' || s.status === 'success');
-  const failed = sms.filter(s => s.status !== 'delivered' && s.status !== 'success');
-
-  const total_revenue = Math.round(sms.reduce((sum, s) => {
-    const rev = parseFloat(s.carrier_revenue ?? s.profit ?? s.payout ?? 0) || 0;
-    return sum + rev;
-  }, 0) * 100) / 100;
+  let totalSms = 0;
+  let deliveredCount = 0;
+  let failedCount = 0;
+  let total_revenue_raw = 0;
 
   const clients = readDb('clients') || [];
   const agents = readDb('agents') || [];
@@ -32560,7 +32587,21 @@ app.get('/api/reports/business', (req, res) => {
   });
 
   const agentTotals = {};
+  const numberTotals = {};
+  const dailyMap = {};
+
   for (const s of sms) {
+    const rowCnt = s.record_type === 'excel_stat'
+      ? Math.max(0, Math.round(Number(s.sms_count) || 0))
+      : 1;
+    const isDeliv = s.status === 'delivered' || s.status === 'success';
+    totalSms += rowCnt;
+    if (isDeliv) deliveredCount += rowCnt;
+    else failedCount += rowCnt;
+
+    const rev = parseFloat(s.carrier_revenue ?? s.profit ?? s.payout ?? 0) || 0;
+    total_revenue_raw += rev;
+
     let aid = s.agent_id;
     if (!aid && s.user && clientToAgent[String(s.user).toLowerCase()]) {
       aid = clientToAgent[String(s.user).toLowerCase()];
@@ -32569,52 +32610,44 @@ app.get('/api/reports/business', (req, res) => {
     if (!agentTotals[agentName]) {
       agentTotals[agentName] = { agent: agentName, sms_count: 0, revenue: 0 };
     }
-    agentTotals[agentName].sms_count++;
+    agentTotals[agentName].sms_count += rowCnt;
     const p = parseFloat(s.profit ?? s.payout ?? 0) || 0;
     agentTotals[agentName].revenue = Math.round((agentTotals[agentName].revenue + p) * 100) / 100;
+
+    const num = s.number;
+    if (num && rowCnt > 0) {
+      numberTotals[num] = (numberTotals[num] || 0) + rowCnt;
+    }
+
+    const day = (s.timestamp || '').slice(0, 10);
+    if (day) {
+      if (!dailyMap[day]) {
+        dailyMap[day] = { date: day, total: 0, delivered: 0, failed: 0, revenue: 0 };
+      }
+      dailyMap[day].total += rowCnt;
+      if (isDeliv) dailyMap[day].delivered += rowCnt;
+      else dailyMap[day].failed += rowCnt;
+      dailyMap[day].revenue = Math.round((dailyMap[day].revenue + rev) * 100) / 100;
+    }
   }
 
+  const total_revenue = Math.round(total_revenue_raw * 100) / 100;
   const top_agents = Object.values(agentTotals)
     .sort((a, b) => b.revenue - a.revenue || b.sms_count - a.sms_count)
     .slice(0, 10);
-
-  const numberTotals = {};
-  for (const s of sms) {
-    const num = s.number;
-    if (!num) continue;
-    numberTotals[num] = (numberTotals[num] || 0) + 1;
-  }
-
   const top_numbers = Object.entries(numberTotals)
     .map(([number, sms_count]) => ({ number, sms_count }))
     .sort((a, b) => b.sms_count - a.sms_count)
     .slice(0, 10);
-
-  const dailyMap = {};
-  for (const s of sms) {
-    const day = (s.timestamp || '').slice(0, 10);
-    if (!day) continue;
-    if (!dailyMap[day]) {
-      dailyMap[day] = { date: day, total: 0, delivered: 0, failed: 0, revenue: 0 };
-    }
-    dailyMap[day].total++;
-    if (s.status === 'delivered' || s.status === 'success') {
-      dailyMap[day].delivered++;
-    } else {
-      dailyMap[day].failed++;
-    }
-    const rev = parseFloat(s.carrier_revenue ?? s.profit ?? s.payout ?? 0) || 0;
-    dailyMap[day].revenue = Math.round((dailyMap[day].revenue + rev) * 100) / 100;
-  }
   const daily_breakdown = Object.values(dailyMap).sort((a, b) => b.date.localeCompare(a.date));
 
   res.json({
     date_from: date_from || 'all-time',
     date_to: date_to || 'now',
-    total_sms: sms.length,
-    delivered: delivered.length,
-    failed: failed.length,
-    success_rate: Math.round((delivered.length / Math.max(sms.length, 1)) * 1000) / 10,
+    total_sms: totalSms,
+    delivered: deliveredCount,
+    failed: failedCount,
+    success_rate: Math.round((deliveredCount / Math.max(totalSms, 1)) * 1000) / 10,
     total_revenue,
     top_agents,
     top_numbers,

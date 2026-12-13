@@ -2268,6 +2268,23 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     !sharedI18nJs.includes("isDark ? 'LIGHT' : 'DARK'") &&
     panelCssSrc.includes('grid-template-columns: 1fr 1fr;')
   );
+  const uploadHubSlice = ownerEngineJs.slice(ownerEngineJs.indexOf('upload: ['), ownerEngineJs.indexOf('history: ['));
+  const wnRouterSetSlice = sharedRouterJs.slice(sharedRouterJs.indexOf('const WN_PAGE_SET = new Set(['), sharedRouterJs.indexOf('const SHARED_WS_PAGE_SET'));
+  assertCheck('Workspace 30g: Owner Main Panel excludes Smart Excel Import, WN sidebar hosts SMS STATS + Monthly Smart Excel Import + wn-analytics routes',
+    !ownerMenuSlice.includes("'smart-sheet-import'") &&
+    !uploadHubSlice.includes("'smart-sheet-import'") &&
+    ownerWnMenuSlice.includes('"SMS STATS"') &&
+    ownerWnMenuSlice.includes("'wn-cdr'") &&
+    ownerWnMenuSlice.includes("'wn-panels'") &&
+    ownerWnMenuSlice.includes("'wn-analytics'") &&
+    ownerWnMenuSlice.includes("'wn-smart-import'") &&
+    wnRouterSetSlice.includes("'wn-smart-import'") &&
+    wnRouterSetSlice.includes("'smart-sheet-import'") &&
+    wnRouterSetSlice.includes("'wn-analytics'") &&
+    wnRouterSetSlice.includes("'wn-profit-stats'") &&
+    wnRouterSetSlice.includes("'wn-business-reports'") &&
+    ownerEngineJs.includes("function zyGetSmartImportWorkspace() {\n  return 'whitenoise';\n}")
+  );
 })();
 
 if (failed) {

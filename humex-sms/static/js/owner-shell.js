@@ -19,7 +19,6 @@ const ZY_ADMIN_MENU = [
       ['Blocked Numbers', 'blocked-numbers', 'fa-ban'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Lamix Ranges Add', 'lamix-ranges', 'fa-layer-group'],
-      ['Smart Excel Import', 'smart-sheet-import', 'fa-file-excel'],
       ['Upload & Blacklist', 'upload-numbers', 'fa-cloud-arrow-up'],
   ] },
   { t: "SMS STATS", i: 'fa-chart-line', c: '#059669', items: [
@@ -79,9 +78,10 @@ const ZY_ADMIN_WN_MENU = [
   { t: null, c: '#10b981', items: [
       ['Live Chat', 'live-chat', 'fa-comments'],
   ] },
-  { t: "EXCEL & CDR", i: 'fa-file-excel', c: '#059669', items: [
+  { t: "SMS STATS", i: 'fa-chart-line', c: '#059669', items: [
+      ['Show Report', 'wn-cdr', 'fa-comment-sms'],
       ['Excel Panels & Cycle', 'wn-panels', 'fa-file-excel'],
-      ['CDR 2 (Daily Stats)', 'wn-cdr', 'fa-tower-cell'],
+      ['Analytics & Reports', 'wn-analytics', 'fa-chart-pie'],
   ] },
   { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
@@ -302,6 +302,8 @@ const OWNER_ROUTE_PARENT = {
   '2fa': 'my-profile',
   'cdr2': 'wn-cdr',
   'whitenoise-panels': 'wn-panels',
+  'wn-profit-stats': 'wn-analytics',
+  'wn-business-reports': 'wn-analytics',
   'support-tickets': 'announcements'
 };
 window.OWNER_ROUTE_PARENT = OWNER_ROUTE_PARENT;
@@ -313,6 +315,9 @@ const ZY_ADMIN_LABELS = {
   'vps-health': 'VPS Health',
   'smart-sheet-import': 'Smart Excel Import',
   'wn-smart-import': 'Smart Excel Import',
+  'wn-analytics': 'Analytics & Reports',
+  'wn-profit-stats': 'Profit Stats',
+  'wn-business-reports': 'Business Reports',
   'bulk-allocation': 'Bulk Allocation',
   'verify-numbers': 'Number Verify',
   'revoke-numbers': 'Blocked Numbers',
@@ -381,6 +386,10 @@ loadPage = function (page) {
   if (page === 'wn-workspace-enter') {
     if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise');
     return loadPage('wn-dashboard');
+  }
+  if (page === 'smart-sheet-import') {
+    if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise');
+    return loadPage('wn-smart-import');
   }
   if (page === 'ws-switch-main') {
     if (window.ZyWorkspace) window.ZyWorkspace.set('main');

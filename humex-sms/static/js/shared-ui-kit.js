@@ -6409,6 +6409,179 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   window.zyRenderWeeklyAreaChart(chartId, d.weekly_labels, d.weekly_traffic);
 };
 
+window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
+  const container = document.getElementById(cfg.containerId || 'page-content');
+  if (!container) return;
+  const roleLabel = String(cfg.roleLabel || 'Client');
+  const isClient = roleLabel.toLowerCase() === 'client';
+
+  if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-portal', 'Whitenoise');
+  if (typeof zyCrumb === 'function') zyCrumb(['Whitenoise', 'Portal']);
+
+  container.innerHTML = `<div class="zy-loading" style="padding:36px;text-align:center;">Loading Whitenoise Portal…</div>`;
+
+  const validateClientHttpUrl = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (!/^https?:\/\/[^/\s]+/i.test(s)) return '';
+    try {
+      const u = new URL(s);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+      return u.href;
+    } catch (_) {
+      return '';
+    }
+  };
+
+  let data = null;
+  try {
+    data = await apiFetch('/api/whitenoise/portal', { silent: true });
+  } catch (err) {
+    container.innerHTML = `
+      <div class="zy-panel">
+        <div class="zy-panel-body" style="padding:28px;text-align:center;">
+          <div style="color:#dc2626;font-weight:700;margin-bottom:10px;">${zyEsc(err?.message || 'Could not load Whitenoise Portal.')}</div>
+          <button type="button" class="zy-wn-sec-btn" onclick="window.zyRenderWhitenoisePortalPage(${JSON.stringify({ containerId: cfg.containerId || 'page-content', roleLabel })})">Retry</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const canEdit = Boolean(data && data.can_edit && !isClient);
+  const renderView = (savedUrlRaw) => {
+    const safeUrl = validateClientHttpUrl(savedUrlRaw);
+
+    const toolbarHtml = canEdit
+      ? `
+        <div class="zy-wn-portal-bar">
+          <div class="zy-wn-portal-head">
+            <div>
+              <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise Web Portal</h2>
+              <p class="zy-wn-portal-hint">Paste your Whitenoise website login URL below. Members under your account will see only this page (no search or address bar).</p>
+            </div>
+            ${safeUrl ? `
+              <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload website">
+                <i class="fas fa-rotate-right"></i>
+                <span>Reload</span>
+              </button>` : ''}
+          </div>
+          <form id="zy-wn-portal-form" class="zy-wn-portal-form">
+            <input type="url" id="zy-wn-portal-url-input" class="zy-wn-portal-input"
+                   value="${zyEsc(safeUrl)}"
+                   placeholder="https://your-whitenoise-site.com/login"
+                   autocomplete="off" spellcheck="false" required>
+            <button type="submit" id="zy-wn-portal-save-btn" class="zy-wn-pay-btn">
+              <i class="fas fa-check"></i>
+              <span>Save URL</span>
+            </button>
+            ${safeUrl ? `
+              <button type="button" id="zy-wn-portal-clear-btn" class="zy-wn-sec-btn">
+                <i class="fas fa-trash-can"></i>
+                <span>Clear</span>
+              </button>` : ''}
+          </form>
+        </div>`
+      : `
+        <div class="zy-wn-portal-bar is-member">
+          <div class="zy-wn-portal-head">
+            <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise</h2>
+            ${safeUrl ? `
+              <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload">
+                <i class="fas fa-rotate-right"></i>
+                <span>Reload</span>
+              </button>` : ''}
+          </div>
+        </div>`;
+
+    const frameHtml = safeUrl
+      ? `
+        <div class="zy-wn-portal-frame-box${canEdit ? '' : ' is-member'}">
+          <iframe id="zy-wn-portal-frame"
+                  class="zy-wn-portal-frame"
+                  src="${zyEsc(safeUrl)}"
+                  title="Whitenoise Portal"
+                  referrerpolicy="no-referrer-when-downgrade"
+                  allow="clipboard-read; clipboard-write"
+                  loading="eager"></iframe>
+        </div>`
+      : `
+        <div class="zy-wn-panel" style="padding:44px 20px;text-align:center;">
+          <i class="fas fa-globe" style="font-size:28px;color:#0d9488;opacity:0.75;margin-bottom:10px;display:block;"></i>
+          <div style="font-size:15px;font-weight:700;margin-bottom:6px;">
+            ${canEdit ? 'No Whitenoise Website Linked Yet' : 'Whitenoise Portal Not Configured Yet'}
+          </div>
+          <div class="zy-wn-meta-line">
+            ${canEdit
+              ? 'Enter your Whitenoise login URL above and click Save URL so you and your members can access it here.'
+              : 'Your agent has not linked a Whitenoise website URL yet.'}
+          </div>
+        </div>`;
+
+    container.innerHTML = `<div class="zy-wn-portal-wrap">${toolbarHtml}${frameHtml}</div>`;
+
+    const reloadBtn = document.getElementById('zy-wn-portal-reload');
+    const iframeEl = document.getElementById('zy-wn-portal-frame');
+    if (reloadBtn && iframeEl && safeUrl) {
+      reloadBtn.addEventListener('click', () => {
+        iframeEl.src = safeUrl;
+      });
+    }
+
+    if (canEdit) {
+      const formEl = document.getElementById('zy-wn-portal-form');
+      const inputEl = document.getElementById('zy-wn-portal-url-input');
+      const saveBtn = document.getElementById('zy-wn-portal-save-btn');
+      const clearBtn = document.getElementById('zy-wn-portal-clear-btn');
+
+      if (formEl && inputEl) {
+        formEl.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const rawVal = String(inputEl.value || '').trim();
+          if (!rawVal) {
+            if (typeof toast === 'function') toast('Please enter a valid website URL.', 'error');
+            return;
+          }
+          if (saveBtn) saveBtn.disabled = true;
+          try {
+            const resp = await apiFetch('/api/whitenoise/portal', {
+              method: 'PUT',
+              body: JSON.stringify({ url: rawVal })
+            });
+            if (resp && resp.error) throw new Error(resp.error);
+            if (typeof toast === 'function') toast('Whitenoise URL saved successfully.', 'success');
+            renderView(resp?.url || rawVal);
+          } catch (err) {
+            if (typeof toast === 'function') toast(err?.message || 'Failed to save Whitenoise URL.', 'error');
+          } finally {
+            if (saveBtn) saveBtn.disabled = false;
+          }
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', async () => {
+          clearBtn.disabled = true;
+          try {
+            const resp = await apiFetch('/api/whitenoise/portal', {
+              method: 'PUT',
+              body: JSON.stringify({ url: '' })
+            });
+            if (resp && resp.error) throw new Error(resp.error);
+            if (typeof toast === 'function') toast('Whitenoise URL cleared.', 'success');
+            renderView('');
+          } catch (err) {
+            if (typeof toast === 'function') toast(err?.message || 'Could not clear URL.', 'error');
+          } finally {
+            clearBtn.disabled = false;
+          }
+        });
+      }
+    }
+  };
+
+  renderView(data?.url || '');
+};
+
 
 
 

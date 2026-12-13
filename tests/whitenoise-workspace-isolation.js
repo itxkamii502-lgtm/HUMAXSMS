@@ -534,6 +534,37 @@ function ymdOffset(daysOffset) {
       (noRateWn.data?.ranges || []).every(r => Number(r.id) !== 10)
     );
 
+    // 13. Per-Agent Whitenoise Embedded Portal URL & Client read-only isolation
+    const badJsPortal = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnAgent.cookie,
+      body: { url: 'javascript:alert(1)' }
+    });
+    const badLocalPortal = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnAgent.cookie,
+      body: { url: 'http://127.0.0.1:3000/ints/login' }
+    });
+    const saveAgentPortal = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnAgent.cookie,
+      body: { url: 'https://portal.example.com/login' }
+    });
+    const clientEditBlock = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnClient.cookie,
+      body: { url: 'https://evil.example.com' }
+    });
+    const clientReadPortal = await srv.api('GET', '/api/whitenoise/portal', { cookie: wnClient.cookie });
+    const noAccessReadPortal = await srv.api('GET', '/api/whitenoise/portal', { cookie: apiClient.cookie });
+    check('Whitenoise portal validates safe http/https URLs, lets each Agent save their URL, restricts Client to read-only Agent URL, and blocks disabled accounts',
+      badJsPortal.status === 400 &&
+      badLocalPortal.status === 400 &&
+      saveAgentPortal.status === 200 &&
+      saveAgentPortal.data?.url === 'https://portal.example.com/login' &&
+      clientEditBlock.status === 403 &&
+      clientReadPortal.status === 200 &&
+      clientReadPortal.data?.url === 'https://portal.example.com/login' &&
+      clientReadPortal.data?.can_edit === false &&
+      noAccessReadPortal.status === 403
+    );
+
     const ok = summary('Whitenoise Workspace Isolation');
     await srv.stop();
     fs.rmSync(dir, { recursive: true, force: true });

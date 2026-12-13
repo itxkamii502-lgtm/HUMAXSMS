@@ -65,6 +65,9 @@ const ZY_AGENT_WN_MENU = [
   { t: "CDR 2", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'wn-cdr', 'fa-tower-cell'],
   ] },
+  { t: null, c: '#0d9488', items: [
+      ['Whitenoise', 'wn-portal', 'fa-globe'],
+  ] },
   { t: "CLIENT USERS", i: 'fa-users', c: '#0284c7', items: [
       ['Return & Number Requests', 'wn-client-requests', 'fa-sim-card'],
       ['Client Tracking', 'wn-client-tracker', 'fa-bullseye'],
@@ -123,6 +126,7 @@ const ZY_LABELS = {
   'wn-payments': 'My Payments',
   'wn-client-payments': 'Client Payments',
   'wn-client-tracker': 'Client Tracking',
+  'wn-portal': 'Whitenoise',
   'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',
   'ws-switch-main': 'HUMAX Panel'

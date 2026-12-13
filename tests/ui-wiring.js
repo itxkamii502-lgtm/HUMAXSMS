@@ -2292,6 +2292,17 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     wnRouterSetSlice.includes("'wn-business-reports'") &&
     ownerEngineJs.includes("function zyGetSmartImportWorkspace() {\n  return 'whitenoise';\n}")
   );
+  assertCheck('Workspace 30h: wn-portal sits below CDR in Agent & Client WN menus, is wired in Owner WN menu, router & shared-ui-kit',
+    agentWnMenuSlice.indexOf("'wn-portal'") > agentWnMenuSlice.indexOf("'wn-cdr'") &&
+    clientWnMenuSlice.indexOf("'wn-portal'") > clientWnMenuSlice.indexOf("'wn-cdr'") &&
+    ownerWnMenuSlice.includes("'wn-portal'") &&
+    wnRouterSetSlice.includes("'wn-portal'") &&
+    sharedRouterJs.includes("'wn-portal': 'WhitenoisePortal'") &&
+    sharedKitJs.includes('window.zyRenderWhitenoisePortalPage') &&
+    agentPagesJsSrc.includes("'wn-portal': pgAgentWnPortal") &&
+    clientPagesJsSrc.includes("'wn-portal': pgClientWnPortal") &&
+    ownerEngineJs.includes("'wn-portal': renderOwnerWnPortal")
+  );
 })();
 
 if (failed) {

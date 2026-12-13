@@ -83,6 +83,9 @@ const ZY_ADMIN_WN_MENU = [
       ['Excel Panels & Cycle', 'wn-panels', 'fa-file-excel'],
       ['Analytics & Reports', 'wn-analytics', 'fa-chart-pie'],
   ] },
+  { t: null, c: '#0d9488', items: [
+      ['Whitenoise', 'wn-portal', 'fa-globe'],
+  ] },
   { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'wn-ranges', 'fa-table-list'],

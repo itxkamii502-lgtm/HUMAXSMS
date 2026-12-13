@@ -2719,6 +2719,13 @@ async function pgClientWnCreditNotes() {
   return pgClientCreditNotes({ workspace: 'whitenoise' });
 }
 
+async function pgClientWnPortal() {
+  if (!(await _zyClientGuardWnAccess())) return;
+  if (typeof window.zyRenderWhitenoisePortalPage === 'function') {
+    return window.zyRenderWhitenoisePortalPage({ containerId: 'page-content', roleLabel: 'Client' });
+  }
+}
+
 async function pgClientWnPayments() {
   if (!(await _zyClientGuardWnAccess())) return;
   const c = document.getElementById('page-content');
@@ -2853,7 +2860,8 @@ async function pgClientWnPayments() {
     'wn-numbers': pgClientWnNumbers,
     'wn-cdr': pgClientWnCdr,
     'wn-payments': pgClientWnPayments,
-    'wn-credit-notes': pgClientWnCreditNotes
+    'wn-credit-notes': pgClientWnCreditNotes,
+    'wn-portal': pgClientWnPortal
   };
   const prev = loadPage;
   loadPage = function (page) {

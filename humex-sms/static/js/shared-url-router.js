@@ -93,7 +93,8 @@
       'wn-credit-notes': 'WhitenoiseCreditNotes',
       'wn-analytics': 'WhitenoiseAnalytics',
       'wn-profit-stats': 'WhitenoiseProfitStats',
-      'wn-business-reports': 'WhitenoiseBusinessReports'
+      'wn-business-reports': 'WhitenoiseBusinessReports',
+      'wn-portal': 'WhitenoisePortal'
     },
     agent: {
       'dashboard': 'SMSDashboard',
@@ -140,7 +141,8 @@
       'wn-payments': 'WhitenoisePayments',
       'wn-client-payments': 'WhitenoiseClientPayments',
       'wn-client-tracker': 'WhitenoiseClientTracker',
-      'wn-credit-notes': 'WhitenoiseCreditNotes'
+      'wn-credit-notes': 'WhitenoiseCreditNotes',
+      'wn-portal': 'WhitenoisePortal'
     },
     client: {
       'dashboard': 'SMSDashboard',
@@ -169,7 +171,8 @@
       'wn-ranges': 'WhitenoiseRanges',
       'wn-numbers': 'WhitenoiseNumbers',
       'wn-payments': 'WhitenoisePayments',
-      'wn-credit-notes': 'WhitenoiseCreditNotes'
+      'wn-credit-notes': 'WhitenoiseCreditNotes',
+      'wn-portal': 'WhitenoisePortal'
     }
   };
   MAPS.admin = MAPS.owner;
@@ -281,7 +284,7 @@
     'wn-payout-requests', 'wn-account-balances', 'wn-credit-notes',
     'wn-analytics', 'wn-profit-stats', 'wn-business-reports',
     'wn-bulk-add', 'wn-client-rate-set', 'wn-client-requests',
-    'wn-payments', 'wn-client-payments', 'wn-client-tracker'
+    'wn-payments', 'wn-client-payments', 'wn-client-tracker', 'wn-portal'
   ]);
   const SHARED_WS_PAGE_SET = new Set([
     'live-chat', 'allocation-history', 'number-transfers-log'

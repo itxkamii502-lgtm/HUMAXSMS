@@ -100,6 +100,11 @@ ZY_CLIENT_ICONS['wn-dashboard'] = ZY_CLIENT_ICONS.dashboard;
 ZY_CLIENT_ICONS['wn-ranges'] = ZY_CLIENT_ICONS['sms-overview'];
 ZY_CLIENT_ICONS['wn-numbers'] = ZY_CLIENT_ICONS['my-numbers'];
 ZY_CLIENT_ICONS['wn-cdr'] = ZY_CLIENT_ICONS.cdr2;
+ZY_CLIENT_ICONS['wn-portal'] = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <circle cx="12" cy="12" r="9" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+  <ellipse cx="12" cy="12" rx="4" ry="9" stroke="currentColor" stroke-width="1.6"/>
+  <path d="M3.5 9.2h17M3.5 14.8h17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+</svg>`;
 ZY_CLIENT_ICONS['wn-payments'] = ZY_CLIENT_ICONS['payout-requests'];
 ZY_CLIENT_ICONS['wn-credit-notes'] = ZY_CLIENT_ICONS['my-earnings'];
 
@@ -133,6 +138,7 @@ const ZY_CLIENT_WN_MENU = [
   { label: 'Ranges Add', page: 'wn-ranges', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
   { label: 'My Numbers', page: 'wn-numbers', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)' },
   { label: 'Show Report', page: 'wn-cdr', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
+  { label: 'Whitenoise', page: 'wn-portal', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)' },
   { label: 'Payments', page: 'wn-payments', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)' },
   { label: 'HUMAX Panel', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true }
 ];
@@ -163,6 +169,7 @@ const ZY_LABELS = {
   'wn-ranges': 'Ranges Add',
   'wn-numbers': 'My Numbers',
   'wn-cdr': 'Show Report',
+  'wn-portal': 'Whitenoise',
   'wn-payments': 'Payments',
   'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',

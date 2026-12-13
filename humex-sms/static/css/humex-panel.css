@@ -24471,6 +24471,109 @@ body.dark-mode .zy-wn-pay-btn:disabled,
   color: #94a3b8;
 }
 
+/* ── Whitenoise Embedded Portal Viewer ── */
+.zy-wn-portal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.zy-wn-portal-bar {
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--sp-card, #ffffff);
+  border: 1px solid var(--sp-border, #e2e8f0);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zy-wn-portal-bar.is-member {
+  padding: 10px 16px;
+}
+.zy-wn-portal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.zy-wn-portal-hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--sp-text-muted, #64748b);
+}
+.zy-wn-portal-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.zy-wn-portal-input {
+  flex: 1 1 320px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-surface, #f8fafc);
+  color: var(--sp-text-primary, #0f172a);
+  font-size: 13.5px;
+  font-family: 'JetBrains Mono', monospace;
+}
+.zy-wn-portal-input:focus {
+  outline: none;
+  border-color: #0d9488;
+}
+.zy-wn-portal-frame-box {
+  width: 100%;
+  height: calc(100vh - 230px);
+  min-height: 540px;
+  border-radius: 10px;
+  border: 1px solid var(--sp-border, #e2e8f0);
+  background: #ffffff;
+  overflow: hidden;
+}
+.zy-wn-portal-frame-box.is-member {
+  height: calc(100vh - 165px);
+  min-height: 580px;
+}
+.zy-wn-portal-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+@media (max-width: 768px) {
+  .zy-wn-portal-frame-box,
+  .zy-wn-portal-frame-box.is-member {
+    height: calc(100vh - 190px);
+    min-height: 460px;
+  }
+}
+body.dark .zy-wn-portal-bar,
+body.dark-mode .zy-wn-portal-bar,
+[data-theme="dark"] .zy-wn-portal-bar {
+  background: #131c2e;
+  border-color: #1e293b;
+}
+body.dark .zy-wn-portal-input,
+body.dark-mode .zy-wn-portal-input,
+[data-theme="dark"] .zy-wn-portal-input {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+body.dark .zy-wn-portal-hint,
+body.dark-mode .zy-wn-portal-hint,
+[data-theme="dark"] .zy-wn-portal-hint {
+  color: #94a3b8;
+}
+body.dark .zy-wn-portal-frame-box,
+body.dark-mode .zy-wn-portal-frame-box,
+[data-theme="dark"] .zy-wn-portal-frame-box {
+  border-color: #1e293b;
+}
+
+
 
 
 

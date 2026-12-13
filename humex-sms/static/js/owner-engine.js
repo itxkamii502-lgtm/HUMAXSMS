@@ -593,6 +593,12 @@ async function renderOwnerWnDashboard() {
   }
 }
 
+function renderOwnerWnPortal() {
+  if (typeof window.zyRenderWhitenoisePortalPage === 'function') {
+    return window.zyRenderWhitenoisePortalPage({ containerId: 'page-content', roleLabel: 'Owner' });
+  }
+}
+
 function loadPage(page) {
   stopWebSockets();
   if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
@@ -628,6 +634,7 @@ function loadPage(page) {
     'wn-analytics': () => renderSmsAnalytics({ workspace: 'whitenoise' }),
     'wn-profit-stats': () => renderProfitStats({ workspace: 'whitenoise' }),
     'wn-business-reports': () => renderBusinessReports({ workspace: 'whitenoise' }),
+    'wn-portal': renderOwnerWnPortal,
     'vps-health': () => { if (typeof window.renderVpsHealth === 'function') window.renderVpsHealth(); },
     'my-numbers': () => renderMyNumbers(1, '', '', { workspace: 'main' }),
     'verify-numbers': renderVerifyNumbers,

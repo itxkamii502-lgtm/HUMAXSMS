@@ -9059,7 +9059,7 @@ app.use((req, res, next) => {
   }
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; connect-src 'self' ws: wss:; frame-ancestors *; object-src 'none'; base-uri 'self';"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; connect-src 'self' ws: wss:; frame-src 'self' https: http:; frame-ancestors *; object-src 'none'; base-uri 'self';"
   );
   // X-Frame-Options omitted to allow embedding in AI Studio preview iframe
   if (req.method === 'OPTIONS') {
@@ -12503,6 +12503,174 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
     monthly_cycle: mc,
     monthly30_5: m30_5,
     app_links: allLinks.slice(0, 10)
+  });
+});
+
+function sanitizeWnPortalUrl(rawUrl) {
+  const s = String(rawUrl == null ? '' : rawUrl).trim();
+  if (!s) return { ok: true, url: '' };
+  if (s.length > 2048) return { ok: false, error: 'URL exceeds maximum length (2048 characters).' };
+  if (/^[\s]*(javascript|data|vbscript|file|blob|about):/i.test(s)) {
+    return { ok: false, error: 'Only http:// or https:// website URLs are allowed.' };
+  }
+  const candidate = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch (_) {
+    return { ok: false, error: 'Please enter a valid website URL (e.g. https://example.com/login).' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'Only http:// or https:// website URLs are allowed.' };
+  }
+  const host = String(parsed.hostname || '').toLowerCase();
+  if (!host || !host.includes('.')) {
+    return { ok: false, error: 'Please enter a valid public domain URL.' };
+  }
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^0\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '[::1]' ||
+    host === '::1'
+  ) {
+    return { ok: false, error: 'Local or private network addresses cannot be embedded.' };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+app.get('/api/whitenoise/portal', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser || getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ error: 'Unauthorized' });
+  const sRole = normRole(sessionUser.role);
+  const isOwner = sRole === 'owner';
+  const isAgent = sRole === 'agent';
+  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
+  }
+
+  const agents = readDb('agents') || [];
+  const settings = readDb('settings') || {};
+
+  if (isOwner) {
+    const qAgentId = req.query.agent_id ? Number(req.query.agent_id) : null;
+    if (qAgentId) {
+      const target = agents.find(a => a && Number(a.id) === qAgentId);
+      if (!target) return res.status(404).json({ error: 'Agent not found.' });
+      return res.json({
+        success: true,
+        url: String(target.wn_portal_url || ''),
+        updated_at: target.wn_portal_updated_at || null,
+        can_edit: true,
+        agent_id: Number(target.id)
+      });
+    }
+    return res.json({
+      success: true,
+      url: String(settings.wn_owner_portal_url || ''),
+      updated_at: settings.wn_owner_portal_updated_at || null,
+      can_edit: true
+    });
+  }
+
+  if (isAgent) {
+    const uid = Number(sessionUser.id);
+    const ag = agents.find(a => a && Number(a.id) === uid);
+    return res.json({
+      success: true,
+      url: String((ag && ag.wn_portal_url) || ''),
+      updated_at: (ag && ag.wn_portal_updated_at) || null,
+      can_edit: true,
+      agent_id: uid
+    });
+  }
+
+  // Client: strictly read-only from their own assigned Agent's configured portal URL
+  const myAgentId = resolveSessionAgentId(sessionUser);
+  const myAgent = myAgentId ? agents.find(a => a && Number(a.id) === Number(myAgentId)) : null;
+  return res.json({
+    success: true,
+    url: String((myAgent && myAgent.wn_portal_url) || ''),
+    updated_at: (myAgent && myAgent.wn_portal_updated_at) || null,
+    can_edit: false
+  });
+});
+
+app.put('/api/whitenoise/portal', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser || getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ error: 'Unauthorized' });
+  const sRole = normRole(sessionUser.role);
+  const isOwner = sRole === 'owner';
+  const isAgent = sRole === 'agent';
+  if (!isOwner && !isAgent) {
+    return res.status(403).json({ error: 'Only Owner or Agents can configure the Whitenoise portal URL.' });
+  }
+  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
+  }
+
+  const parsed = sanitizeWnPortalUrl(req.body?.url);
+  if (!parsed.ok) {
+    return res.status(400).json({ error: parsed.error || 'Invalid URL.' });
+  }
+  const nowIso = new Date().toISOString();
+
+  if (isAgent) {
+    const uid = Number(sessionUser.id);
+    const agents = readDb('agents') || [];
+    const idx = agents.findIndex(a => a && Number(a.id) === uid);
+    if (idx === -1) return res.status(404).json({ error: 'Agent account not found.' });
+    agents[idx] = {
+      ...agents[idx],
+      wn_portal_url: parsed.url,
+      wn_portal_updated_at: nowIso
+    };
+    writeDb('agents', agents);
+    return res.json({
+      success: true,
+      url: parsed.url,
+      updated_at: nowIso,
+      can_edit: true,
+      agent_id: uid
+    });
+  }
+
+  // Owner updating either a specific agent_id or Owner portal URL
+  const targetAgentId = req.body?.agent_id ? Number(req.body.agent_id) : null;
+  if (targetAgentId) {
+    const agents = readDb('agents') || [];
+    const idx = agents.findIndex(a => a && Number(a.id) === targetAgentId);
+    if (idx === -1) return res.status(404).json({ error: 'Agent not found.' });
+    agents[idx] = {
+      ...agents[idx],
+      wn_portal_url: parsed.url,
+      wn_portal_updated_at: nowIso
+    };
+    writeDb('agents', agents);
+    return res.json({
+      success: true,
+      url: parsed.url,
+      updated_at: nowIso,
+      can_edit: true,
+      agent_id: targetAgentId
+    });
+  }
+
+  const settings = readDb('settings') || {};
+  settings.wn_owner_portal_url = parsed.url;
+  settings.wn_owner_portal_updated_at = nowIso;
+  writeDb('settings', settings);
+  return res.json({
+    success: true,
+    url: parsed.url,
+    updated_at: nowIso,
+    can_edit: true
   });
 });
 

@@ -8771,6 +8771,11 @@ async function pgAgentWnClientRequests() {
 }
 async function pgAgentWnClientPayments() { return pgClientPaymentRequests('pending', { workspace: 'whitenoise' }); }
 async function pgAgentWnCreditNotes() { return pgCreditNotes({ workspace: 'whitenoise' }); }
+async function pgAgentWnPortal() {
+  if (typeof window.zyRenderWhitenoisePortalPage === 'function') {
+    return window.zyRenderWhitenoisePortalPage({ containerId: 'page-content', roleLabel: 'Agent' });
+  }
+}
 
 async function pgAgentWnPayments() {
   window._zyAgtPrWorkspace = 'whitenoise';
@@ -9092,7 +9097,8 @@ window.zyAgtWnSubmitPay = async function(clientId) {
     'wn-payments': pgAgentWnPayments,
     'wn-client-payments': pgAgentWnClientPayments,
     'wn-client-tracker': pgAgentWnClientTracker,
-    'wn-credit-notes': pgAgentWnCreditNotes
+    'wn-credit-notes': pgAgentWnCreditNotes,
+    'wn-portal': pgAgentWnPortal
   };
   const prev = loadPage;
   loadPage = function (page) {

@@ -747,21 +747,17 @@
       const tip = _currentLang === 'roman_ur' ? translateString(tipEn) : tipEn;
       btn.setAttribute('title', tip);
       btn.setAttribute('aria-label', tip);
-      // Clean half-moon SVG (left-filled in light, right-flipped warm in dark)
+      // Clean half-moon SVG (left-filled in light, right-flipped in dark) — icon-only inside sidebar footer
       const svgMarkup = isDark
-        ? `<svg class="zy-halfmoon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+        ? `<svg class="zy-halfmoon-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
              <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
            </svg>`
-        : `<svg class="zy-halfmoon-svg" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+        : `<svg class="zy-halfmoon-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
              <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
              <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>
            </svg>`;
-      if (btn.closest('.zy-side-tools')) {
-        btn.innerHTML = `<span class="zy-side-tools-label">${svgMarkup}<span>${tip}</span></span><span class="zy-lang-code">${isDark ? 'LIGHT' : 'DARK'}</span>`;
-      } else {
-        btn.innerHTML = svgMarkup;
-      }
+      btn.innerHTML = svgMarkup;
     });
   }
 
@@ -919,10 +915,8 @@
         <div class="zy-lang-wrap" id="zy-lang-wrap">
           <button type="button" class="zy-hdr-icon-btn zy-hdr-lang-btn" id="zy-lang-btn"
                   aria-label="Language" aria-haspopup="menu" aria-expanded="false" title="Language">
-            ${sideFoot
-              ? '<span class="zy-side-tools-label"><i class="fas fa-language" aria-hidden="true"></i><span id="zy-lang-label-text">English</span></span>'
-              : '<i class="fas fa-language" aria-hidden="true"></i>'}
-            <span class="zy-lang-code" id="zy-lang-code">EN</span>
+            <i class="fas fa-language" aria-hidden="true"></i>
+            ${sideFoot ? '' : '<span class="zy-lang-code" id="zy-lang-code">EN</span>'}
           </button>
           <div class="zy-lang-popover" id="zy-lang-popover" role="menu" aria-label="Select Language">
             <div class="zy-lang-pop-head">Language / Zuban</div>

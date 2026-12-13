@@ -4,6 +4,16 @@ import { makeFixture, startServer, check, summary, sleep } from './lib.js';
 
 const TEST_PORT = 4429;
 const dir = makeFixture({
+  settings: {
+    monthly_cycle: {
+      start_date: new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10),
+      end_date: new Date(Date.now() - 31 * 86400000).toISOString().slice(0, 10),
+      clear_date: new Date(Date.now() - 26 * 86400000).toISOString().slice(0, 10),
+      cycle_days: 30,
+      hold_days: 5,
+      auto_advance: false
+    }
+  },
   sms_ranges: [
     {
       id: 1,

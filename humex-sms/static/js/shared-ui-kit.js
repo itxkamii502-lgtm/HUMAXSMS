@@ -6164,6 +6164,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
 
   const d = cfg.summary || {};
   const roleLabel = String(cfg.roleLabel || d.role || 'Portal');
+  const isOwner = roleLabel.toLowerCase() === 'owner';
   const isClient = roleLabel.toLowerCase() === 'client';
   const currSym = isClient ? 'Rs. ' : '$';
   const currSuffix = isClient ? ' PKR' : '';
@@ -6185,29 +6186,39 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const paidAmt = isClient ? Number(mw.paid_pkr || 0) : Number(mw.paid_usd || 0);
   const pendingAmt = isClient ? Number(mw.pending_pkr || 0) : Number(mw.pending_usd || 0);
 
+  const curMonthLabel = String(d.current_month_label || mw.current_month_label || mc.month_label || 'Current Month');
+  const curMonthEarned = isClient
+    ? Number(d.current_month_earned_pkr != null ? d.current_month_earned_pkr : (mw.current_month_earned_pkr || 0))
+    : Number(d.current_month_earned_usd != null ? d.current_month_earned_usd : (mw.current_month_earned_usd || 0));
+  const prevMonthLabel = String(d.prev_month_label || mw.prev_month_label || 'Previous Month');
+  const prevMonthPending = isClient
+    ? Number(d.prev_month_pending_pkr != null ? d.prev_month_pending_pkr : (mw.prev_month_pending_pkr ?? availAmt))
+    : Number(d.prev_month_pending_usd != null ? d.prev_month_pending_usd : (mw.prev_month_pending_usd ?? availAmt));
+  const winOpen = Boolean(d.withdraw_window_open ?? mw.withdraw_window_open ?? mc.withdraw_window_open);
+
   const fmtAmt = (v) => {
     const num = Number(v || 0);
     if (isClient) return `${currSym}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currSuffix}`;
     return `${currSym}${typeof window.zyFmtMoneyComma === 'function' ? window.zyFmtMoneyComma(num, 4) : num.toFixed(4)}`;
   };
 
-  const elapsedDays = Math.max(0, Number(mc.elapsed_days || mw.elapsed_days || m305.elapsed_days || 0));
-  const cycleDays = Math.max(1, Number(mc.cycle_days || mw.cycle_days || 30));
-  const cyclePct = Math.max(0, Math.min(100, Math.round((elapsedDays / cycleDays) * 100)));
-  const clearDate = String(mw.clear_date || mc.clear_date || m305.clear_date || '—');
-  const cycleWindow = (mc.cycle_start && mc.cycle_end) ? `${mc.cycle_start} — ${mc.cycle_end}` : (m305.window_label || 'Monthly (30/5) {W}');
-  const holdDays = Number.isFinite(Number(mc.hold_days)) ? Number(mc.hold_days) : 5;
+  const dayInCycle = Math.max(1, Number(mc.day_in_cycle || mw.day_in_cycle || m305.day_in_cycle || 1));
+  const cycleDays = Math.max(28, Number(mc.cycle_days || mw.cycle_days || 30));
+  const cyclePct = Math.max(0, Math.min(100, Math.round((dayInCycle / cycleDays) * 100)));
+  const clearDate = String(mw.clear_date || mc.clear_date || m305.clear_date || '5th of next month');
+  const payoutDate = String(d.payout_date || mw.payout_date || mc.payout_date || '8th of next month');
+  const cycleWindow = (mc.start_date && mc.end_date) ? `${mc.start_date} — ${mc.end_date}` : (m305.window_label || curMonthLabel);
   const lastReport = String(d.last_stat_date || d.yesterday_ymd || '—');
 
   const chartId = cfg.chartId || 'zy-wn-7d-chart';
   const shortcuts = Array.isArray(cfg.shortcuts) ? cfg.shortcuts : [];
   const latestRanges = Array.isArray(d.latest_ranges) ? d.latest_ranges : [];
-  const summaryRows = Array.isArray(cfg.summaryRows) ? cfg.summaryRows : [
-    { label: 'Whitenoise Numbers', value: Number(d.wn_numbers_count || 0).toLocaleString(), icon: 'fa-sim-card', page: 'wn-numbers' },
-    { label: 'Active WN Ranges', value: Number(d.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' },
+  const summaryRows = Array.isArray(cfg.snapshotRows) ? cfg.snapshotRows : (Array.isArray(cfg.summaryRows) ? cfg.summaryRows : [
+    { label: 'My Numbers', value: Number(d.wn_numbers_count || 0).toLocaleString(), icon: 'fa-sim-card', page: 'wn-numbers' },
+    { label: 'Active Ranges', value: Number(d.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' },
     { label: 'Monthly Paid Out', value: fmtAmt(paidAmt), icon: 'fa-circle-check', page: 'wn-payments' },
-    { label: 'Monthly Pending Requests', value: fmtAmt(pendingAmt), icon: 'fa-clock', page: 'wn-payments' }
-  ];
+    { label: 'Pending Withdraw', value: fmtAmt(pendingAmt), icon: 'fa-clock', page: 'wn-payments' }
+  ]);
 
   const metricsHtml = [
     { label: 'Yesterday SMS', value: yesterdaySms, meta: `${d.yesterday_ymd || lastReport} · Daily Excel Report`, primary: true, icon: 'fa-calendar-check' },
@@ -6228,7 +6239,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const shortcutsHtml = shortcuts.length ? `
     <div class="zy-wn-panel">
       <div class="zy-wn-panel-head">
-        <div class="zy-wn-panel-title">Whitenoise Operations</div>
+        <div class="zy-wn-panel-title">Quick Operations</div>
         <span class="zy-wn-meta-line">${zyEsc(roleLabel)} Workspace</span>
       </div>
       <div class="zy-wn-shortcuts">
@@ -6271,7 +6282,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
           <tr>
             <th>Range Name</th>
             <th>Prefix</th>
-            <th class="r">Monthly {W} Rate</th>
+            <th class="r">Monthly Rate</th>
           </tr>
         </thead>
         <tbody>
@@ -6287,32 +6298,82 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
     </div>
   ` : `<div class="zy-ud-empty"><i class="fas fa-layer-group" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>No active Whitenoise ranges found.</div>`;
 
-  const switchBtnHtml = `
-    <button type="button" class="zy-wn-switch-btn" onclick="window.ZyWorkspace && window.ZyWorkspace.set('main', 'dashboard')">
-      <i class="fas fa-arrow-left-long"></i>
-      <span>Switch to Main Panel (HUMAX)</span>
-    </button>
-  `;
+  const payPage = cfg.paymentsPage || (isOwner ? 'wn-payout-requests' : 'wn-payments');
+  window.zyWnDashboardWithdraw = typeof cfg.onWithdraw === 'function' ? cfg.onWithdraw : null;
+
+  let headerWithdrawHtml = '';
+  if (isOwner) {
+    headerWithdrawHtml = `
+      <div class="zy-wn-hero-earn">
+        <div class="zy-wn-hero-earn-cell">
+          <span class="zy-wn-hero-k">${zyEsc(curMonthLabel)} (1st–End)</span>
+          <strong class="zy-wn-hero-v zy-ud-num">${zyEsc(fmtAmt(curMonthEarned))}</strong>
+        </div>
+        <div class="zy-wn-hero-earn-cell">
+          <span class="zy-wn-hero-k">Pending Payouts</span>
+          <strong class="zy-wn-hero-v zy-ud-num">${zyEsc(fmtAmt(pendingAmt))}</strong>
+        </div>
+      </div>
+      <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-payout-requests') : loadPage('wn-payout-requests')">
+        <i class="fas fa-hand-holding-dollar"></i>
+        <span>Agent Payouts</span>
+      </button>
+    `;
+  } else {
+    let wBtnHtml = '';
+    if (availAmt > 0 && winOpen) {
+      wBtnHtml = `
+        <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-ready"
+                onclick="window.zyWnDashboardWithdraw ? window.zyWnDashboardWithdraw() : (window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}'))">
+          <i class="fas fa-wallet"></i>
+          <span>Withdraw · ${zyEsc(fmtAmt(availAmt))}</span>
+        </button>
+      `;
+    } else if (pendingAmt > 0) {
+      wBtnHtml = `
+        <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-disabled" disabled>
+          <i class="fas fa-clock"></i>
+          <span>Withdraw Requested · Paid on 8th</span>
+        </button>
+      `;
+    } else {
+      wBtnHtml = `
+        <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-disabled" disabled>
+          <i class="fas fa-calendar-check"></i>
+          <span>Withdraw Opens 5th–8th · Paid on 8th</span>
+        </button>
+      `;
+    }
+    headerWithdrawHtml = `
+      <div class="zy-wn-hero-earn">
+        <div class="zy-wn-hero-earn-cell">
+          <span class="zy-wn-hero-k">${zyEsc(curMonthLabel)} Earned (1st–End)</span>
+          <strong class="zy-wn-hero-v zy-ud-num">${zyEsc(fmtAmt(curMonthEarned))}</strong>
+        </div>
+        <div class="zy-wn-hero-earn-cell">
+          <span class="zy-wn-hero-k">${zyEsc(prevMonthLabel)} Ready</span>
+          <strong class="zy-wn-hero-v zy-ud-num">${zyEsc(fmtAmt(prevMonthPending > 0 ? prevMonthPending : availAmt))}</strong>
+        </div>
+      </div>
+      ${wBtnHtml}
+    `;
+  }
 
   container.innerHTML = `
     <div class="zy-wn-dash">
       <div class="zy-wn-topbar">
         <div class="zy-wn-topbar-left">
-          <h2 class="zy-wn-title">Whitenoise Workspace</h2>
+          <h2 class="zy-wn-title">Whitenoise Dashboard</h2>
           <div class="zy-wn-subline">
-            <span>Monthly (30/5) {W}</span>
+            <span>1st–End Calendar Month</span>
+            <span aria-hidden="true">·</span>
+            <span>Withdraw 5th–8th · Paid on 8th</span>
             <span aria-hidden="true">·</span>
             <span>Last Report: ${zyEsc(lastReport)}</span>
-            <span aria-hidden="true">·</span>
-            <span>Synced from Daily Excel &amp; CDR</span>
           </div>
         </div>
         <div class="zy-wn-topbar-actions">
-          <button type="button" class="zy-wn-sec-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-cdr') : loadPage('wn-cdr')">
-            <i class="fas fa-file-excel"></i>
-            <span>Open CDR 2</span>
-          </button>
-          ${switchBtnHtml}
+          ${headerWithdrawHtml}
         </div>
       </div>
 
@@ -6323,22 +6384,24 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
       <div class="zy-wn-panel zy-wn-cycle-panel">
         <div class="zy-wn-cycle-main">
           <div class="zy-wn-cycle-info">
-            <div class="zy-wn-cycle-kicker">Monthly (30/5) {W} Settlement Cycle · Hold ${holdDays} Days</div>
+            <div class="zy-wn-cycle-kicker">Monthly (1st–End · Withdraw 5th–8th · Paid on 8th) {W}</div>
             <div class="zy-wn-cycle-bal zy-ud-num">${zyEsc(fmtAmt(availAmt))}</div>
             <div class="zy-wn-cycle-meta">
-              <span>Available to Withdraw</span>
+              <span>${zyEsc(prevMonthLabel)} Ready to Withdraw</span>
+              <span aria-hidden="true">·</span>
+              <span>Current Month Earned: <strong class="zy-ud-num">${zyEsc(fmtAmt(curMonthEarned))}</strong></span>
+              <span aria-hidden="true">·</span>
+              <span>Holding: <strong class="zy-ud-num">${zyEsc(fmtAmt(heldAmt))}</strong></span>
               <span aria-hidden="true">·</span>
               <span>Cleared: <strong class="zy-ud-num">${zyEsc(fmtAmt(clearedAmt))}</strong></span>
               <span aria-hidden="true">·</span>
-              <span>On Hold: <strong class="zy-ud-num">${zyEsc(fmtAmt(heldAmt))}</strong></span>
-              <span aria-hidden="true">·</span>
-              <span>Clear Date: <strong class="zy-ud-num">${zyEsc(clearDate)}</strong></span>
+              <span>Next Payout: <strong class="zy-ud-num">${zyEsc(payoutDate)}</strong></span>
             </div>
           </div>
           <div class="zy-wn-cycle-cta">
-            <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, '${zyEsc(cfg.paymentsPage || 'wn-payments')}') : loadPage('${zyEsc(cfg.paymentsPage || 'wn-payments')}')">
+            <button type="button" class="zy-wn-sec-btn" onclick="window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}')">
               <i class="fas fa-wallet"></i>
-              <span>${zyEsc(cfg.paymentsBtnLabel || 'Whitenoise Payments')}</span>
+              <span>${zyEsc(cfg.paymentsBtnLabel || (isOwner ? 'Agent Payouts' : 'Payments History'))}</span>
             </button>
           </div>
         </div>
@@ -6347,8 +6410,8 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
             <div class="zy-wn-cycle-fill" style="width:${cyclePct}%;"></div>
           </div>
           <div class="zy-wn-cycle-foot">
-            <span class="zy-ud-num">${zyEsc(cycleWindow)}</span>
-            <span class="zy-ud-num">Day ${elapsedDays} / ${cycleDays} (${cyclePct}%)</span>
+            <span class="zy-ud-num">${zyEsc(cycleWindow)} · Window: ${zyEsc(clearDate)} → ${zyEsc(payoutDate)}</span>
+            <span class="zy-ud-num">Day ${dayInCycle} / ${cycleDays} (${cyclePct}%)</span>
           </div>
         </div>
       </div>
@@ -6358,7 +6421,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
       <div class="zy-wn-split-row">
         <div class="zy-wn-panel">
           <div class="zy-wn-panel-head">
-            <div class="zy-wn-panel-title">Whitenoise 7-Day Completed Traffic</div>
+            <div class="zy-wn-panel-title">7-Day Completed Traffic</div>
             <span class="zy-wn-meta-line zy-ud-num">Completed Days · Ending ${zyEsc(d.yesterday_ymd || lastReport)}</span>
           </div>
           <div class="zy-ud-chart-wrap" id="${zyEsc(chartId)}"></div>
@@ -6377,7 +6440,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
 
       <div class="zy-wn-panel">
         <div class="zy-wn-panel-head">
-          <div class="zy-wn-panel-title">Latest Whitenoise Ranges</div>
+          <div class="zy-wn-panel-title">Latest Ranges</div>
           <a href="${zyEsc(typeof window.zyPageUrl === 'function' ? window.zyPageUrl('wn-ranges') : '#')}" class="zy-wn-text-link"
              onclick="return window.zyNavClick ? window.zyNavClick(event, 'wn-ranges') : (event.preventDefault(), loadPage('wn-ranges'), false)">
             View All Ranges

@@ -257,15 +257,14 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
     });
     check('Commit 15-17 succeeds and creates batch #1', comm1.status === 200 && comm1.data?.success && comm1.data?.batch?.id === 1, JSON.stringify(comm1.data));
 
-    // Verify wallets after Batch 1 (15 matched SMS on 15550001111 -> client_one):
-    // Owner revenue = 15 * 0.04 = $0.60, Owner net profit = 15 * 0.015 = $0.225
-    // Agent gross payout = 15 * 0.025 = $0.375, Client USD = 15 * 0.015 = $0.225 (63.00 PKR)
-    // Agent net profit (agent.balance) = $0.375 - $0.225 = $0.1500 USD
+    // Verify wallets after Batch 1 (15 matched SMS on 15550001111 -> client_one at fixed $0.01 / $0.008 / 2 PKR):
+    // Owner revenue = 15 * 0.01 = $0.15, Agent gross = 15 * 0.008 = $0.12
+    // Client PKR = 15 * 2 = 30.00 PKR ($0.107143), Agent net profit = $0.12 - $0.107143 = $0.0129 USD
     let agentsDb = readJson(dir, 'agents');
     let clientsDb = readJson(dir, 'clients');
-    check('Batch 1 updates Agent net balance (+$0.1500) and Client 1 PKR (+63.00)',
-      approx(agentsDb.find(a => a.id === 1).balance, 0.15) &&
-      approx(clientsDb.find(c => c.id === 1).balance_pkr, 63.0, 0.01) &&
+    check('Batch 1 updates Agent net balance (+$0.0129) and Client 1 PKR (+30.00)',
+      approx(agentsDb.find(a => a.id === 1).balance, 0.0129) &&
+      approx(clientsDb.find(c => c.id === 1).balance_pkr, 30.0, 0.01) &&
       approx(clientsDb.find(c => c.id === 2).balance_pkr, 0, 0.01),
       `ag=${agentsDb[0].balance} c1=${clientsDb[0].balance_pkr} c2=${clientsDb[1].balance_pkr}`
     );
@@ -292,8 +291,8 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
     check('Re-upload commit causes 0 duplicate rows & 0 balance drift',
       commDup.status === 200 &&
       statsAfterDup.length === 3 &&
-      approx(agentsDb.find(a => a.id === 1).balance, 0.15) &&
-      approx(clientsDb.find(c => c.id === 1).balance_pkr, 63.0, 0.01),
+      approx(agentsDb.find(a => a.id === 1).balance, 0.0129) &&
+      approx(clientsDb.find(c => c.id === 1).balance_pkr, 30.0, 0.01),
       `rows=${statsAfterDup.length} ag=${agentsDb[0].balance} c1=${clientsDb[0].balance_pkr}`
     );
 
@@ -332,15 +331,15 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
     });
     check('Commit 15-19 succeeds', comm1519.status === 200 && comm1519.data?.success);
 
-    // client_one total: 5 + 14 + 6 = 25 SMS -> 105.00 PKR ($0.375 USD)
-    // client_two total: 8 + 4 = 12 SMS -> 50.40 PKR ($0.180 USD)
-    // agent_one total: 37 SMS -> gross payout $0.9250, net profit $0.3700 USD
+    // client_one total: 5 + 14 + 6 = 25 SMS -> 50.00 PKR ($0.1786 USD)
+    // client_two total: 8 + 4 = 12 SMS -> 24.00 PKR ($0.0857 USD)
+    // agent_one total: 37 SMS -> gross payout $0.2960, net profit $0.0317 USD
     agentsDb = readJson(dir, 'agents');
     clientsDb = readJson(dir, 'clients');
-    check('Date-dependent ownership + same-day shift: client_one=105.00 PKR (25 SMS), client_two=50.40 PKR (12 SMS), agent_one net=$0.3700 (37 SMS)',
-      approx(clientsDb.find(c => c.id === 1).balance_pkr, 105.0, 0.01) &&
-      approx(clientsDb.find(c => c.id === 2).balance_pkr, 50.4, 0.01) &&
-      approx(agentsDb.find(a => a.id === 1).balance, 0.37, 0.0005),
+    check('Date-dependent ownership + same-day shift: client_one=50.00 PKR (25 SMS), client_two=24.00 PKR (12 SMS), agent_one net=$0.0317 (37 SMS)',
+      approx(clientsDb.find(c => c.id === 1).balance_pkr, 50.0, 0.01) &&
+      approx(clientsDb.find(c => c.id === 2).balance_pkr, 24.0, 0.01) &&
+      approx(agentsDb.find(a => a.id === 1).balance, 0.0317, 0.0005),
       `c1=${clientsDb[0].balance_pkr} c2=${clientsDb[1].balance_pkr} ag=${agentsDb[0].balance}`
     );
 
@@ -372,53 +371,53 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
     const c1Cdr2 = await srv.api('GET', '/api/cdr2/logs?from=2026-11-01&to=2026-11-30', { cookie: client1.cookie });
     const c2Cdr2 = await srv.api('GET', '/api/cdr2/logs?from=2026-11-01&to=2026-11-30', { cookie: client2.cookie });
 
-    check('Owner CDR 2 summary has weighted sms_count (40 total incl. 3 unknown, rev=$1.48, agent_payout=$0.925, profit=$0.555)',
+    check('Owner CDR 2 summary has weighted sms_count (40 total incl. 3 unknown, rev=$0.37, agent_payout=$0.296, profit=$0.074)',
       ownerCdr2.status === 200 &&
       ownerCdr2.data?.summary?.total_sms === 40 &&
-      approx(ownerCdr2.data?.summary?.payout, 1.48, 0.001) &&
-      approx(ownerCdr2.data?.summary?.agent_payout, 0.925, 0.001) &&
-      approx(ownerCdr2.data?.summary?.profit, 0.555, 0.001),
+      approx(ownerCdr2.data?.summary?.payout, 0.37, 0.001) &&
+      approx(ownerCdr2.data?.summary?.agent_payout, 0.296, 0.001) &&
+      approx(ownerCdr2.data?.summary?.profit, 0.074, 0.001),
       JSON.stringify(ownerCdr2.data?.summary)
     );
-    check('Agent CDR 2 sees 37 SMS, gross payout $0.9250, net profit $0.3700, and NO owner_revenue_usd / whitenoise leak',
+    check('Agent CDR 2 sees 37 SMS, gross payout $0.2960, net profit $0.0317, and NO owner_revenue_usd / whitenoise leak',
       agentCdr2.status === 200 &&
       agentCdr2.data?.summary?.total_sms === 37 &&
-      approx(agentCdr2.data?.summary?.payout, 0.925, 0.001) &&
-      approx(agentCdr2.data?.summary?.profit, 0.37, 0.001) &&
+      approx(agentCdr2.data?.summary?.payout, 0.296, 0.001) &&
+      approx(agentCdr2.data?.summary?.profit, 0.0317, 0.001) &&
       !JSON.stringify(agentCdr2.data).toLowerCase().includes('whitenoise') &&
       agentCdr2.data?.data?.every(r => r.owner_revenue_usd === undefined && r.owner_profit_usd === undefined),
       JSON.stringify(agentCdr2.data?.summary)
     );
-    check('Client 1 CDR 2 sees ONLY Nov 16-18 (25 SMS, Rs. 105) & Client 2 sees ONLY Nov 19 (12 SMS, Rs. 50.40) with zero leak',
+    check('Client 1 CDR 2 sees ONLY Nov 16-18 (25 SMS, Rs. 50) & Client 2 sees ONLY Nov 19 (12 SMS, Rs. 24) with zero leak',
       c1Cdr2.status === 200 &&
       c1Cdr2.data?.summary?.total_sms === 25 &&
-      approx(c1Cdr2.data?.summary?.client_payout_pkr, 105.0, 0.01) &&
+      approx(c1Cdr2.data?.summary?.client_payout_pkr, 50.0, 0.01) &&
       c2Cdr2.status === 200 &&
       c2Cdr2.data?.summary?.total_sms === 12 &&
-      approx(c2Cdr2.data?.summary?.client_payout_pkr, 50.4, 0.01) &&
+      approx(c2Cdr2.data?.summary?.client_payout_pkr, 24.0, 0.01) &&
       !JSON.stringify(c1Cdr2.data).toLowerCase().includes('whitenoise') &&
       c1Cdr2.data?.data?.every(r => r.owner_revenue_usd === undefined && r.agent_payout_usd === undefined),
       `c1=${JSON.stringify(c1Cdr2.data?.summary)} c2=${JSON.stringify(c2Cdr2.data?.summary)}`
     );
 
-    // Check Monthly 30/5 {W} hold bucket in /api/payments
-    const c1Pay = await srv.api('GET', '/api/payments', { cookie: client1.cookie });
-    const agPay = await srv.api('GET', '/api/payments', { cookie: agent.cookie });
+    // Check Monthly {W} cycle summary in /api/payments (Nov cleared vs held)
+    const c1Pay = await srv.api('GET', '/api/payments?workspace=whitenoise', { cookie: client1.cookie });
+    const agPay = await srv.api('GET', '/api/payments?workspace=whitenoise', { cookie: agent.cookie });
     const c1M = c1Pay.data?.monthly30_5;
     const agM = agPay.data?.monthly30_5;
-    check('Monthly 30/5 {W} hold summary reflects weighted SMS counts (client_one=25 SMS/105 PKR, agent_one=37 SMS/$0.37 net)',
-      c1Pay.status === 200 && c1M?.sms_count === 25 && approx(c1M?.held_pkr, 105.0, 0.01) &&
-      agPay.status === 200 && agM?.sms_count === 37 && approx(agM?.held_usd, 0.37, 0.001),
+    check('Monthly {W} summary reflects weighted SMS counts (client_one=25 SMS/50 PKR, agent_one=37 SMS/$0.0317 net)',
+      c1Pay.status === 200 && c1M?.sms_count === 25 && approx(Number(c1M?.cleared_pkr || 0) + Number(c1M?.held_pkr || 0), 50.0, 0.01) &&
+      agPay.status === 200 && agM?.sms_count === 37 && approx(Number(agM?.cleared_usd || 0) + Number(agM?.held_usd || 0), 0.0317, 0.001),
       `c1M=${JSON.stringify(c1M)} agM=${JSON.stringify(agM)}`
     );
 
     // Check Owner reconciliation
     const recon = await srv.api('GET', '/api/finance/reconciliation', { cookie: owner.cookie });
-    check('Owner /api/finance/reconciliation reconciles cleanly with whitenoise_daily_stats (40 SMS, $1.48 rev)',
+    check('Owner /api/finance/reconciliation reconciles cleanly with whitenoise_daily_stats (40 SMS, $0.37 rev)',
       recon.status === 200 &&
       recon.data?.reconciled === true &&
       recon.data?.total_sms === 40 &&
-      approx(recon.data?.company_revenue, 1.48, 0.001),
+      approx(recon.data?.company_revenue, 0.37, 0.001),
       JSON.stringify(recon.data)
     );
 
@@ -428,7 +427,7 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
       c1Csv.status === 200 &&
       typeof c1Csv.data === 'string' &&
       c1Csv.data.includes('SMS Count') &&
-      c1Csv.data.includes('"105"') &&
+      c1Csv.data.includes('"50"') &&
       !c1Csv.data.toLowerCase().includes('whitenoise') &&
       !c1Csv.data.includes('Owner Revenue'),
       String(c1Csv.data).slice(0, 260)
@@ -449,14 +448,14 @@ async function uploadExcel(base, endpoint, cookie, filename, buffer, extraFields
     clientsDb = readJson(dir, 'clients');
     const statsAfterRb = readJson(dir, 'whitenoise_daily_stats');
     const nov17Row = statsAfterRb.find(s => s.date_ymd === '2026-11-17' && s.number_digits === '15550001111');
-    check('1-Click Rollback of 15-19 batch restores exact pre-batch state (Nov 17=10 SMS, client_one=63 PKR, client_two=0 PKR, agent=$0.15)',
+    check('1-Click Rollback of 15-19 batch restores exact pre-batch state (Nov 17=10 SMS, client_one=30 PKR, client_two=0 PKR, agent=$0.0129)',
       rbRes.status === 200 &&
       rbRes.data?.success === true &&
       statsAfterRb.length === 3 &&
       nov17Row?.sms_count === 10 &&
-      approx(clientsDb.find(c => c.id === 1).balance_pkr, 63.0, 0.01) &&
+      approx(clientsDb.find(c => c.id === 1).balance_pkr, 30.0, 0.01) &&
       approx(clientsDb.find(c => c.id === 2).balance_pkr, 0, 0.01) &&
-      approx(agentsDb.find(a => a.id === 1).balance, 0.15, 0.0005),
+      approx(agentsDb.find(a => a.id === 1).balance, 0.0129, 0.0005),
       `rows=${statsAfterRb.length} nov17=${nov17Row?.sms_count} c1=${clientsDb[0].balance_pkr} c2=${clientsDb[1].balance_pkr} ag=${agentsDb[0].balance}`
     );
 

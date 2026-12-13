@@ -61,47 +61,45 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
       ['My Profile', 'my-profile', 'fa-user'],
-      ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
       ['Communication Hub', 'announcements', 'fa-bullhorn'],
       ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
       ['Security & Firewall', 'firewall-dashboard', 'fa-shield-halved'],
       ['Audit Logs', 'audit-logs', 'fa-clipboard-list'],
       ['Notifications', 'notifications', 'fa-bell'],
+  ] },
+  { t: null, c: '#0d9488', items: [
+      ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
   ] }
 ];
 
 const ZY_ADMIN_WN_MENU = [
-  { t: null, c: '#0ea5e9', items: [
-      ['Switch to Main Panel (HUMAX)', 'ws-switch-main', 'fa-arrow-left'],
-  ] },
-  { t: null, c: '#4f46e5', items: [
-      ['WN Dashboard', 'wn-dashboard', 'fa-tower-cell'],
+  { t: null, c: '#0d9488', items: [
+      ['Dashboard', 'wn-dashboard', 'fa-tower-cell'],
   ] },
   { t: null, c: '#10b981', items: [
       ['Live Chat', 'live-chat', 'fa-comments'],
   ] },
-  { t: "WHITENOISE EXCEL & CDR", i: 'fa-file-excel', c: '#059669', items: [
+  { t: "EXCEL & CDR", i: 'fa-file-excel', c: '#059669', items: [
       ['Excel Panels & Cycle', 'wn-panels', 'fa-file-excel'],
       ['CDR 2 (Daily Stats)', 'wn-cdr', 'fa-tower-cell'],
   ] },
-  { t: "WHITENOISE RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
-      ['WN Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
-      ['WN Ranges Add', 'wn-ranges', 'fa-table-list'],
-      ['WN Smart Excel Import', 'wn-smart-import', 'fa-file-excel'],
-      ['WN Bulk Allocation', 'wn-bulk-allocation', 'fa-diagram-project'],
-      ['WN Blocked Numbers', 'wn-blocked-numbers', 'fa-ban'],
+  { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
+      ['Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],
+      ['Ranges Add', 'wn-ranges', 'fa-table-list'],
+      ['Smart Excel Import', 'wn-smart-import', 'fa-file-excel'],
+      ['Bulk Allocation', 'wn-bulk-allocation', 'fa-diagram-project'],
+      ['Blocked Numbers', 'wn-blocked-numbers', 'fa-ban'],
   ] },
   { t: "AGENTS & PAYOUTS", i: 'fa-wallet', c: '#16a34a', items: [
-      ['WN Agents List', 'wn-agents', 'fa-user-tie'],
-      ['WN Number Requests', 'wn-agent-requests', 'fa-sim-card'],
-      ['Agent WN Payouts {W}', 'wn-payout-requests', 'fa-hand-holding-dollar'],
-      ['WN Account Balances', 'wn-account-balances', 'fa-coins'],
-      ['WN Credit Notes', 'wn-credit-notes', 'fa-receipt'],
+      ['Agents List', 'wn-agents', 'fa-user-tie'],
+      ['Number Requests', 'wn-agent-requests', 'fa-sim-card'],
+      ['Agent Payouts', 'wn-payout-requests', 'fa-hand-holding-dollar'],
+      ['Account Balances', 'wn-account-balances', 'fa-coins'],
+      ['Credit Notes', 'wn-credit-notes', 'fa-receipt'],
       ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
   ] },
-  { t: "MY PROFILE", i: 'fa-user-shield', c: '#2563eb', items: [
-      ['My Profile', 'my-profile', 'fa-user'],
-      ['Notifications', 'notifications', 'fa-bell'],
+  { t: null, c: '#2563eb', items: [
+      ['Switch to Main Panel (HUMAX SMS)', 'ws-switch-main', 'fa-arrow-left'],
   ] }
 ];
 
@@ -302,7 +300,6 @@ const OWNER_ROUTE_PARENT = {
   'profile': 'my-profile',
   'profile-security': 'my-profile',
   '2fa': 'my-profile',
-  'wn-workspace-enter': 'my-profile',
   'cdr2': 'wn-cdr',
   'whitenoise-panels': 'wn-panels',
   'support-tickets': 'announcements'
@@ -315,7 +312,7 @@ const ZY_ADMIN_LABELS = {
   'live-access': 'Live Access',
   'vps-health': 'VPS Health',
   'smart-sheet-import': 'Smart Excel Import',
-  'wn-smart-import': 'WN Smart Excel Import',
+  'wn-smart-import': 'Smart Excel Import',
   'bulk-allocation': 'Bulk Allocation',
   'verify-numbers': 'Number Verify',
   'revoke-numbers': 'Blocked Numbers',

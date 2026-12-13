@@ -2129,48 +2129,101 @@ function diffDaysYmd(ymdA, ymdB) {
   return Math.round((msB - msA) / 86400000);
 }
 
-function getDefaultMonthlyCycle(refDate = new Date()) {
-  const y = refDate.getUTCFullYear();
-  const m = refDate.getUTCMonth();
-  const anchorDt = new Date(Date.UTC(y, m, 1));
-  const anchor_start_date = anchorDt.toISOString().slice(0, 10);
-  const cycle_days = 30;
-  const hold_days = 5;
-  const start_date = anchor_start_date;
-  const end_date = addDaysYmd(start_date, cycle_days - 1);
-  const clear_date = addDaysYmd(end_date, hold_days);
+function getCalendarMonthBounds(year, month0, holdDays = 5) {
+  const startDt = new Date(Date.UTC(year, month0, 1));
+  const endDt = new Date(Date.UTC(startDt.getUTCFullYear(), startDt.getUTCMonth() + 1, 0));
+  const start_date = startDt.toISOString().slice(0, 10);
+  const end_date = endDt.toISOString().slice(0, 10);
+  const cycle_days = endDt.getUTCDate();
+  const hDays = Number.isFinite(Number(holdDays)) ? Math.max(0, Math.min(90, Math.round(Number(holdDays)))) : 5;
+  const clear_date = addDaysYmd(end_date, hDays);
+  const nextFirst = new Date(Date.UTC(startDt.getUTCFullYear(), startDt.getUTCMonth() + 1, 1));
+  const withdraw_window_start = new Date(Date.UTC(nextFirst.getUTCFullYear(), nextFirst.getUTCMonth(), 5)).toISOString().slice(0, 10);
+  const withdraw_window_end = new Date(Date.UTC(nextFirst.getUTCFullYear(), nextFirst.getUTCMonth(), 8)).toISOString().slice(0, 10);
+  const payout_date = withdraw_window_end;
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const month_label = `${MONTH_NAMES[startDt.getUTCMonth()]} ${startDt.getUTCFullYear()}`;
   return {
-    anchor_start_date,
     start_date,
     end_date,
     clear_date,
+    payout_date,
+    withdraw_window_start,
+    withdraw_window_end,
     cycle_days,
-    hold_days,
+    hold_days: hDays,
+    month_label
+  };
+}
+
+function getDefaultMonthlyCycle(refDate = new Date()) {
+  const b = getCalendarMonthBounds(refDate.getUTCFullYear(), refDate.getUTCMonth(), 5);
+  return {
+    anchor_start_date: b.start_date,
+    start_date: b.start_date,
+    end_date: b.end_date,
+    clear_date: b.clear_date,
+    payout_date: b.payout_date,
+    withdraw_window_start: b.withdraw_window_start,
+    withdraw_window_end: b.withdraw_window_end,
+    month_label: b.month_label,
+    cycle_days: b.cycle_days,
+    hold_days: 5,
     auto_advance: true,
-    label: `${start_date} to ${end_date}`
+    label: b.month_label
   };
 }
 
 function resolveMonthlyCycleBucket(dateYmd, cfg) {
-  const anchor = normalizeYmd(cfg?.anchor_start_date) || normalizeYmd(cfg?.start_date) || new Date().toISOString().slice(0, 10);
-  const cycleDays = Math.max(1, Math.min(365, parseInt(cfg?.cycle_days, 10) || 30));
   const holdDays = Math.max(0, Math.min(90, Number.isFinite(Number(cfg?.hold_days)) ? Math.round(Number(cfg.hold_days)) : 5));
+  const anchor = normalizeYmd(cfg?.anchor_start_date) || normalizeYmd(cfg?.start_date) || new Date().toISOString().slice(0, 10);
   const cleanDate = normalizeYmd(dateYmd) || anchor;
-  const diff = diffDaysYmd(anchor, cleanDate);
-  const cycleIndex = Math.floor(diff / cycleDays);
-  const start_date = addDaysYmd(anchor, cycleIndex * cycleDays);
-  const end_date = addDaysYmd(start_date, cycleDays - 1);
-  const clear_date = addDaysYmd(end_date, holdDays);
+
+  if (cfg && cfg.auto_advance === false) {
+    const cycleDays = Math.max(1, Math.min(365, parseInt(cfg?.cycle_days, 10) || 30));
+    const diff = diffDaysYmd(anchor, cleanDate);
+    const cycleIndex = Math.floor(diff / cycleDays);
+    const start_date = addDaysYmd(anchor, cycleIndex * cycleDays);
+    const end_date = addDaysYmd(start_date, cycleDays - 1);
+    const clear_date = (cfg.start_date && cfg.end_date && cfg.clear_date && cleanDate >= cfg.start_date && cleanDate <= cfg.end_date)
+      ? cfg.clear_date
+      : addDaysYmd(end_date, holdDays);
+    return {
+      cycle_index: cycleIndex,
+      cycle_number: cycleIndex + 1,
+      cycle_key: `${start_date}_${end_date}`,
+      start_date,
+      end_date,
+      clear_date,
+      payout_date: clear_date,
+      withdraw_window_start: clear_date,
+      withdraw_window_end: clear_date,
+      month_label: `${start_date} to ${end_date}`,
+      cycle_days: cycleDays,
+      hold_days: holdDays,
+      label: `${start_date} to ${end_date}`
+    };
+  }
+
+  const [yStr, mStr] = cleanDate.split('-');
+  const y = parseInt(yStr, 10) || new Date().getUTCFullYear();
+  const m0 = Math.max(0, Math.min(11, (parseInt(mStr, 10) || 1) - 1));
+  const b = getCalendarMonthBounds(y, m0, holdDays);
+  const cycleIndex = (y * 12) + m0;
   return {
     cycle_index: cycleIndex,
-    cycle_number: cycleIndex + 1,
-    cycle_key: `${start_date}_${end_date}`,
-    start_date,
-    end_date,
-    clear_date,
-    cycle_days: cycleDays,
-    hold_days: holdDays,
-    label: `${start_date} to ${end_date}`
+    cycle_number: 1,
+    cycle_key: `${b.start_date}_${b.end_date}`,
+    start_date: b.start_date,
+    end_date: b.end_date,
+    clear_date: b.clear_date,
+    payout_date: b.payout_date,
+    withdraw_window_start: b.withdraw_window_start,
+    withdraw_window_end: b.withdraw_window_end,
+    month_label: b.month_label,
+    cycle_days: b.cycle_days,
+    hold_days: b.hold_days,
+    label: b.month_label
   };
 }
 
@@ -2178,11 +2231,6 @@ function normalizeMonthlyCycleInput(raw, fallbackRef = new Date()) {
   const def = getDefaultMonthlyCycle(fallbackRef);
   const todayYmd = fallbackRef.toISOString().slice(0, 10);
   const src = (raw && typeof raw === 'object') ? raw : def;
-
-  const anchor_start_date = normalizeYmd(src.anchor_start_date) || normalizeYmd(src.start_date) || def.anchor_start_date;
-  const cycle_days = (src.cycle_days !== undefined && src.cycle_days !== null && src.cycle_days !== '' && Number.isFinite(Number(src.cycle_days)))
-    ? Math.max(1, Math.min(365, Math.round(Number(src.cycle_days))))
-    : 30;
 
   let hold_days = 5;
   if (src.hold_days !== undefined && src.hold_days !== null && src.hold_days !== '' && Number.isFinite(Number(src.hold_days))) {
@@ -2196,24 +2244,81 @@ function normalizeMonthlyCycleInput(raw, fallbackRef = new Date()) {
   }
 
   const auto_advance = src.auto_advance === false ? false : true;
-  let cycleIndex = 0;
-  let start_date;
-  let end_date;
-  let clear_date;
-
   if (auto_advance) {
-    const elapsedDays = diffDaysYmd(anchor_start_date, todayYmd);
-    cycleIndex = elapsedDays >= 0 ? Math.floor(elapsedDays / cycle_days) : 0;
-    start_date = addDaysYmd(anchor_start_date, cycleIndex * cycle_days);
-    end_date = addDaysYmd(start_date, cycle_days - 1);
-    clear_date = addDaysYmd(end_date, hold_days);
-  } else {
-    start_date = normalizeYmd(src.start_date) || anchor_start_date;
-    end_date = normalizeYmd(src.end_date) || addDaysYmd(start_date, cycle_days - 1);
-    if (end_date < start_date) end_date = addDaysYmd(start_date, cycle_days - 1);
-    clear_date = normalizeYmd(src.clear_date) || addDaysYmd(end_date, hold_days);
-    if (clear_date < end_date) clear_date = addDaysYmd(end_date, hold_days);
+    const y = fallbackRef.getUTCFullYear();
+    const m0 = fallbackRef.getUTCMonth();
+    const utcDay = fallbackRef.getUTCDate();
+    const cur = getCalendarMonthBounds(y, m0, hold_days);
+    const prev = getCalendarMonthBounds(y, m0 - 1, hold_days);
+    const next = getCalendarMonthBounds(y, m0 + 1, hold_days);
+    const withdraw_window_open = (utcDay >= 5 && utcDay <= 8);
+    const currentWinStart = new Date(Date.UTC(y, m0, 5)).toISOString().slice(0, 10);
+    const currentWinEnd = new Date(Date.UTC(y, m0, 8)).toISOString().slice(0, 10);
+    const day_in_cycle = utcDay;
+    const days_remaining = Math.max(0, cur.cycle_days - utcDay + 1);
+    const days_until_clear = Math.max(0, diffDaysYmd(todayYmd, cur.clear_date));
+
+    const previous_cycle = {
+      cycle_number: 1,
+      cycle_key: `${prev.start_date}_${prev.end_date}`,
+      month_label: prev.month_label,
+      start_date: prev.start_date,
+      end_date: prev.end_date,
+      clear_date: prev.clear_date,
+      payout_date: prev.payout_date,
+      withdraw_window_start: currentWinStart,
+      withdraw_window_end: currentWinEnd,
+      hold_days,
+      is_cleared: todayYmd >= prev.clear_date,
+      withdraw_window_open,
+      days_until_clear: Math.max(0, diffDaysYmd(todayYmd, prev.clear_date)),
+      label: prev.month_label
+    };
+
+    const code = `30/${hold_days} {W}`;
+    const schedule_label = `Monthly (1st–End · Paid 8th) {W}`;
+    return {
+      anchor_start_date: cur.start_date,
+      start_date: cur.start_date,
+      end_date: cur.end_date,
+      clear_date: cur.clear_date,
+      payout_date: cur.payout_date,
+      withdraw_window_start: currentWinStart,
+      withdraw_window_end: currentWinEnd,
+      withdraw_window_open,
+      withdraw_window_start_day: 5,
+      withdraw_window_end_day: 8,
+      payout_day: 8,
+      next_withdraw_start: cur.withdraw_window_start,
+      next_withdraw_end: cur.withdraw_window_end,
+      next_payout_date: cur.payout_date,
+      month_label: cur.month_label,
+      cycle_days: cur.cycle_days,
+      hold_days,
+      auto_advance: true,
+      cycle_number: m0 + 1,
+      day_in_cycle,
+      days_remaining,
+      days_until_clear,
+      next_cycle_start: next.start_date,
+      next_cycle_end: next.end_date,
+      next_cycle_clear: next.clear_date,
+      previous_cycle,
+      code,
+      schedule_label,
+      label: cur.month_label
+    };
   }
+
+  const anchor_start_date = normalizeYmd(src.anchor_start_date) || normalizeYmd(src.start_date) || def.anchor_start_date;
+  const cycle_days = (src.cycle_days !== undefined && src.cycle_days !== null && src.cycle_days !== '' && Number.isFinite(Number(src.cycle_days)))
+    ? Math.max(1, Math.min(365, Math.round(Number(src.cycle_days))))
+    : 30;
+  const start_date = normalizeYmd(src.start_date) || anchor_start_date;
+  let end_date = normalizeYmd(src.end_date) || addDaysYmd(start_date, cycle_days - 1);
+  if (end_date < start_date) end_date = addDaysYmd(start_date, cycle_days - 1);
+  let clear_date = normalizeYmd(src.clear_date) || addDaysYmd(end_date, hold_days);
+  if (clear_date < end_date) clear_date = addDaysYmd(end_date, hold_days);
 
   const day_in_cycle = todayYmd < start_date
     ? 0
@@ -2225,25 +2330,6 @@ function normalizeMonthlyCycleInput(raw, fallbackRef = new Date()) {
   const next_cycle_start = addDaysYmd(start_date, cycle_days);
   const next_cycle_end = addDaysYmd(next_cycle_start, cycle_days - 1);
   const next_cycle_clear = addDaysYmd(next_cycle_end, hold_days);
-
-  let previous_cycle = null;
-  if (auto_advance && cycleIndex > 0) {
-    const prevStart = addDaysYmd(anchor_start_date, (cycleIndex - 1) * cycle_days);
-    const prevEnd = addDaysYmd(prevStart, cycle_days - 1);
-    const prevClear = addDaysYmd(prevEnd, hold_days);
-    previous_cycle = {
-      cycle_number: cycleIndex,
-      cycle_key: `${prevStart}_${prevEnd}`,
-      start_date: prevStart,
-      end_date: prevEnd,
-      clear_date: prevClear,
-      hold_days,
-      is_cleared: todayYmd >= prevClear,
-      days_until_clear: Math.max(0, diffDaysYmd(todayYmd, prevClear)),
-      label: `${prevStart} to ${prevEnd}`
-    };
-  }
-
   const code = `${cycle_days}/${hold_days} {W}`;
   const schedule_label = `Monthly (${cycle_days}/${hold_days}) {W}`;
   const label = `${start_date} to ${end_date}`;
@@ -2253,17 +2339,28 @@ function normalizeMonthlyCycleInput(raw, fallbackRef = new Date()) {
     start_date,
     end_date,
     clear_date,
+    payout_date: clear_date,
+    withdraw_window_start: clear_date,
+    withdraw_window_end: clear_date,
+    withdraw_window_open: todayYmd >= clear_date,
+    withdraw_window_start_day: 5,
+    withdraw_window_end_day: 8,
+    payout_day: 8,
+    next_withdraw_start: clear_date,
+    next_withdraw_end: clear_date,
+    next_payout_date: clear_date,
+    month_label: label,
     cycle_days,
     hold_days,
-    auto_advance,
-    cycle_number: cycleIndex + 1,
+    auto_advance: false,
+    cycle_number: 1,
     day_in_cycle,
     days_remaining,
     days_until_clear,
     next_cycle_start,
     next_cycle_end,
     next_cycle_clear,
-    previous_cycle,
+    previous_cycle: null,
     code,
     schedule_label,
     label
@@ -2742,9 +2839,13 @@ function computeUserHoldSummary(smsList, role, fxRate = 280, refDate = new Date(
       entry = {
         cycle_key: bucketInfo.cycle_key,
         cycle_number: bucketInfo.cycle_number,
+        month_label: bucketInfo.month_label || bucketInfo.label || `${bucketInfo.start_date} to ${bucketInfo.end_date}`,
         start_date: bucketInfo.start_date,
         end_date: bucketInfo.end_date,
         clear_date: bucketInfo.clear_date,
+        payout_date: bucketInfo.payout_date || bucketInfo.clear_date,
+        withdraw_window_start: bucketInfo.withdraw_window_start || bucketInfo.clear_date,
+        withdraw_window_end: bucketInfo.withdraw_window_end || bucketInfo.clear_date,
         cycle_days: bucketInfo.cycle_days,
         hold_days: bucketInfo.hold_days,
         is_current: isCurrent,
@@ -2894,6 +2995,7 @@ function getMonthly30_5ScheduleInfo(holdSummary = null, refDate = new Date()) {
     payterm: 'Monthly',
     code: dynamicCode,
     label: dynamicLabel,
+    month_label: cfg.month_label || cfg.label || '',
     cycle_days: cycleDays,
     hold_days: holdDays,
     auto_advance: cfg.auto_advance !== false,
@@ -2907,6 +3009,16 @@ function getMonthly30_5ScheduleInfo(holdSummary = null, refDate = new Date()) {
     cycle_start: cfg.start_date,
     cycle_end: cfg.end_date,
     clear_date: cfg.clear_date,
+    payout_date: cfg.payout_date || cfg.clear_date,
+    withdraw_window_start: cfg.withdraw_window_start || cfg.clear_date,
+    withdraw_window_end: cfg.withdraw_window_end || cfg.payout_date || cfg.clear_date,
+    withdraw_window_open: Boolean(cfg.withdraw_window_open),
+    withdraw_window_start_day: 5,
+    withdraw_window_end_day: 8,
+    payout_day: 8,
+    next_withdraw_start: cfg.next_withdraw_start || cfg.clear_date,
+    next_withdraw_end: cfg.next_withdraw_end || cfg.payout_date || cfg.clear_date,
+    next_payout_date: cfg.next_payout_date || cfg.payout_date || cfg.clear_date,
     cycle_label: cfg.label,
     is_cleared_window: Boolean(cfg.is_cleared_window),
     sms_count: holdSummary ? (holdSummary.whitenoise_sms_count || 0) : 0,
@@ -12366,6 +12478,22 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
     last_30_days_pkr: round2(last30Pkr),
     yearly_usd: round4(yearlyUsd),
     yearly_pkr: round2(yearlyPkr),
+    current_month_label: mw.current_month_label || mc.month_label || '',
+    current_month_start: mw.current_month_start || mc.start_date || monthStartYmd,
+    current_month_end: mw.current_month_end || mc.end_date || '',
+    current_month_sms: mw.current_month_sms ?? monthSms,
+    current_month_earned_usd: mw.current_month_earned_usd ?? 0,
+    current_month_earned_pkr: mw.current_month_earned_pkr ?? 0,
+    prev_month_label: mw.prev_month_label || mc.previous_cycle?.month_label || '',
+    prev_month_pending_usd: mw.prev_month_pending_usd ?? mw.available_usd ?? 0,
+    prev_month_pending_pkr: mw.prev_month_pending_pkr ?? mw.available_pkr ?? 0,
+    withdraw_window_open: Boolean(mw.withdraw_window_open ?? mc.withdraw_window_open),
+    withdraw_window_start: mw.withdraw_window_start || mc.withdraw_window_start || '',
+    withdraw_window_end: mw.withdraw_window_end || mc.withdraw_window_end || '',
+    payout_date: mw.payout_date || mc.payout_date || '',
+    withdraw_window_start_day: 5,
+    withdraw_window_end_day: 8,
+    payout_day: 8,
     wn_numbers_count: wnNumbersCount,
     wn_free_count: wnFreeCount,
     wn_assigned_count: wnAssignedCount,
@@ -13016,8 +13144,10 @@ function handleSaveAgentClientRates(req, res) {
     const rName = rng.range_name || rng.name || rng.country || 'Range';
 
     const existingIdx = allRates.findIndex(x => x && Number(x.agent_id) === agentId && Number(x.range_id) === Number(rng.id));
-    let effAllocMode = existingIdx !== -1 ? normalizeRangeAllocationMode(allRates[existingIdx].allocation_mode) : null;
-    if (raw.allocation_mode !== undefined && raw.allocation_mode !== null && String(raw.allocation_mode).trim() !== '') {
+    let effAllocMode = isWnRng
+      ? 'request'
+      : (existingIdx !== -1 ? normalizeRangeAllocationMode(allRates[existingIdx].allocation_mode) : null);
+    if (!isWnRng && raw.allocation_mode !== undefined && raw.allocation_mode !== null && String(raw.allocation_mode).trim() !== '') {
       const parsedAllocMode = normalizeRangeAllocationMode(raw.allocation_mode);
       if (!parsedAllocMode) {
         return res.status(400).json({ error: `Invalid allocation_mode for "${rName}". Must be "request" or "self_allocate".` });
@@ -14900,7 +15030,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     const ptInfo = resolveRangeActivePayterms(r, isWnRng);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
-    const effectiveRangeAllocMode = resolveRangeAllocationMode(acr, fallbackClientAllocMode);
+    const effectiveRangeAllocMode = isWnRng ? 'request' : resolveRangeAllocationMode(acr, fallbackClientAllocMode);
     const isPublishedForClient = isWnRng
       ? (!acr || acr.published !== false)
       : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
@@ -18050,12 +18180,48 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     available_pkr: weeklyAvailablePkr
   };
 
+  const mcNow = holdSummary.monthly_cycle || getMonthlyCycleConfig(refDate);
+  const curCycleBucket = (holdSummary.monthly_cycles || []).find(
+    c => c && c.start_date === mcNow.start_date && c.end_date === mcNow.end_date
+  ) || null;
+  const curMonthSms = Number(curCycleBucket?.sms_count || 0);
+  const curMonthEarnedUsd = round4(Number(curCycleBucket?.earned_usd || 0));
+  const curMonthEarnedPkr = round2(Number(curCycleBucket?.earned_pkr || 0));
+  const prevCycleInfo = mcNow.previous_cycle || null;
+  const prevMonthPendingUsd = monthlyAvailableUsd;
+  const prevMonthPendingPkr = monthlyAvailablePkr;
+  const wnWithdrawOpen = mcNow.auto_advance === false
+    ? Boolean(mcNow.withdraw_window_open ?? true)
+    : Boolean(mcNow.withdraw_window_open);
+
   const monthly_wallet = {
     payout_type: 'monthly',
-    schedule: holdSummary.monthly_cycle?.schedule_label || 'Monthly (30/5) {W}',
-    hold_days: Number.isFinite(Number(holdSummary.monthly_cycle?.hold_days)) ? Number(holdSummary.monthly_cycle.hold_days) : 5,
-    cycle_days: Number.isFinite(Number(holdSummary.monthly_cycle?.cycle_days)) ? Number(holdSummary.monthly_cycle.cycle_days) : 30,
-    days_remaining: Number.isFinite(Number(holdSummary.monthly_cycle?.days_remaining)) ? Number(holdSummary.monthly_cycle.days_remaining) : 30,
+    schedule: mcNow.schedule_label || 'Monthly (1st–End · Paid 8th) {W}',
+    hold_days: Number.isFinite(Number(mcNow.hold_days)) ? Number(mcNow.hold_days) : 5,
+    cycle_days: Number.isFinite(Number(mcNow.cycle_days)) ? Number(mcNow.cycle_days) : 30,
+    days_remaining: Number.isFinite(Number(mcNow.days_remaining)) ? Number(mcNow.days_remaining) : 30,
+    month_label: mcNow.month_label || mcNow.label || '',
+    current_month_label: mcNow.month_label || mcNow.label || '',
+    current_month_start: mcNow.start_date || '',
+    current_month_end: mcNow.end_date || '',
+    current_month_sms: curMonthSms,
+    current_month_earned_usd: curMonthEarnedUsd,
+    current_month_earned_pkr: curMonthEarnedPkr,
+    prev_month_label: prevCycleInfo?.month_label || prevCycleInfo?.label || '',
+    prev_month_start: prevCycleInfo?.start_date || '',
+    prev_month_end: prevCycleInfo?.end_date || '',
+    prev_month_pending_usd: prevMonthPendingUsd,
+    prev_month_pending_pkr: prevMonthPendingPkr,
+    withdraw_window_open: wnWithdrawOpen,
+    withdraw_window_start: mcNow.withdraw_window_start || monthlyClearDate,
+    withdraw_window_end: mcNow.withdraw_window_end || mcNow.payout_date || monthlyClearDate,
+    payout_date: mcNow.payout_date || monthlyClearDate,
+    withdraw_window_start_day: 5,
+    withdraw_window_end_day: 8,
+    payout_day: 8,
+    next_withdraw_start: mcNow.next_withdraw_start || monthlyClearDate,
+    next_withdraw_end: mcNow.next_withdraw_end || mcNow.payout_date || monthlyClearDate,
+    next_payout_date: mcNow.next_payout_date || mcNow.payout_date || monthlyClearDate,
     sms_count: Number(moTerm.sms_count || 0),
     earned_usd: monthlyEarnedUsd,
     earned_pkr: monthlyEarnedPkr,
@@ -18072,8 +18238,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     available_usd: monthlyAvailableUsd,
     available_pkr: monthlyAvailablePkr,
     is_matured: sRole === 'client' ? monthlyAvailablePkr > 0 : monthlyAvailableUsd > 0,
-    cycle_start: holdSummary.monthly_cycle?.start_date || '',
-    cycle_end: holdSummary.monthly_cycle?.end_date || '',
+    cycle_start: mcNow.start_date || '',
+    cycle_end: mcNow.end_date || '',
     clear_date: monthlyClearDate,
     monthly_cycles: holdSummary.monthly_cycles || [],
     completed_cycles: holdSummary.completed_cycles || []
@@ -18214,7 +18380,7 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
       ...PAYTERM_DEFINITIONS.Monthly,
       code: mcLive.code || PAYTERM_DEFINITIONS.Monthly.code,
       label: mcLive.schedule_label || PAYTERM_DEFINITIONS.Monthly.label,
-      cycle_days: mcLive.cycle_days || 30,
+      cycle_days: PAYTERM_DEFINITIONS.Monthly.cycle_days,
       hold_days: Number.isFinite(Number(mcLive.hold_days)) ? Number(mcLive.hold_days) : 5
     }
   };
@@ -20589,16 +20755,18 @@ function registerPaginatedCrud(routePath, tableName) {
         ? 'PKR'
         : String(item.currency || 'USD').trim().toUpperCase();
 
-      if (reqCurrency === 'PKR') {
-        const reqAgentId = isClient ? resolveSessionAgentId(sessionUser) : (isAgent ? Number(sessionUser.id) : null);
-        const minPayoutPkr = getMinPayoutPkr(reqAgentId);
-        if (!isOwner && minPayoutPkr > 0 && item.amount < minPayoutPkr) {
-          return res.status(400).json({ error: `Payment low. Minimum payout is Rs. ${cleanMoneyStr(minPayoutPkr, 4)} PKR.` });
-        }
-      } else {
-        const minPayout = Number(settings.min_payout || 0);
-        if (!isOwner && minPayout > 0 && item.amount < minPayout) {
-          return res.status(400).json({ error: `Payment low. Minimum payout is $${cleanMoneyStr(minPayout, 2)}.` });
+      if (payoutType !== 'monthly') {
+        if (reqCurrency === 'PKR') {
+          const reqAgentId = isClient ? resolveSessionAgentId(sessionUser) : (isAgent ? Number(sessionUser.id) : null);
+          const minPayoutPkr = getMinPayoutPkr(reqAgentId);
+          if (!isOwner && minPayoutPkr > 0 && item.amount < minPayoutPkr) {
+            return res.status(400).json({ error: `Payment low. Minimum payout is Rs. ${cleanMoneyStr(minPayoutPkr, 4)} PKR.` });
+          }
+        } else {
+          const minPayout = Number(settings.min_payout || 0);
+          if (!isOwner && minPayout > 0 && item.amount < minPayout) {
+            return res.status(400).json({ error: `Payment low. Minimum payout is $${cleanMoneyStr(minPayout, 2)}.` });
+          }
         }
       }
 
@@ -20668,10 +20836,16 @@ function registerPaginatedCrud(routePath, tableName) {
         const splitWallets = computeUserSplitWallets(sessionUser, data);
         if (payoutType === 'monthly') {
           const mw = splitWallets.monthly_wallet;
-          const mLabel = mw.schedule || 'Monthly (30/5) {W}';
+          const mcCfg = splitWallets.holdSummary?.monthly_cycle || getMonthlyCycleConfig();
+          const mLabel = mw.schedule || 'Monthly (1st–End · Paid 8th) {W}';
           const canUseMonthly = isOwner || hasWhitenoiseAccess(sessionUser);
           if (!canUseMonthly) {
             return res.status(403).json({ error: `${mLabel} payout is not enabled for your account.` });
+          }
+          if (mcCfg.auto_advance !== false && mw.withdraw_window_open === false) {
+            return res.status(400).json({
+              error: `Whitenoise monthly withdraw window is open from 5th to 8th of each month (payout on 8th). Next window: ${mw.next_withdraw_start || mw.clear_date} – ${mw.next_withdraw_end || mw.payout_date}.`
+            });
           }
           const availMonthly = reqCurrency === 'PKR' ? mw.available_pkr : mw.available_usd;
           const heldMonthly = reqCurrency === 'PKR' ? mw.held_pkr : mw.held_usd;
@@ -20679,14 +20853,14 @@ function registerPaginatedCrud(routePath, tableName) {
             if (heldMonthly > 0) {
               const heldStr = reqCurrency === 'PKR' ? `Rs. ${cleanMoneyStr(heldMonthly, 2)} PKR` : `$${cleanMoneyStr(heldMonthly, 2)}`;
               return res.status(400).json({
-                error: `${mLabel} cycle is not completed yet. Your held balance (${heldStr}) unlocks on ${mw.clear_date || 'the monthly clear date'}.`
+                error: `${mLabel} cycle is not completed yet. Your current month balance (${heldStr}) unlocks for withdrawal during 5th–8th (paid on 8th).`
               });
             }
-            return res.status(400).json({ error: `No matured ${mLabel} balance available for payout.` });
+            return res.status(400).json({ error: `No completed-month Whitenoise balance available for payout.` });
           }
           if (item.amount > availMonthly + 1e-6) {
-            const availStr = reqCurrency === 'PKR' ? `Rs. ${cleanMoneyStr(availMonthly, 4)} PKR` : `$${cleanMoneyStr(availMonthly, 2)}`;
-            return res.status(400).json({ error: `Insufficient matured ${mLabel} balance. Available now: ${availStr}` });
+            const availStr = reqCurrency === 'PKR' ? `Rs. ${cleanMoneyStr(availMonthly, 4)} PKR` : `$${cleanMoneyStr(availMonthly, 4)}`;
+            return res.status(400).json({ error: `Insufficient completed-month Whitenoise balance. Available now: ${availStr}` });
           }
         } else {
           const ww = splitWallets.weekly_wallet;
@@ -24098,6 +24272,11 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
     }
 
     if (isClient) {
+      if (isWnMatched) {
+        return res.status(403).json({
+          error: 'Whitenoise ranges require Agent approval. Please submit a Number Request instead.'
+        });
+      }
       const effRid = matchedRng ? Number(matchedRng.id) : rId;
       const effRname = (matchedRng && (matchedRng.range_name || matchedRng.name)) || range_name || '';
       const clRec = (readDb('clients') || []).find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
@@ -25946,7 +26125,7 @@ function handleCreateNumberRequest(req, res) {
       if (!isEnabledForReq) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
-      const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
+      const effectiveRangeMode = isWnRange ? 'request' : resolveRangeAllocationMode(acr, policy.mode);
       if (effectiveRangeMode !== 'request') {
         return res.status(403).json({
           error: `Number Request is disabled for "${resolvedRangeName}". Please use Self-Allocate instead.`

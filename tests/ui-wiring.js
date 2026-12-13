@@ -1715,7 +1715,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
 
   assertCheck('Whitenoise 14d: Agent UI wires permission-gated Whitenoise workspace, Excel CDR 2, Client whitenoise_access toggle & Monthly Cycle Settlement Box',
     speedAgentJs.includes("['Whitenoise', 'wn-workspace-enter'") &&
-    speedAgentJs.includes("['Whitenoise Reports (CDR 2)', 'wn-cdr'") &&
+    speedAgentJs.includes("['Show Report', 'wn-cdr'") &&
     !speedAgentJs.includes('CDR 2 (Whitenoise)') &&
     speedAgentJs.includes('zyRefreshWhitenoiseNav') &&
     speedAgentJs.includes('/api/auth/me') &&
@@ -1725,13 +1725,13 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     speedAgentPagesJs.includes('nc-wn-access') &&
     speedAgentPagesJs.includes('ec-wn-access') &&
     speedAgentPagesJs.includes('Monthly (30/5) {W}') &&
-    speedAgentPagesJs.includes('Active Monthly Cycle') &&
+    speedAgentPagesJs.includes('Working Calendar Month') &&
     speedAgentPagesJs.includes("'cdr2': pgAgentWnCdr")
   );
 
   assertCheck('Whitenoise 14e: Client UI wires permission-gated Whitenoise workspace, Excel CDR 2 (PKR) & Monthly Cycle Settlement Box',
     speedClientJs.includes("{ label: 'Whitenoise', page: 'wn-workspace-enter'") &&
-    speedClientJs.includes("{ label: 'Whitenoise Reports (CDR 2)', page: 'wn-cdr'") &&
+    speedClientJs.includes("{ label: 'Show Report', page: 'wn-cdr'") &&
     !speedClientJs.includes('CDR 2 (Whitenoise)') &&
     speedClientJs.includes('zyRefreshWhitenoiseNav') &&
     speedClientJs.includes('/api/auth/me') &&
@@ -2219,10 +2219,8 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     sharedRouterJs.includes("'wn-ranges': 'WhitenoiseRanges'") &&
     sharedRouterJs.includes("'wn-numbers': 'WhitenoiseNumbers'")
   );
-  const wnDashSlice = sharedKitJs.slice(
-    sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard'),
-    sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard') + 5200
-  );
+  const wnDashStart = sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard');
+  const wnDashSlice = sharedKitJs.slice(wnDashStart, sharedKitJs.indexOf('};', wnDashStart + 6000) + 2);
   assertCheck('Workspace 30c: shared-ui-kit.js zyRenderWhitenoiseDashboard displays strictly Yesterday, Last 7 Days, 30 Days & Yearly SMS (NO Today SMS)',
     wnDashSlice.includes('Yesterday SMS') &&
     wnDashSlice.includes('Last 7 Days SMS') &&
@@ -2240,6 +2238,35 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     ownerEngineJs.includes('renderOwnerWnDashboard') &&
     agentPagesJsSrc.includes('pgAgentWnDashboard') &&
     clientPagesJsSrc.includes('pgClientWnDashboard')
+  );
+  const ownerWnMenuSlice = speedAdminJs.slice(speedAdminJs.indexOf('const ZY_ADMIN_WN_MENU = ['), speedAdminJs.indexOf('/* ── chart fallback'));
+  const agentMainMenuSlice = speedAgentJs.slice(speedAgentJs.indexOf('const ZY_AGENT_MENU = ['), speedAgentJs.indexOf('const ZY_AGENT_WN_MENU = ['));
+  const agentWnMenuSlice = speedAgentJs.slice(speedAgentJs.indexOf('const ZY_AGENT_WN_MENU = ['), speedAgentJs.indexOf('const ZY_LABELS = {'));
+  const clientMainMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_MENU = ['), speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['));
+  const clientWnMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['), speedClientJs.indexOf('const ZY_LABELS = {'));
+  assertCheck('Workspace 30e: Whitenoise sits below My Profile, WN menus strip duplicates/WN-prefixes, Agent uses folders, Client is flat, and Switch to Main Panel sits at bottom',
+    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'wn-workspace-enter'") &&
+    agentMainMenuSlice.indexOf('"MY PROFILE"') < agentMainMenuSlice.indexOf("'wn-workspace-enter'") &&
+    clientMainMenuSlice.indexOf("label: 'My Profile'") < clientMainMenuSlice.indexOf("page: 'wn-workspace-enter'") &&
+    !ownerWnMenuSlice.includes('MY PROFILE') && !ownerWnMenuSlice.includes("'WN ") &&
+    !agentWnMenuSlice.includes('MY PROFILE') && !agentWnMenuSlice.includes("'client-rate-set'") && !agentWnMenuSlice.includes("'WN ") &&
+    agentWnMenuSlice.includes('"RANGES"') && agentWnMenuSlice.includes('"CDR 2"') && agentWnMenuSlice.includes('"CLIENT USERS"') && agentWnMenuSlice.includes('"PAYMENTS"') &&
+    !clientWnMenuSlice.includes('children:') && !clientWnMenuSlice.includes('My Profile') && !clientWnMenuSlice.includes("'WN ") &&
+    ownerWnMenuSlice.indexOf("'ws-switch-main'") > ownerWnMenuSlice.indexOf("'wn-dashboard'") &&
+    agentWnMenuSlice.indexOf("'ws-switch-main'") > agentWnMenuSlice.indexOf("'wn-dashboard'") &&
+    clientWnMenuSlice.indexOf("'ws-switch-main'") > clientWnMenuSlice.indexOf("'wn-dashboard'")
+  );
+  assertCheck('Workspace 30f: Dashboard hero shows earnings + Withdraw CTA (no top switch button), Return Requests first, Request-only WN, and equal icon-only footer tools',
+    wnDashSlice.includes('1st–End Calendar Month') &&
+    wnDashSlice.includes('Withdraw 5th–8th · Paid on 8th') &&
+    wnDashSlice.includes('zy-wn-hero-earn') &&
+    !wnDashSlice.includes('ws-switch-main') &&
+    agentPagesJsSrc.includes("_zyAgtReqActiveTab = 'returns'") &&
+    clientPagesJsSrc.includes('const rowSelfAlloc = isWn') &&
+    clientPagesJsSrc.includes('const rowSelfAlloc = ptInfo.isWn') &&
+    sharedI18nJs.includes("${sideFoot ? '' : '<span class=\"zy-lang-code\" id=\"zy-lang-code\">EN</span>'}") &&
+    !sharedI18nJs.includes("isDark ? 'LIGHT' : 'DARK'") &&
+    panelCssSrc.includes('grid-template-columns: 1fr 1fr;')
   );
 })();
 

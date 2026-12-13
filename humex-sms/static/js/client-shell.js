@@ -121,34 +121,22 @@ const ZY_CLIENT_MENU = [
     tint: 'rgba(37, 99, 235, 0.14)',
     children: [
       { label: 'My Profile', page: 'my-profile', color: '#2563eb' },
-      { label: 'Whitenoise', page: 'wn-workspace-enter', color: '#0d9488', hiddenByDefault: true },
       { label: 'Payment Requests', page: 'payout-requests', color: '#10b981' },
       { label: 'Credit Notes', page: 'my-earnings', color: '#0d9488' }
     ]
-  }
+  },
+  { label: 'Whitenoise', page: 'wn-workspace-enter', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)', hiddenByDefault: true }
 ];
 
 const ZY_CLIENT_WN_MENU = [
-  { label: 'Switch to Main Panel (HUMAX)', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true },
-  { label: 'WN Dashboard', page: 'wn-dashboard', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)' },
-  { label: 'WN Ranges Add', page: 'wn-ranges', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
-  { label: 'My WN Numbers', page: 'wn-numbers', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)' },
-  { label: 'Whitenoise Reports (CDR 2)', page: 'wn-cdr', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
-  { label: 'Live Access', page: 'live-access', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)', hiddenByDefault: true },
-  { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
-  { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)' },
-  {
-    label: 'My Profile',
-    groupId: 'sb-cl-profile',
-    icon: 'my-profile',
-    color: '#2563eb',
-    tint: 'rgba(37, 99, 235, 0.14)',
-    children: [
-      { label: 'My Profile', page: 'my-profile', color: '#2563eb' },
-      { label: 'Whitenoise Payments', page: 'wn-payments', color: '#10b981' },
-      { label: 'WN Credit Notes', page: 'wn-credit-notes', color: '#0d9488' }
-    ]
-  }
+  { label: 'Dashboard', page: 'wn-dashboard', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)' },
+  { label: 'Ranges Add', page: 'wn-ranges', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
+  { label: 'My Numbers', page: 'wn-numbers', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)' },
+  { label: 'Show Report', page: 'wn-cdr', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
+  { label: 'Live Chat', page: 'live-chat', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
+  { label: 'Payments', page: 'wn-payments', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)' },
+  { label: 'Credit Notes', page: 'wn-credit-notes', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)' },
+  { label: 'Switch to Main Panel (HUMAX SMS)', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true }
 ];
 
 const ZY_LABELS = {
@@ -165,7 +153,7 @@ const ZY_LABELS = {
   'news': 'Notifications',
   'notifications': 'Notifications',
   'my-sms': 'Show Report',
-  'cdr2': 'Whitenoise Reports',
+  'cdr2': 'Show Report',
   'my-earnings': 'Credit Notes',
   'payout-requests': 'Payment Requests',
   'profile': 'My Profile',
@@ -173,14 +161,14 @@ const ZY_LABELS = {
   'profile-security': 'My Profile',
   '2fa': 'My Profile',
   'audit-logs': 'My Profile',
-  'wn-dashboard': 'Whitenoise Dashboard',
-  'wn-ranges': 'WN Ranges Add',
-  'wn-numbers': 'My WN Numbers',
-  'wn-cdr': 'Whitenoise Reports (CDR 2)',
-  'wn-payments': 'Whitenoise Payments',
-  'wn-credit-notes': 'WN Credit Notes',
+  'wn-dashboard': 'Dashboard',
+  'wn-ranges': 'Ranges Add',
+  'wn-numbers': 'My Numbers',
+  'wn-cdr': 'Show Report',
+  'wn-payments': 'Payments',
+  'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',
-  'ws-switch-main': 'Switch to Main Panel (HUMAX)'
+  'ws-switch-main': 'Switch to Main Panel (HUMAX SMS)'
 };
 window.ZY_LABELS = ZY_LABELS;
 
@@ -242,7 +230,9 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
       const svg = ZY_CLIENT_ICONS[item.page] || ZY_CLIENT_ICONS.dashboard;
       const href = (item.page === 'ws-switch-main')
         ? '/ints/client/SMSDashboard'
-        : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(item.page) : `/ints/client/${item.page}`);
+        : (item.page === 'wn-workspace-enter'
+          ? '/ints/client/WhitenoiseDashboard'
+          : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(item.page) : `/ints/client/${item.page}`));
       const extraCls = item.isSwitchBtn ? ' zy-ws-switch-nav' : '';
       return `<a class="zy-snav nav-item zy-snav-direct${extraCls}${item.hiddenByDefault ? ' zy-nav-hidden' : ''}" id="nav-${item.page}" data-page="${item.page}" href="${href}"
             ${item.hiddenByDefault ? 'hidden style="display:none !important;"' : ''}

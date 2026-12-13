@@ -26,7 +26,15 @@ async function main() {
       site_name: 'HUMAX SMS',
       usd_to_pkr_rate: 280,
       min_payout: 5,
-      min_payout_pkr: 1500
+      min_payout_pkr: 1500,
+      monthly_cycle: {
+        start_date: new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10),
+        end_date: new Date(Date.now() - 31 * 86400000).toISOString().slice(0, 10),
+        clear_date: new Date(Date.now() - 26 * 86400000).toISOString().slice(0, 10),
+        cycle_days: 30,
+        hold_days: 5,
+        auto_advance: false
+      }
     },
     agents: [
       { id: 1, username: 'agent_one', password: 'agentpass1', role: 'Agent', status: 'active', balance: 50, client_weekly_pkr_target: 1500 },

@@ -280,9 +280,7 @@
     'wn-payments', 'wn-client-payments', 'wn-client-tracker'
   ]);
   const SHARED_WS_PAGE_SET = new Set([
-    'live-chat', 'notifications', 'news', 'news-clients', 'my-profile', 'profile',
-    'profile-security', '2fa', 'audit-logs', 'login-activity', 'app-links',
-    'method-vault', 'apps-method', 'live-access', 'top-leaderboard'
+    'live-chat', 'allocation-history', 'number-transfers-log'
   ]);
 
   function canAccessWhitenoiseWs() {

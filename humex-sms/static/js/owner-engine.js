@@ -561,7 +561,7 @@ async function renderOwnerWnDashboard() {
   const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
   if (typeof zyUpdateBreadcrumb === 'function') {
-    zyUpdateBreadcrumb('wn-dashboard', 'WN Dashboard');
+    zyUpdateBreadcrumb('wn-dashboard', 'Dashboard');
   }
   try {
     const summary = await apiFetch('/api/whitenoise/dashboard-summary');
@@ -570,16 +570,13 @@ async function renderOwnerWnDashboard() {
       window.zyRenderWhitenoiseDashboard({
         containerId: 'page-content',
         role: 'owner',
+        roleLabel: 'Owner',
         summary,
         cdrRoute: 'wn-cdr',
         rangesRoute: 'wn-ranges',
         numbersRoute: 'wn-numbers',
         paymentsRoute: 'wn-payout-requests',
-        panelsRoute: 'wn-panels',
-        onOpenSwitchMain: () => {
-          if (window.ZyWorkspace) window.ZyWorkspace.set('main');
-          loadPage('dashboard');
-        }
+        panelsRoute: 'wn-panels'
       });
     } else if (c) {
       c.innerHTML = '<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;">Whitenoise dashboard module loading…</div></div>';
@@ -2637,14 +2634,14 @@ async function renderWhitenoisePanels() {
     ]);
     const connections = Array.isArray(raw) ? raw : (raw?.data || []);
     _whitenoiseCache = connections;
-    const mc = mcRes?.monthly_cycle || { start_date: '', end_date: '', clear_date: '', cycle_days: 30, hold_days: 5, auto_advance: true };
+    const mc = mcRes?.monthly_cycle || { start_date: '', end_date: '', clear_date: '', payout_date: '', cycle_days: 30, hold_days: 5, auto_advance: true };
     const mcCycles = Array.isArray(mcRes?.monthly_cycles) ? mcRes.monthly_cycles : [];
     const mcHoldDays = Number.isFinite(Number(mc.hold_days)) ? Number(mc.hold_days) : 5;
     const mcCycleDays = Number.isFinite(Number(mc.cycle_days)) ? Number(mc.cycle_days) : 30;
-    const mcLabelText = mcHoldDays === 5 ? 'Monthly (30/5) {W}' : `Monthly (${mcCycleDays}/${mcHoldDays}) {W}`;
+    const mcLabelText = 'Monthly (1st–End · 5th–8th / 8th) {W}';
     const mcCountdownText = mc.days_remaining != null
-      ? `Day ${mc.day_in_cycle || 1}/${mcCycleDays} · ${mc.days_remaining}d left`
-      : 'Strict 30-Day Rolling';
+      ? `${mc.month_label || 'Calendar Month'} · Day ${mc.day_in_cycle || 1}/${mcCycleDays} · ${mc.days_remaining}d left`
+      : 'Calendar Month (1st–End)';
 
     const c = document.getElementById('page-content');
     c.innerHTML = `
@@ -2654,7 +2651,7 @@ async function renderWhitenoisePanels() {
             <i class="fas fa-file-excel" style="color:#2563eb;"></i>
             <span>Whitenoise Excel Reports &amp; Monthly Cycle</span>
           </div>
-          <div class="page-subtitle">Excel-Only Daily Stats mode · Auto-Advancing Strict 30-Day Rolling Cycle · ${escapeHtml(mcLabelText)} settlement window &amp; cycle ledger.</div>
+          <div class="page-subtitle">Excel-Only Daily Stats mode · 1st–End Calendar Month · Withdraw Window 5th–8th · Payout Date 8th of next month.</div>
         </div>
         <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-primary btn-sm" onclick="if(typeof openWhitenoiseExcelUploadModal==='function')openWhitenoiseExcelUploadModal()"><i class="fas fa-cloud-arrow-up"></i> Upload Excel Stats</button>
@@ -2663,11 +2660,11 @@ async function renderWhitenoisePanels() {
       <div class="card" style="margin-bottom:14px;border:1px solid #e2e8f0;padding:14px 16px;">
         <div style="font-size:12.5px;color:#334155;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
           <div>
-            <strong><i class="fas fa-calendar-check" style="color:#2563eb;"></i> ${escapeHtml(mcLabelText)} Auto-Rolling Settlement:</strong>
-            Set Start Date once — cycle auto-advances every <b>${mcCycleDays} days</b> &amp; Hold Days (<b>${mcHoldDays}d</b>) apply system-wide across Owner, Agent &amp; Client payouts.
+            <strong><i class="fas fa-calendar-check" style="color:#2563eb;"></i> ${escapeHtml(mcLabelText)}:</strong>
+            Every calendar month runs <b>1st to last day of month</b> — Agents &amp; Clients withdraw <b>5th–8th</b> and payouts settle on the <b>8th</b> (No Minimum Target).
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-weight:700;"><i class="fas fa-rotate"></i> Auto 30-Day Cycle #${mc.cycle_number || 1}</span>
+            <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-weight:700;"><i class="fas fa-rotate"></i> Calendar Month #${mc.cycle_number || 1}</span>
             <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;"><i class="fas fa-hourglass-half"></i> ${escapeHtml(mcCountdownText)}</span>
           </div>
         </div>
@@ -3152,19 +3149,19 @@ async function renderMyNumbers(page = 1, search = '', status = '', opts = {}) {
     window._zyOwnerNumWorkspace = ws;
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'WHITENOISE RANGES' : 'Virtual Numbers', isWnWs ? 'WN Numbers Pool' : 'Manage Numbers Pool']);
+      zyCrumb([isWnWs ? 'RANGES' : 'Virtual Numbers', isWnWs ? 'Numbers Pool' : 'Manage Numbers Pool']);
     }
 
     if (typeof window.zyResetMyNumDisplayMode === 'function') window.zyResetMyNumDisplayMode();
 
     c.innerHTML = `
-      <div class="zy-intro">${isWnWs ? 'Manage Whitenoise (Monthly 30/5 {W}) virtual phone numbers, allocate to Agents, or add new WN inventory.' : 'Here you can view, filter, and manage virtual phone numbers in the Master Pool, allocate numbers to Agents or Clients, or unallocate back to pool.'}</div>
+      <div class="zy-intro">${isWnWs ? 'Manage Whitenoise (Monthly {W}) virtual phone numbers, allocate to Agents, or add new inventory.' : 'Here you can view, filter, and manage virtual phone numbers in the Master Pool, allocate numbers to Agents or Clients, or unallocate back to pool.'}</div>
 
       <!-- APX Telecom-Switch My Numbers Filter & Actions Card -->
       <div class="apx-card zy-num-card">
         <div class="apx-card-header">
           <div class="apx-card-title">
-            <i class="fas fa-filter"></i> ${isWnWs ? 'WN Filters &amp; Pool Controls' : 'Filters &amp; Pool Controls'}
+            <i class="fas fa-filter"></i> Filters &amp; Pool Controls
           </div>
           <div class="apx-card-actions">
             <button type="button" class="apx-btn apx-btn-primary apx-btn-small" onclick="zyOwnerAllocateAll()" data-apx-tooltip="Allocate Selected Numbers">
@@ -3193,9 +3190,9 @@ async function renderMyNumbers(page = 1, search = '', status = '', opts = {}) {
               </select>
             </div>
             <div>
-              <label class="zy-filter-label" for="num-range-filter" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:5px;">${isWnWs ? 'WN Range' : 'Range'}</label>
+              <label class="zy-filter-label" for="num-range-filter" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.5px;display:block;margin-bottom:5px;">Range</label>
               <select id="num-range-filter" class="apx-select" style="width:100%;height:38px;max-height:38px;border:1.5px solid #cbd5e1;border-radius:6px;background:#ffffff;padding:0 10px;font-size:13px;color:#1e293b;box-sizing:border-box;" onchange="zyOwnerNumFilter()">
-                <option value="">${isWnWs ? 'All WN Ranges' : 'All Ranges'}</option>
+                <option value="">All Ranges</option>
               </select>
             </div>
             <div>
@@ -3235,7 +3232,7 @@ async function renderMyNumbers(page = 1, search = '', status = '', opts = {}) {
       <div class="apx-card zy-panel">
         <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div class="apx-card-title">
-            <i class="fas fa-hashtag"></i> ${isWnWs ? 'WN Numbers Pool' : 'Manage Numbers Pool'}
+            <i class="fas fa-hashtag"></i> ${isWnWs ? 'Numbers Pool' : 'Manage Numbers Pool'}
             <span id="owner-numbers-total-badge" class="badge badge-blue" style="margin-left:8px;font-size:11px;display:none;"></span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -4562,15 +4559,15 @@ async function renderBulkAllocation(opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'WHITENOISE RANGES' : 'SMS RANGES', isWnWs ? 'WN Bulk Allocation' : 'Bulk Allocation']);
+      zyCrumb([isWnWs ? 'RANGES' : 'SMS RANGES', 'Bulk Allocation']);
     }
     c.innerHTML = `
       <div class="page-header">
-        <div><div class="page-title">${isWnWs ? 'WN Bulk Allocation' : 'Bulk Allocation'}</div><div class="page-subtitle">${isWnWs ? 'Transfer Whitenoise (Monthly 30/5 {W}) numbers to Agents in bulk' : 'Transfer numbers to Agents in bulk'}</div></div>
+        <div><div class="page-title">Bulk Allocation</div><div class="page-subtitle">${isWnWs ? 'Transfer Whitenoise (Monthly {W}) numbers to Agents in bulk' : 'Transfer numbers to Agents in bulk'}</div></div>
       </div>
       <div class="two-col">
         <div class="card">
-          <div class="card-header"><div class="card-title">${isWnWs ? 'Allocate WN Numbers' : 'Allocate Numbers'}</div></div>
+          <div class="card-header"><div class="card-title">Allocate Numbers</div></div>
           <form id="bulk-alloc-form" onsubmit="doBulkAllocate(event)">
             <input type="hidden" id="alloc-target-type" value="agent">
             <div class="form-group" id="alloc-agent-wrap">
@@ -4624,7 +4621,7 @@ async function renderBulkAllocation(opts = {}) {
         </div>
         <div class="card">
           <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
-            <div class="card-title">${isWnWs ? 'Recent WN Allocation History' : 'Recent Allocation History'}</div>
+            <div class="card-title">Recent Allocation History</div>
           </div>
           <div id="alloc-history-box" style="padding:12px;">
             <div class="loading"><div class="spinner"></div> Loading history…</div>
@@ -4794,7 +4791,7 @@ async function renderAllocationHistory(page = 1, opts = {}) {
     const c = document.getElementById('page-content');
     c.innerHTML = `
       <div class="page-header">
-        <div><div class="page-title">${isWnWs ? 'WN Allocation History' : 'Allocation History'}</div><div class="page-subtitle">${isWnWs ? 'Complete log of Whitenoise number allocations' : 'Complete log of number allocations'}</div></div>
+        <div><div class="page-title">Allocation History</div><div class="page-subtitle">${isWnWs ? 'Complete log of Whitenoise number allocations' : 'Complete log of number allocations'}</div></div>
       </div>
       ${isWnWs ? '' : renderOwnerHubTabs('history', 'allocation-history')}
       <div class="card">
@@ -4883,7 +4880,7 @@ async function renderSmsRanges(opts = {}) {
   const isWnWs = ws === 'whitenoise';
   window._zyOwnerRangesWorkspace = ws;
   if (typeof zyUpdateBreadcrumb === 'function') {
-    zyUpdateBreadcrumb(isWnWs ? 'wn-ranges' : 'sms-ranges', isWnWs ? 'WN Ranges Add' : 'Ranges Add');
+    zyUpdateBreadcrumb(isWnWs ? 'wn-ranges' : 'sms-ranges', 'Ranges Add');
   }
   try {
     const [data, noRateData] = await Promise.all([
@@ -4902,11 +4899,11 @@ async function renderSmsRanges(opts = {}) {
       <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div>
           <div class="page-title" style="font-size:19px;font-weight:800;">
-            <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#1d4ed8' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'WN Ranges Add (Monthly 30/5 {W})' : 'Ranges Add'}
+            <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#1d4ed8' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'Ranges Add (Monthly {W})' : 'Ranges Add'}
           </div>
           <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
             ${isWnWs
-              ? 'Whitenoise isolated telecom catalog: Monthly (30/5) {W} ranges, carrier costs &amp; agent payout rates'
+              ? 'Whitenoise isolated catalog: Monthly {W} ranges · Fixed Owner $0.01 · Agent $0.008 · Client Rs. 2'
               : 'Standard API telecom master catalog: Country prefixes, carrier costs &amp; Weekly (7/3) payout rates (Whitenoise isolated in Whitenoise Mode)'}
           </div>
         </div>
@@ -4915,7 +4912,7 @@ async function renderSmsRanges(opts = {}) {
             <i class="fas fa-layer-group" style="color:#0284c7;"></i> Lamix Ranges Add
           </button>`}
           <button class="btn btn-primary btn-sm" onclick="openAddRangeModal()">
-            <i class="fas fa-plus"></i> ${isWnWs ? 'Add WN Range &amp; Rates' : 'Add Range &amp; Rates'}
+            <i class="fas fa-plus"></i> Add Range &amp; Rates
           </button>
         </div>
       </div>
@@ -4946,7 +4943,7 @@ async function renderSmsRanges(opts = {}) {
       <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact zy-owner-ranges-compact" style="border-radius:10px;overflow:hidden;">
         <div class="apx-card-header zy-panel-head" style="padding:10px 14px;">
           <div class="apx-card-title">
-            <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}"></i> ${isWnWs ? 'WN Ranges &amp; Rate Card' : 'Ranges &amp; Rate Card'}
+            <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}"></i> Ranges &amp; Rate Card
             <span style="margin-left:8px;font-size:11.5px;font-weight:600;">(${totalRanges.toLocaleString()} range${totalRanges === 1 ? '' : 's'})</span>
           </div>
         </div>
@@ -6304,12 +6301,12 @@ async function renderBlockedNumbers(opts = {}) {
   const c = document.getElementById('page-content');
   if (!c) return;
   if (typeof zyCrumb === 'function') {
-    zyCrumb([isWnWs ? 'WHITENOISE RANGES' : 'SMS RANGES', isWnWs ? 'WN Blocked Numbers' : 'Blocked Numbers']);
+    zyCrumb([isWnWs ? 'RANGES' : 'SMS RANGES', 'Blocked Numbers']);
   }
   c.innerHTML = `
     <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
       <div>
-        <div class="page-title" style="color:#dc2626;"><i class="fas fa-ban"></i> ${isWnWs ? 'WN Blocked Numbers' : 'Blocked Numbers'}</div>
+        <div class="page-title" style="color:#dc2626;"><i class="fas fa-ban"></i> Blocked Numbers</div>
         <div class="page-subtitle">${isWnWs ? 'Blocked or inactive Whitenoise numbers hidden from Agent &amp; Client panels.' : 'All blocked, inactive, and Lamix reclaimed/blocked numbers are automatically removed from Agent &amp; Client panels and shown strictly here for Owner control.'}</div>
       </div>
       <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -6321,7 +6318,7 @@ async function renderBlockedNumbers(opts = {}) {
     <div class="apx-card zy-panel">
       <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="apx-card-title" style="color:#dc2626;">
-          <i class="fas fa-triangle-exclamation"></i> ${isWnWs ? 'WN Blocked Numbers' : 'Blocked / Inactive Numbers'} (<span id="owner-blocked-count">0</span>)
+          <i class="fas fa-triangle-exclamation"></i> ${isWnWs ? 'Blocked Numbers' : 'Blocked / Inactive Numbers'} (<span id="owner-blocked-count">0</span>)
         </div>
         <input type="text" id="owner-blocked-search" class="form-control" placeholder="Search number, range, agent…" oninput="zyOwnerRenderBlockedTable()" style="max-width:260px;height:32px;font-size:12.5px;">
       </div>
@@ -7779,19 +7776,19 @@ async function renderPayoutRequests(activeTab = 'all', opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', isWnWs ? 'Agent WN Payouts {W}' : 'Agent Payment Requests']);
+      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', isWnWs ? 'Agent Payouts' : 'Agent Payment Requests']);
     }
     c.innerHTML = `
       <div class="page-header" style="margin-bottom:18px;">
         <div>
-          <div class="page-title">${isWnWs ? 'Agent WN Payouts (Monthly 30/5 {W})' : 'Agent Payment Requests (Weekly 7/3)'}</div>
-          <div class="page-subtitle">${isWnWs ? 'Whitenoise Monthly 30/5 {W} agent settlements' : 'Agent-to-Owner Weekly API USD settlement ledger'} · Min payout: $${zyFmtMoney(Number(minPayout), 2)} USD · FX Reference: 1 USD = Rs. ${zyFmtMoney(fxRate, 2)} PKR</div>
+          <div class="page-title">${isWnWs ? 'Agent Payouts (Monthly {W})' : 'Agent Payment Requests (Weekly 7/3)'}</div>
+          <div class="page-subtitle">${isWnWs ? 'Whitenoise 1st–End Calendar Month settlements · Withdraw 5th–8th · Paid on 8th (No Minimum)' : 'Agent-to-Owner Weekly API USD settlement ledger · Min payout: $' + zyFmtMoney(Number(minPayout), 2) + ' USD'} · FX Reference: 1 USD = Rs. ${zyFmtMoney(fxRate, 2)} PKR</div>
         </div>
-        <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${isWnWs ? '' : `<div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="sp-btn-secondary" style="height:36px;padding:0 14px;font-size:13px;display:inline-flex;align-items:center;gap:6px;" onclick="openSetMinPayoutModal(${minPayout})">
             <i class="fas fa-sliders"></i> Minimum Payout
           </button>
-        </div>
+        </div>`}
       </div>
 
       <!-- Financial Metrics Strip -->
@@ -7957,12 +7954,12 @@ async function renderAgentRequests(opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'AGENTS', isWnWs ? 'WN Number Requests' : 'Number Requests']);
+      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'AGENTS', 'Number Requests']);
     }
     c.innerHTML = `
       <div class="page-header">
         <div>
-          <div class="page-title">${isWnWs ? 'WN Number Requests' : 'Number Requests'}</div>
+          <div class="page-title">Number Requests</div>
           <div class="page-subtitle">${pending} pending ${isWnWs ? 'Whitenoise' : ''} number inventory requests across accounts</div>
         </div>
       </div>
@@ -8338,12 +8335,12 @@ async function renderCreditNotesHub(opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', isWnWs ? 'WN Credit Notes' : 'Credit Notes']);
+      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', 'Credit Notes']);
     }
     c.innerHTML = `
       <div class="page-header">
         <div>
-          <div class="page-title">${isWnWs ? 'WN Credit Notes &amp; Settlement Vouchers' : 'Credit Notes &amp; Settlement Vouchers'}</div>
+          <div class="page-title">Credit Notes &amp; Settlement Vouchers</div>
           <div class="page-subtitle">${notes.length} ${isWnWs ? 'Whitenoise ' : ''}credit note(s) issued · Total $${zyFmtMoney(totalVal, 4)}</div>
         </div>
       </div>
@@ -8536,13 +8533,13 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'AGENTS', isWnWs ? 'WN Agents List' : 'Agents List']);
+      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'AGENTS', 'Agents List']);
     }
     c.innerHTML = `
       <div class="page-header">
         <div>
-          <div class="page-title">${isWnWs ? 'WN Agents List' : 'All Agents'}</div>
-          <div class="page-subtitle">${isWnWs ? `${allAgents.length} Whitenoise-enabled agent(s) · Monthly (30/5) {W}` : `${totalAgents} / 3 direct agents under Owner (Max 3 Agents allowed)`}</div>
+          <div class="page-title">${isWnWs ? 'Agents List' : 'All Agents'}</div>
+          <div class="page-subtitle">${isWnWs ? `${allAgents.length} Whitenoise-enabled agent(s) · Monthly {W}` : `${totalAgents} / 3 direct agents under Owner (Max 3 Agents allowed)`}</div>
         </div>
         <div class="page-actions">
           ${limitReached
@@ -9469,11 +9466,11 @@ async function renderAccountBalances(opts = {}) {
 
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
-      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', isWnWs ? 'WN Account Balances' : 'Account Balances']);
+      zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'PAYMENTS', 'Account Balances']);
     }
     c.innerHTML = `
       <div class="page-header">
-        <div><div class="page-title">${isWnWs ? 'WN Account Balances (Monthly 30/5 {W})' : 'Account Balances'}</div><div class="page-subtitle">${isWnWs ? 'Whitenoise Owner &amp; WN Agent USD Balances' : 'Owner &amp; Direct Agent USD Balances (Client PKR wallets are managed privately by their Agent)'}</div></div>
+        <div><div class="page-title">${isWnWs ? 'Account Balances (Monthly {W})' : 'Account Balances'}</div><div class="page-subtitle">${isWnWs ? 'Whitenoise Owner &amp; Agent USD Balances' : 'Owner &amp; Direct Agent USD Balances (Client PKR wallets are managed privately by their Agent)'}</div></div>
       </div>
       <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);">
         ${statCard('Total Balance', 'fas fa-dollar-sign', '$' + zyFmtMoney(totalBalance, 2), 'green', 'Owner & Agent accounts')}
@@ -12860,21 +12857,21 @@ async function renderSmartSheetImport(opts = {}) {
   _smartImportState = _smartImportStates[ws] || null;
   const isWnWs = ws === 'whitenoise';
   if (typeof zyCrumb === 'function') {
-    zyCrumb([isWnWs ? 'WHITENOISE RANGES' : 'SMS RANGES', isWnWs ? 'WN Smart Excel Import' : 'Smart Excel Import']);
+    zyCrumb([isWnWs ? 'RANGES' : 'SMS RANGES', 'Smart Excel Import']);
   }
   const c = document.getElementById('page-content');
   if (!c) return;
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};margin-right:8px;"></i>${isWnWs ? 'Whitenoise Smart Excel Sheet Import (Monthly 30/5 {W})' : 'Smart Excel Sheet Import (Weekly 7/3)'}</div>
+        <div class="page-title"><i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};margin-right:8px;"></i>${isWnWs ? 'Whitenoise Smart Excel Sheet Import (Monthly {W})' : 'Smart Excel Sheet Import (Weekly 7/3)'}</div>
         <div class="page-subtitle">${isWnWs
-          ? 'Upload any Whitenoise multi-country / multi-range Excel sheet — auto-detects ranges, checks duplicates, lets you Create WN Ranges inline or map any detected group to any Monthly (30/5) {W} range.'
+          ? 'Upload any Whitenoise multi-country / multi-range Excel sheet — auto-detects ranges, checks duplicates, lets you Create Ranges inline or map any detected group to any Monthly {W} range.'
           : 'Upload any API multi-country / multi-range Excel or CSV sheet — verify duplicates instantly, create Weekly (7/3) ranges inline, or add into any existing range.'}</div>
       </div>
       <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <span class="badge" style="${isWnWs ? 'background:#ccfbf1;color:#0f766e;' : 'background:#dbeafe;color:#1d4ed8;'}font-weight:700;">
-          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-calendar-week'}"></i> ${isWnWs ? 'Whitenoise · Monthly (30/5) {W} Only' : 'Main API · Weekly (7/3) Only'}
+          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-calendar-week'}"></i> ${isWnWs ? 'Whitenoise · Monthly {W} Only' : 'Main API · Weekly (7/3) Only'}
         </span>
         ${_smartImportState ? `<button type="button" class="btn btn-outline btn-sm" onclick="zyResetSmartSheetImport()"><i class="fas fa-rotate-left"></i> Upload Another Sheet</button>` : ''}
       </div>
@@ -12907,7 +12904,7 @@ function renderSmartSheetImportBody() {
             <div class="card-title">${isWnWs ? 'Whitenoise Multi-Range Number Sheet Analyzer' : '1-Click Multi-Range Number Sheet Analyzer'}</div>
             <p class="text-muted fs-12" style="margin:4px 0 0;">
               ${isWnWs
-                ? 'Strictly isolated for Whitenoise Monthly (30/5) {W} ranges. Auto-detects sheet ranges, checks duplicates across the live pool, lets you Create WN Range right inline or map detected groups below.'
+                ? 'Strictly isolated for Whitenoise Monthly {W} ranges. Auto-detects sheet ranges, checks duplicates across the live pool, lets you Create Range right inline or map detected groups below.'
                 : 'Strictly isolated for Main API Weekly (7/3) ranges. Reads multi-sheet workbooks and checks every number against your live pool before importing.'}
             </p>
           </div>
@@ -13025,8 +13022,8 @@ function renderSmartSheetImportBody() {
               </select>
             </div>
             <div class="zy-smart-actions-btns">
-              <button type="button" class="btn btn-outline zy-smart-create-btn" onclick="zyOpenSmartQuickCreateRange('${escapeHtml(g.group_key)}')" title="Create a new ${isWnWs ? 'Whitenoise Monthly (30/5) {W}' : 'Weekly (7/3)'} Range right here — immediately available in all dropdowns below">
-                <i class="fas fa-folder-plus"></i> Create ${isWnWs ? 'WN ' : ''}Range
+              <button type="button" class="btn btn-outline zy-smart-create-btn" onclick="zyOpenSmartQuickCreateRange('${escapeHtml(g.group_key)}')" title="Create a new ${isWnWs ? 'Whitenoise Monthly {W}' : 'Weekly (7/3)'} Range right here — immediately available in all dropdowns below">
+                <i class="fas fa-folder-plus"></i> Create Range
               </button>
               <button type="button" class="btn btn-primary zy-smart-commit-btn" id="smart-btn-${escapeHtml(g.group_key)}" onclick="zyCommitSmartGroup('${escapeHtml(g.group_key)}')">
                 <i class="fas fa-plus-circle"></i> Add ${g.new_count} New Numbers
@@ -13066,7 +13063,7 @@ function renderSmartSheetImportBody() {
       <div class="zy-smart-toolbar">
         <div>
           <div class="fw-700 fs-14"><i class="fas fa-file-excel" style="color:${isWnWs ? '#0d9488' : '#059669'};margin-right:6px;"></i>${escapeHtml(st.filename || 'Uploaded Sheet')}</div>
-          <div class="fs-12 text-muted">Click <strong>Create ${isWnWs ? 'WN ' : ''}Range</strong> on any group or select any existing / newly created ${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'} range from any dropdown below to import.</div>
+          <div class="fs-12 text-muted">Click <strong>Create Range</strong> on any group or select any existing / newly created ${isWnWs ? 'Monthly {W}' : 'Weekly (7/3)'} range from any dropdown below to import.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           ${pendingMatched.length > 1 ? `
@@ -13340,7 +13337,7 @@ function zyOpenSmartQuickCreateRange(groupKey) {
       <div class="form-actions" style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary btn-sm" id="sqr-submit-btn">
-          <i class="fas fa-plus-circle"></i> Create ${isWnWs ? 'WN ' : ''}Range &amp; Save
+          <i class="fas fa-plus-circle"></i> Create Range &amp; Save
         </button>
       </div>
     </form>

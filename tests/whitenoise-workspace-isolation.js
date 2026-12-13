@@ -463,14 +463,46 @@ function ymdOffset(daysOffset) {
         published: true
       }
     });
-    check('New WN range overrides custom rates to 0.01/0.008, auto-publishes at 2 PKR to Client, and saves Agent limits without PIN',
+    check('New WN range overrides custom rates to 0.01/0.008, auto-publishes at 2 PKR to Client, locks request-only mode, and saves Agent limits without PIN',
       newWnRange.status === 200 &&
       Number(newWnRange.data?.company_cost ?? newWnRange.data?.cost) === 0.01 &&
       Number(newWnRange.data?.payout) === 0.008 &&
       Number(autoPublishedNewWn?.client_rate_pkr) === 2 &&
+      autoPublishedNewWn?.allocation_mode === 'request' &&
       saveWnLimitsNoPin.status === 200 &&
       Number(saveWnLimitsNoPin.data?.item?.client_rate_pkr ?? 2) === 2 &&
+      saveWnLimitsNoPin.data?.item?.allocation_mode === 'request' &&
       Number(saveWnLimitsNoPin.data?.item?.batch_size) === 40
+    );
+
+    // 11. Calendar Month (1st-End) + Withdraw 5th-8th + Paid on 8th + No Minimum Payout Limit
+    const wnSummary = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: wnClient.cookie });
+    const wnPayments = await srv.api('GET', '/api/payments?workspace=whitenoise', { cookie: wnClient.cookie });
+    const mcWn = wnPayments.data?.monthly_cycle || {};
+    const dayOfMonth = new Date().getUTCDate();
+    const isWindowOpen = dayOfMonth >= 5 && dayOfMonth <= 8;
+    const payoutAttempt = await srv.api('POST', '/api/payout-requests', {
+      cookie: wnClient.cookie,
+      body: {
+        amount: 2,
+        currency: 'PKR',
+        payout_type: 'monthly',
+        method: 'JazzCash',
+        account_owner: 'WN Client',
+        wallet: '03001112233',
+        role: 'Client'
+      }
+    });
+    check('Calendar month uses 1st-End bounds, 5th-8th withdraw window metadata, Paid 8th, and enforces 5th-8th gating on monthly payout',
+      wnSummary.status === 200 &&
+      String(mcWn.start_date || '').endsWith('-01') &&
+      Number(mcWn.withdraw_window_start_day) === 5 &&
+      Number(mcWn.withdraw_window_end_day) === 8 &&
+      Number(mcWn.payout_day) === 8 &&
+      Boolean(wnSummary.data?.withdraw_window_open) === isWindowOpen &&
+      (isWindowOpen
+        ? (payoutAttempt.status !== 400 || !String(payoutAttempt.data?.error || '').includes('5th to 8th'))
+        : (payoutAttempt.status === 400 && String(payoutAttempt.data?.error || '').includes('5th to 8th')))
     );
 
     const ok = summary('Whitenoise Workspace Isolation');

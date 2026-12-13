@@ -13,16 +13,16 @@ async function pgSmsRanges(opts) {
   window._zyClRangesWorkspace = ws;
   window._zyClRangesReloadFn = () => pgSmsRanges({ workspace: ws });
   const c = document.getElementById('page-content');
-  zyCrumb(isWnWs ? ['Whitenoise', 'WN Ranges Add'] : ['SMS Module', 'Ranges Add']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'Ranges Add'] : ['SMS Module', 'Ranges Add']);
   c.innerHTML = `
     <div class="page-header zy-cl-ranges-zoom-head" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
         <div class="page-title" style="font-size:19px;font-weight:800;">
-          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#0d9488' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'Whitenoise Ranges Add (PKR)' : 'Ranges Add (PKR)'}
+          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#0d9488' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'Ranges Add (PKR · Fixed Rs. 2)' : 'Ranges Add (PKR)'}
         </div>
         <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
           ${isWnWs
-            ? 'Monthly (30/5) {W} Whitenoise ranges in PKR. Daily quota and limits appear inside each range popup.'
+            ? 'Monthly {W} Whitenoise ranges in PKR (Request Only). Click Request to submit your allocation request.'
             : 'Agent-approved Weekly (API) PKR ranges. Daily quota and limits appear inside each range popup.'}
         </div>
       </div>
@@ -120,9 +120,11 @@ async function pgSmsRanges(opts) {
       }
 
       const isWn = ptInfo.isWn;
-      const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
-        ? (r.allocation_mode === 'self_allocate')
-        : isSelfAlloc;
+      const rowSelfAlloc = isWn
+        ? false
+        : ((r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+          ? (r.allocation_mode === 'self_allocate')
+          : isSelfAlloc);
 
       let actionBtnHtml = '';
       if (isAdminReturnOnly) {
@@ -390,9 +392,11 @@ function zyViewClientRange(i) {
   const todayNums = Number(r.today_numbers || 0);
   const reqBlocked = isAdminReturnOnly || r.can_request_now === false || r.requested_today === true || r.can_request_today === false;
   const roomCount = Math.max(0, Number(r.available || 0));
-  const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
-    ? (r.allocation_mode === 'self_allocate')
-    : Boolean(window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate');
+  const rowSelfAlloc = ptInfo.isWn
+    ? false
+    : ((r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+      ? (r.allocation_mode === 'self_allocate')
+      : Boolean(window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate'));
   const naCell = `<span class="zy-na">N/A</span>`;
 
   zyModal(`Range Specification: ${zyEsc(rName)}`, `
@@ -466,18 +470,18 @@ async function pgMyNumbers(opts) {
   const isWnWs = ws === 'whitenoise';
   window._zyClNumbersWorkspace = ws;
   const c = document.getElementById('page-content');
-  zyCrumb(isWnWs ? ['Whitenoise', 'My WN Numbers'] : ['My SMS Numbers']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'My Numbers'] : ['My SMS Numbers']);
   if (typeof window.zyResetMyNumDisplayMode === 'function') window.zyResetMyNumDisplayMode();
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-mobile-screen'}" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'Whitenoise Numbers Pool' : 'My SMS Numbers Pool'}</div>
-        <div class="page-subtitle">${isWnWs ? 'Active Monthly (30/5) {W} Whitenoise numbers allocated to your client account.' : 'Active Weekly (API) numbers allocated to your client account. (SD: Daily, SW: Weekly)'}</div>
+        <div class="page-title"><i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-mobile-screen'}" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'My Numbers' : 'My SMS Numbers Pool'}</div>
+        <div class="page-subtitle">${isWnWs ? 'Active Monthly {W} Whitenoise numbers allocated to your client account.' : 'Active Weekly (API) numbers allocated to your client account. (SD: Daily, SW: Weekly)'}</div>
       </div>
     </div>
     <div class="card apx-card" style="margin-top:10px;">
       <div class="card-header apx-card-header">
-        <span class="card-title"><i class="fas fa-mobile-screen" style="color:#10b981;margin-right:6px;"></i> ${isWnWs ? 'My Whitenoise Numbers' : 'My SMS Numbers Pool'}</span>
+        <span class="card-title"><i class="fas fa-mobile-screen" style="color:#10b981;margin-right:6px;"></i> ${isWnWs ? 'My Numbers' : 'My SMS Numbers Pool'}</span>
       </div>
       <div class="zy-filter-grid zy-cl-num-toolbar">
         <div class="zy-cl-num-top-row">
@@ -1553,17 +1557,17 @@ async function pgClientCreditNotes(opts) {
   const isWnWs = ws === 'whitenoise';
   window._zyClCreditWorkspace = ws;
   const c = document.getElementById('page-content');
-  zyCrumb(isWnWs ? ['Whitenoise', 'WN Credit Notes'] : ['Credit Notes']);
+  zyCrumb(isWnWs ? ['Whitenoise', 'Credit Notes'] : ['Credit Notes']);
   c.innerHTML = `
     <div class="page-header">
       <div>
-        <div class="page-title"><i class="fas fa-file-invoice" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'Whitenoise Credit Notes' : 'My Credit Notes'}</div>
-        <div class="page-subtitle">${isWnWs ? 'Review your Monthly (30/5) {W} credit notes and download settlement vouchers.' : 'Review your earned credit notes and download official settlement vouchers.'}</div>
+        <div class="page-title"><i class="fas fa-file-invoice" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'Credit Notes' : 'My Credit Notes'}</div>
+        <div class="page-subtitle">${isWnWs ? 'Review your Monthly {W} credit notes and download settlement vouchers.' : 'Review your earned credit notes and download official settlement vouchers.'}</div>
       </div>
     </div>
     <div class="card zy-panel">
       <div class="card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;">
-        <span class="card-title">${isWnWs ? 'Monthly {W} Credit Notes' : 'My Credit Notes'}</span>
+        <span class="card-title">${isWnWs ? 'Credit Notes' : 'My Credit Notes'}</span>
       </div>
       <div class="card-body zy-panel-body" id="ccn-body"><div class="zy-loading">Loading…</div></div>
     </div>`;
@@ -1910,8 +1914,8 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
   const typeKey = isMonthly ? 'monthly' : 'weekly';
   const modalTitle = isMonthly ? 'Withdraw Monthly {W} (PKR)' : 'Withdraw Weekly (PKR)';
 
-  let minPayoutPkr = passedMinPkr != null ? Number(passedMinPkr) : 100;
-  if (passedMinPkr == null) {
+  let minPayoutPkr = isMonthly ? 1 : (passedMinPkr != null ? Number(passedMinPkr) : 100);
+  if (!isMonthly && passedMinPkr == null) {
     try {
       const settings = await apiFetch('/api/settings');
       if (settings?.min_payout_pkr != null) minPayoutPkr = Number(settings.min_payout_pkr);
@@ -1969,8 +1973,8 @@ window.zyClientRequestPayoutModal = async function(currentBalPkr = 0, passedMinP
         <strong style="color:#059669;font-size:15px;font-variant-numeric:tabular-nums;">Rs. ${Number(currentBalPkr).toLocaleString('en-US', { maximumFractionDigits: 2 })} PKR</strong>
       </div>
       <div style="display:flex;justify-content:space-between;">
-        <span style="color:var(--sp-text-muted,#64748b);">${isMonthly ? 'Minimum Payout:' : 'Weekly Target:'}</span>
-        <strong style="font-variant-numeric:tabular-nums;">Rs. ${zyFmtMoney(Number(minPayoutPkr), 2)} PKR</strong>
+        <span style="color:var(--sp-text-muted,#64748b);">${isMonthly ? 'Withdraw Schedule:' : 'Weekly Target:'}</span>
+        <strong style="font-variant-numeric:tabular-nums;">${isMonthly ? '5th–8th Window · Paid on 8th (No Minimum)' : 'Rs. ' + zyFmtMoney(Number(minPayoutPkr), 2) + ' PKR'}</strong>
       </div>
     </div>
     <div class="form-group" style="margin-bottom:12px;">
@@ -2029,8 +2033,8 @@ window.zySubmitClientPayout = async function(minPayoutPkr, currentBalPkr, payout
   const notes = document.getElementById('cpr-notes')?.value.trim();
 
   if (isNaN(amt) || amt <= 0) { toast('Please enter a valid PKR payout amount', 'error'); return; }
-  if (amt < minPayoutPkr) { toast(`Payment low. Minimum payout is Rs. ${zyFmtMoney(minPayoutPkr, 2)} PKR`, 'error'); return; }
-  if (amt > currentBalPkr) { toast(`Amount cannot exceed available ${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} balance of Rs. ${zyFmtMoney(currentBalPkr, 2)} PKR`, 'error'); return; }
+  if (!isMonthly && amt < minPayoutPkr) { toast(`Payment low. Minimum payout is Rs. ${zyFmtMoney(minPayoutPkr, 2)} PKR`, 'error'); return; }
+  if (amt > currentBalPkr + 0.01) { toast(`Amount cannot exceed available ${isMonthly ? 'Monthly {W}' : 'Weekly (API)'} balance of Rs. ${zyFmtMoney(currentBalPkr, 2)} PKR`, 'error'); return; }
   const accErr = window.zyValidateClientPayoutAccount(method, account_owner, wallet);
   if (accErr) { toast(accErr, 'error'); return; }
 
@@ -2665,8 +2669,8 @@ async function pgClientWnDashboard() {
   if (!(await _zyClientGuardWnAccess())) return;
   const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
-  if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-dashboard', 'Whitenoise Dashboard');
-  zyCrumb(['Whitenoise', 'WN Dashboard']);
+  if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-dashboard', 'Dashboard');
+  zyCrumb(['Whitenoise', 'Dashboard']);
   try {
     const summary = await apiFetch('/api/whitenoise/dashboard-summary', { silent: true });
     if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
@@ -2678,21 +2682,23 @@ async function pgClientWnDashboard() {
       }));
     }
     const mw = summary?.monthly_wallet || {};
+    const availPkr = Number(mw.available_pkr || 0);
     if (typeof window.zyRenderWhitenoiseDashboard === 'function') {
       window.zyRenderWhitenoiseDashboard({
         containerId: 'page-content',
         roleLabel: 'Client',
         summary,
         paymentsPage: 'wn-payments',
-        paymentsBtnLabel: 'Whitenoise Payments',
+        paymentsBtnLabel: 'Payments',
+        onWithdraw: () => window.zyClientRequestPayoutModal(availPkr, 1, 'monthly'),
         chartId: 'zy-client-wn-7d-chart',
         shortcuts: [
-          { label: 'My WN Numbers', sub: `${Number(summary?.wn_numbers_count || 0).toLocaleString()} Active`, page: 'wn-numbers', icon: 'fa-sim-card' },
-          { label: 'WN Ranges Add', sub: `${Number(summary?.wn_ranges_count || 0).toLocaleString()} Ranges`, page: 'wn-ranges', icon: 'fa-table-list' },
-          { label: 'CDR 2 Reports', sub: 'Excel Daily Stats', page: 'wn-cdr', icon: 'fa-chart-column' },
+          { label: 'My Numbers', sub: `${Number(summary?.wn_numbers_count || 0).toLocaleString()} Active`, page: 'wn-numbers', icon: 'fa-sim-card' },
+          { label: 'Ranges Add', sub: `${Number(summary?.wn_ranges_count || 0).toLocaleString()} Ranges`, page: 'wn-ranges', icon: 'fa-table-list' },
+          { label: 'Show Report', sub: 'Excel Daily Stats', page: 'wn-cdr', icon: 'fa-chart-column' },
           { label: 'Live Chat', sub: 'Shared Support Feed', page: 'live-chat', icon: 'fa-comments' },
-          { label: 'WN Payments', sub: `Rs. ${zyFmtMoney(Number(mw.available_pkr || 0), 2)} Cleared`, page: 'wn-payments', icon: 'fa-wallet' },
-          { label: 'WN Credit Notes', sub: 'Monthly {W} Vouchers', page: 'wn-credit-notes', icon: 'fa-receipt' }
+          { label: 'Payments', sub: `Rs. ${zyFmtMoney(availPkr, 2)} Ready`, page: 'wn-payments', icon: 'fa-wallet' },
+          { label: 'Credit Notes', sub: 'Monthly {W} Vouchers', page: 'wn-credit-notes', icon: 'fa-receipt' }
         ]
       });
     }
@@ -2724,7 +2730,7 @@ async function pgClientWnCreditNotes() {
 async function pgClientWnPayments() {
   if (!(await _zyClientGuardWnAccess())) return;
   const c = document.getElementById('page-content');
-  zyCrumb(['Whitenoise', 'Whitenoise Payments']);
+  zyCrumb(['Whitenoise', 'Payments']);
 
   let payInfo = null;
   let settings = {};
@@ -2742,7 +2748,7 @@ async function pgClientWnPayments() {
 
   const fxRate = Number(settings?.usd_to_pkr_rate || payInfo?.usd_to_pkr_rate || window._zyClientFx || 280);
   window._zyClientFx = fxRate;
-  const minPayoutPkr = Number(settings?.min_payout_pkr ?? settings?.min_payout ?? 100);
+  const minPayoutPkr = 1;
   const mw = payInfo?.monthly_wallet || {};
   const m305 = payInfo?.monthly30_5 || {};
   const mc = payInfo?.monthly_cycle || mw?.monthly_cycle || {};
@@ -2751,9 +2757,12 @@ async function pgClientWnPayments() {
   const heldPkr = Number(mw.held_pkr || 0);
   const pendingPkr = Number(mw.pending_pkr || 0);
   const paidPkr = Number(mw.paid_pkr || 0);
-  const clearDate = String(mw.clear_date || m305.clear_date || mc.clear_date || 'End of cycle');
-  const holdDays = Number.isFinite(Number(mc.hold_days ?? m305.hold_days)) ? Number(mc.hold_days ?? m305.hold_days) : 5;
-  const canWithdraw = availPkr > 0;
+  const curMonthLabel = String(mw.current_month_label || mc.month_label || 'Current Month');
+  const prevMonthLabel = String(mw.prev_month_label || 'Previous Month');
+  const curEarnedPkr = Number(mw.current_month_earned_pkr || 0);
+  const payoutDate = String(mw.payout_date || mc.payout_date || '8th of next month');
+  const winOpen = Boolean(mw.withdraw_window_open ?? mc.withdraw_window_open);
+  const canWithdraw = availPkr > 0 && winOpen;
 
   window._zyClientWithdrawState = {
     hasWnAccess: true,
@@ -2768,44 +2777,48 @@ async function pgClientWnPayments() {
     monthlyAvailPkr: availPkr,
     monthlyHeldPkr: heldPkr,
     minPayoutPkr,
-    m305Clear: clearDate,
-    mcLabel: 'Monthly (30/5) {W}',
+    m305Clear: payoutDate,
+    mcLabel: 'Monthly {W}',
     savedMethod: String(payInfo?.saved_payment_method || payInfo?.payment_method || CLIENT_USER?.saved_payment_method || CLIENT_USER?.payment_method || '').trim(),
     savedAccountOwner: String(payInfo?.saved_account_owner || payInfo?.account_owner || CLIENT_USER?.saved_account_owner || CLIENT_USER?.account_owner || '').trim(),
     savedWallet: String(payInfo?.saved_wallet || payInfo?.wallet || CLIENT_USER?.saved_wallet || CLIENT_USER?.wallet || CLIENT_USER?.iban || CLIENT_USER?.account_number || '').trim()
   };
 
+  const wLabel = canWithdraw
+    ? `Withdraw · Rs. ${zyFmtMoney(availPkr, 2)}`
+    : (pendingPkr > 0 ? 'Withdraw Requested · Paid on 8th' : 'Withdraw Opens 5th–8th · Paid on 8th');
+
   c.innerHTML = `
     <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
       <div>
-        <div class="page-title"><i class="fas fa-wallet" style="color:#0d9488;"></i> Whitenoise Payments</div>
-        <div class="page-subtitle">Monthly (30/5) {W} Cleared Wallet &amp; Payout Requests (PKR). Clear Date: ${zyEsc(clearDate)}</div>
+        <div class="page-title"><i class="fas fa-wallet" style="color:#0d9488;"></i> Payments</div>
+        <div class="page-subtitle">1st–End Calendar Month PKR payouts · Withdraw 5th–8th · Paid on 8th (No Minimum Target).</div>
       </div>
       <button type="button" id="btn-client-wn-withdraw" class="sp-btn-primary" style="height:36px;padding:0 16px;font-size:13px;font-weight:700;border-radius:8px;display:inline-flex;align-items:center;gap:7px;background:${canWithdraw ? '#059669' : '#64748b'};border:none;color:#fff;cursor:${canWithdraw ? 'pointer' : 'not-allowed'};white-space:nowrap;" ${canWithdraw ? `onclick="zyClientRequestPayoutModal(${availPkr}, ${minPayoutPkr}, 'monthly')"` : 'disabled'}>
-        <i class="fas fa-money-bill-transfer"></i> ${canWithdraw ? `Withdraw Monthly {W} · Rs. ${zyFmtMoney(availPkr, 2)}` : 'Withdraw Monthly {W} (Locked)'}
+        <i class="fas fa-money-bill-transfer"></i> ${wLabel}
       </button>
     </div>
 
     <div class="zy-cl-pay-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:16px;">
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
-        <div class="stat-label">Cleared / Available ({W})</div>
-        <div class="stat-value" style="color:${canWithdraw ? '#059669' : 'var(--sp-text-primary,#0f172a)'};">Rs. ${zyFmtMoney(availPkr, 2)}</div>
-        <div class="stat-change">${canWithdraw ? 'Ready to withdraw' : 'No matured balance yet'}</div>
+        <div class="stat-label">${zyEsc(prevMonthLabel)} Ready</div>
+        <div class="stat-value" style="color:${availPkr > 0 ? '#059669' : 'var(--sp-text-primary,#0f172a)'};">Rs. ${zyFmtMoney(availPkr, 2)}</div>
+        <div class="stat-change">${canWithdraw ? 'Withdraw 5th–8th Open' : (availPkr > 0 ? 'Opens 5th–8th · Paid on 8th' : 'No completed balance yet')}</div>
       </div>
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
-        <div class="stat-label">Held (${holdDays}-Day Buffer)</div>
-        <div class="stat-value" style="color:#4f46e5;">Rs. ${zyFmtMoney(heldPkr, 2)}</div>
-        <div class="stat-change">Clear Date: ${zyEsc(clearDate)}</div>
+        <div class="stat-label">${zyEsc(curMonthLabel)} Earned (1st–End)</div>
+        <div class="stat-value" style="color:#4f46e5;">Rs. ${zyFmtMoney(curEarnedPkr, 2)}</div>
+        <div class="stat-change">Held: Rs. ${zyFmtMoney(heldPkr, 2)} · Paid ${zyEsc(payoutDate)}</div>
       </div>
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
-        <div class="stat-label">Pending Request ({W})</div>
+        <div class="stat-label">Pending Withdraw</div>
         <div class="stat-value" style="color:${pendingPkr > 0 ? '#d97706' : 'var(--sp-text-primary,#0f172a)'};">Rs. ${zyFmtMoney(pendingPkr, 2)}</div>
-        <div class="stat-change">${pendingPkr > 0 ? 'Awaiting payment' : 'No pending request'}</div>
+        <div class="stat-change">${pendingPkr > 0 ? 'Paid on 8th' : 'No pending request'}</div>
       </div>
       <div class="sp-card" style="padding:14px 16px;border-radius:10px;">
-        <div class="stat-label">Total Paid ({W})</div>
+        <div class="stat-label">Total Paid</div>
         <div class="stat-value" style="color:var(--sp-text-primary,#0f172a);">Rs. ${zyFmtMoney(paidPkr, 2)}</div>
-        <div class="stat-change">Monthly (30/5) {W}</div>
+        <div class="stat-change">Monthly {W}</div>
       </div>
     </div>
 

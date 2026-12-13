@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { WebSocketServer } from 'ws';
@@ -9205,6 +9206,175 @@ const uploadsDir = path.join(DATA_DIR, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   try { fs.mkdirSync(uploadsDir, { recursive: true }); } catch (_) {}
 }
+
+// ── In-Memory Pre-Compressed & Minified Static Asset Cache (0-CPU fast serve) ──
+const OPTIMIZED_STATIC_CACHE = new Map();
+const TERSER_MINIFYING_SET = new Set();
+let _terserLoaderPromise = null;
+function loadTerserMinify() {
+  if (!_terserLoaderPromise) {
+    _terserLoaderPromise = import('terser').then(m => (m && m.minify) || null).catch(() => null);
+  }
+  return _terserLoaderPromise;
+}
+
+function minifyCssFast(cssText) {
+  return String(cssText || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,>~])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim();
+}
+
+function compressAssetBuffers(rawBuf) {
+  const brBuf = zlib.brotliCompressSync(rawBuf, {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 }
+  });
+  const gzBuf = zlib.gzipSync(rawBuf, { level: 9 });
+  return { brBuf, gzBuf };
+}
+
+function scheduleJsTerserUpgrade(resolvedPath, rawText, mtimeMs) {
+  if (resolvedPath.endsWith('.min.js') || TERSER_MINIFYING_SET.has(resolvedPath)) return;
+  TERSER_MINIFYING_SET.add(resolvedPath);
+  loadTerserMinify()
+    .then(async (terserMinify) => {
+      if (!terserMinify) return;
+      const minRes = await terserMinify(rawText, {
+        compress: { dead_code: true, passes: 1 },
+        mangle: false,
+        format: { comments: false }
+      });
+      if (!minRes || !minRes.code) return;
+      const cur = OPTIMIZED_STATIC_CACHE.get(resolvedPath);
+      if (cur && cur.mtimeMs !== mtimeMs) return;
+      const minBuf = Buffer.from(minRes.code, 'utf8');
+      if (minBuf.length >= Buffer.byteLength(rawText, 'utf8')) return;
+      const { brBuf, gzBuf } = compressAssetBuffers(minBuf);
+      OPTIMIZED_STATIC_CACHE.set(resolvedPath, {
+        mtimeMs,
+        mtimeUtc: cur ? cur.mtimeUtc : new Date(mtimeMs).toUTCString(),
+        ext: '.js',
+        rawBuf: minBuf,
+        brBuf,
+        gzBuf,
+        etag: `"opt-${Math.floor(mtimeMs)}-${minBuf.length}"`,
+        minified: true
+      });
+    })
+    .catch(() => {})
+    .finally(() => {
+      TERSER_MINIFYING_SET.delete(resolvedPath);
+    });
+}
+
+function getOrBuildOptimizedAsset(targetPath, stat) {
+  const cached = OPTIMIZED_STATIC_CACHE.get(targetPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) {
+    return cached;
+  }
+  const ext = path.extname(targetPath).toLowerCase();
+  const rawText = fs.readFileSync(targetPath, 'utf-8');
+  const payloadText = ext === '.css' ? minifyCssFast(rawText) : rawText;
+  const rawBuf = Buffer.from(payloadText, 'utf8');
+  const { brBuf, gzBuf } = compressAssetBuffers(rawBuf);
+  const entry = {
+    mtimeMs: stat.mtimeMs,
+    mtimeUtc: stat.mtime.toUTCString(),
+    ext,
+    rawBuf,
+    brBuf,
+    gzBuf,
+    etag: `"opt-${Math.floor(stat.mtimeMs)}-${rawBuf.length}"`,
+    minified: ext === '.css'
+  };
+  OPTIMIZED_STATIC_CACHE.set(targetPath, entry);
+  if (ext === '.js') {
+    scheduleJsTerserUpgrade(targetPath, rawText, stat.mtimeMs);
+  }
+  return entry;
+}
+
+const STATIC_ROOT_RESOLVED = path.resolve(STATIC_DIR);
+function serveOptimizedStaticAsset(req, res, next) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const m = String(req.path || '').match(/^(?:\/static)?\/(js|css)\/([^?#]+)$/i);
+  if (!m) return next();
+  const sub = m[1].toLowerCase();
+  const rel = m[2];
+  if (rel.includes('..') || rel.includes('\0')) return next();
+  const ext = path.extname(rel).toLowerCase();
+  if (ext !== '.js' && ext !== '.css') return next();
+
+  const resolvedPath = path.resolve(STATIC_ROOT_RESOLVED, sub, rel);
+  if (!resolvedPath.startsWith(STATIC_ROOT_RESOLVED + path.sep)) return next();
+
+  try {
+    const stat = fs.statSync(resolvedPath);
+    if (!stat.isFile()) return next();
+    const entry = getOrBuildOptimizedAsset(resolvedPath, stat);
+
+    res.setHeader('Content-Type', ext === '.css' ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('ETag', entry.etag);
+    res.setHeader('Last-Modified', entry.mtimeUtc);
+    staticOpts.setHeaders(res, resolvedPath);
+
+    const inm = String(req.headers['if-none-match'] || '').trim();
+    if (inm && inm === entry.etag) {
+      return res.status(304).end();
+    }
+
+    const ae = String(req.headers['accept-encoding'] || '');
+    if (/\bbr\b/i.test(ae)) {
+      res.setHeader('Content-Encoding', 'br');
+      res.setHeader('Content-Length', String(entry.brBuf.length));
+      if (req.method === 'HEAD') return res.status(200).end();
+      return res.status(200).end(entry.brBuf);
+    }
+    if (/\bgzip\b/i.test(ae)) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', String(entry.gzBuf.length));
+      if (req.method === 'HEAD') return res.status(200).end();
+      return res.status(200).end(entry.gzBuf);
+    }
+    res.setHeader('Content-Length', String(entry.rawBuf.length));
+    if (req.method === 'HEAD') return res.status(200).end();
+    return res.status(200).end(entry.rawBuf);
+  } catch (_) {
+    return next();
+  }
+}
+
+async function warmStaticAssetsAsync() {
+  const priorityAssets = [
+    'html:login.html', 'html:index.html', 'html:agent.html', 'html:client.html',
+    'css/humex-panel.css', 'css/humex-global.css', 'css/humex-admin-skin.css', 'css/humex-telecom.css',
+    'js/shared-brand-theme.js', 'js/shared-auth-guard.js', 'js/shared-ui-kit.js',
+    'js/shared-url-router.js', 'js/shared-notifications.js', 'js/shared-live-chat.js',
+    'js/owner-engine.js', 'js/owner-shell.js',
+    'js/agent-engine.js', 'js/agent-shell.js', 'js/agent-pages.js',
+    'js/client-engine.js', 'js/client-shell.js', 'js/client-pages.js'
+  ];
+  for (const item of priorityAssets) {
+    try {
+      if (item.startsWith('html:')) {
+        const hp = path.join(STATIC_DIR, item.slice(5));
+        if (fs.existsSync(hp)) readHtmlTemplateCached(hp);
+      } else {
+        const fp = path.join(STATIC_DIR, item);
+        if (fs.existsSync(fp)) {
+          const st = fs.statSync(fp);
+          if (st.isFile()) getOrBuildOptimizedAsset(fp, st);
+        }
+      }
+    } catch (_) {}
+    await new Promise(r => setTimeout(r, 25));
+  }
+}
+
+app.use(serveOptimizedStaticAsset);
 app.use('/static/img', express.static(uploadsDir, staticOpts));
 app.use('/uploads', express.static(uploadsDir, staticOpts));
 app.use('/static', express.static(STATIC_DIR, staticOpts));
@@ -9876,7 +10046,7 @@ function sendInjectedHtml(res, filePath, req = null) {
     }
 
     content = content.replace(
-      /((?:src|href)=["']\/static\/(?:js|css)\/[^"'?]+\.(?:js|css))(["'])/g,
+      /((?:src|href)=["']\/static\/(?:js|css|img)\/[^"'?]+\.(?:js|css|png|jpe?g|webp|svg))(["'])/g,
       `$1?v=${ASSET_BUILD_VER}$2`
     );
 
@@ -38319,5 +38489,9 @@ server.listen(PORT, BIND_HOST, () => {
     safeBootTask('pruneExpiredChatMessages', () => pruneExpiredChatMessages(true));
     const chatRetentionTimer = setInterval(() => safeBootTask('pruneExpiredChatMessages', () => pruneExpiredChatMessages(true)), 15 * 60 * 1000);
     if (chatRetentionTimer && typeof chatRetentionTimer.unref === 'function') chatRetentionTimer.unref();
+    if (process.env.HUMEX_SKIP_ASSET_WARM !== '1') {
+      const warmTimer = setTimeout(() => { warmStaticAssetsAsync().catch(() => {}); }, 350);
+      if (warmTimer && typeof warmTimer.unref === 'function') warmTimer.unref();
+    }
   });
 });

@@ -2432,12 +2432,16 @@
       showNext();
     }
 
-    async function checkUnseenOnBoot() {
+    let lastUnseenCheckAt = 0;
+    async function checkUnseenOnBoot(force = false) {
       if (window.__AUTH_BLOCKED__ || isLoginPage()) return;
       const panelRole = detectReceiptPanelRole();
       if (panelRole === 'owner') return;
+      const now = Date.now();
+      if (!force && lastUnseenCheckAt && (now - lastUnseenCheckAt) < 5000) return;
       if (checkingUnseen) return;
       checkingUnseen = true;
+      lastUnseenCheckAt = now;
       try {
         const res = await fetch('/api/payout-requests/unseen-receipts', { credentials: 'include' });
         if (!res.ok) return;
@@ -2454,11 +2458,10 @@
     window.ZyPayoutReceiptModal = { enqueue, open, checkUnseenOnBoot };
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => setTimeout(checkUnseenOnBoot, 250));
+      document.addEventListener('DOMContentLoaded', () => setTimeout(() => checkUnseenOnBoot(true), 250));
     } else {
-      setTimeout(checkUnseenOnBoot, 250);
+      setTimeout(() => checkUnseenOnBoot(true), 250);
     }
-    setTimeout(checkUnseenOnBoot, 900);
 
     if (window.ZySharedWs && typeof window.ZySharedWs.onStatus === 'function') {
       window.ZySharedWs.onStatus((isUp) => {

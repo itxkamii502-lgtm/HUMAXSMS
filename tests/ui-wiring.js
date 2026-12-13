@@ -2303,6 +2303,99 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     clientPagesJsSrc.includes("'wn-portal': pgClientWnPortal") &&
     ownerEngineJs.includes("'wn-portal': renderOwnerWnPortal")
   );
+  // Runtime VM test: Owner Panel sidebar immediately switches to Whitenoise and stays there across wn-* / shared pages
+  {
+    const makeClassList = () => {
+      const set = new Set();
+      return {
+        add: (...cls) => cls.forEach(c => set.add(c)),
+        remove: (...cls) => cls.forEach(c => set.delete(c)),
+        toggle: (c, force) => (force === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (force ? (set.add(c), true) : (set.delete(c), false))),
+        contains: (c) => set.has(c),
+        list: () => Array.from(set)
+      };
+    };
+    const sideEl = { id: 'zy-sidenav', innerHTML: '', classList: makeClassList(), querySelectorAll: () => [], querySelector: () => null };
+    const roleEl = { id: 'brand-role', textContent: 'Owner Panel' };
+    const bcEl = { id: 'breadcrumb', textContent: 'Dashboard' };
+    const sessMap = new Map();
+    const vmLocation = { pathname: '/ints/owner/SMSDashboard', search: '', protocol: 'http:', host: 'localhost:3000' };
+    const histCalls = [];
+    const vmSandbox = {
+      window: null,
+      console,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      scrollTo: () => {},
+      location: vmLocation,
+      history: {
+        state: null,
+        pushState: (st, _t, url) => { histCalls.push(url); vmLocation.pathname = url; vmSandbox.history.state = st; },
+        replaceState: (st, _t, url) => { histCalls.push(url); vmLocation.pathname = url; vmSandbox.history.state = st; }
+      },
+      sessionStorage: {
+        getItem: k => (sessMap.has(k) ? sessMap.get(k) : null),
+        setItem: (k, v) => sessMap.set(k, String(v)),
+        removeItem: k => sessMap.delete(k)
+      },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      document: {
+        readyState: 'complete',
+        title: '',
+        body: { dataset: {}, classList: makeClassList() },
+        getElementById: id => (id === 'zy-sidenav' ? sideEl : id === 'brand-role' ? roleEl : id === 'breadcrumb' ? bcEl : null),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      },
+      Chart: function () {},
+      addEventListener: () => {},
+      loadPage: function (p) { vmSandbox._enginePages.push(p); },
+      _enginePages: [],
+      renderDashboard: async function () {},
+      apiFetch: null
+    };
+    vmSandbox.window = vmSandbox;
+    vm.runInNewContext(speedAdminJs, vmSandbox);
+    vm.runInNewContext(sharedRouterJs, vmSandbox);
+
+    const mainInitHtml = sideEl.innerHTML;
+    vmSandbox.loadPage('wn-workspace-enter');
+    const afterEnterHtml = sideEl.innerHTML;
+    const afterEnterWs = vmSandbox.document.body.dataset.zyWorkspace;
+    const afterEnterRole = roleEl.textContent;
+    const afterEnterPath = vmLocation.pathname;
+
+    vmSandbox.loadPage('wn-panels');
+    const afterWnPanelsHtml = sideEl.innerHTML;
+    vmSandbox.loadPage('allocation-history');
+    const afterSharedAllocHtml = sideEl.innerHTML;
+
+    vmSandbox.loadPage('ws-switch-main');
+    const afterBackMainHtml = sideEl.innerHTML;
+    const afterBackMainWs = vmSandbox.document.body.dataset.zyWorkspace;
+
+    assertCheck('Workspace 30i: Owner loadPage(wn-workspace-enter) immediately switches sidebar to ZY_ADMIN_WN_MENU and preserves it across WN & shared routes until HUMAX Panel return',
+      mainInitHtml.includes('cr-api-panels') &&
+      afterEnterWs === 'whitenoise' &&
+      afterEnterRole === 'Owner · Whitenoise' &&
+      afterEnterPath === '/ints/owner/WhitenoiseDashboard' &&
+      afterEnterHtml.includes('wn-panels') &&
+      afterEnterHtml.includes('wn-smart-import') &&
+      afterEnterHtml.includes('ws-switch-main') &&
+      !afterEnterHtml.includes('cr-api-panels') &&
+      !afterEnterHtml.includes('lamix-panels') &&
+      afterWnPanelsHtml.includes('wn-panels') &&
+      !afterWnPanelsHtml.includes('cr-api-panels') &&
+      afterSharedAllocHtml.includes('wn-panels') &&
+      !afterSharedAllocHtml.includes('cr-api-panels') &&
+      afterBackMainWs === 'main' &&
+      afterBackMainHtml.includes('cr-api-panels') &&
+      !afterBackMainHtml.includes('wn-panels')
+    );
+  }
 })();
 
 if (failed) {

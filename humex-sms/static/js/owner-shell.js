@@ -192,7 +192,9 @@ function zyRenderOwnerMenuHtml(menuDef) {
 }
 
 window.zyRebuildSidebarMenu = function (ws) {
-  const activeWs = ws || (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
+  const activeWs = (ws === 'whitenoise' || ws === 'main')
+    ? ws
+    : (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
   const isWn = activeWs === 'whitenoise';
   const side = document.getElementById('zy-sidenav');
   if (!side) return;
@@ -201,6 +203,14 @@ window.zyRebuildSidebarMenu = function (ws) {
   side.innerHTML = zyRenderOwnerMenuHtml(isWn ? ZY_ADMIN_WN_MENU : ZY_ADMIN_MENU);
   const roleEl = document.getElementById('brand-role');
   if (roleEl) roleEl.textContent = isWn ? 'Owner · Whitenoise' : 'Owner Panel';
+  if (typeof window.zySyncNavHrefs === 'function') window.zySyncNavHrefs(side);
+  const curPage = String((document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('admin_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
+  if (typeof window.zySyncAccordionActive === 'function') {
+    window.zySyncAccordionActive(OWNER_ROUTE_PARENT[curPage] || curPage);
+  }
+  if (window.HumexI18n && typeof window.HumexI18n.applyTranslations === 'function') {
+    try { window.HumexI18n.applyTranslations(); } catch (_) {}
+  }
 };
 
 window.zyOnWorkspaceChange = function (ws) {
@@ -218,8 +228,8 @@ window.zyOnWorkspaceChange = function (ws) {
     logo.style.cursor = 'default';
   }
 
-  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.sync === 'function'
-    ? window.ZyWorkspace.sync(location.pathname)
+  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.get === 'function'
+    ? window.ZyWorkspace.get()
     : 'main';
   window.zyRebuildSidebarMenu(initWs);
 
@@ -387,19 +397,22 @@ if (typeof window.zySyncAccordionActive === 'function') {
 const _zyPrevLoad = loadPage;
 loadPage = function (page) {
   if (page === 'wn-workspace-enter') {
-    if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise');
-    return loadPage('wn-dashboard');
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+    }
+    return;
   }
   if (page === 'smart-sheet-import') {
-    if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise');
-    return loadPage('wn-smart-import');
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('whitenoise', 'wn-smart-import');
+    }
+    return;
   }
   if (page === 'ws-switch-main') {
-    if (window.ZyWorkspace) window.ZyWorkspace.set('main');
-    return loadPage('dashboard');
-  }
-  if (window.ZyWorkspace && typeof window.ZyWorkspace.sync === 'function') {
-    window.ZyWorkspace.sync(page);
+    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
+      window.ZyWorkspace.set('main', 'dashboard');
+    }
+    return;
   }
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');

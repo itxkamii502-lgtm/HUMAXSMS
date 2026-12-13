@@ -306,7 +306,15 @@
 
   function syncWorkspaceBodyAttr(mode) {
     try {
-      const m = mode || readWorkspaceMode();
+      let m;
+      if (mode === 'whitenoise' || mode === 'main') {
+        m = mode;
+      } else if (typeof mode === 'string' && mode.trim()) {
+        const raw = mode.trim().toLowerCase();
+        m = (WN_PAGE_SET.has(raw) && canAccessWhitenoiseWs()) ? 'whitenoise' : readWorkspaceMode();
+      } else {
+        m = readWorkspaceMode();
+      }
       if (document.body) {
         document.body.dataset.zyWorkspace = m;
         document.body.classList.toggle('zy-ws-whitenoise', m === 'whitenoise');
@@ -315,7 +323,10 @@
       if (typeof window.zyOnWorkspaceChange === 'function') {
         window.zyOnWorkspaceChange(m);
       }
-    } catch (_) {}
+      return m;
+    } catch (_) {
+      return 'main';
+    }
   }
 
   window.ZyWorkspace = {
@@ -486,6 +497,21 @@
 
   if (typeof prev === 'function') {
     window.loadPage = function (page) {
+      if (page === 'wn-workspace-enter') {
+        first = false;
+        window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+        return;
+      }
+      if (page === 'ws-switch-main') {
+        first = false;
+        window.ZyWorkspace.set('main', 'dashboard');
+        return;
+      }
+      if (page === 'smart-sheet-import' && role === 'owner') {
+        first = false;
+        window.ZyWorkspace.set('whitenoise', 'wn-smart-import');
+        return;
+      }
       if (page === 'apps-method') {
         if (!window.ZY_METHOD_VAULT_ACCESS) return;
         if (typeof window.zyCloseSidebar === 'function') window.zyCloseSidebar();

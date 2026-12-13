@@ -18194,8 +18194,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   const curMonthEarnedUsd = round4(Number(curCycleBucket?.earned_usd || 0));
   const curMonthEarnedPkr = round2(Number(curCycleBucket?.earned_pkr || 0));
   const prevCycleInfo = mcNow.previous_cycle || null;
-  const prevMonthPendingUsd = monthlyAvailableUsd;
-  const prevMonthPendingPkr = monthlyAvailablePkr;
+  const prevMonthPendingUsd = Math.max(0, round4(monthlyEarnedUsd - curMonthEarnedUsd - monthlyPaidUsd - monthlyPendingUsd));
+  const prevMonthPendingPkr = Math.max(0, round2(monthlyEarnedPkr - curMonthEarnedPkr - monthlyPaidPkr - monthlyPendingPkr));
   const wnWithdrawOpen = mcNow.auto_advance === false
     ? Boolean(mcNow.withdraw_window_open ?? true)
     : Boolean(mcNow.withdraw_window_open);

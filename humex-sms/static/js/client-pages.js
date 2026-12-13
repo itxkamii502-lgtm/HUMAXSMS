@@ -2678,7 +2678,7 @@ async function pgClientWnDashboard() {
       summary.latest_ranges = summary.latest_ranges.map(r => ({
         name: r.range_name || r.name || '—',
         prefix: r.prefix || '—',
-        rateFormatted: `Rs. ${zyFmtMoney(Number(r.client_rate_pkr ?? r.rate_pkr ?? 0), 4)} PKR`
+        rateFormatted: r.rateFormatted || `Rs. ${zyFmtMoney(Number(r.client_rate_pkr ?? r.rate_pkr ?? r.rate ?? 2), 2)} PKR`
       }));
     }
     const mw = summary?.monthly_wallet || {};
@@ -2691,15 +2691,7 @@ async function pgClientWnDashboard() {
         paymentsPage: 'wn-payments',
         paymentsBtnLabel: 'Payments',
         onWithdraw: () => window.zyClientRequestPayoutModal(availPkr, 1, 'monthly'),
-        chartId: 'zy-client-wn-7d-chart',
-        shortcuts: [
-          { label: 'My Numbers', sub: `${Number(summary?.wn_numbers_count || 0).toLocaleString()} Active`, page: 'wn-numbers', icon: 'fa-sim-card' },
-          { label: 'Ranges Add', sub: `${Number(summary?.wn_ranges_count || 0).toLocaleString()} Ranges`, page: 'wn-ranges', icon: 'fa-table-list' },
-          { label: 'Show Report', sub: 'Excel Daily Stats', page: 'wn-cdr', icon: 'fa-chart-column' },
-          { label: 'Live Chat', sub: 'Shared Support Feed', page: 'live-chat', icon: 'fa-comments' },
-          { label: 'Payments', sub: `Rs. ${zyFmtMoney(availPkr, 2)} Ready`, page: 'wn-payments', icon: 'fa-wallet' },
-          { label: 'Credit Notes', sub: 'Monthly {W} Vouchers', page: 'wn-credit-notes', icon: 'fa-receipt' }
-        ]
+        chartId: 'zy-client-wn-7d-chart'
       });
     }
   } catch (err) {

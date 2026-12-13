@@ -8729,6 +8729,7 @@ async function pgAgentWnDashboard() {
     const mc = sumRes.monthly_cycle || {};
     const availUsd = Number(mw.available_usd || 0);
     const curMonthEarnedUsd = Number(sumRes.current_month_earned_usd ?? mw.current_month_earned_usd ?? 0);
+    const prevMonthPendingUsd = Number(sumRes.prev_month_pending_usd ?? mw.prev_month_pending_usd ?? availUsd);
     if (typeof window.zyRenderWhitenoiseDashboard === 'function') {
       window.zyRenderWhitenoiseDashboard({
         containerId: 'page-content',
@@ -8744,7 +8745,7 @@ async function pgAgentWnDashboard() {
         snapshotRows: [
           { label: 'My Numbers', value: Number(numCount).toLocaleString(), icon: 'fa-mobile-screen', page: 'wn-numbers' },
           { label: `${sumRes.current_month_label || 'Current Month'} Earned`, value: `$${zyFmtMoney(curMonthEarnedUsd, 4)}`, icon: 'fa-calendar-days', page: 'wn-payments' },
-          { label: `${sumRes.prev_month_label || 'Previous Month'} Ready`, value: `$${zyFmtMoney(availUsd, 4)}`, icon: 'fa-wallet', page: 'wn-payments' },
+          { label: `${sumRes.prev_month_label || 'Previous Month'} Pending`, value: `$${zyFmtMoney(prevMonthPendingUsd, 4)}`, icon: 'fa-wallet', page: 'wn-payments' },
           { label: 'Active Ranges', value: Number(rawRanges.length || sumRes.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' }
         ]
       });

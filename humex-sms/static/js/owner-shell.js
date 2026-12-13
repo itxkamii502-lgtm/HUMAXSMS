@@ -99,7 +99,7 @@ const ZY_ADMIN_WN_MENU = [
       ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
   ] },
   { t: null, c: '#2563eb', items: [
-      ['Switch to Main Panel (HUMAX SMS)', 'ws-switch-main', 'fa-arrow-left'],
+      ['HUMAX Panel', 'ws-switch-main', 'fa-arrow-left'],
   ] }
 ];
 

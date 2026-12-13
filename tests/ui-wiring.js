@@ -2220,7 +2220,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     sharedRouterJs.includes("'wn-numbers': 'WhitenoiseNumbers'")
   );
   const wnDashStart = sharedKitJs.indexOf('window.zyRenderWhitenoiseDashboard');
-  const wnDashSlice = sharedKitJs.slice(wnDashStart, sharedKitJs.indexOf('};', wnDashStart + 6000) + 2);
+  const wnDashSlice = sharedKitJs.slice(wnDashStart, sharedKitJs.indexOf('};', wnDashStart + 5000) + 2);
   assertCheck('Workspace 30c: shared-ui-kit.js zyRenderWhitenoiseDashboard displays strictly Yesterday, Last 7 Days, 30 Days & Yearly SMS (NO Today SMS)',
     wnDashSlice.includes('Yesterday SMS') &&
     wnDashSlice.includes('Last 7 Days SMS') &&
@@ -2228,7 +2228,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     wnDashSlice.includes('Yearly SMS') &&
     !wnDashSlice.includes('Today SMS')
   );
-  assertCheck('Workspace 30d: Owner, Agent, and Client wire My Profile -> Whitenoise switch, Switch to Main Panel, and Live Chat preservation',
+  assertCheck('Workspace 30d: Owner, Agent, and Client wire My Profile -> Whitenoise switch, HUMAX Panel return, and Live Chat FAB preservation',
     speedAdminJs.includes('ZY_ADMIN_WN_MENU') &&
     speedAdminJs.includes("'ws-switch-main'") &&
     speedAgentJs.includes('ZY_AGENT_WN_MENU') &&
@@ -2244,22 +2244,29 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
   const agentWnMenuSlice = speedAgentJs.slice(speedAgentJs.indexOf('const ZY_AGENT_WN_MENU = ['), speedAgentJs.indexOf('const ZY_LABELS = {'));
   const clientMainMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_MENU = ['), speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['));
   const clientWnMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['), speedClientJs.indexOf('const ZY_LABELS = {'));
-  assertCheck('Workspace 30e: Whitenoise sits below My Profile, WN menus strip duplicates/WN-prefixes, Agent uses folders, Client is flat, and Switch to Main Panel sits at bottom',
+  assertCheck('Workspace 30e: Whitenoise sits below My Profile, Client/Agent WN menus hide Live Chat & Credit Notes (FAB kept), Agent uses folders, Client has 5 core pages + HUMAX Panel',
     ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'wn-workspace-enter'") &&
     agentMainMenuSlice.indexOf('"MY PROFILE"') < agentMainMenuSlice.indexOf("'wn-workspace-enter'") &&
     clientMainMenuSlice.indexOf("label: 'My Profile'") < clientMainMenuSlice.indexOf("page: 'wn-workspace-enter'") &&
     !ownerWnMenuSlice.includes('MY PROFILE') && !ownerWnMenuSlice.includes("'WN ") &&
     !agentWnMenuSlice.includes('MY PROFILE') && !agentWnMenuSlice.includes("'client-rate-set'") && !agentWnMenuSlice.includes("'WN ") &&
+    !agentWnMenuSlice.includes("'live-chat'") && !agentWnMenuSlice.includes("'wn-credit-notes'") &&
     agentWnMenuSlice.includes('"RANGES"') && agentWnMenuSlice.includes('"CDR 2"') && agentWnMenuSlice.includes('"CLIENT USERS"') && agentWnMenuSlice.includes('"PAYMENTS"') &&
     !clientWnMenuSlice.includes('children:') && !clientWnMenuSlice.includes('My Profile') && !clientWnMenuSlice.includes("'WN ") &&
+    !clientWnMenuSlice.includes("'live-chat'") && !clientWnMenuSlice.includes("'wn-credit-notes'") &&
+    clientWnMenuSlice.includes("'wn-dashboard'") && clientWnMenuSlice.includes("'wn-ranges'") && clientWnMenuSlice.includes("'wn-numbers'") && clientWnMenuSlice.includes("'wn-cdr'") && clientWnMenuSlice.includes("'wn-payments'") &&
+    ownerWnMenuSlice.includes("'HUMAX Panel'") && agentWnMenuSlice.includes("'HUMAX Panel'") && clientWnMenuSlice.includes("'HUMAX Panel'") &&
     ownerWnMenuSlice.indexOf("'ws-switch-main'") > ownerWnMenuSlice.indexOf("'wn-dashboard'") &&
     agentWnMenuSlice.indexOf("'ws-switch-main'") > agentWnMenuSlice.indexOf("'wn-dashboard'") &&
     clientWnMenuSlice.indexOf("'ws-switch-main'") > clientWnMenuSlice.indexOf("'wn-dashboard'")
   );
-  assertCheck('Workspace 30f: Dashboard hero shows earnings + Withdraw CTA (no top switch button), Return Requests first, Request-only WN, and equal icon-only footer tools',
-    wnDashSlice.includes('1st–End Calendar Month') &&
-    wnDashSlice.includes('Withdraw 5th–8th · Paid on 8th') &&
-    wnDashSlice.includes('zy-wn-hero-earn') &&
+  assertCheck('Workspace 30f: WN Dashboard removes top hero-earn/1st-End banner & Quick Operations, features big Monthly Payment + Pending rollover, Return Requests first, Request-only WN, and equal icon-only footer tools',
+    wnDashSlice.includes('zy-wn-cycle-month') &&
+    wnDashSlice.includes('zy-wn-cycle-rollover') &&
+    wnDashSlice.includes('Pending') &&
+    !wnDashSlice.includes('zy-wn-hero-earn') &&
+    !wnDashSlice.includes('Quick Operations') &&
+    !wnDashSlice.includes('1st–End Calendar Month') &&
     !wnDashSlice.includes('ws-switch-main') &&
     agentPagesJsSrc.includes("_zyAgtReqActiveTab = 'returns'") &&
     clientPagesJsSrc.includes('const rowSelfAlloc = isWn') &&

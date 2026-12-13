@@ -57,9 +57,6 @@ const ZY_AGENT_WN_MENU = [
   { t: null, c: '#0d9488', items: [
       ['Dashboard', 'wn-dashboard', 'fa-tower-cell'],
   ] },
-  { t: null, c: '#10b981', items: [
-      ['Live Chat', 'live-chat', 'fa-comments'],
-  ] },
   { t: "RANGES", i: 'fa-sim-card', c: '#0d9488', items: [
       ['My Numbers', 'wn-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'wn-ranges', 'fa-table-list'],
@@ -76,10 +73,9 @@ const ZY_AGENT_WN_MENU = [
   ] },
   { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
       ['My Payments', 'wn-payments', 'fa-hand-holding-dollar'],
-      ['Credit Notes', 'wn-credit-notes', 'fa-receipt'],
   ] },
   { t: null, c: '#2563eb', items: [
-      ['Switch to Main Panel (HUMAX SMS)', 'ws-switch-main', 'fa-arrow-left', true],
+      ['HUMAX Panel', 'ws-switch-main', 'fa-arrow-left', true],
   ] }
 ];
 
@@ -129,7 +125,7 @@ const ZY_LABELS = {
   'wn-client-tracker': 'Client Tracking',
   'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',
-  'ws-switch-main': 'Switch to Main Panel (HUMAX SMS)'
+  'ws-switch-main': 'HUMAX Panel'
 };
 window.ZY_LABELS = ZY_LABELS;
 

@@ -353,11 +353,16 @@ function ymdOffset(daysOffset) {
       numbersRoute: 'wn-numbers',
       paymentsRoute: 'wn-payments'
     });
-    check('zyRenderWhitenoiseDashboard renders Yesterday, Last 7 Days, 30 Days & Yearly SMS with ZERO "Today SMS"',
+    check('zyRenderWhitenoiseDashboard renders Yesterday, Last 7 Days, 30 Days & Yearly SMS with ZERO "Today SMS", big Monthly card, rollover Pending, and no Quick Operations or hero-earn',
       hostEl.innerHTML.includes('Yesterday SMS') &&
       hostEl.innerHTML.includes('Last 7 Days SMS') &&
       hostEl.innerHTML.includes('30 Days SMS') &&
       hostEl.innerHTML.includes('Yearly SMS') &&
+      hostEl.innerHTML.includes('zy-wn-cycle-month') &&
+      hostEl.innerHTML.includes('zy-wn-cycle-rollover') &&
+      hostEl.innerHTML.includes('Pending') &&
+      !hostEl.innerHTML.includes('Quick Operations') &&
+      !hostEl.innerHTML.includes('zy-wn-hero-earn') &&
       !hostEl.innerHTML.includes('Today SMS')
     );
 

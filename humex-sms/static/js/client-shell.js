@@ -133,10 +133,8 @@ const ZY_CLIENT_WN_MENU = [
   { label: 'Ranges Add', page: 'wn-ranges', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
   { label: 'My Numbers', page: 'wn-numbers', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)' },
   { label: 'Show Report', page: 'wn-cdr', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
-  { label: 'Live Chat', page: 'live-chat', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
   { label: 'Payments', page: 'wn-payments', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)' },
-  { label: 'Credit Notes', page: 'wn-credit-notes', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)' },
-  { label: 'Switch to Main Panel (HUMAX SMS)', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true }
+  { label: 'HUMAX Panel', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true }
 ];
 
 const ZY_LABELS = {
@@ -168,7 +166,7 @@ const ZY_LABELS = {
   'wn-payments': 'Payments',
   'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',
-  'ws-switch-main': 'Switch to Main Panel (HUMAX SMS)'
+  'ws-switch-main': 'HUMAX Panel'
 };
 window.ZY_LABELS = ZY_LABELS;
 

@@ -1,0 +1,18 @@
+{
+  "site_name": "HUMAX SMS",
+  "tagline": "Wholesale SMS Termination Gateway",
+  "footer_text": "© 2026 HUMAX SMS. All rights reserved.",
+  "default_currency": "USD",
+  "timezone": "Asia/Karachi",
+  "payterms": [
+    "Weekly",
+    "Monthly"
+  ],
+  "default_theme_key": "cobalt_emerald",
+  "theme_mode": "light",
+  "font_family": "jakarta",
+  "logo_url": "/static/img/humex-sms-logo.png",
+  "two_fa_enabled": true,
+  "max_sessions": 3,
+  "session_timeout": 60
+}

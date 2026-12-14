@@ -547,12 +547,15 @@ function bootLoginAuthChecks() {
       try { sessionStorage.removeItem(k); } catch (_) {}
       try { localStorage.removeItem(k); } catch (_) {}
     });
-    if (window.location.pathname !== '/ints/login' || window.location.search || window.location.hash) {
+    if (window.location.pathname !== '/ints/login' || window.location.hash || (_wasExplicitLogout && window.location.search)) {
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '', '/ints/login');
       }
     }
   } catch (_) {}
+  if (_wasExplicitLogout && window.HumexAuth && typeof window.HumexAuth.clearClientStorageOnly === 'function') {
+    window.HumexAuth.clearClientStorageOnly();
+  }
   redirectIfAlreadyAuthenticated();
 }
 if (document.readyState === 'loading') {
@@ -560,17 +563,6 @@ if (document.readyState === 'loading') {
 } else {
   bootLoginAuthChecks();
 }
-window.addEventListener('pageshow', (e) => {
-  try {
-    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(function (k) {
-      try { sessionStorage.removeItem(k); } catch (_) {}
-      try { localStorage.removeItem(k); } catch (_) {}
-    });
-  } catch (_) {}
-  if (!_wasExplicitLogout || (e && e.persisted)) {
-    redirectIfAlreadyAuthenticated();
-  }
-});
 
 const loginForm = document.getElementById('loginForm');
 const username = document.getElementById('username');
@@ -578,6 +570,25 @@ const password = document.getElementById('password');
 const errorMsg = document.getElementById('errorMsg');
 const submitBtn = document.getElementById('submitBtn');
 const defaultBtnHtml = '<span>LOGIN</span>';
+
+window.addEventListener('pageshow', (e) => {
+  try {
+    ['admin_current_page', 'agent_current_page', 'client_current_page'].forEach(function (k) {
+      try { sessionStorage.removeItem(k); } catch (_) {}
+      try { localStorage.removeItem(k); } catch (_) {}
+    });
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = defaultBtnHtml;
+    }
+    if (typeof hideError === 'function') hideError();
+  } catch (_) {}
+  if (!_wasExplicitLogout && (!e || !e.persisted)) {
+    redirectIfAlreadyAuthenticated();
+  } else if (!_wasExplicitLogout && e && e.persisted) {
+    redirectIfAlreadyAuthenticated();
+  }
+});
 
 function showError(msg) {
   errorMsg.textContent = msg;

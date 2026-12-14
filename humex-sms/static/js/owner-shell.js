@@ -106,7 +106,6 @@ const ZY_ADMIN_WN_MENU = [
   ] }
 ];
 
-
 /* ── chart fallback: the admin pages use Chart.js from a CDN; if that is blocked
       we draw a simple line/bar chart ourselves so no page can crash ────────── */
 if (typeof window.Chart === 'undefined') {
@@ -156,138 +155,6 @@ if (typeof window.Chart === 'undefined') {
   window.Chart.register = function () {};
 }
 
-function zyRenderOwnerMenuHtml(menuDef) {
-  return (menuDef || []).map((g, gi) => {
-    if (!g.t) {
-      return g.items.map(([label, page, icon]) => {
-        const isSwitchMain = page === 'ws-switch-main';
-        const isWnEnter = page === 'wn-workspace-enter';
-        const href = (isSwitchMain || isWnEnter)
-          ? `/ints/owner/${isSwitchMain ? 'dashboard' : 'wn-dashboard'}`
-          : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
-        const extraCls = isSwitchMain ? ' zy-ws-return-btn' : '';
-        return `<a class="zy-snav nav-item${extraCls}" id="nav-${page}" data-page="${page}" href="${href}"
-                     onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
-           <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}"></i></span><span class="zy-snav-txt">${label}</span>
-           <i class="fas fa-chevron-right zy-caret zy-caret-sm"></i></a>`;
-      }).join('');
-    }
-    const subItems = g.items.map(([label, page, icon]) => {
-      const isWnEnter = page === 'wn-workspace-enter';
-      const href = isWnEnter
-        ? '/ints/owner/wn-dashboard'
-        : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
-      return `<a class="zy-ssub-item" id="nav-${page}" data-page="${page}" href="${href}"
-            onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
-         <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>
-       </a>`;
-    }).join('');
-    return `<div class="zy-snav" id="grp-adm-${gi}" role="button" tabindex="0" aria-expanded="false" aria-controls="sb-${gi}"
-                 onclick="zyToggleGroup('sb-${gi}', this)"
-                 onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();zyToggleGroup('sb-${gi}', this);}">
-              <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${g.i || 'fa-layer-group'}"></i></span><span class="zy-snav-txt">${g.t}</span>
-              <i class="fas fa-chevron-down zy-caret"></i></div>
-            <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
-  }).join('');
-}
-
-window.zyRebuildSidebarMenu = function (ws) {
-  const activeWs = (ws === 'whitenoise' || ws === 'main')
-    ? ws
-    : (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
-  const isWn = activeWs === 'whitenoise';
-  const side = document.getElementById('zy-sidenav');
-  if (!side) return;
-  side.classList.add('zy-sidenav-owner');
-  side.classList.toggle('zy-ws-sidebar-wn', isWn);
-  side.innerHTML = zyRenderOwnerMenuHtml(isWn ? ZY_ADMIN_WN_MENU : ZY_ADMIN_MENU);
-  const roleEl = document.getElementById('brand-role');
-  if (roleEl) roleEl.textContent = isWn ? 'Owner · Whitenoise' : 'Owner Panel';
-  if (typeof window.zySyncNavHrefs === 'function') window.zySyncNavHrefs(side);
-  const curPage = String((document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('admin_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
-  if (typeof window.zySyncAccordionActive === 'function') {
-    window.zySyncAccordionActive(OWNER_ROUTE_PARENT[curPage] || curPage);
-  }
-  if (window.HumexI18n && typeof window.HumexI18n.applyTranslations === 'function') {
-    try { window.HumexI18n.applyTranslations(); } catch (_) {}
-  }
-};
-
-window.zyOnWorkspaceChange = function (ws) {
-  window.zyRebuildSidebarMenu(ws);
-};
-
-/* ── build the shell from the menu model ───────────────────── */
-(function zyBuildAdminShell() {
-  const logo = document.getElementById('zy-logo');
-  if (logo) {
-    const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
-    const logoUrl = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.logo_url) || '/static/img/humex-sms-logo.png';
-    logo.innerHTML = `<span class="zy-panel-badge"><img class="zy-badge-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none';"> <span class="zy-badge-name">${siteName}</span></span>`;
-    logo.onclick = null;
-    logo.style.cursor = 'default';
-  }
-
-  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.get === 'function'
-    ? window.ZyWorkspace.get()
-    : 'main';
-  window.zyRebuildSidebarMenu(initWs);
-
-  const foot = document.querySelector('.zy-side-foot');
-  if (foot) {
-    foot.innerHTML = `<button type="button" class="zy-side-logout" onclick="doLogout()" aria-label="Logout"><i class="fas fa-arrow-right-from-bracket"></i><span>Logout</span></button>`;
-  }
-
-  function tick() {
-    const el = document.getElementById('zy-clock'); if (!el) return;
-    if (typeof window.zyFormatUtc === 'function') {
-      el.textContent = window.zyFormatUtc(new Date());
-    } else {
-      const d = new Date(), p = n => String(n).padStart(2, '0');
-      el.textContent = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-    }
-  }
-  tick();
-  if (window._zyOwnerClockTimer) clearInterval(window._zyOwnerClockTimer);
-  window._zyOwnerClockTimer = setInterval(tick, 1000);
-
-  let u = 'Owner';
-  try {
-    const au = JSON.parse(sessionStorage.getItem('admin_user')) || {};
-    if (au.username) u = au.username;
-  } catch (e) {}
-  const sideUserEl = document.getElementById('panel-username-side');
-  if (sideUserEl) sideUserEl.textContent = u;
-  const roleEl = document.getElementById('brand-role');
-  if (roleEl) roleEl.textContent = initWs === 'whitenoise' ? 'Owner · Whitenoise' : 'Owner Panel';
-
-  if (typeof apiFetch === 'function') {
-    apiFetch('/api/auth/me', { silent: true })
-      .then(me => {
-        if (me && me.username) {
-          if (sideUserEl) sideUserEl.textContent = me.username;
-          const topEl = document.getElementById('topbar-user');
-          if (topEl) topEl.textContent = me.username;
-          try {
-            const au = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
-            if (au.username !== me.username) {
-              au.username = me.username;
-              sessionStorage.setItem('admin_user', JSON.stringify(au));
-              if (window.HumexAuth && typeof window.HumexAuth.setSession === 'function') {
-                window.HumexAuth.setSession({ ...au, id: me.id || au.id || 1, username: me.username, role: me.role || au.role || 'Owner' });
-              }
-            }
-          } catch (_) {}
-        }
-        if (me && window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
-          window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
-        }
-      })
-      .catch(() => {});
-  }
-})();
-
-/* breadcrumb + close the sidebar drawer after navigating */
 const OWNER_ROUTE_PARENT = {
   'revoke-numbers': 'blocked-numbers',
   'sms-rate-card': 'sms-ranges',
@@ -387,6 +254,140 @@ ZY_ADMIN_MENU.forEach(g => g.items.forEach(([label, page]) => { ZY_ADMIN_LABELS[
 ZY_ADMIN_WN_MENU.forEach(g => g.items.forEach(([label, page]) => { ZY_ADMIN_LABELS[page] = label; }));
 window.ZY_ADMIN_LABELS = ZY_ADMIN_LABELS;
 
+function zyRenderOwnerMenuHtml(menuDef) {
+  return (menuDef || []).map((g, gi) => {
+    if (!g.t) {
+      return g.items.map(([label, page, icon]) => {
+        const isSwitchMain = page === 'ws-switch-main';
+        const isWnEnter = page === 'wn-workspace-enter';
+        const href = (isSwitchMain || isWnEnter)
+          ? `/ints/owner/${isSwitchMain ? 'SMSDashboard' : 'WhitenoiseDashboard'}`
+          : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
+        const extraCls = isSwitchMain ? ' zy-ws-return-btn' : '';
+        return `<a class="zy-snav nav-item${extraCls}" id="nav-${page}" data-page="${page}" href="${href}"
+                     onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
+           <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${icon}"></i></span><span class="zy-snav-txt">${label}</span>
+           <i class="fas fa-chevron-right zy-caret zy-caret-sm"></i></a>`;
+      }).join('');
+    }
+    const subItems = g.items.map(([label, page, icon]) => {
+      const isWnEnter = page === 'wn-workspace-enter';
+      const href = isWnEnter
+        ? '/ints/owner/WhitenoiseDashboard'
+        : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/owner/${page}`);
+      return `<a class="zy-ssub-item" id="nav-${page}" data-page="${page}" href="${href}"
+            onclick="return window.zyNavClick ? window.zyNavClick(event, '${page}') : (event.preventDefault(), loadPage('${page}'), false)">
+         <i class="fas ${icon || 'fa-circle-dot'} zy-sub-ic" aria-hidden="true"></i><span class="zy-sub-txt">${label}</span>
+       </a>`;
+    }).join('');
+    return `<div class="zy-snav" id="grp-adm-${gi}" role="button" tabindex="0" aria-expanded="false" aria-controls="sb-${gi}"
+                 onclick="zyToggleGroup('sb-${gi}', this)"
+                 onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();zyToggleGroup('sb-${gi}', this);}">
+              <span class="zy-ic" style="--ic-accent:${g.c};"><i class="fas ${g.i || 'fa-layer-group'}"></i></span><span class="zy-snav-txt">${g.t}</span>
+              <i class="fas fa-chevron-down zy-caret"></i></div>
+            <div class="zy-ssub" id="sb-${gi}" style="--ic-accent:${g.c};" role="region">${subItems}</div>`;
+  }).join('');
+}
+
+window.zyRebuildSidebarMenu = function (ws) {
+  const activeWs = (ws === 'whitenoise' || ws === 'main')
+    ? ws
+    : (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
+  const isWn = activeWs === 'whitenoise';
+  const side = document.getElementById('zy-sidenav');
+  if (!side) return;
+  side.classList.add('zy-sidenav-owner');
+  side.classList.toggle('zy-ws-sidebar-wn', isWn);
+  side.innerHTML = zyRenderOwnerMenuHtml(isWn ? ZY_ADMIN_WN_MENU : ZY_ADMIN_MENU);
+  const roleEl = document.getElementById('brand-role');
+  if (roleEl) roleEl.textContent = isWn ? 'Owner · Whitenoise' : 'Owner Panel';
+  if (typeof window.zySyncNavHrefs === 'function') window.zySyncNavHrefs(side);
+  const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+  const curPage = String(urlPage || (document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('admin_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
+  if (typeof window.zySyncAccordionActive === 'function') {
+    const parentMap = (typeof OWNER_ROUTE_PARENT !== 'undefined' && OWNER_ROUTE_PARENT) || {};
+    window.zySyncAccordionActive(parentMap[curPage] || curPage);
+  }
+  if (window.HumexI18n && typeof window.HumexI18n.applyTranslations === 'function') {
+    try { window.HumexI18n.applyTranslations(); } catch (_) {}
+  }
+};
+
+window.zyOnWorkspaceChange = function (ws) {
+  window.zyRebuildSidebarMenu(ws);
+};
+
+/* ── build the shell from the menu model ───────────────────── */
+(function zyBuildAdminShell() {
+  const logo = document.getElementById('zy-logo');
+  if (logo) {
+    const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
+    const logoUrl = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.logo_url) || '/static/img/humex-sms-logo.png';
+    logo.innerHTML = `<span class="zy-panel-badge"><img class="zy-badge-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none';"> <span class="zy-badge-name">${siteName}</span></span>`;
+    logo.onclick = null;
+    logo.style.cursor = 'default';
+  }
+
+  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.get === 'function'
+    ? window.ZyWorkspace.get()
+    : 'main';
+  window.zyRebuildSidebarMenu(initWs);
+
+  const foot = document.querySelector('.zy-side-foot');
+  if (foot) {
+    foot.innerHTML = `<button type="button" class="zy-side-logout" onclick="doLogout()" aria-label="Logout"><i class="fas fa-arrow-right-from-bracket"></i><span>Logout</span></button>`;
+  }
+
+  function tick() {
+    const el = document.getElementById('zy-clock'); if (!el) return;
+    if (typeof window.zyFormatUtc === 'function') {
+      el.textContent = window.zyFormatUtc(new Date());
+    } else {
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      el.textContent = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+  }
+  tick();
+  if (window._zyOwnerClockTimer) clearInterval(window._zyOwnerClockTimer);
+  window._zyOwnerClockTimer = setInterval(tick, 1000);
+
+  let u = 'Owner';
+  try {
+    const au = JSON.parse(sessionStorage.getItem('admin_user')) || {};
+    if (au.username) u = au.username;
+  } catch (e) {}
+  const sideUserEl = document.getElementById('panel-username-side');
+  if (sideUserEl) sideUserEl.textContent = u;
+  const roleEl = document.getElementById('brand-role');
+  if (roleEl) roleEl.textContent = initWs === 'whitenoise' ? 'Owner · Whitenoise' : 'Owner Panel';
+
+  if (typeof apiFetch === 'function') {
+    apiFetch('/api/auth/me', { silent: true })
+      .then(me => {
+        if (me && me.username) {
+          if (sideUserEl) sideUserEl.textContent = me.username;
+          const topEl = document.getElementById('topbar-user');
+          if (topEl) topEl.textContent = me.username;
+          try {
+            const au = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
+            if (au.username !== me.username) {
+              au.username = me.username;
+              sessionStorage.setItem('admin_user', JSON.stringify(au));
+              if (window.HumexAuth && typeof window.HumexAuth.setSession === 'function') {
+                window.HumexAuth.setSession({ ...au, id: me.id || au.id || 1, username: me.username, role: me.role || au.role || 'Owner' });
+              }
+            }
+          } catch (_) {}
+        }
+        if (me && window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
+          window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
+        }
+      })
+      .catch(() => {});
+  }
+})();
+
+/* breadcrumb + close the sidebar drawer after navigating */
 if (typeof window.zySyncAccordionActive === 'function') {
   const _origSyncAcc = window.zySyncAccordionActive;
   window.zySyncAccordionActive = function (page) {
@@ -422,11 +423,12 @@ loadPage = function (page) {
   window.scrollTo({ top: 0 });
 };
 setTimeout(() => {
-  const initPage = sessionStorage.getItem('admin_current_page') || 'dashboard';
+  const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+  const initPage = urlPage || (document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('admin_current_page') || 'dashboard';
   if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(OWNER_ROUTE_PARENT[initPage] || initPage);
 }, 100);
 
-renderDashboard = async function () {
+window.renderDashboard = renderDashboard = async function () {
   if (typeof window !== 'undefined' && (window.__AUTH_BLOCKED__ || (window.HumexAuth && !window.HumexAuth.isLoggedIn()))) {
     return;
   }

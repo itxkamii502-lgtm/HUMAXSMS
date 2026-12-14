@@ -9,10 +9,11 @@
    ═══════════════════════════════════════════════════════════════ */
 
 /* the admin panel has no escaping helper of its own */
-const lpEsc = v => String(v ?? '').replace(/[<>&"]/g, ch =>
-  ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch]));
+const lpEsc = v => String(v ?? '').replace(/[<>&"']/g, ch =>
+  ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 let _lpSyncTimer = null;
+let _lpSyncBusy = false;
 
 const isLpCaptchaOrCookieError = err =>
   /recaptcha|hcaptcha|cloudflare|captcha|session cookie/i.test(String(err || ''));
@@ -51,7 +52,7 @@ function buildLoginPanelTableHtml(panelsList) {
        <button class="btn btn-outline btn-sm" onclick="openEditLoginPanelModal(${p.id})" title="Edit">
          <i class="fas fa-pen"></i>
        </button>
-       ${p.status === 'running' ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteLoginPanel(${p.id}, '${lpEsc(p.name || 'Login Panel')}')" title="Protected Remove (Owner Password Required)">
+       ${p.status === 'running' ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" data-name="${lpEsc(p.name || 'Login Panel')}" onclick="deleteLoginPanel(${Number(p.id)}, this.dataset.name || 'Login Panel')" title="Protected Remove (Owner Password Required)">
          <i class="fas fa-shield-halved"></i>
        </button>`}`
     ]) : []
@@ -61,8 +62,11 @@ function buildLoginPanelTableHtml(panelsList) {
 }
 
 async function renderLoginPanels() {
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   const c = document.getElementById('page-content');
-  c.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading…</p></div>`;
+  if (c && typeof window.zyShowSkeleton !== 'function') {
+    c.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading…</p></div>`;
+  }
 
   if (_lpSyncTimer) {
     clearInterval(_lpSyncTimer);
@@ -70,6 +74,7 @@ async function renderLoginPanels() {
   }
 
   const res = await apiFetch('/api/login-panels');
+  if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
   const data = Array.isArray(res) ? res : ((res && res.data) || []);
 
   function buildLoginPanelsHtml(panelsList) {
@@ -119,6 +124,8 @@ async function renderLoginPanels() {
       _lpSyncTimer = null;
       return;
     }
+    if (_lpSyncBusy) return;
+    _lpSyncBusy = true;
     try {
       const liveRes = await apiFetch('/api/login-panels', { silent: true });
       if (!liveRes) return;
@@ -133,7 +140,10 @@ async function renderLoginPanels() {
         `;
         card.innerHTML = buildLoginPanelTableHtml(liveData);
       }
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+      _lpSyncBusy = false;
+    }
   }, 5000);
   if (typeof activePollers !== 'undefined' && Array.isArray(activePollers)) {
     activePollers.push(_lpSyncTimer);
@@ -213,7 +223,8 @@ function openAddLoginPanelModal() {
 
 async function openEditLoginPanelModal(id, focusCookie = false) {
   const res = await apiFetch('/api/login-panels');
-  const p = ((res && res.data) || []).find(x => x.id === id);
+  const list = Array.isArray(res) ? res : ((res && res.data) || []);
+  const p = list.find(x => Number(x.id) === Number(id));
   if (!p) return;
   openModal('Edit Login Panel', `
     <form onsubmit="submitLoginPanel(event, ${id}, ${Boolean(p.has_password)}, ${Boolean(p.has_session_cookie)})">

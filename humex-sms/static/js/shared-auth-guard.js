@@ -205,22 +205,23 @@
     try { sessionStorage.clear(); } catch (e) {}
   }
 
+  let _clearingSession = false;
   // Clear session globally across this browser
-  function clearSession() {
+  async function clearSession() {
+    if (_clearingSession) return;
+    _clearingSession = true;
+    window.__AUTH_BLOCKED__ = true;
     clearClientStorageOnly();
     try { localStorage.setItem('auth_logout_timestamp', Date.now().toString()); } catch (e) {}
     try {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        keepalive: true
-      }).catch(function () {});
-    } catch (e) {}
-    try {
-      if (window.top && window.top !== window) {
-        window.top.location.replace('/ints/login?logout=1');
-        return;
-      }
+      await Promise.race([
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true
+        }).catch(function () {}),
+        new Promise(function (resolve) { setTimeout(resolve, 600); })
+      ]);
     } catch (e) {}
     window.location.replace('/ints/login?logout=1');
   }
@@ -321,13 +322,8 @@
     _pageshowGuardBound = true;
     window.addEventListener('pageshow', function (e) {
       if (!isLoggedIn() || (e && e.persisted && !isLoggedIn())) {
-        try {
-          if (window.top && window.top !== window) {
-            window.top.location.replace('/ints/login');
-            return;
-          }
-        } catch (_) {}
-        window.location.replace('/ints/login');
+        window.__AUTH_BLOCKED__ = true;
+        window.location.replace('/ints/login?logout=1');
       } else if (e && e.persisted) {
         verifySessionAlive();
       }
@@ -341,13 +337,7 @@
 
     if (!isLoggedIn()) {
       window.__AUTH_BLOCKED__ = true;
-      try {
-        if (window.top && window.top !== window) {
-          window.top.location.replace('/ints/login');
-          return false;
-        }
-      } catch (_) {}
-      window.location.replace('/ints/login');
+      window.location.replace('/ints/login?logout=1');
       return false;
     }
 

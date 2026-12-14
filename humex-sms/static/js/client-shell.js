@@ -293,7 +293,8 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
   if (sub) sub.textContent = (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise()) ? 'Whitenoise Workspace' : 'Client Panel';
 
   setTimeout(() => {
-    const initPage = sessionStorage.getItem('client_current_page') || 'dashboard';
+    const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+    const initPage = urlPage || (document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('client_current_page') || 'dashboard';
     if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(initPage);
   }, 100);
 })();

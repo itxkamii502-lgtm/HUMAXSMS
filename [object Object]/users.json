@@ -1,0 +1,15 @@
+[
+  {
+    "id": 1,
+    "username": "HUMAX#SMS",
+    "password": "$2b$10$GnQ8P3sBTFXpHLWekfojyuTdmmKo1JG2R2UYDkGAB6j0ypxtjAG3a",
+    "role": "Owner",
+    "email": "",
+    "balance": 0,
+    "status": "active",
+    "numbers": 0,
+    "created": "2026-12-14T08:11:00.242Z",
+    "notes": "System Owner",
+    "updated_at": "2026-12-14T08:11:00.242Z"
+  }
+]

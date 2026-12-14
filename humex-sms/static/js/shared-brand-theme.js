@@ -1951,7 +1951,7 @@
             if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
               window.HumexAuth.clearSession();
             } else {
-              window.location.replace('/ints/login');
+              window.location.replace('/ints/login?logout=1');
             }
           }
           return null;

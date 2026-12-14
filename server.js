@@ -9633,13 +9633,34 @@ function isRequestHttps(req) {
   if (req.secure) return true;
   const xfp = String((req.headers && req.headers['x-forwarded-proto']) || '').toLowerCase();
   if (xfp.includes('https')) return true;
-  const origin = String((req.headers && req.headers.origin) || '').toLowerCase();
-  if (origin.startsWith('https://')) return true;
-  const referer = String((req.headers && req.headers.referer) || '').toLowerCase();
-  if (referer.startsWith('https://')) return true;
+  const xfs = String((req.headers && req.headers['x-forwarded-ssl']) || '').trim().toLowerCase();
+  if (xfs === 'on' || xfs === 'true' || xfs === '1') return true;
   const xfh = String((req.headers && req.headers['x-forwarded-host']) || '').split(',')[0].trim().toLowerCase();
+  const host = String((req.headers && req.headers.host) || '').split(',')[0].trim().toLowerCase();
   if (xfh && (xfh.endsWith('.run.app') || xfh.endsWith('.googleusercontent.com'))) return true;
+  if (host && (host.endsWith('.run.app') || host.endsWith('.googleusercontent.com'))) return true;
   return false;
+}
+
+function buildClearSessionCookieHeaders(req) {
+  const names = [
+    { n: 'humex_session_token', httpOnly: true },
+    { n: 'humex_session_role', httpOnly: false },
+    { n: 'alpha_session_token', httpOnly: true },
+    { n: 'alpha_session_role', httpOnly: false },
+    { n: 'session_token', httpOnly: true }
+  ];
+  const isHttps = isRequestHttps(req);
+  const headers = [];
+  for (const { n, httpOnly } of names) {
+    const ho = httpOnly ? '; HttpOnly' : '';
+    headers.push(`${n}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0${ho}; SameSite=Lax`);
+    if (isHttps) {
+      headers.push(`${n}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0${ho}; SameSite=None; Secure`);
+      headers.push(`${n}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0${ho}; SameSite=None; Secure; Partitioned`);
+    }
+  }
+  return headers;
 }
 
 app.use((req, res, next) => {
@@ -10657,7 +10678,7 @@ function sendInjectedHtml(res, filePath, req = null) {
     }
 
     content = content.replace(
-      /((?:src|href)=["']\/static\/(?:js|css|img)\/[^"'?]+\.(?:js|css|png|jpe?g|webp|svg))(["'])/g,
+      /((?:src|href)=["']\/static\/(?:js|css|img)\/[^"'?]+\.(?:js|css|png|jpe?g|webp|svg))(?:\?[^"']*)?(["'])/g,
       `$1?v=${ASSET_BUILD_VER}$2`
     );
 
@@ -10974,18 +10995,20 @@ app.get('/ints/login', (req, res) => {
       activeSessions.delete(hashSessionToken(token));
       savePersistedSessions();
     }
-    const isHttps = isRequestHttps(req);
-    const sec = isHttps ? '; Secure; Partitioned' : '';
-    const sameSite = isHttps ? 'None' : 'Lax';
-    res.setHeader('Set-Cookie', [
-      `humex_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-      `humex_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-      `alpha_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-      `alpha_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-      `session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`
-    ]);
+    res.setHeader('Set-Cookie', buildClearSessionCookieHeaders(req));
   }
   sendInjectedHtml(res, path.join(STATIC_DIR, 'login.html'), req);
+});
+
+app.get('/logout', (req, res) => {
+  const token = getSessionToken(req);
+  if (token) {
+    activeSessions.delete(hashSessionToken(token));
+    savePersistedSessions();
+  }
+  res.setHeader('Set-Cookie', buildClearSessionCookieHeaders(req));
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.redirect('/ints/login?logout=1');
 });
 
 // Health check endpoints (public, 200 OK for dev server, PM2, Nginx & monitoring probes)
@@ -11052,8 +11075,11 @@ app.get('/ints/:role', (req, res) => {
   res.redirect('/ints/login');
 });
 
-app.get('/ints/:role/:page', (req, res) => {
+app.get(['/ints/:role/:page', '/ints/:role/*'], (req, res) => {
   const targetRole = (req.params.role || '').toLowerCase();
+  if (targetRole === 'login') {
+    return res.redirect('/ints/login');
+  }
   const user = getSessionUser(req);
   if (!user) {
     return res.redirect('/ints/login');
@@ -11069,7 +11095,7 @@ app.get('/ints/:role/:page', (req, res) => {
   if (PANELS[targetRole]) {
     return sendInjectedHtml(res, PANELS[targetRole], req);
   }
-  res.redirect('/ints/login');
+  res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
 });
 
 function isUsernameTaken(newUsername, excludeId = null, currentTable = null) {
@@ -12164,16 +12190,8 @@ function handleSessionLogout(req, res) {
     activeSessions.delete(hashed);
     savePersistedSessions();
   }
-  const isHttps = isRequestHttps(req);
-  const sec = isHttps ? '; Secure; Partitioned' : '';
-  const sameSite = isHttps ? 'None' : 'Lax';
-  res.setHeader('Set-Cookie', [
-    `humex_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-    `humex_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-    `alpha_session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`,
-    `alpha_session_role=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=${sameSite}${sec}`,
-    `session_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${sameSite}${sec}`
-  ]);
+  res.setHeader('Set-Cookie', buildClearSessionCookieHeaders(req));
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.json({ success: true, message: 'Logged out successfully' });
 }
 
@@ -26229,7 +26247,81 @@ app.delete('/api/announcements', requireApiRole(['owner', 'admin']), (req, res) 
 });
 
 registerPaginatedCrud('firewall/events', 'firewall_events');
-registerPaginatedCrud('rate-limits', 'rate_limits');
+
+const DEFAULT_RATE_LIMIT_POLICIES = {
+  api_requests: { label: 'API Requests', description: 'General API protection per IP', enabled: true, limit: 300, window: 60 },
+  login_attempts: { label: 'Login Attempts', description: 'Auth brute-force lockouts per IP & account', enabled: true, limit: 15, window: 900 },
+  otp_requests: { label: 'OTP & SMS Pull', description: 'Live OTP and webhook polling limit', enabled: true, limit: 120, window: 60 },
+  registration: { label: 'Registration Requests', description: 'Public registration & username lookup limit', enabled: true, limit: 20, window: 300 }
+};
+
+function readRateLimitPolicies() {
+  const raw = readDb('rate_limits');
+  const stored = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const merged = {};
+  for (const [key, def] of Object.entries(DEFAULT_RATE_LIMIT_POLICIES)) {
+    const cur = (stored[key] && typeof stored[key] === 'object') ? stored[key] : {};
+    merged[key] = {
+      label: def.label,
+      description: def.description,
+      enabled: typeof cur.enabled === 'boolean' ? cur.enabled : def.enabled,
+      limit: Math.max(1, Math.min(100000, Number(cur.limit) || def.limit)),
+      window: Math.max(1, Math.min(86400, Number(cur.window) || def.window))
+    };
+  }
+  return merged;
+}
+
+app.get('/api/rate-limits', requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {
+  res.json(readRateLimitPolicies());
+});
+
+app.put(['/api/rate-limits', '/api/rate-limits/save'], requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {
+  try {
+    const incoming = (req.body && typeof req.body.policies === 'object' && !Array.isArray(req.body.policies))
+      ? req.body.policies
+      : ((req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {});
+    const current = readRateLimitPolicies();
+    const updated = {};
+    for (const [key, def] of Object.entries(DEFAULT_RATE_LIMIT_POLICIES)) {
+      const src = (incoming[key] && typeof incoming[key] === 'object') ? incoming[key] : current[key];
+      updated[key] = {
+        label: def.label,
+        description: def.description,
+        enabled: src && typeof src.enabled === 'boolean' ? src.enabled : current[key].enabled,
+        limit: Math.max(1, Math.min(100000, Number(src?.limit) || current[key].limit)),
+        window: Math.max(1, Math.min(86400, Number(src?.window) || current[key].window))
+      };
+    }
+    writeDb('rate_limits', updated);
+    logAudit(req.sessionUser?.username || 'Owner', 'Rate Limits Updated', 'Updated rate limit policies', 'Security');
+    res.json({ success: true, policies: updated });
+  } catch (err) {
+    console.error('PUT /api/rate-limits error:', err);
+    res.status(500).json({ success: false, error: 'Failed to save rate limits' });
+  }
+});
+app.post('/api/rate-limits', requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {
+  req.method = 'PUT';
+  const incoming = (req.body && typeof req.body.policies === 'object' && !Array.isArray(req.body.policies))
+    ? req.body.policies
+    : ((req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {});
+  const current = readRateLimitPolicies();
+  const updated = {};
+  for (const [key, def] of Object.entries(DEFAULT_RATE_LIMIT_POLICIES)) {
+    const src = (incoming[key] && typeof incoming[key] === 'object') ? incoming[key] : current[key];
+    updated[key] = {
+      label: def.label,
+      description: def.description,
+      enabled: src && typeof src.enabled === 'boolean' ? src.enabled : current[key].enabled,
+      limit: Math.max(1, Math.min(100000, Number(src?.limit) || current[key].limit)),
+      window: Math.max(1, Math.min(86400, Number(src?.window) || current[key].window))
+    };
+  }
+  writeDb('rate_limits', updated);
+  logAudit(req.sessionUser?.username || 'Owner', 'Rate Limits Updated', 'Updated rate limit policies', 'Security');
+  res.json({ success: true, policies: updated });
+});
 
 // ── Payout Proof Image Upload, Authenticated Proof View & Live Unseen Receipts ──
 const PAYOUT_PROOFS_DIR = path.join(DATA_DIR, 'payout_proofs');
@@ -33359,6 +33451,77 @@ app.get('/api/backup/export', requireAuth, requireApiRole(['owner', 'admin']), (
   }
 });
 
+app.post('/api/backup/create', requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {
+  try {
+    const settings = readDb('settings') || {};
+    const siteName = (settings.site_name || 'HUMAX SMS').trim();
+    const safePrefix = siteName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'humax_sms';
+    const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `${safePrefix}_manual_${dateStr}.zip`;
+    if (!fs.existsSync(BACKUP_DIR)) {
+      fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    }
+
+    const zip = new AdmZip();
+    const backedUpFiles = [];
+    if (fs.existsSync(DATA_DIR)) {
+      const files = fs.readdirSync(DATA_DIR).filter(f =>
+        f.endsWith('.json') && !f.includes('.tmp.') && f !== 'sessions.json'
+      );
+      for (const f of files) {
+        const fullPath = path.join(DATA_DIR, f);
+        try {
+          zip.addFile(`data/${f}`, fs.readFileSync(fullPath));
+          backedUpFiles.push(f);
+        } catch (readErr) {
+          console.warn(`Could not read ${f} for manual backup:`, readErr.message);
+        }
+      }
+    }
+    const createdAt = new Date().toISOString();
+    zip.addFile('manifest.json', Buffer.from(JSON.stringify({
+      app: siteName,
+      created_at: createdAt,
+      type: 'manual_vps_health',
+      excluded_sensitive: ['sessions.json'],
+      files: backedUpFiles
+    }, null, 2), 'utf8'));
+
+    const outPath = path.resolve(BACKUP_DIR, path.basename(filename));
+    if (!outPath.startsWith(path.resolve(BACKUP_DIR) + path.sep)) {
+      return res.status(400).json({ success: false, error: 'Invalid backup path' });
+    }
+    const zipBuffer = zip.toBuffer();
+    fs.writeFileSync(outPath, zipBuffer);
+
+    try {
+      const manualZips = fs.readdirSync(BACKUP_DIR)
+        .filter(n => n.endsWith('.zip') && n.includes('_manual_'))
+        .sort()
+        .reverse()
+        .slice(10);
+      for (const oldZip of manualZips) {
+        try { fs.rmSync(path.join(BACKUP_DIR, oldZip), { force: true }); } catch (_) {}
+      }
+    } catch (_) {}
+
+    try {
+      logAudit(req.sessionUser?.username || 'Owner', 'Manual Backup Created', `Saved manual backup ${filename} (${zipBuffer.length} bytes)`, 'System');
+    } catch (_) {}
+
+    return res.json({
+      success: true,
+      filename,
+      size_bytes: zipBuffer.length,
+      file_count: backedUpFiles.length,
+      created_at: createdAt
+    });
+  } catch (err) {
+    console.error('Error in /api/backup/create:', err);
+    return res.status(500).json({ success: false, error: 'Failed to create backup: ' + err.message });
+  }
+});
+
 // ── Direct Project Codebase Zip Download ───────────────────────
 app.get(['/api/download-project-zip', '/download-project', '/api/project/download-zip'], requireAuth, requireApiRole(['owner', 'admin']), (req, res) => {
   try {
@@ -38949,10 +39112,15 @@ app.all(['/api/*', '/crapi/*'], (req, res) => {
   res.status(404).json({ error: 'Endpoint not found', path: req.path, method: req.method });
 });
 
-// Fallback for HTML routing
+// Fallback for HTML routing (never leak Owner HTML to logged-out or non-Owner users)
 app.use((req, res) => {
   if (req.accepts('html')) {
-    sendInjectedHtml(res, path.join(STATIC_DIR, 'index.html'), req);
+    const user = getSessionUser(req, { touch: false });
+    if (!user) {
+      return res.redirect('/ints/login');
+    }
+    const userRole = (user.role || '').toLowerCase();
+    return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
   } else {
     res.status(404).json({ error: 'Not found' });
   }

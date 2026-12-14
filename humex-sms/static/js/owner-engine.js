@@ -11,20 +11,14 @@ const API = '';  // same origin
       if (!window.HumexAuth.enforce(['Owner', 'Admin'])) return;
     } else {
       if (sessionStorage.getItem('admin_logged_in') !== '1') {
-        try {
-          if (window.top && window.top !== window) {
-            window.top.location.replace('/ints/login');
-            return;
-          }
-        } catch (e) {}
-        window.location.replace('/ints/login');
+        window.location.replace('/ints/login?logout=1');
         return;
       }
       const checkU = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
       if (!['Admin', 'Owner'].includes(checkU.role)) {
         sessionStorage.removeItem('admin_logged_in');
         sessionStorage.removeItem('admin_user');
-        window.location.replace('/ints/login');
+        window.location.replace('/ints/login?logout=1');
         return;
       }
     }
@@ -523,11 +517,14 @@ function toggleGroup(id) {
 }
 
 // ── Logout ────────────────────────────────────────────────────────
-function doLogout() {
-  if (window.HumexAuth) {
+let _zyOwnerLoggingOut = false;
+async function doLogout() {
+  if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
     window.HumexAuth.clearSession();
     return;
   }
+  if (_zyOwnerLoggingOut) return;
+  _zyOwnerLoggingOut = true;
   try {
     ['admin_logged_in', 'admin_user', 'active_session_active', 'active_session_role', 'admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
       sessionStorage.removeItem(k);
@@ -536,15 +533,12 @@ function doLogout() {
     sessionStorage.clear();
   } catch (e) {}
   try {
-    fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {});
+    await Promise.race([
+      fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}),
+      new Promise(r => setTimeout(r, 600))
+    ]);
   } catch (e) {}
-  try {
-    if (window.top && window.top !== window) {
-      window.top.location.replace('/ints/login');
-      return;
-    }
-  } catch (e) {}
-  window.location.replace('/ints/login');
+  window.location.replace('/ints/login?logout=1');
 }
 
 // ── Router ────────────────────────────────────────────────────────
@@ -614,10 +608,12 @@ function loadPage(page) {
   if (bcEl) bcEl.textContent = label;
 
   const content = document.getElementById('page-content');
-  if (content) content.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
+  if (content && typeof window.zyShowSkeleton !== 'function') {
+    content.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
+  }
 
   const pages = {
-    'dashboard': renderDashboard,
+    'dashboard': (...args) => (typeof window.renderDashboard === 'function' ? window.renderDashboard(...args) : (typeof renderDashboard === 'function' ? renderDashboard(...args) : null)),
     'wn-dashboard': renderOwnerWnDashboard,
     'wn-panels': renderWhitenoisePanels,
     'wn-cdr': () => renderOwnerCdr2(),
@@ -814,7 +810,7 @@ async function renderCrApiPanels() {
         return;
       }
       try {
-        const liveRaw = await apiFetch('/api/cr-api-connections');
+        const liveRaw = await apiFetch('/api/cr-api-connections', { silent: true });
         const liveConns = Array.isArray(liveRaw) ? liveRaw : (liveRaw?.data || []);
         const target = document.getElementById('cr-api-table-card');
         if (target && currentPage === 'cr-api-panels') {
@@ -8589,7 +8585,7 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
             `<div style="display:inline-flex;gap:4px;align-items:center;">
               <button class="btn btn-outline btn-sm" onclick="openViewUserModal(${Number(a.id)},'agent')" title="View Agent Details"><i class="fas fa-eye"></i></button>
               <button class="btn btn-outline btn-sm" onclick="openEditAgentModal(${Number(a.id)})" title="Edit Agent"><i class="fas fa-pen"></i></button>
-              <button class="btn btn-outline btn-sm" onclick="openResetPasswordModal(${Number(a.id)},'${escapeHtml(a.username)}','agents',${Boolean(a.two_fa)})" title="${a.two_fa ? 'Reset Password (Requires Agent 2FA OTP)' : 'Reset Password'}"><i class="fas fa-key"></i></button>
+              <button class="btn btn-outline btn-sm" data-username="${escapeHtml(a.username || '')}" onclick="openResetPasswordModal(${Number(a.id)}, this.dataset.username || '', 'agents', ${Boolean(a.two_fa)})" title="${a.two_fa ? 'Reset Password (Requires Agent 2FA OTP)' : 'Reset Password'}"><i class="fas fa-key"></i></button>
               <button class="btn btn-${(a.status || 'active') === 'active' ? 'warning' : 'success'} btn-sm" onclick="toggleAgentAdmin(${Number(a.id)},'${escapeHtml(a.status || 'active')}')" title="${(a.status || 'active') === 'active' ? 'Suspend' : 'Activate'}"><i class="fas fa-${(a.status || 'active') === 'active' ? 'pause' : 'play'}"></i></button>
             </div>`
           ]),
@@ -8958,8 +8954,8 @@ async function renderUsers(page = 1, search = '', role = '') {
               fmtShort(u.created),
               `<div style="display:inline-flex;gap:4px;align-items:center;">
                 <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;" onclick="openViewUserModal(${u.id},'${(u.role || 'user').toLowerCase()}')" title="View Account Details" data-apx-tooltip="View Details"><i class="fas fa-eye"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#d97706;border-color:#fde68a;background:#fffbeb;" onclick="openEditUserModal(${u.id})" title="Edit Account" data-apx-tooltip="Edit Account"><i class="fas fa-pen"></i></button>
-                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#6366f1;border-color:#c7d2fe;background:#eef2ff;" onclick="openResetPasswordModal(${u.id},'${u.username}','users')" title="Reset Password" data-apx-tooltip="Reset Password"><i class="fas fa-key"></i></button>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#d97706;border-color:#fde68a;background:#fffbeb;" onclick="openEditUserModal(${Number(u.id)})" title="Edit Account" data-apx-tooltip="Edit Account"><i class="fas fa-pen"></i></button>
+                <button type="button" class="apx-btn apx-btn-icon apx-btn-mini" style="color:#6366f1;border-color:#c7d2fe;background:#eef2ff;" data-username="${escapeHtml(u.username || '')}" onclick="openResetPasswordModal(${Number(u.id)}, this.dataset.username || '', 'users')" title="Reset Password" data-apx-tooltip="Reset Password"><i class="fas fa-key"></i></button>
                 <button type="button" class="apx-btn apx-btn-icon apx-btn-mini ${(u.status || 'active') === 'active' ? 'apx-btn-warning' : 'apx-btn-success'}" onclick="toggleUser(${u.id},'${u.status || 'active'}')" title="${(u.status || 'active') === 'active' ? 'Suspend' : 'Activate'}" data-apx-tooltip="${(u.status || 'active') === 'active' ? 'Suspend' : 'Activate'}">
                   <i class="fas fa-${(u.status || 'active') === 'active' ? 'pause' : 'play'}"></i>
                 </button>
@@ -10427,33 +10423,45 @@ async function renderFirewallEvents(page = 1) {
 }
 
 // ─── RATE LIMITS ──────────────────────────────────────────────────
+let _rateLimitKeys = [];
 async function renderRateLimits() {
+  const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   try {
-    const data = await apiFetch('/api/rate-limits') || {};
+    const res = await apiFetch('/api/rate-limits') || {};
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
+    const policies = (res && typeof res.policies === 'object' && !Array.isArray(res.policies))
+      ? res.policies
+      : (res && typeof res === 'object' && !Array.isArray(res) && !('data' in res) ? res : {});
+    const entries = Object.entries(policies).filter(([, val]) => val && typeof val === 'object');
+    _rateLimitKeys = entries.map(([k]) => k);
 
     const c = document.getElementById('page-content');
+    if (!c) return;
     c.innerHTML = `
       <div class="page-header">
         <div><div class="page-title">Rate Limits</div><div class="page-subtitle">DDoS protection configuration</div></div>
         <div class="page-actions">
-          <button class="btn btn-primary btn-sm" onclick="saveRateLimits()"><i class="fas fa-save"></i> Save All</button>
+          <button type="button" id="rl-save-btn" class="btn btn-primary btn-sm" onclick="saveRateLimits()"><i class="fas fa-save"></i> Save All</button>
         </div>
       </div>
       ${renderSecurityTabs('ratelimits')}
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;">
-        ${Object.entries(data).map(([key, val]) => `
-          <div class="card">
+      ${entries.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;">
+        ${entries.map(([key, val]) => `
+          <div class="card" data-rl-key="${escapeHtml(key)}">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-              <div class="fw-600">${key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</div>
-              <input type="checkbox" ${val.enabled ? 'checked' : ''} id="rl-${key}-enabled">
+              <div>
+                <div class="fw-600">${escapeHtml(val.label || key.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()))}</div>
+                ${val.description ? `<div class="fs-11 text-muted">${escapeHtml(val.description)}</div>` : ''}
+              </div>
+              <input type="checkbox" ${val.enabled !== false ? 'checked' : ''} id="rl-${escapeHtml(key)}-enabled">
             </div>
             <div class="form-group"><label class="form-label">Max Requests</label>
-              <input type="number" id="rl-${key}-limit" value="${val.limit || 100}"></div>
+              <input type="number" min="1" id="rl-${escapeHtml(key)}-limit" value="${Number(val.limit) || 100}"></div>
             <div class="form-group"><label class="form-label">Window (seconds)</label>
-              <input type="number" id="rl-${key}-window" value="${val.window || 60}"></div>
+              <input type="number" min="1" id="rl-${escapeHtml(key)}-window" value="${Number(val.window) || 60}"></div>
           </div>
         `).join('')}
-      </div>
+      </div>` : `<div class="card"><div class="empty-state"><i class="fas fa-shield-halved"></i><p>No rate limit buckets configured.</p></div></div>`}
     `;
   } catch (err) {
     console.error('Rate limits error:', err);
@@ -10462,7 +10470,43 @@ async function renderRateLimits() {
 }
 
 async function saveRateLimits() {
-  toast('Rate limits saved', 'success');
+  const btn = document.getElementById('rl-save-btn');
+  const policies = {};
+  (_rateLimitKeys || []).forEach(key => {
+    const enEl = document.getElementById(`rl-${key}-enabled`);
+    const limEl = document.getElementById(`rl-${key}-limit`);
+    const winEl = document.getElementById(`rl-${key}-window`);
+    if (!enEl && !limEl && !winEl) return;
+    policies[key] = {
+      enabled: enEl ? Boolean(enEl.checked) : true,
+      limit: Math.max(1, Number(limEl?.value || 100) || 100),
+      window: Math.max(1, Number(winEl?.value || 60) || 60)
+    };
+  });
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<div class="spinner"></div> Saving...';
+  }
+  try {
+    const res = await apiFetch('/api/rate-limits', {
+      method: 'PUT',
+      body: JSON.stringify({ policies })
+    });
+    if (res && res.success) {
+      toast('Rate limits saved', 'success');
+      await renderRateLimits();
+    } else {
+      toast((res && res.error) || 'Failed to save rate limits', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to save rate limits', 'error');
+  } finally {
+    const liveBtn = document.getElementById('rl-save-btn');
+    if (liveBtn) {
+      liveBtn.disabled = false;
+      liveBtn.innerHTML = '<i class="fas fa-save"></i> Save All';
+    }
+  }
 }
 
 // ─── GENERAL SETTINGS & UNIFIED ROLE THEME STUDIO ─────────────────
@@ -13816,6 +13860,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof window !== 'undefined' && (window.__AUTH_BLOCKED__ || (window.HumexAuth && !window.HumexAuth.isLoggedIn()))) {
     return;
   }
-  const lastPage = sessionStorage.getItem('admin_current_page') || 'dashboard';
+  const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+  const lastPage = urlPage || sessionStorage.getItem('admin_current_page') || 'dashboard';
   loadPage(lastPage);
 });

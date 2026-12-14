@@ -249,7 +249,8 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
 
   // Sync active accordion group on initial load
   setTimeout(() => {
-    const initPage = sessionStorage.getItem('agent_current_page') || 'dashboard';
+    const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+    const initPage = urlPage || (document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('agent_current_page') || 'dashboard';
     if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(AGENT_ROUTE_PARENT[initPage] || initPage);
   }, 100);
 })();

@@ -13,18 +13,12 @@ let CLIENT_USER = {};
       if (!window.HumexAuth.enforce(['Client'])) return;
     } else {
       if (sessionStorage.getItem('admin_logged_in') !== '1') {
-        try {
-          if (window.top && window.top !== window) {
-            window.top.location.replace('/ints/login');
-            return;
-          }
-        } catch (e) {}
-        window.location.replace('/ints/login');
+        window.location.replace('/ints/login?logout=1');
         return;
       }
       const checkU = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
       if (!['Client'].includes(checkU.role)) {
-        window.location.replace('/ints/login');
+        window.location.replace('/ints/login?logout=1');
         return;
       }
     }
@@ -39,13 +33,7 @@ let CLIENT_USER = {};
     if (sub) sub.textContent = 'Client Panel';
   } catch (err) {
     console.error('Auth init error:', err);
-    try {
-      if (window.top && window.top !== window) {
-        window.top.location.replace('/ints/login');
-        return;
-      }
-    } catch (e) {}
-    window.location.replace('/ints/login');
+    window.location.replace('/ints/login?logout=1');
   }
 })();
 
@@ -328,11 +316,14 @@ function toggleGroup(id) {
 }
 
 // ── Logout ────────────────────────────────────────────────────────
-function doLogout() {
-  if (window.HumexAuth) {
+let _zyClientLoggingOut = false;
+async function doLogout() {
+  if (window.HumexAuth && typeof window.HumexAuth.clearSession === 'function') {
     window.HumexAuth.clearSession();
     return;
   }
+  if (_zyClientLoggingOut) return;
+  _zyClientLoggingOut = true;
   try {
     ['admin_logged_in', 'admin_user', 'active_session_active', 'active_session_role', 'admin_current_page', 'agent_current_page', 'client_current_page'].forEach(k => {
       sessionStorage.removeItem(k);
@@ -341,15 +332,12 @@ function doLogout() {
     sessionStorage.clear();
   } catch (e) {}
   try {
-    fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {});
+    await Promise.race([
+      fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}),
+      new Promise(r => setTimeout(r, 600))
+    ]);
   } catch (e) {}
-  try {
-    if (window.top && window.top !== window) {
-      window.top.location.replace('/ints/login');
-      return;
-    }
-  } catch (e) {}
-  window.location.replace('/ints/login');
+  window.location.replace('/ints/login?logout=1');
 }
 
 // ── Router ────────────────────────────────────────────────────────
@@ -390,6 +378,10 @@ function resetIdleTimer() {
 
 // ── Init ──────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-  const lastPage = sessionStorage.getItem('client_current_page') || 'dashboard';
+  if (typeof window !== 'undefined' && (window.__AUTH_BLOCKED__ || (window.HumexAuth && !window.HumexAuth.isLoggedIn()))) {
+    return;
+  }
+  const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
+  const lastPage = urlPage || sessionStorage.getItem('client_current_page') || 'dashboard';
   loadPage(lastPage);
 });

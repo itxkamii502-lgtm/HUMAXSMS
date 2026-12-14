@@ -93,8 +93,7 @@
       'wn-credit-notes': 'WhitenoiseCreditNotes',
       'wn-analytics': 'WhitenoiseAnalytics',
       'wn-profit-stats': 'WhitenoiseProfitStats',
-      'wn-business-reports': 'WhitenoiseBusinessReports',
-      'wn-portal': 'WhitenoisePortal'
+      'wn-business-reports': 'WhitenoiseBusinessReports'
     },
     agent: {
       'dashboard': 'SMSDashboard',
@@ -527,6 +526,9 @@
         const want = pageFromUrl();
         if (want && want !== page) page = want;
       }
+      if ((role === 'owner' || role === 'admin') && String(page || '').toLowerCase() === 'wn-portal') {
+        page = 'wn-dashboard';
+      }
       if (isFeaturePageBlocked(page)) {
         page = 'dashboard';
       }
@@ -623,7 +625,10 @@
         if (activeRouterPage === 'live-chat' && page !== 'live-chat' && window.HumexLiveChat && typeof window.HumexLiveChat.unmount === 'function') {
           try { window.HumexLiveChat.unmount(); } catch (_) {}
         }
-        const safePopPage = syncWorkspaceForPage(page);
+        let safePopPage = syncWorkspaceForPage(page);
+        if ((role === 'owner' || role === 'admin') && safePopPage === 'wn-portal') {
+          safePopPage = 'wn-dashboard';
+        }
         activeRouterPage = safePopPage;
         syncBodyPageClass(safePopPage);
         if (window.ZyNavCtrl) {

@@ -588,9 +588,10 @@ async function renderOwnerWnDashboard() {
 }
 
 function renderOwnerWnPortal() {
-  if (typeof window.zyRenderWhitenoisePortalPage === 'function') {
-    return window.zyRenderWhitenoisePortalPage({ containerId: 'page-content', roleLabel: 'Owner' });
+  if (typeof window.loadPage === 'function') {
+    return window.loadPage('wn-dashboard');
   }
+  return renderOwnerWnDashboard();
 }
 
 function loadPage(page) {

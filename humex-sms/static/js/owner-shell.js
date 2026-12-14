@@ -75,16 +75,10 @@ const ZY_ADMIN_WN_MENU = [
   { t: null, c: '#0d9488', items: [
       ['Dashboard', 'wn-dashboard', 'fa-tower-cell'],
   ] },
-  { t: null, c: '#10b981', items: [
-      ['Live Chat', 'live-chat', 'fa-comments'],
-  ] },
   { t: "SMS STATS", i: 'fa-chart-line', c: '#059669', items: [
       ['Show Report', 'wn-cdr', 'fa-comment-sms'],
       ['Excel Panels & Cycle', 'wn-panels', 'fa-file-excel'],
       ['Analytics & Reports', 'wn-analytics', 'fa-chart-pie'],
-  ] },
-  { t: null, c: '#0d9488', items: [
-      ['Whitenoise', 'wn-portal', 'fa-globe'],
   ] },
   { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['Numbers Pool', 'wn-numbers', 'fa-mobile-screen'],

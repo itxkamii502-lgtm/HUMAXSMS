@@ -9024,21 +9024,103 @@ function clearWnPortalJarsForAgentAndClients(agentId) {
   } catch (_) {}
 }
 
-function resolveUserWnPortalUrl(sessionUser) {
-  if (!sessionUser) return '';
+function resolveUserWnPortalConfig(sessionUser) {
+  if (!sessionUser) {
+    return { configured: false, url: '', clientUrl: '', authMode: 'shared_agent', agentId: 0, forbiddenForOwner: false };
+  }
   const sRole = normRole(sessionUser.role);
   if (sRole === 'owner') {
-    const settings = readDb('settings') || {};
-    return String(settings.wn_owner_portal_url || '');
+    return { configured: false, url: '', clientUrl: '', authMode: 'shared_agent', agentId: 0, forbiddenForOwner: true };
   }
   const agents = readDb('agents') || [];
   if (sRole === 'agent') {
     const ag = agents.find(a => a && Number(a.id) === Number(sessionUser.id));
-    return String((ag && ag.wn_portal_url) || '');
+    const url = String((ag && ag.wn_portal_url) || '');
+    return {
+      configured: Boolean(url),
+      url,
+      clientUrl: String((ag && ag.wn_portal_client_url) || ''),
+      authMode: (ag && ag.wn_portal_auth_mode === 'per_client') ? 'per_client' : 'shared_agent',
+      agentId: Number(sessionUser.id),
+      forbiddenForOwner: false
+    };
   }
   const myAgentId = resolveSessionAgentId(sessionUser);
   const myAgent = myAgentId ? agents.find(a => a && Number(a.id) === Number(myAgentId)) : null;
-  return String((myAgent && myAgent.wn_portal_url) || '');
+  const url = String((myAgent && myAgent.wn_portal_url) || '');
+  return {
+    configured: Boolean(url),
+    url,
+    clientUrl: String((myAgent && myAgent.wn_portal_client_url) || ''),
+    authMode: (myAgent && myAgent.wn_portal_auth_mode === 'per_client') ? 'per_client' : 'shared_agent',
+    agentId: Number(myAgentId || 0),
+    forbiddenForOwner: false
+  };
+}
+
+function getWnRegistrableDomain(hostname) {
+  const clean = String(hostname || '').toLowerCase().replace(/^www\./, '');
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const multiSlds = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.pk', 'net.pk', 'org.pk', 'com.au', 'co.in', 'com.bd', 'co.za', 'com.br', 'com.ng']);
+  const tail2 = parts.slice(-2).join('.');
+  if (multiSlds.has(tail2) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return tail2;
+}
+
+function isPrivateOrLocalHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  const allowLocalTest = process.env.ALLOW_LOCAL_WN_PROXY_TEST === '1' && (host === '127.0.0.1' || host === 'localhost');
+  if (allowLocalTest) return false;
+  if (!host || !host.includes('.')) return true;
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^0\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '[::1]' ||
+    host === '::1'
+  );
+}
+
+function isSamePortalSite(baseUrlObj, candUrlObj) {
+  if (!baseUrlObj || !candUrlObj) return false;
+  if (candUrlObj.protocol !== 'https:' && candUrlObj.protocol !== 'http:') return false;
+  if (isPrivateOrLocalHost(candUrlObj.hostname)) return false;
+  const basePort = String(baseUrlObj.port || '');
+  const candPort = String(candUrlObj.port || '');
+  if ((basePort || candPort) && basePort !== candPort) return false;
+  const bh = String(baseUrlObj.hostname || '').toLowerCase().replace(/^www\./, '');
+  const ch = String(candUrlObj.hostname || '').toLowerCase().replace(/^www\./, '');
+  if (!bh || !ch) return false;
+  if (bh === ch) return true;
+  if (isPrivateOrLocalHost(bh) !== isPrivateOrLocalHost(ch)) return false;
+  if (bh === '127.0.0.1' || bh === 'localhost') return bh === ch;
+  const rootDom = getWnRegistrableDomain(bh);
+  if (!rootDom) return false;
+  return ch === rootDom || ch.endsWith('.' + rootDom);
+}
+
+function jarHasActiveCookies(jar) {
+  if (!jar || !jar.cookies) return false;
+  const now = Date.now();
+  return Object.values(jar.cookies).some(c => c && (!c.expiresAt || Number(c.expiresAt) > now));
+}
+
+function wnTargetUrlToProxyPath(resolvedUrlObj, baseUrlObj) {
+  if (!resolvedUrlObj || !baseUrlObj) return '/wn-portal-proxy/';
+  const tail = (resolvedUrlObj.pathname || '/') + (resolvedUrlObj.search || '') + (resolvedUrlObj.hash || '');
+  if (resolvedUrlObj.origin === baseUrlObj.origin) {
+    return '/wn-portal-proxy' + (tail.startsWith('/') ? tail : '/' + tail);
+  }
+  return '/wn-portal-proxy/__site/' + encodeURIComponent(resolvedUrlObj.origin) + (tail.startsWith('/') ? tail : '/' + tail);
 }
 
 function isLikelyWnLoginPath(urlPath) {
@@ -9129,42 +9211,90 @@ function buildWnJarCookieHeader(jar, reqPath) {
   return pairs.join('; ');
 }
 
-function rewriteWnUrlToProxy(rawUrl, targetOrigin) {
+function rewriteWnUrlToProxy(rawUrl, currentOrigin, baseUrlObj, currentSubPath = '/', opts = {}) {
   const s = String(rawUrl || '').trim();
   if (!s) return s;
   if (
     s.startsWith('#') ||
     s.startsWith('/wn-portal-proxy') ||
-    /^(javascript|mailto|tel|data|blob|about):/i.test(s) ||
-    s.startsWith('//')
+    /^(javascript|mailto|tel|data|blob|about):/i.test(s)
   ) {
     return s;
   }
-  if (s.startsWith('/')) {
-    return '/wn-portal-proxy' + s;
+  const isNavTarget = Boolean(opts.isNavTarget);
+  let resolved;
+  try {
+    const baseHref = String(currentOrigin || baseUrlObj.origin) + (String(currentSubPath || '/').startsWith('/') ? currentSubPath : '/' + currentSubPath);
+    resolved = new URL(s, baseHref);
+  } catch (_) {
+    return s;
   }
-  if (targetOrigin && s.toLowerCase().startsWith(targetOrigin.toLowerCase() + '/')) {
-    return '/wn-portal-proxy' + s.slice(targetOrigin.length);
+  if (isSamePortalSite(baseUrlObj, resolved)) {
+    return wnTargetUrlToProxyPath(resolved, baseUrlObj);
   }
-  if (targetOrigin && s.toLowerCase() === targetOrigin.toLowerCase()) {
-    return '/wn-portal-proxy/';
+  // External document navigation is locked out; keep static CDN assets (CSS/JS/images) working
+  if (isNavTarget) {
+    return '#wn-blocked-external';
   }
   return s;
 }
 
-function buildWnPortalHeadShim(targetOrigin, nsKey) {
-  const safeOrigin = JSON.stringify(String(targetOrigin || ''));
+function buildWnPortalHeadShim(baseUrlObj, currentOrigin, currentSubPath, nsKey) {
+  const baseOrigin = baseUrlObj ? baseUrlObj.origin : String(currentOrigin || '');
+  const baseHostStrip = String(baseUrlObj?.hostname || '').toLowerCase().replace(/^www\./, '');
+  const rootDom = getWnRegistrableDomain(baseHostStrip);
+  const safeBaseOrigin = JSON.stringify(String(baseOrigin || ''));
+  const safeCurOrigin = JSON.stringify(String(currentOrigin || baseOrigin || ''));
+  const safeCurPath = JSON.stringify(String(currentSubPath || '/'));
+  const safeRootDom = JSON.stringify(String(rootDom || ''));
+  const safeBasePort = JSON.stringify(String(baseUrlObj?.port || ''));
   const safePrefix = JSON.stringify('__wnp_' + String(nsKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '_') + '__');
   return `<script data-wn-portal-shim="1">(function(){
-var TO=${safeOrigin},PRE=${safePrefix},PX='/wn-portal-proxy';
-function rw(u){
+var BO=${safeBaseOrigin},CO=${safeCurOrigin},CP=${safeCurPath},RD=${safeRootDom},BP=${safeBasePort},PRE=${safePrefix},PX='/wn-portal-proxy';
+function sameSite(uObj){
+  if(!uObj)return false;
+  if(uObj.protocol!=='https:'&&uObj.protocol!=='http:')return false;
+  if(BP&&String(uObj.port||'')!==BP)return false;
+  var h=String(uObj.hostname||'').toLowerCase().replace(/^www\\./,'');
+  if(!h)return false;
+  if(uObj.origin===BO)return true;
+  if(!RD)return false;
+  return h===RD||h.slice(-(RD.length+1))==='.'+RD;
+}
+function rw(u,blockExt){
   if(typeof u!=='string')return u;
   var s=u.trim();
-  if(!s||s[0]==='#'||s.indexOf(PX)===0||s.indexOf('//')===0||/^(javascript|data|blob|mailto|tel|about):/i.test(s))return u;
-  if(s[0]==='/')return PX+s;
-  if(TO&&s.toLowerCase().indexOf(TO.toLowerCase()+'/')===0)return PX+s.slice(TO.length);
-  if(TO&&s.toLowerCase()===TO.toLowerCase())return PX+'/';
+  if(!s||s[0]==='#'||s.indexOf(PX)===0||/^(javascript|data|blob|mailto|tel|about):/i.test(s))return u;
+  try{
+    var r=new URL(s,CO+CP);
+    if(sameSite(r)){
+      var tail=(r.pathname||'/')+(r.search||'')+(r.hash||'');
+      if(r.origin===BO)return PX+tail;
+      return PX+'/__site/'+encodeURIComponent(r.origin)+tail;
+    }
+    if(blockExt)return '#wn-blocked-external';
+  }catch(_){}
   return u;
+}
+function notifyParentNav(){
+  try{
+    var p=String(location.pathname||'/')+String(location.search||'');
+    if(p.indexOf(PX)===0)p=p.slice(PX.length)||'/';
+    if(p.indexOf('/__site/')===0){
+      var rest=p.slice(8),sl=rest.indexOf('/');
+      p=sl>=0?rest.slice(sl):'/';
+    }
+    if(window.parent&&window.parent!==window){
+      window.parent.postMessage({type:'zy-wn-portal-nav',path:p||'/',title:String(document.title||'')},window.location.origin);
+    }
+  }catch(_){}
+}
+function notifyBlocked(u){
+  try{
+    if(window.parent&&window.parent!==window){
+      window.parent.postMessage({type:'zy-wn-portal-blocked',url:String(u||'')},window.location.origin);
+    }
+  }catch(_){}
 }
 try{
   var origGet=Storage.prototype.getItem,origSet=Storage.prototype.setItem,origRem=Storage.prototype.removeItem,origClr=Storage.prototype.clear,origKey=Storage.prototype.key;
@@ -9179,9 +9309,9 @@ try{
   var origFetch=window.fetch;
   if(typeof origFetch==='function'){
     window.fetch=function(input,init){
-      if(typeof input==='string')input=rw(input);
+      if(typeof input==='string')input=rw(input,false);
       else if(input&&typeof Request!=='undefined'&&input instanceof Request){
-        var nu=rw(input.url);
+        var nu=rw(input.url,false);
         if(nu!==input.url)input=new Request(nu,input);
       }
       return origFetch.call(this,input,init);
@@ -9192,53 +9322,103 @@ try{
   var origXhrOpen=XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open=function(m,u){
     var args=Array.prototype.slice.call(arguments);
-    if(typeof args[1]==='string')args[1]=rw(args[1]);
+    if(typeof args[1]==='string')args[1]=rw(args[1],false);
     return origXhrOpen.apply(this,args);
   };
 }catch(_){}
 try{
   var origPush=history.pushState,origRepl=history.replaceState;
-  history.pushState=function(s,t,u){if(typeof u==='string')u=rw(u);return origPush.call(this,s,t,u);};
-  history.replaceState=function(s,t,u){if(typeof u==='string')u=rw(u);return origRepl.call(this,s,t,u);};
+  history.pushState=function(s,t,u){if(typeof u==='string')u=rw(u,true);var r=origPush.call(this,s,t,u);notifyParentNav();return r;};
+  history.replaceState=function(s,t,u){if(typeof u==='string')u=rw(u,true);var r=origRepl.call(this,s,t,u);notifyParentNav();return r;};
+}catch(_){}
+try{
+  var origOpen=window.open;
+  window.open=function(u){
+    var target=rw(String(u||''),true);
+    if(target==='#wn-blocked-external'){notifyBlocked(u);return null;}
+    if(target&&target!==u){location.assign(target);return window;}
+    return origOpen?origOpen.apply(this,arguments):null;
+  };
 }catch(_){}
 try{
   document.addEventListener('submit',function(e){
     var f=e.target;
     if(f&&f.tagName==='FORM'){
-      var act=f.getAttribute('action');
-      if(act){var na=rw(act);if(na!==act)f.setAttribute('action',na);}
+      f.removeAttribute('target');
+      var act=f.getAttribute('action')||'';
+      if(act){
+        var na=rw(act,true);
+        if(na==='#wn-blocked-external'){e.preventDefault();notifyBlocked(act);return;}
+        if(na!==act)f.setAttribute('action',na);
+      }
     }
   },true);
   document.addEventListener('click',function(e){
     var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;
     if(a){
+      var tgt=(a.getAttribute('target')||'').toLowerCase();
+      if(tgt==='_blank'||tgt==='_top'||tgt==='_parent')a.setAttribute('target','_self');
       var h=a.getAttribute('href');
-      if(h){var nh=rw(h);if(nh!==h)a.setAttribute('href',nh);}
+      if(h){
+        var nh=rw(h,true);
+        if(nh==='#wn-blocked-external'){e.preventDefault();notifyBlocked(h);return;}
+        if(nh!==h)a.setAttribute('href',nh);
+      }
     }
   },true);
+  window.addEventListener('popstate',notifyParentNav);
+  window.addEventListener('hashchange',notifyParentNav);
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',notifyParentNav);
+  else notifyParentNav();
 }catch(_){}
 })();</script>`;
 }
 
-function rewriteWnProxiedHtml(htmlText, targetOrigin, nsKey) {
+function rewriteWnProxiedHtml(htmlText, baseUrlObj, currentOrigin, currentSubPath, nsKey) {
   let out = String(htmlText || '');
-  // Remove upstream meta CSP & restrictive referrer tags that block iframe shim / Referer
+  // Remove upstream meta CSP, restrictive referrer, & relative base tags that break iframe proxy paths
   out = out.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
   out = out.replace(/<meta\b[^>]*name\s*=\s*["']?referrer["']?[^>]*>/gi, '');
+  out = out.replace(/<base\b[^>]*>/gi, '');
 
-  // Rewrite attribute URLs: href, src, action, data-src, poster
+  // Keep <a target=...> and <form target=...> confined inside the portal iframe
+  out = out.replace(/(<(?:a|form)\b[^>]*?\btarget\s*=\s*["'])(?:_blank|_top|_parent)(["'])/gi, '$1_self$2');
+
+  // Rewrite <a href="..."> and <form action="..."> strictly locking out external navigation
+  out = out.replace(
+    /(<a\b[^>]*?\bhref\s*=\s*)(["'])([^"']+)\2/gi,
+    (full, prefix, q, val) => `${prefix}${q}${rewriteWnUrlToProxy(val, currentOrigin, baseUrlObj, currentSubPath, { isNavTarget: true })}${q}`
+  );
+  out = out.replace(
+    /(<form\b[^>]*?\baction\s*=\s*)(["'])([^"']+)\2/gi,
+    (full, prefix, q, val) => `${prefix}${q}${rewriteWnUrlToProxy(val, currentOrigin, baseUrlObj, currentSubPath, { isNavTarget: true })}${q}`
+  );
+
+  // Rewrite other attribute URLs: href (e.g. <link>), src, data-src, poster
   out = out.replace(
     /(\b(?:href|src|action|data-src|poster)\s*=\s*)(["'])([^"']+)\2/gi,
-    (full, prefix, q, val) => `${prefix}${q}${rewriteWnUrlToProxy(val, targetOrigin)}${q}`
+    (full, prefix, q, val) => {
+      if (String(val || '').startsWith('/wn-portal-proxy') || val === '#wn-blocked-external') return full;
+      return `${prefix}${q}${rewriteWnUrlToProxy(val, currentOrigin, baseUrlObj, currentSubPath, { isNavTarget: false })}${q}`;
+    }
   );
 
   // Rewrite meta http-equiv="refresh" URL targets
   out = out.replace(
-    /(<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*?;\s*url=)([^"'\s>]+)([^"']*["'][^>]*>)/gi,
-    (full, before, urlPart, after) => `${before}${rewriteWnUrlToProxy(urlPart, targetOrigin)}${after}`
+    /(<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*?url\s*=\s*)([^"'\s;>]+)([^"']*["'][^>]*>)/gi,
+    (full, before, urlPart, after) => `${before}${rewriteWnUrlToProxy(urlPart, currentOrigin, baseUrlObj, currentSubPath, { isNavTarget: true })}${after}`
   );
 
-  const shimTag = buildWnPortalHeadShim(targetOrigin, nsKey);
+  // Rewrite inline JS location redirects matching same website origin
+  const escOrigin = String(currentOrigin || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (escOrigin) {
+    out = out.replace(
+      new RegExp(`((?:window\\.)?location(?:\\.href)?\\s*=\\s*["'])${escOrigin}(\\/[^"']*)(["'])`, 'gi'),
+      (full, pre, pth, suf) => `${pre}/wn-portal-proxy${pth}${suf}`
+    );
+  }
+
+  const shimTag = buildWnPortalHeadShim(baseUrlObj, currentOrigin, currentSubPath, nsKey);
   if (/<head\b[^>]*>/i.test(out)) {
     out = out.replace(/<head\b[^>]*>/i, m => `${m}\n${shimTag}`);
   } else if (/<html\b[^>]*>/i.test(out)) {
@@ -9249,10 +9429,10 @@ function rewriteWnProxiedHtml(htmlText, targetOrigin, nsKey) {
   return out;
 }
 
-function rewriteWnProxiedCss(cssText, targetOrigin) {
+function rewriteWnProxiedCss(cssText, baseUrlObj, currentOrigin, currentSubPath) {
   return String(cssText || '').replace(
     /url\(\s*(["']?)([^)"']+)\1\s*\)/gi,
-    (full, q, val) => `url(${q}${rewriteWnUrlToProxy(val, targetOrigin)}${q})`
+    (full, q, val) => `url(${q}${rewriteWnUrlToProxy(val, currentOrigin, baseUrlObj, currentSubPath, { isNavTarget: false })}${q})`
   );
 }
 
@@ -9290,27 +9470,36 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
     return res.status(401).type('html').send(renderWnPortalProxyErrorHtml('Session Expired', 'Please log in to your HUMAX SMS account again.'));
   }
   const sRole = normRole(sessionUser.role);
-  if (sRole !== 'owner' && !hasWhitenoiseAccess(sessionUser)) {
+  if (sRole === 'owner') {
+    return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Agent & Client Only', 'Web Portal is configured inside each Agent panel rather than Owner panel.'));
+  }
+  if (!hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Access Restricted', 'Whitenoise workspace access is disabled for your account.'));
   }
 
-  const configuredRaw = resolveUserWnPortalUrl(sessionUser);
-  const parsedCfg = sanitizeWnPortalUrl(configuredRaw);
+  const portalCfg = resolveUserWnPortalConfig(sessionUser);
+  const parsedCfg = sanitizeWnPortalUrl(portalCfg.url);
   if (!parsedCfg.ok || !parsedCfg.url) {
-    return res.status(404).type('html').send(renderWnPortalProxyErrorHtml('Portal URL Not Configured', 'No Whitenoise website URL is linked to this account yet.'));
+    return res.status(404).type('html').send(renderWnPortalProxyErrorHtml('Portal URL Not Configured', 'No website login URL is linked to this Agent yet.'));
   }
 
   let baseUrlObj;
   try {
     baseUrlObj = new URL(parsedCfg.url);
   } catch (_) {
-    return res.status(400).type('html').send(renderWnPortalProxyErrorHtml('Invalid Portal URL', 'Configured Whitenoise website URL is invalid.'));
+    return res.status(400).type('html').send(renderWnPortalProxyErrorHtml('Invalid Portal URL', 'Configured website URL is invalid.'));
   }
 
-  const targetOrigin = baseUrlObj.origin;
-  const jar = getOrCreateWnPortalJar(sessionUser, targetOrigin);
+  const baseOrigin = baseUrlObj.origin;
+  const agentJarKey = `agent:${Number(portalCfg.agentId || 0)}:${baseOrigin.toLowerCase()}`;
+  const agentJar = WN_PORTAL_COOKIE_JARS.get(agentJarKey);
+  const agentHasCookies = jarHasActiveCookies(agentJar);
+  const usingSharedAgentJar = (sRole === 'client' && portalCfg.authMode !== 'per_client' && agentHasCookies);
+  const jar = usingSharedAgentJar
+    ? agentJar
+    : getOrCreateWnPortalJar(sessionUser, baseOrigin);
 
-  // Resolve requested upstream path
+  // Resolve requested upstream path & optional same-site subdomain prefix /__site/<encodedOrigin>/...
   const rawUrl = overrideOriginalUrl != null ? String(overrideOriginalUrl) : String(req.originalUrl || req.url || '/');
   let subUrl = rawUrl;
   if (overrideOriginalUrl == null && subUrl.startsWith('/wn-portal-proxy')) {
@@ -9318,31 +9507,84 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
   }
   if (!subUrl.startsWith('/')) subUrl = '/' + subUrl;
 
+  let activeOrigin = baseOrigin;
+  if (subUrl.startsWith('/__site/')) {
+    const rest = subUrl.slice('/__site/'.length);
+    const slashIdx = rest.indexOf('/');
+    const encOrig = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
+    const remPath = slashIdx >= 0 ? rest.slice(slashIdx) : '/';
+    try {
+      const decOrig = decodeURIComponent(encOrig);
+      const candOriginObj = new URL(decOrig);
+      if (!isSamePortalSite(baseUrlObj, candOriginObj)) {
+        return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Website Locked', 'Navigation outside the linked fixed website is blocked.'));
+      }
+      activeOrigin = candOriginObj.origin;
+      subUrl = remPath || '/';
+    } catch (_) {
+      return res.status(400).type('html').send(renderWnPortalProxyErrorHtml('Invalid Request Path', 'Could not resolve site subdomain route.'));
+    }
+  }
+
   const qIdx = subUrl.indexOf('?');
   const subPathOnly = qIdx >= 0 ? subUrl.slice(0, qIdx) : subUrl;
   const rawSearch = qIdx >= 0 ? subUrl.slice(qIdx) : '';
   const searchParams = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
   const isFresh = searchParams.get('fresh') === '1';
 
-  // Entry URL normalization & automatic logged-in dashboard resume
-  const isEntryHit = (subPathOnly === '/' || subPathOnly === '') && (req.method === 'GET' || req.method === 'HEAD') && overrideOriginalUrl == null;
+  // Parse optional Client start/redirect URL on the same fixed website
+  let clientStartProxyPath = '';
+  if (portalCfg.clientUrl) {
+    try {
+      const clUrlObj = new URL(portalCfg.clientUrl, baseOrigin);
+      if (isSamePortalSite(baseUrlObj, clUrlObj)) {
+        clientStartProxyPath = wnTargetUrlToProxyPath(clUrlObj, baseUrlObj);
+      }
+    } catch (_) {}
+  }
+
+  // Entry URL normalization & automatic logged-in resume
+  const isEntryHit = (subPathOnly === '/' || subPathOnly === '') && activeOrigin === baseOrigin && (req.method === 'GET' || req.method === 'HEAD') && overrideOriginalUrl == null;
   if (isEntryHit) {
-    const hasCookies = jar.cookies && Object.keys(jar.cookies).length > 0;
+    const hasCookies = jarHasActiveCookies(jar);
     const entryTargetPath = (baseUrlObj.pathname || '/') + (baseUrlObj.search || '');
-    if (!isFresh && hasCookies && jar.lastAuthedPath && !isLikelyWnLoginPath(jar.lastAuthedPath)) {
-      return res.redirect(302, '/wn-portal-proxy' + jar.lastAuthedPath);
-    }
-    if (entryTargetPath !== '/' && entryTargetPath !== '') {
-      return res.redirect(302, '/wn-portal-proxy' + entryTargetPath);
+    if (sRole === 'client' && usingSharedAgentJar) {
+      if (clientStartProxyPath) {
+        return res.redirect(302, clientStartProxyPath);
+      }
+      if (agentJar.lastAuthedPath && !isLikelyWnLoginPath(agentJar.lastAuthedPath)) {
+        return res.redirect(302, agentJar.lastAuthedPath.startsWith('/__site/')
+          ? '/wn-portal-proxy' + agentJar.lastAuthedPath
+          : '/wn-portal-proxy' + agentJar.lastAuthedPath);
+      }
+      if (entryTargetPath !== '/' && entryTargetPath !== '') {
+        return res.redirect(302, '/wn-portal-proxy' + entryTargetPath);
+      }
+    } else {
+      if (!isFresh && hasCookies && jar.lastAuthedPath && !isLikelyWnLoginPath(jar.lastAuthedPath)) {
+        return res.redirect(302, '/wn-portal-proxy' + jar.lastAuthedPath);
+      }
+      if (sRole === 'client' && !isFresh && hasCookies && clientStartProxyPath) {
+        return res.redirect(302, clientStartProxyPath);
+      }
+      if (entryTargetPath !== '/' && entryTargetPath !== '') {
+        return res.redirect(302, '/wn-portal-proxy' + entryTargetPath);
+      }
     }
     // Clean transient ?ts= / ?v= / ?fresh= params when hitting root '/'
     subUrl = '/';
   }
 
+  // Prevent Clients on shared Agent login from logging out / wiping Agent session
+  if (usingSharedAgentJar && /(\/|^)(logout|signout|log-out|sign-out)(\.php|\.html|\.aspx|\/|$)/i.test(subPathOnly)) {
+    const fallbackHome = clientStartProxyPath || ((agentJar.lastAuthedPath && !isLikelyWnLoginPath(agentJar.lastAuthedPath)) ? '/wn-portal-proxy' + agentJar.lastAuthedPath : '/wn-portal-proxy/');
+    return res.redirect(302, fallbackHome);
+  }
+
   // Strip internal cache-buster query param if present only on initial entry path
   let cleanSubUrl = subUrl;
   if ((req.method === 'GET' || req.method === 'HEAD') && cleanSubUrl.includes('fresh=1')) {
-    const uTmp = new URL(cleanSubUrl, targetOrigin);
+    const uTmp = new URL(cleanSubUrl, activeOrigin);
     uTmp.searchParams.delete('fresh');
     uTmp.searchParams.delete('ts');
     cleanSubUrl = uTmp.pathname + uTmp.search;
@@ -9350,12 +9592,12 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
 
   let upstreamUrlObj;
   try {
-    upstreamUrlObj = new URL(cleanSubUrl, targetOrigin);
+    upstreamUrlObj = new URL(cleanSubUrl, activeOrigin);
   } catch (_) {
     return res.status(400).type('html').send(renderWnPortalProxyErrorHtml('Invalid Request Path', 'Could not resolve portal route.'));
   }
-  if (upstreamUrlObj.origin !== targetOrigin) {
-    return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Blocked Redirect', 'Cross-origin navigation outside the linked portal is blocked.'));
+  if (!isSamePortalSite(baseUrlObj, upstreamUrlObj)) {
+    return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Blocked Redirect', 'Navigation outside the linked fixed website is blocked.'));
   }
 
   const upstreamHeaders = {};
@@ -9364,8 +9606,8 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
     if (req.headers[hn]) upstreamHeaders[hn] = String(req.headers[hn]);
   }
   upstreamHeaders['user-agent'] = String(req.headers['user-agent'] || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36');
-  upstreamHeaders['origin'] = targetOrigin;
-  upstreamHeaders['referer'] = targetOrigin + (baseUrlObj.pathname || '/');
+  upstreamHeaders['origin'] = activeOrigin;
+  upstreamHeaders['referer'] = activeOrigin + (upstreamUrlObj.pathname || '/');
   upstreamHeaders['accept-encoding'] = 'gzip, deflate, br';
 
   const cookieHeader = buildWnJarCookieHeader(jar, upstreamUrlObj.pathname);
@@ -9394,12 +9636,12 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
     });
   } catch (err) {
     return res.status(502).type('html').send(renderWnPortalProxyErrorHtml(
-      'Could Not Reach Whitenoise Website',
-      `Failed to connect to ${targetOrigin} (${err && err.message ? err.message : 'network timeout'}).`
+      'Could Not Reach Website',
+      `Failed to connect to ${activeOrigin} (${err && err.message ? err.message : 'network timeout'}).`
     ));
   }
 
-  // Capture & persist Set-Cookie headers in per-user jar
+  // Capture & persist Set-Cookie headers in cookie jar (Clients in shared mode never clear/overwrite Agent login)
   let setCookieList = [];
   try {
     if (typeof upstreamRes.headers.getSetCookie === 'function') {
@@ -9409,36 +9651,42 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
       if (sc) setCookieList = [sc];
     }
   } catch (_) {}
-  if (setCookieList.length > 0) {
+  if (setCookieList.length > 0 && !usingSharedAgentJar) {
     parseSetCookiesIntoWnJar(jar, setCookieList, upstreamUrlObj.pathname);
   }
 
-  // Handle upstream redirects (rewrite Location back inside /wn-portal-proxy/)
+  // Handle upstream redirects (rewrite Location back inside /wn-portal-proxy/ across same-site subdomains too)
   if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
     const loc = upstreamRes.headers.get('location');
     if (loc) {
       try {
         const resolvedLoc = new URL(loc, upstreamUrlObj.href);
-        if (resolvedLoc.origin === targetOrigin) {
-          const nextPath = resolvedLoc.pathname + resolvedLoc.search;
-          if (isLikelyWnLoginPath(resolvedLoc.pathname)) {
-            if (jar.lastAuthedPath) {
-              jar.lastAuthedPath = '';
+        if (isSamePortalSite(baseUrlObj, resolvedLoc)) {
+          const nextProxyUrl = wnTargetUrlToProxyPath(resolvedLoc, baseUrlObj);
+          const storedSubPath = resolvedLoc.origin === baseOrigin
+            ? (resolvedLoc.pathname + resolvedLoc.search)
+            : ('/__site/' + encodeURIComponent(resolvedLoc.origin) + resolvedLoc.pathname + resolvedLoc.search);
+          if (!usingSharedAgentJar) {
+            if (isLikelyWnLoginPath(resolvedLoc.pathname)) {
+              if (jar.lastAuthedPath) {
+                jar.lastAuthedPath = '';
+                scheduleSaveWnPortalJars();
+              }
+            } else if (jarHasActiveCookies(jar)) {
+              jar.lastAuthedPath = storedSubPath;
               scheduleSaveWnPortalJars();
             }
-          } else if (jar.cookies && Object.keys(jar.cookies).length > 0) {
-            jar.lastAuthedPath = nextPath;
-            scheduleSaveWnPortalJars();
           }
           res.setHeader('Referrer-Policy', 'same-origin');
           res.setHeader('Cache-Control', 'no-store');
-          return res.redirect(upstreamRes.status, '/wn-portal-proxy' + nextPath + (resolvedLoc.hash || ''));
+          return res.redirect(upstreamRes.status, nextProxyUrl);
         }
+        return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Blocked External Redirect', 'Redirects outside the linked fixed website are blocked.'));
       } catch (_) {}
     }
   }
 
-  if (upstreamRes.status === 401 && jar.lastAuthedPath) {
+  if (upstreamRes.status === 401 && !usingSharedAgentJar && jar.lastAuthedPath) {
     jar.lastAuthedPath = '';
     scheduleSaveWnPortalJars();
   }
@@ -9446,11 +9694,10 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
   const contentType = String(upstreamRes.headers.get('content-type') || 'application/octet-stream');
   const lowerCt = contentType.toLowerCase();
 
-  // Check for Cloudflare/WAF anti-bot block on HTML document
   if (upstreamRes.status === 403 && String(upstreamRes.headers.get('cf-mitigated') || '').toLowerCase() === 'challenge') {
     return res.status(502).type('html').send(renderWnPortalProxyErrorHtml(
       'Website Verification Challenge',
-      'This external website requires direct browser verification (Cloudflare Challenge) and cannot load inside an embedded proxy frame. Agents/Owners can use "Open Tab".'
+      'This external website requires direct browser verification (Cloudflare Challenge) and cannot load inside an embedded proxy frame. Agents can use "Open Tab".'
     ));
   }
 
@@ -9461,31 +9708,36 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
   res.setHeader('Content-Type', contentType);
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-WN-Portal-Path', upstreamUrlObj.pathname + upstreamUrlObj.search);
 
-  const nsKey = `${sRole}_${Number(sessionUser.id)}`;
+  const nsKey = usingSharedAgentJar
+    ? `agent_${Number(portalCfg.agentId)}`
+    : `${sRole}_${Number(sessionUser.id)}`;
 
   if (lowerCt.includes('text/html') || lowerCt.includes('application/xhtml+xml')) {
     const htmlStr = payloadBuf.toString('utf-8');
-    // Remember last non-login authenticated page so re-opening resumes directly
     if (
+      !usingSharedAgentJar &&
       req.method === 'GET' &&
       upstreamRes.status >= 200 && upstreamRes.status < 300 &&
-      jar.cookies && Object.keys(jar.cookies).length > 0 &&
+      jarHasActiveCookies(jar) &&
       !isLikelyWnLoginPath(upstreamUrlObj.pathname)
     ) {
-      const candidatePath = upstreamUrlObj.pathname + upstreamUrlObj.search;
+      const candidatePath = upstreamUrlObj.origin === baseOrigin
+        ? (upstreamUrlObj.pathname + upstreamUrlObj.search)
+        : ('/__site/' + encodeURIComponent(upstreamUrlObj.origin) + upstreamUrlObj.pathname + upstreamUrlObj.search);
       if (jar.lastAuthedPath !== candidatePath) {
         jar.lastAuthedPath = candidatePath;
         scheduleSaveWnPortalJars();
       }
     }
-    const rewritten = rewriteWnProxiedHtml(htmlStr, targetOrigin, nsKey);
+    const rewritten = rewriteWnProxiedHtml(htmlStr, baseUrlObj, activeOrigin, upstreamUrlObj.pathname + upstreamUrlObj.search, nsKey);
     return res.send(rewritten);
   }
 
   if (lowerCt.includes('text/css')) {
     const cssStr = payloadBuf.toString('utf-8');
-    return res.send(rewriteWnProxiedCss(cssStr, targetOrigin));
+    return res.send(rewriteWnProxiedCss(cssStr, baseUrlObj, activeOrigin, upstreamUrlObj.pathname));
   }
 
   return res.send(payloadBuf);
@@ -9495,7 +9747,8 @@ function wnPortalRefererMiddleware(req, res, next) {
   const p = String(req.path || '');
   if (
     p.startsWith('/wn-portal-proxy') ||
-    p.startsWith('/api/whitenoise/portal')
+    p.startsWith('/api/whitenoise/portal') ||
+    p.startsWith('/api/auth/')
   ) {
     return next();
   }
@@ -9514,14 +9767,24 @@ function wnPortalRefererMiddleware(req, res, next) {
   const sessionUser = getSessionUser(req, { touch: false });
   if (!sessionUser) return next();
 
+  const refSub = refUrl.pathname.slice('/wn-portal-proxy'.length) || '/';
+  let sitePrefix = '';
+  if (refSub.startsWith('/__site/')) {
+    const rest = refSub.slice('/__site/'.length);
+    const sl = rest.indexOf('/');
+    const encOrig = sl >= 0 ? rest.slice(0, sl) : rest;
+    if (encOrig) sitePrefix = '/__site/' + encOrig;
+  }
+  const origRel = String(req.originalUrl || '/').startsWith('/') ? String(req.originalUrl || '/') : '/' + String(req.originalUrl || '/');
+
   // Keep iframe URL bar inside /wn-portal-proxy/* on navigations, and proxy subresources/AJAX seamlessly
   const isNav = String(req.headers['sec-fetch-dest'] || '').toLowerCase() === 'iframe' ||
     (req.method === 'GET' && String(req.headers.accept || '').toLowerCase().includes('text/html'));
   if (isNav) {
-    const targetRedirect = '/wn-portal-proxy' + (String(req.originalUrl || '/').startsWith('/') ? req.originalUrl : '/' + req.originalUrl);
+    const targetRedirect = '/wn-portal-proxy' + sitePrefix + origRel;
     return res.redirect(req.method === 'GET' || req.method === 'HEAD' ? 302 : 307, targetRedirect);
   }
-  return handleWnPortalProxyRequest(req, res, req.originalUrl || req.url);
+  return handleWnPortalProxyRequest(req, res, sitePrefix + origRel);
 }
 
 app.use(wnPortalRefererMiddleware);
@@ -13323,29 +13586,56 @@ function sanitizeWnPortalUrl(rawUrl) {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { ok: false, error: 'Only http:// or https:// website URLs are allowed.' };
   }
-  const host = String(parsed.hostname || '').toLowerCase();
-  const allowLocalTest = process.env.ALLOW_LOCAL_WN_PROXY_TEST === '1' && (host === '127.0.0.1' || host === 'localhost');
-  if (!allowLocalTest && (!host || !host.includes('.'))) {
-    return { ok: false, error: 'Please enter a valid public domain URL.' };
-  }
-  if (
-    !allowLocalTest && (
-      host === 'localhost' ||
-      host.endsWith('.localhost') ||
-      host.endsWith('.local') ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^0\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host === '[::1]' ||
-      host === '::1'
-    )
-  ) {
-    return { ok: false, error: 'Local or private network addresses cannot be embedded.' };
+  if (isPrivateOrLocalHost(parsed.hostname)) {
+    return { ok: false, error: 'Please enter a valid public website URL.' };
   }
   return { ok: true, url: parsed.href };
+}
+
+function sanitizeWnPortalClientUrl(rawClientUrl, basePortalUrl) {
+  const s = String(rawClientUrl == null ? '' : rawClientUrl).trim();
+  if (!s) return { ok: true, url: '' };
+  if (!basePortalUrl) {
+    return { ok: false, error: 'Set the main Agent Login Page URL first.' };
+  }
+  if (s.length > 2048) return { ok: false, error: 'Client redirect URL exceeds maximum length.' };
+  if (/^[\s]*(javascript|data|vbscript|file|blob|about):/i.test(s)) {
+    return { ok: false, error: 'Only http:// or https:// website URLs or relative paths are allowed.' };
+  }
+  let baseObj;
+  try {
+    baseObj = new URL(basePortalUrl);
+  } catch (_) {
+    return { ok: false, error: 'Invalid primary Login URL.' };
+  }
+  let parsed;
+  try {
+    if (s.startsWith('/')) {
+      parsed = new URL(s, baseObj.origin);
+    } else {
+      const candidate = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+      parsed = new URL(candidate);
+    }
+  } catch (_) {
+    return { ok: false, error: 'Please enter a valid same-site URL or path (e.g. /dashboard).' };
+  }
+  if (!isSamePortalSite(baseObj, parsed)) {
+    return { ok: false, error: 'Client redirect URL must belong to the same fixed website as the Login URL.' };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+function getWnAgentSessionStatus(agentId, portalUrl) {
+  const aid = Number(agentId || 0);
+  if (!aid || !portalUrl) return { active: false, lastPath: '' };
+  try {
+    const baseOrigin = new URL(portalUrl).origin;
+    const jar = WN_PORTAL_COOKIE_JARS.get(`agent:${aid}:${baseOrigin.toLowerCase()}`);
+    const active = jarHasActiveCookies(jar);
+    return { active, lastPath: active ? String(jar?.lastAuthedPath || '') : '' };
+  } catch (_) {
+    return { active: false, lastPath: '' };
+  }
 }
 
 app.get('/api/whitenoise/portal', requireAuth, (req, res) => {
@@ -13359,35 +13649,41 @@ app.get('/api/whitenoise/portal', requireAuth, (req, res) => {
   }
 
   const agents = readDb('agents') || [];
-  const settings = readDb('settings') || {};
 
   if (isOwner) {
     const qAgentId = req.query.agent_id ? Number(req.query.agent_id) : null;
-    if (qAgentId) {
-      const target = agents.find(a => a && Number(a.id) === qAgentId);
-      if (!target) return res.status(404).json({ error: 'Agent not found.' });
-      return res.json({
-        success: true,
-        url: String(target.wn_portal_url || ''),
-        updated_at: target.wn_portal_updated_at || null,
-        can_edit: true,
-        agent_id: Number(target.id)
-      });
+    if (!qAgentId) {
+      return res.status(403).json({ error: 'Web Portal is configured inside each Agent panel rather than Owner panel.' });
     }
+    const target = agents.find(a => a && Number(a.id) === qAgentId);
+    if (!target) return res.status(404).json({ error: 'Agent not found.' });
+    const url = String(target.wn_portal_url || '');
+    const st = getWnAgentSessionStatus(target.id, url);
     return res.json({
       success: true,
-      url: String(settings.wn_owner_portal_url || ''),
-      updated_at: settings.wn_owner_portal_updated_at || null,
-      can_edit: true
+      url,
+      client_url: String(target.wn_portal_client_url || ''),
+      auth_mode: target.wn_portal_auth_mode === 'per_client' ? 'per_client' : 'shared_agent',
+      has_agent_session: st.active,
+      agent_last_path: st.lastPath,
+      updated_at: target.wn_portal_updated_at || null,
+      can_edit: true,
+      agent_id: Number(target.id)
     });
   }
 
   if (isAgent) {
     const uid = Number(sessionUser.id);
     const ag = agents.find(a => a && Number(a.id) === uid);
+    const url = String((ag && ag.wn_portal_url) || '');
+    const st = getWnAgentSessionStatus(uid, url);
     return res.json({
       success: true,
-      url: String((ag && ag.wn_portal_url) || ''),
+      url,
+      client_url: String((ag && ag.wn_portal_client_url) || ''),
+      auth_mode: (ag && ag.wn_portal_auth_mode === 'per_client') ? 'per_client' : 'shared_agent',
+      has_agent_session: st.active,
+      agent_last_path: st.lastPath,
       updated_at: (ag && ag.wn_portal_updated_at) || null,
       can_edit: true,
       agent_id: uid
@@ -13397,9 +13693,15 @@ app.get('/api/whitenoise/portal', requireAuth, (req, res) => {
   // Client: strictly read-only from their own assigned Agent's configured portal URL
   const myAgentId = resolveSessionAgentId(sessionUser);
   const myAgent = myAgentId ? agents.find(a => a && Number(a.id) === Number(myAgentId)) : null;
+  const url = String((myAgent && myAgent.wn_portal_url) || '');
+  const st = getWnAgentSessionStatus(myAgentId, url);
   return res.json({
     success: true,
-    url: String((myAgent && myAgent.wn_portal_url) || ''),
+    url,
+    client_url: String((myAgent && myAgent.wn_portal_client_url) || ''),
+    auth_mode: (myAgent && myAgent.wn_portal_auth_mode === 'per_client') ? 'per_client' : 'shared_agent',
+    has_agent_session: st.active,
+    agent_last_path: st.lastPath,
     updated_at: (myAgent && myAgent.wn_portal_updated_at) || null,
     can_edit: false
   });
@@ -13412,71 +13714,74 @@ app.put('/api/whitenoise/portal', requireAuth, (req, res) => {
   const isOwner = sRole === 'owner';
   const isAgent = sRole === 'agent';
   if (!isOwner && !isAgent) {
-    return res.status(403).json({ error: 'Only Owner or Agents can configure the Whitenoise portal URL.' });
+    return res.status(403).json({ error: 'Only Agents can configure the Web Portal URL.' });
   }
   if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
   }
 
-  const parsed = sanitizeWnPortalUrl(req.body?.url);
-  if (!parsed.ok) {
-    return res.status(400).json({ error: parsed.error || 'Invalid URL.' });
+  const targetAgentId = isAgent
+    ? Number(sessionUser.id)
+    : (req.body?.agent_id ? Number(req.body.agent_id) : null);
+  if (!targetAgentId) {
+    return res.status(403).json({ error: 'Web Portal is configured per Agent rather than Owner panel.' });
   }
+
+  const agents = readDb('agents') || [];
+  const idx = agents.findIndex(a => a && Number(a.id) === targetAgentId);
+  if (idx === -1) return res.status(404).json({ error: 'Agent account not found.' });
+
+  const existing = agents[idx] || {};
+  const hasUrlField = Object.prototype.hasOwnProperty.call(req.body || {}, 'url');
+  let finalUrl = String(existing.wn_portal_url || '');
+  if (hasUrlField) {
+    const parsed = sanitizeWnPortalUrl(req.body?.url);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error || 'Invalid URL.' });
+    finalUrl = parsed.url;
+  }
+
+  const prevOrigin = (() => { try { return existing.wn_portal_url ? new URL(existing.wn_portal_url).origin : ''; } catch (_) { return ''; } })();
+  const nextOrigin = (() => { try { return finalUrl ? new URL(finalUrl).origin : ''; } catch (_) { return ''; } })();
+  const originChanged = prevOrigin !== nextOrigin;
+
+  const hasClientUrlField = Object.prototype.hasOwnProperty.call(req.body || {}, 'client_url');
+  let finalClientUrl = originChanged ? '' : String(existing.wn_portal_client_url || '');
+  if (!finalUrl) {
+    finalClientUrl = '';
+  } else if (hasClientUrlField) {
+    const parsedClient = sanitizeWnPortalClientUrl(req.body?.client_url, finalUrl);
+    if (!parsedClient.ok) return res.status(400).json({ error: parsedClient.error || 'Invalid Client redirect URL.' });
+    finalClientUrl = parsedClient.url;
+  }
+
+  const rawMode = req.body?.auth_mode;
+  const finalAuthMode = rawMode === 'per_client'
+    ? 'per_client'
+    : (rawMode === 'shared_agent' ? 'shared_agent' : (existing.wn_portal_auth_mode === 'per_client' ? 'per_client' : 'shared_agent'));
+
   const nowIso = new Date().toISOString();
-
-  if (isAgent) {
-    const uid = Number(sessionUser.id);
-    const agents = readDb('agents') || [];
-    const idx = agents.findIndex(a => a && Number(a.id) === uid);
-    if (idx === -1) return res.status(404).json({ error: 'Agent account not found.' });
-    agents[idx] = {
-      ...agents[idx],
-      wn_portal_url: parsed.url,
-      wn_portal_updated_at: nowIso
-    };
-    writeDb('agents', agents);
-    clearWnPortalJarsForAgentAndClients(uid);
-    return res.json({
-      success: true,
-      url: parsed.url,
-      updated_at: nowIso,
-      can_edit: true,
-      agent_id: uid
-    });
-  }
-
-  // Owner updating either a specific agent_id or Owner portal URL
-  const targetAgentId = req.body?.agent_id ? Number(req.body.agent_id) : null;
-  if (targetAgentId) {
-    const agents = readDb('agents') || [];
-    const idx = agents.findIndex(a => a && Number(a.id) === targetAgentId);
-    if (idx === -1) return res.status(404).json({ error: 'Agent not found.' });
-    agents[idx] = {
-      ...agents[idx],
-      wn_portal_url: parsed.url,
-      wn_portal_updated_at: nowIso
-    };
-    writeDb('agents', agents);
+  agents[idx] = {
+    ...existing,
+    wn_portal_url: finalUrl,
+    wn_portal_client_url: finalClientUrl,
+    wn_portal_auth_mode: finalAuthMode,
+    wn_portal_updated_at: nowIso
+  };
+  writeDb('agents', agents);
+  if (!finalUrl || originChanged) {
     clearWnPortalJarsForAgentAndClients(targetAgentId);
-    return res.json({
-      success: true,
-      url: parsed.url,
-      updated_at: nowIso,
-      can_edit: true,
-      agent_id: targetAgentId
-    });
   }
-
-  const settings = readDb('settings') || {};
-  settings.wn_owner_portal_url = parsed.url;
-  settings.wn_owner_portal_updated_at = nowIso;
-  writeDb('settings', settings);
-  clearWnPortalJarsByPrefix(`owner:${Number(sessionUser.id)}:`);
+  const st = getWnAgentSessionStatus(targetAgentId, finalUrl);
   return res.json({
     success: true,
-    url: parsed.url,
+    url: finalUrl,
+    client_url: finalClientUrl,
+    auth_mode: finalAuthMode,
+    has_agent_session: st.active,
+    agent_last_path: st.lastPath,
     updated_at: nowIso,
-    can_edit: true
+    can_edit: true,
+    agent_id: targetAgentId
   });
 });
 
@@ -13484,8 +13789,18 @@ app.post('/api/whitenoise/portal/reset-session', requireAuth, (req, res) => {
   const sessionUser = req.sessionUser || getSessionUser(req);
   if (!sessionUser) return res.status(401).json({ error: 'Unauthorized' });
   const sRole = normRole(sessionUser.role);
-  if (sRole !== 'owner' && !hasWhitenoiseAccess(sessionUser)) {
+  if (sRole === 'owner') {
+    return res.status(403).json({ error: 'Web Portal is scoped per Agent and their Clients.' });
+  }
+  if (!hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
+  }
+  if (sRole === 'client') {
+    const portalCfg = resolveUserWnPortalConfig(sessionUser);
+    const st = getWnAgentSessionStatus(portalCfg.agentId, portalCfg.url);
+    if (portalCfg.authMode !== 'per_client' && st.active) {
+      return res.status(403).json({ error: 'Login session is managed by your Agent.' });
+    }
   }
   clearWnPortalJarsByPrefix(`${sRole}:${Number(sessionUser.id)}:`);
   return res.json({ success: true });

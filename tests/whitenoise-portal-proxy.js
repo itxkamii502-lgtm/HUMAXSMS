@@ -46,7 +46,18 @@ function startMockExternalPanel() {
         'Content-Type': 'text/html; charset=utf-8',
         'X-Frame-Options': 'DENY'
       });
-      res.end('<html><head><title>Ext Dashboard</title></head><body><h1>Welcome Portal Dashboard</h1><a href="/logout">Out</a></body></html>');
+      res.end('<html><head><title>Ext Dashboard</title></head><body><h1>Welcome Portal Dashboard</h1><a href="/numbers">Numbers</a><a href="https://evil.com/search">Ext</a><a href="/logout">Out</a></body></html>');
+      return;
+    }
+
+    if (req.method === 'GET' && u.pathname === '/numbers') {
+      if (!authed) {
+        res.writeHead(302, { 'Location': '/login' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>Ext Numbers</title></head><body><h2>Portal Numbers Subpage</h2></body></html>');
       return;
     }
 
@@ -192,6 +203,55 @@ function startMockExternalPanel() {
       afterReset.status === 302 &&
       afterReset.headers.get('location') === '/wn-portal-proxy/login',
       `reset=${resetRes.status} after=${afterReset.status} loc=${afterReset.headers.get('location')}`
+    );
+
+    // 9. Off-site client_url is strictly rejected; same-site client_url + shared_agent mode logs Client in automatically when Agent logs in
+    const badClientUrl = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnAgent.cookie,
+      body: { url: `${ext.url}/login`, client_url: 'https://evil.com/steal', auth_mode: 'shared_agent' }
+    });
+    check('Off-site client_url is rejected (400)', badClientUrl.status === 400);
+
+    const goodSharedCfg = await srv.api('PUT', '/api/whitenoise/portal', {
+      cookie: wnAgent.cookie,
+      body: { url: `${ext.url}/login`, client_url: `${ext.url}/numbers`, auth_mode: 'shared_agent' }
+    });
+    check('Same-site client_url & shared_agent mode save cleanly', goodSharedCfg.status === 200 && goodSharedCfg.data?.client_url === `${ext.url}/numbers`);
+
+    // Agent logs into the website once
+    const agentLoginRes = await fetch(`${srv.base}/wn-portal-proxy/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Cookie: wnAgent.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'user=demo&pass=secret'
+    });
+    check('Agent login succeeds and redirects to dashboard', agentLoginRes.status === 302 && agentLoginRes.headers.get('location') === '/wn-portal-proxy/dashboard');
+
+    // Client opens /wn-portal-proxy/ -> jumps straight to Client redirect page (/numbers) already logged in via Agent session!
+    const clientAutoEntry = await fetch(`${srv.base}/wn-portal-proxy/`, {
+      redirect: 'manual',
+      headers: { Cookie: wnClient.cookie }
+    });
+    const clientAutoPage = await fetch(`${srv.base}/wn-portal-proxy/numbers`, {
+      redirect: 'manual',
+      headers: { Cookie: wnClient.cookie }
+    });
+    const clientAutoHtml = await clientAutoPage.text();
+    check('Client auto-opens on same-site redirect page already logged in via Agent session',
+      clientAutoEntry.status === 302 &&
+      clientAutoEntry.headers.get('location') === '/wn-portal-proxy/numbers' &&
+      clientAutoPage.status === 200 &&
+      clientAutoHtml.includes('Portal Numbers Subpage')
+    );
+
+    // External navigation link inside proxied HTML is locked out; Client cannot reset Agent shared session
+    const clientDashCheck = await fetch(`${srv.base}/wn-portal-proxy/dashboard`, { headers: { Cookie: wnClient.cookie } });
+    const clientDashHtml = await clientDashCheck.text();
+    const clientResetBlocked = await srv.api('POST', '/api/whitenoise/portal/reset-session', { cookie: wnClient.cookie });
+    check('External links locked out in proxied HTML & Client blocked from wiping Agent shared session',
+      clientDashHtml.includes('href="#wn-blocked-external"') &&
+      clientDashHtml.includes('href="/wn-portal-proxy/numbers"') &&
+      clientResetBlocked.status === 403
     );
 
     const ok = summary('Whitenoise Portal Reverse Proxy');

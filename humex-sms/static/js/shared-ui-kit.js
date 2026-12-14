@@ -6418,7 +6418,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
   if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-portal', 'Whitenoise');
   if (typeof zyCrumb === 'function') zyCrumb(['Whitenoise', 'Portal']);
 
-  container.innerHTML = `<div class="zy-loading" style="padding:36px;text-align:center;">Loading Whitenoise Portal…</div>`;
+  container.innerHTML = `<div class="zy-loading" style="padding:36px;text-align:center;">Loading Web Portal…</div>`;
 
   const validateClientHttpUrl = (raw) => {
     const s = String(raw || '').trim();
@@ -6440,7 +6440,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
     container.innerHTML = `
       <div class="zy-panel">
         <div class="zy-panel-body" style="padding:28px;text-align:center;">
-          <div style="color:#dc2626;font-weight:700;margin-bottom:10px;">${zyEsc(err?.message || 'Could not load Whitenoise Portal.')}</div>
+          <div style="color:#dc2626;font-weight:700;margin-bottom:10px;">${zyEsc(err?.message || 'Could not load Web Portal.')}</div>
           <button type="button" class="zy-wn-sec-btn" onclick="window.zyRenderWhitenoisePortalPage(${JSON.stringify({ containerId: cfg.containerId || 'page-content', roleLabel })})">Retry</button>
         </div>
       </div>`;
@@ -6448,9 +6448,39 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
   }
 
   const canEdit = Boolean(data && data.can_edit && !isClient);
-  const renderView = (savedUrlRaw) => {
-    const safeUrl = validateClientHttpUrl(savedUrlRaw);
-    const proxyEntrySrc = `/wn-portal-proxy/?v=${encodeURIComponent(String(data?.updated_at || Date.now()))}`;
+  if (window._zyWnPortalMsgListener) {
+    try { window.removeEventListener('message', window._zyWnPortalMsgListener); } catch (_) {}
+    window._zyWnPortalMsgListener = null;
+  }
+
+  const renderView = (portalState) => {
+    const st = portalState || {};
+    const safeUrl = validateClientHttpUrl(st.url || '');
+    const safeClientUrl = String(st.client_url || '').trim();
+    const authMode = st.auth_mode === 'per_client' ? 'per_client' : 'shared_agent';
+    const hasAgentSession = Boolean(st.has_agent_session);
+    const agentLastPath = String(st.agent_last_path || '').trim();
+
+    let fixedHost = '';
+    let defaultPath = '/';
+    if (safeUrl) {
+      try {
+        const uObj = new URL(safeUrl);
+        fixedHost = uObj.host;
+        defaultPath = (uObj.pathname || '/') + (uObj.search || '');
+      } catch (_) {}
+    }
+    let initialDisplayPath = defaultPath;
+    if (isClient && safeClientUrl) {
+      try {
+        const cu = new URL(safeClientUrl, safeUrl);
+        initialDisplayPath = (cu.pathname || '/') + (cu.search || '');
+      } catch (_) {}
+    } else if (hasAgentSession && agentLastPath) {
+      initialDisplayPath = agentLastPath;
+    }
+
+    const proxyEntrySrc = `/wn-portal-proxy/?v=${encodeURIComponent(String(st.updated_at || Date.now()))}`;
     const tabWindowName = (() => {
       try {
         return 'zy_wn_portal_' + btoa(new URL(safeUrl).origin).replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
@@ -6459,21 +6489,44 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
       }
     })();
 
+    const showFreshBtn = canEdit || authMode === 'per_client' || !hasAgentSession;
     const actionBtnsHtml = safeUrl ? `
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload website">
+      <div class="zy-wn-portal-actions">
+        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-back" title="Go back inside website">
+          <i class="fas fa-arrow-left"></i>
+          <span>Back</span>
+        </button>
+        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-home" title="Go to portal start page">
+          <i class="fas fa-house"></i>
+          <span>Home</span>
+        </button>
+        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-reload" title="Reload current page">
           <i class="fas fa-rotate-right"></i>
           <span>Reload</span>
         </button>
-        <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-fresh" title="Reset portal login session">
-          <i class="fas fa-right-from-bracket"></i>
-          <span>Fresh Login</span>
-        </button>
+        ${showFreshBtn ? `
+          <button type="button" class="zy-wn-sec-btn" id="zy-wn-portal-fresh" title="Reset portal login session">
+            <i class="fas fa-right-from-bracket"></i>
+            <span>Fresh Login</span>
+          </button>` : ''}
         ${canEdit ? `
-          <a href="${zyEsc(safeUrl)}" target="${zyEsc(tabWindowName)}" rel="noopener noreferrer" class="zy-wn-sec-btn" id="zy-wn-portal-open-tab" title="Open or switch to panel tab in browser" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
+          <a href="${zyEsc(safeUrl)}" target="${zyEsc(tabWindowName)}" rel="noopener noreferrer" class="zy-wn-sec-btn" id="zy-wn-portal-open-tab" title="Open website in browser tab">
             <i class="fas fa-arrow-up-right-from-square"></i>
             <span>Open Tab</span>
           </a>` : ''}
+      </div>` : '';
+
+    const liveStatusBarHtml = safeUrl ? `
+      <div class="zy-wn-portal-meta">
+        <span>Fixed Website: <strong id="zy-wn-portal-host">${zyEsc(fixedHost)}</strong></span>
+        <span aria-hidden="true">·</span>
+        <span>Current Page: <code id="zy-wn-portal-live-path" class="zy-wn-portal-path">${zyEsc(initialDisplayPath)}</code></span>
+        <span aria-hidden="true">·</span>
+        <span id="zy-wn-portal-session-note">${
+          authMode === 'shared_agent'
+            ? (hasAgentSession ? 'Agent Login Shared (Auto Open)' : (canEdit ? 'Log in below to share with Clients' : 'Waiting for Agent Login'))
+            : 'Individual Member Login'
+        }</span>
       </div>` : '';
 
     const toolbarHtml = canEdit
@@ -6481,31 +6534,56 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         <div class="zy-wn-portal-bar">
           <div class="zy-wn-portal-head">
             <div>
-              <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise Web Portal</h2>
-              <p class="zy-wn-portal-hint">Paste your Whitenoise website login URL below. Members under your account will see only this page (no search or address bar), and login sessions stay active automatically.</p>
+              <h2 class="zy-wn-title" style="font-size:17px;">Agent Web Portal</h2>
+              <p class="zy-wn-portal-hint">Fix one Login Page URL for your account and Clients. Pages inside that website redirect automatically, while Clients cannot search other websites.</p>
             </div>
             ${actionBtnsHtml}
           </div>
-          <form id="zy-wn-portal-form" class="zy-wn-portal-form">
-            <input type="url" id="zy-wn-portal-url-input" class="zy-wn-portal-input"
-                   value="${zyEsc(safeUrl)}"
-                   placeholder="https://your-whitenoise-site.com/login"
-                   autocomplete="off" spellcheck="false" required>
-            <button type="submit" id="zy-wn-portal-save-btn" class="zy-wn-pay-btn">
-              <i class="fas fa-check"></i>
-              <span>Save URL</span>
-            </button>
-            ${safeUrl ? `
-              <button type="button" id="zy-wn-portal-clear-btn" class="zy-wn-sec-btn">
-                <i class="fas fa-trash-can"></i>
-                <span>Clear</span>
-              </button>` : ''}
+          <form id="zy-wn-portal-form" class="zy-wn-portal-grid-form">
+            <div class="zy-wn-portal-field-col">
+              <label class="zy-wn-portal-label" for="zy-wn-portal-url-input">01. Login Page URL (Fixed Website)</label>
+              <input type="url" id="zy-wn-portal-url-input" class="zy-wn-portal-input"
+                     value="${zyEsc(safeUrl)}"
+                     placeholder="https://your-panel-site.com/login"
+                     autocomplete="off" spellcheck="false" required>
+            </div>
+            <div class="zy-wn-portal-field-col">
+              <label class="zy-wn-portal-label" for="zy-wn-portal-client-url-input">02. Client Redirect Page (Same Website)</label>
+              <input type="text" id="zy-wn-portal-client-url-input" class="zy-wn-portal-input"
+                     value="${zyEsc(safeClientUrl)}"
+                     placeholder="Optional (e.g. /dashboard) or leave blank for auto-redirect"
+                     autocomplete="off" spellcheck="false">
+            </div>
+            <div class="zy-wn-portal-controls-row">
+              <div class="zy-wn-portal-mode-col">
+                <label class="zy-wn-portal-label" for="zy-wn-portal-auth-mode">Client Login Mode</label>
+                <select id="zy-wn-portal-auth-mode" class="zy-wn-portal-select">
+                  <option value="shared_agent" ${authMode === 'shared_agent' ? 'selected' : ''}>Shared Agent Login (Clients open already logged in)</option>
+                  <option value="per_client" ${authMode === 'per_client' ? 'selected' : ''}>Individual Login (Each Client logs in separately)</option>
+                </select>
+              </div>
+              <div class="zy-wn-portal-btn-col">
+                <button type="submit" id="zy-wn-portal-save-btn" class="zy-wn-pay-btn">
+                  <i class="fas fa-check"></i>
+                  <span>Save Portal</span>
+                </button>
+                ${safeUrl ? `
+                  <button type="button" id="zy-wn-portal-clear-btn" class="zy-wn-sec-btn">
+                    <i class="fas fa-trash-can"></i>
+                    <span>Clear</span>
+                  </button>` : ''}
+              </div>
+            </div>
           </form>
+          ${liveStatusBarHtml}
         </div>`
       : `
         <div class="zy-wn-portal-bar is-member">
           <div class="zy-wn-portal-head">
-            <h2 class="zy-wn-title" style="font-size:17px;">Whitenoise</h2>
+            <div>
+              <h2 class="zy-wn-title" style="font-size:17px;">Web Portal</h2>
+              ${liveStatusBarHtml}
+            </div>
             ${actionBtnsHtml}
           </div>
         </div>`;
@@ -6516,7 +6594,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
           <iframe id="zy-wn-portal-frame"
                   class="zy-wn-portal-frame"
                   src="${zyEsc(proxyEntrySrc)}"
-                  title="Whitenoise Portal"
+                  title="Web Portal"
                   sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-downloads allow-modals"
                   referrerpolicy="same-origin"
                   allow="clipboard-read; clipboard-write"
@@ -6526,20 +6604,52 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         <div class="zy-wn-panel" style="padding:44px 20px;text-align:center;">
           <i class="fas fa-globe" style="font-size:28px;color:#0d9488;opacity:0.75;margin-bottom:10px;display:block;"></i>
           <div style="font-size:15px;font-weight:700;margin-bottom:6px;">
-            ${canEdit ? 'No Whitenoise Website Linked Yet' : 'Whitenoise Portal Not Configured Yet'}
+            ${canEdit ? 'No Website Linked Yet' : 'Web Portal Not Configured Yet'}
           </div>
           <div class="zy-wn-meta-line">
             ${canEdit
-              ? 'Enter your Whitenoise login URL above and click Save URL so you and your members can access it here.'
-              : 'Your agent has not linked a Whitenoise website URL yet.'}
+              ? 'Enter your Login Page URL above and click Save Portal so you can log in and share access with your Clients.'
+              : 'Your Agent has not linked a website URL yet.'}
           </div>
         </div>`;
 
     container.innerHTML = `<div class="zy-wn-portal-wrap">${toolbarHtml}${frameHtml}</div>`;
 
+    const backBtn = document.getElementById('zy-wn-portal-back');
+    const homeBtn = document.getElementById('zy-wn-portal-home');
     const reloadBtn = document.getElementById('zy-wn-portal-reload');
     const freshBtn = document.getElementById('zy-wn-portal-fresh');
     const iframeEl = document.getElementById('zy-wn-portal-frame');
+    const livePathEl = document.getElementById('zy-wn-portal-live-path');
+
+    window._zyWnPortalMsgListener = (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const msg = ev.data || {};
+      if (msg.type === 'zy-wn-portal-nav') {
+        const nextPath = String(msg.path || '/');
+        if (livePathEl) livePathEl.textContent = nextPath;
+      } else if (msg.type === 'zy-wn-portal-blocked') {
+        if (typeof toast === 'function') toast('Navigation outside your fixed website is restricted.', 'warning');
+      }
+    };
+    window.addEventListener('message', window._zyWnPortalMsgListener);
+
+    if (backBtn && iframeEl && safeUrl) {
+      backBtn.addEventListener('click', () => {
+        try {
+          if (iframeEl.contentWindow && iframeEl.contentWindow.history) {
+            iframeEl.contentWindow.history.back();
+          }
+        } catch (_) {}
+      });
+    }
+
+    if (homeBtn && iframeEl && safeUrl) {
+      homeBtn.addEventListener('click', () => {
+        iframeEl.src = `/wn-portal-proxy/?ts=${Date.now()}`;
+      });
+    }
+
     if (reloadBtn && iframeEl && safeUrl) {
       reloadBtn.addEventListener('click', () => {
         try {
@@ -6551,6 +6661,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         iframeEl.src = `/wn-portal-proxy/?ts=${Date.now()}`;
       });
     }
+
     if (freshBtn && iframeEl && safeUrl) {
       freshBtn.addEventListener('click', async () => {
         freshBtn.disabled = true;
@@ -6566,6 +6677,8 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
     if (canEdit) {
       const formEl = document.getElementById('zy-wn-portal-form');
       const inputEl = document.getElementById('zy-wn-portal-url-input');
+      const clientInputEl = document.getElementById('zy-wn-portal-client-url-input');
+      const modeSelEl = document.getElementById('zy-wn-portal-auth-mode');
       const saveBtn = document.getElementById('zy-wn-portal-save-btn');
       const clearBtn = document.getElementById('zy-wn-portal-clear-btn');
 
@@ -6573,21 +6686,23 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
         formEl.addEventListener('submit', async (ev) => {
           ev.preventDefault();
           const rawVal = String(inputEl.value || '').trim();
+          const rawClientVal = String(clientInputEl ? clientInputEl.value : '').trim();
+          const rawMode = String(modeSelEl ? modeSelEl.value : 'shared_agent');
           if (!rawVal) {
-            if (typeof toast === 'function') toast('Please enter a valid website URL.', 'error');
+            if (typeof toast === 'function') toast('Please enter a valid Login Page URL.', 'error');
             return;
           }
           if (saveBtn) saveBtn.disabled = true;
           try {
             const resp = await apiFetch('/api/whitenoise/portal', {
               method: 'PUT',
-              body: JSON.stringify({ url: rawVal })
+              body: JSON.stringify({ url: rawVal, client_url: rawClientVal, auth_mode: rawMode })
             });
             if (resp && resp.error) throw new Error(resp.error);
-            if (typeof toast === 'function') toast('Whitenoise URL saved successfully.', 'success');
-            renderView(resp?.url || rawVal);
+            if (typeof toast === 'function') toast('Web Portal settings saved.', 'success');
+            renderView(resp || { url: rawVal, client_url: rawClientVal, auth_mode: rawMode });
           } catch (err) {
-            if (typeof toast === 'function') toast(err?.message || 'Failed to save Whitenoise URL.', 'error');
+            if (typeof toast === 'function') toast(err?.message || 'Failed to save Web Portal settings.', 'error');
           } finally {
             if (saveBtn) saveBtn.disabled = false;
           }
@@ -6600,11 +6715,11 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
           try {
             const resp = await apiFetch('/api/whitenoise/portal', {
               method: 'PUT',
-              body: JSON.stringify({ url: '' })
+              body: JSON.stringify({ url: '', client_url: '' })
             });
             if (resp && resp.error) throw new Error(resp.error);
-            if (typeof toast === 'function') toast('Whitenoise URL cleared.', 'success');
-            renderView('');
+            if (typeof toast === 'function') toast('Web Portal URL cleared.', 'success');
+            renderView(resp || { url: '', client_url: '', auth_mode: 'shared_agent' });
           } catch (err) {
             if (typeof toast === 'function') toast(err?.message || 'Could not clear URL.', 'error');
           } finally {
@@ -6615,7 +6730,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
     }
   };
 
-  renderView(data?.url || '');
+  renderView(data || {});
 };
 
 

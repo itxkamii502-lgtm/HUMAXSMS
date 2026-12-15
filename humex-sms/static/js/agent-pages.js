@@ -35,9 +35,17 @@ async function pgSmsRanges(opts = {}) {
           ${isWnWs ? 'Monthly (30/5) {W} termination ranges, agent payout rates, and real-time Whitenoise pool stock.' : 'Master catalog of available API termination ranges, payout rates, and real-time pool stock.'}
         </div>
       </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'pool', onDone: window._zyAgtRangesReloadFn })">
+          <i class="fas fa-bolt"></i> Take Bulk from Pool
+        </button>
+        <button type="button" class="apx-btn apx-btn-small" style="background:#0ea5e9;color:#fff;border-color:#0284c7;" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'import', onDone: window._zyAgtRangesReloadFn })">
+          <i class="fas fa-plus-circle"></i> Add / Paste Numbers
+        </button>
+      </div>
     </div>
     <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact" style="border-radius:10px;overflow:hidden;">
-      <div class="apx-card-body" id="agt-ranges-table-host" style="padding:0;"><div class="zy-loading" style="padding:20px;">Loading termination ranges…</div></div>
+      <div class="apx-card-body" id="agt-ranges-table-host" style="padding:0;"></div>
     </div>`;
 
   try {
@@ -161,6 +169,10 @@ async function pgSmsRanges(opts = {}) {
       const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
       const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
 
+      const addToRangeBtnHtml = !isBlockedRange
+        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn" style="background:#0ea5e9;color:#fff;border-color:#0284c7;" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'import', rangeId: ${r.id || 'null'}, rangeName: '${zyEsc(rName)}', onDone: window._zyAgtRangesReloadFn })" title="Add or paste new numbers directly into ${zyEsc(rName)}"><i class="fas fa-plus"></i> Add</button>`
+        : '';
+
       return [
         { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>${isBlockedRange ? '<span class="zy-cl-rate-sub" style="color:#dc2626;display:block;margin-top:2px;">Blocked</span>' : ''}` },
         { v: rateSortVal, h: paytermCellHtml },
@@ -169,6 +181,7 @@ async function pgSmsRanges(opts = {}) {
         { v: freeVal, h: freeCellHtml },
         { v: '', h: `<div class="zy-cl-act-row">
           ${allocBtnHtml}
+          ${addToRangeBtnHtml}
           ${returnBtnHtml}
         </div>` }
       ];
@@ -1392,10 +1405,18 @@ async function pgMySmsNumbers(opts = {}) {
   zyCrumb([isWnWs ? 'RANGES' : 'SMS Module', isWnWs ? 'My Numbers' : 'My SMS Numbers']);
   if (typeof window.zyResetMyNumDisplayMode === 'function') window.zyResetMyNumDisplayMode();
   c.innerHTML = `
-    <div class="page-header">
+    <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div>
         <div class="page-title"><i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-hashtag'}" style="color:${isWnWs ? '#0d9488' : '#2563eb'};"></i> ${isWnWs ? 'My Numbers' : 'My SMS Numbers'}</div>
         <div class="page-subtitle">${isWnWs ? 'Whitenoise Monthly (30/5) {W} numbers assigned to your account. Allocate to clients, return to pool, or move.' : 'Weekly (7/3) API numbers assigned to your account. Allocate to clients, return to pool, or move.'}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'pool', onDone: window._zyAgtNumbersReloadFn })">
+          <i class="fas fa-bolt"></i> Take from Owner Pool
+        </button>
+        <button type="button" class="apx-btn apx-btn-small" style="background:#0ea5e9;color:#fff;border-color:#0284c7;" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'import', onDone: window._zyAgtNumbersReloadFn })">
+          <i class="fas fa-plus-circle"></i> Add / Paste Numbers
+        </button>
       </div>
     </div>
 
@@ -5630,6 +5651,7 @@ async function pgBulkAdd(opts = {}) {
   const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
   const isWnWs = ws === 'whitenoise';
   window._zyBulkWorkspace = ws;
+  window._zyAgtBulkWorkspace = ws;
   const c = document.getElementById('page-content');
   zyCrumb([isWnWs ? 'RANGES' : 'SMS Module', isWnWs ? 'Bulk Allocation' : 'Bulk Add']);
 
@@ -5637,20 +5659,31 @@ async function pgBulkAdd(opts = {}) {
     <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div>
         <div class="page-title" style="font-size:18px;font-weight:800;color:#0f172a;">
-          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-layer-group'}" style="color:${isWnWs ? '#0d9488' : '#00a86b'};margin-right:6px;"></i> Bulk Allocation to Client
+          <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-layer-group'}" style="color:${isWnWs ? '#0d9488' : '#00a86b'};margin-right:6px;"></i> ${isWnWs ? 'Whitenoise Bulk Add & Take' : 'Bulk Allocation & Direct Add'}
         </div>
-        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">${isWnWs ? 'Queue bulk Monthly {W} number allocations to clients with instant Whitenoise pool checks.' : 'Queue bulk API number allocations to clients with instant pool availability checks and live job progress.'}</div>
+        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">${isWnWs ? 'Allocate Monthly {W} numbers to clients, take bulk numbers from Owner pool, or paste/upload numbers directly into a Whitenoise range.' : 'Allocate API numbers to clients, take bulk numbers directly from Owner pool, or paste/upload single or bulk numbers.'}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;" id="zy-ba-tabs">
+        <button type="button" class="apx-btn apx-btn-small" id="zy-ba-tab-alloc" onclick="zySwitchAgtBulkTab('alloc')" style="background:#00a86b;color:#fff;border-color:#00a86b;">
+          <i class="fas fa-users"></i> Allocate to Client
+        </button>
+        <button type="button" class="apx-btn apx-btn-small" id="zy-ba-tab-pool" onclick="zySwitchAgtBulkTab('pool')">
+          <i class="fas fa-bolt"></i> Take Bulk from Pool
+        </button>
+        <button type="button" class="apx-btn apx-btn-small" id="zy-ba-tab-import" onclick="zySwitchAgtBulkTab('import')">
+          <i class="fas fa-plus-circle"></i> Add / Paste Numbers
+        </button>
       </div>
     </div>
     <div class="apx-card" style="border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.04);overflow:hidden;">
       <div class="apx-card-header" style="height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#f8fafc;border-bottom:1px solid #cbd5e1;">
-        <span style="font-weight:700;font-size:13px;color:#1e293b;">
+        <span id="zy-ba-card-title" style="font-weight:700;font-size:13px;color:#1e293b;">
           <i class="fas fa-layer-group" style="color:#00a86b;margin-right:6px;"></i> Bulk Add Numbers to Client
         </span>
         <div id="ba-pool-stat-wrap"></div>
       </div>
       <div class="apx-card-body" style="padding:16px;">
-        <div class="zy-bulk-card" style="max-width:680px;margin:10px auto 20px;">
+        <div id="zy-ba-pane-alloc" class="zy-bulk-card" style="max-width:680px;margin:10px auto 20px;">
           <div style="display:flex;flex-direction:column;gap:16px;">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
               <div>
@@ -5711,10 +5744,194 @@ async function pgBulkAdd(opts = {}) {
           </div>
         </div>
 
+        <div id="zy-ba-pane-pool" class="zy-bulk-card" style="display:none;max-width:680px;margin:10px auto 20px;">
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Range (Owner Pool) *</label>
+                <select id="ba-pull-range" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;" onchange="zySyncBulkPullRange()"></select>
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Destination</label>
+                <select id="ba-pull-client" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;">
+                  <option value="">My Agent Pool (hold in my account)</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Quantity *</label>
+                <input type="number" id="ba-pull-count" class="zy-input" value="10" min="1" max="5000" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;">
+                <div style="display:flex;gap:6px;margin-top:6px;">
+                  <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('ba-pull-count').value='1'">1</button>
+                  <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('ba-pull-count').value='10'">10</button>
+                  <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('ba-pull-count').value='50'">50</button>
+                  <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('ba-pull-count').value='100'">100</button>
+                </div>
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Payment Term</label>
+                <select id="ba-pull-payterm" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;" ${isWnWs ? 'disabled' : ''}>
+                  <option value="${isWnWs ? 'Monthly' : 'Weekly'}">${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'}</option>
+                </select>
+                <div id="ba-pull-stock-note" style="font-size:11.5px;color:#64748b;margin-top:6px;"></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="zySubmitBulkPull()" style="width:100%;height:42px;font-size:14px;font-weight:700;border-radius:6px;">
+              <i class="fas fa-bolt"></i> Take Numbers from Owner Pool Now
+            </button>
+          </div>
+        </div>
+
+        <div id="zy-ba-pane-import" class="zy-bulk-card" style="display:none;max-width:680px;margin:10px auto 20px;">
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Existing Range *</label>
+                <select id="ba-imp-range" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;"></select>
+              </div>
+              <div>
+                <label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:var(--sp-text-secondary);">Assign Directly To</label>
+                <select id="ba-imp-client" class="zy-input" style="width:100%;height:38px;border-radius:6px;border:1px solid #cbd5e1;">
+                  <option value="">My Agent Pool</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label style="font-size:12px;font-weight:700;color:var(--sp-text-secondary);">Single or Bulk Numbers *</label>
+                <label class="apx-btn apx-btn-small" style="cursor:pointer;margin:0;">
+                  <i class="fas fa-file-arrow-up"></i> Upload .txt/.csv
+                  <input type="file" id="ba-imp-file" accept=".txt,.csv,text/plain,text/csv" style="display:none;" onchange="zyLoadBulkImpFile(this)">
+                </label>
+              </div>
+              <textarea id="ba-imp-numbers" class="zy-input" rows="6" style="width:100%;min-height:130px;padding:10px;border-radius:6px;border:1px solid #cbd5e1;font-family:monospace;font-size:12.5px;" placeholder="233500000101&#10;233500000102&#10;233500000103" oninput="zyCountBulkImpLines()"></textarea>
+              <div id="ba-imp-count" style="font-size:11.5px;color:#64748b;margin-top:5px;">0 number(s) ready</div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="zySubmitBulkImportNumbers()" style="width:100%;height:42px;font-size:14px;font-weight:700;border-radius:6px;">
+              <i class="fas fa-plus-circle"></i> Add Numbers to Range
+            </button>
+          </div>
+        </div>
+
         <div id="ba-history"></div>
       </div>
     </div>
   `;
+
+  window.zySwitchAgtBulkTab = function(tab) {
+    ['alloc', 'pool', 'import'].forEach(t => {
+      const pane = document.getElementById(`zy-ba-pane-${t}`);
+      const btn = document.getElementById(`zy-ba-tab-${t}`);
+      if (pane) pane.style.display = t === tab ? 'block' : 'none';
+      if (btn) {
+        btn.style.background = t === tab ? '#00a86b' : '';
+        btn.style.color = t === tab ? '#fff' : '';
+        btn.style.borderColor = t === tab ? '#00a86b' : '';
+      }
+    });
+    const titleEl = document.getElementById('zy-ba-card-title');
+    if (titleEl) {
+      titleEl.innerHTML = tab === 'pool'
+        ? '<i class="fas fa-bolt" style="color:#00a86b;margin-right:6px;"></i> Take Bulk Numbers from Owner Pool'
+        : (tab === 'import'
+          ? '<i class="fas fa-plus-circle" style="color:#0ea5e9;margin-right:6px;"></i> Direct Add / Paste Single or Bulk Numbers'
+          : '<i class="fas fa-layer-group" style="color:#00a86b;margin-right:6px;"></i> Bulk Add Numbers to Client');
+    }
+  };
+  window.zyCountBulkImpLines = function() {
+    const raw = String(document.getElementById('ba-imp-numbers')?.value || '');
+    const count = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean).length;
+    const el = document.getElementById('ba-imp-count');
+    if (el) el.textContent = `${count} number(s) ready`;
+  };
+  window.zyLoadBulkImpFile = function(input) {
+    const file = input?.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function() {
+      const ta = document.getElementById('ba-imp-numbers');
+      if (ta) {
+        const cur = ta.value.trim();
+        ta.value = cur ? `${cur}\n${String(reader.result || '').trim()}` : String(reader.result || '').trim();
+        window.zyCountBulkImpLines();
+      }
+    };
+    reader.readAsText(file);
+  };
+  window.zySyncBulkPullRange = function() {
+    const rid = document.getElementById('ba-pull-range')?.value;
+    const r = (window._zyBulkRangesList || []).find(x => String(x.id) === String(rid));
+    const stock = Math.max(0, Number(r?.owner_free_count ?? r?.free_count ?? r?.available ?? 0));
+    const note = document.getElementById('ba-pull-stock-note');
+    if (note) note.innerHTML = r ? `Free Owner Pool: <b>${stock.toLocaleString()}</b>` : '';
+  };
+  window.zySubmitBulkPull = async function() {
+    const rangeId = document.getElementById('ba-pull-range')?.value;
+    const clientId = document.getElementById('ba-pull-client')?.value || '';
+    const count = parseInt(document.getElementById('ba-pull-count')?.value || '0', 10);
+    const payterm = document.getElementById('ba-pull-payterm')?.value || '';
+    if (!rangeId) { toast('Please select a range', 'error'); return; }
+    if (!count || count < 1) { toast('Quantity must be at least 1', 'error'); return; }
+    let selfAgentId = Number(window.AGENT_ID || 0);
+    if (!selfAgentId) {
+      const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+      if (me && me.id) selfAgentId = Number(me.id);
+    }
+    try {
+      const res = await apiFetch('/api/numbers/bulk-allocate', {
+        method: 'POST',
+        body: JSON.stringify({
+          target_type: 'self',
+          target_id: selfAgentId,
+          range_id: Number(rangeId),
+          count,
+          payterm: payterm || undefined,
+          assign_to_client_id: clientId ? Number(clientId) : undefined,
+          client_payterm: clientId ? (payterm || undefined) : undefined
+        })
+      });
+      toast(res.message || `Allocated ${res.allocated || count} number(s) from pool`, 'success');
+      const [numsRes, rRes] = await Promise.all([
+        apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&workspace=${encodeURIComponent(ws)}&limit=100000` : `/api/numbers?workspace=${encodeURIComponent(ws)}&limit=100000`).catch(() => ({ data: [] })),
+        apiFetch(`/api/numbers/sms-ranges?workspace=${encodeURIComponent(ws)}`).catch(() => [])
+      ]);
+      window._zyAgentPoolNumbers = zyList(numsRes);
+      window._zyBulkRangesList = zyList(rRes);
+      zyUpdateBulkPoolStat();
+      zySyncBulkPullRange();
+      zyRenderBulkQueueUi();
+    } catch (err) {
+      toast(err.message || 'Bulk pool pull failed', 'error');
+    }
+  };
+  window.zySubmitBulkImportNumbers = async function() {
+    const rangeId = document.getElementById('ba-imp-range')?.value;
+    const clientId = document.getElementById('ba-imp-client')?.value || '';
+    const numbersRaw = String(document.getElementById('ba-imp-numbers')?.value || '').trim();
+    if (!rangeId) { toast('Please select an existing active range', 'error'); return; }
+    if (!numbersRaw) { toast('Please enter or upload numbers', 'error'); return; }
+    try {
+      const res = await apiFetch('/api/numbers/import-to-range', {
+        method: 'POST',
+        body: JSON.stringify({
+          range_id: Number(rangeId),
+          numbers: numbersRaw,
+          target_client_id: clientId ? Number(clientId) : undefined
+        })
+      });
+      toast(`Added ${Number(res.imported || 0)} number(s)${Number(res.skipped_duplicates || 0) ? ` · ${res.skipped_duplicates} duplicate(s) skipped` : ''}`, 'success');
+      const ta = document.getElementById('ba-imp-numbers');
+      if (ta) ta.value = '';
+      zyCountBulkImpLines();
+      const numsRes = await apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&workspace=${encodeURIComponent(ws)}&limit=100000` : `/api/numbers?workspace=${encodeURIComponent(ws)}&limit=100000`).catch(() => ({ data: [] }));
+      window._zyAgentPoolNumbers = zyList(numsRes);
+      zyUpdateBulkPoolStat();
+      zyRenderBulkQueueUi();
+    } catch (err) {
+      toast(err.message || 'Number import failed', 'error');
+    }
+  };
 
   const [clientsRes, rangesRes, numsRes, crData] = await Promise.all([
     zyFillClients('ba-client', 'Select Client'),
@@ -5731,9 +5948,27 @@ async function pgBulkAdd(opts = {}) {
     el.innerHTML = `<option value="">All Available Ranges</option>` +
       ranges.map(r => `<option value="${r.id}">${zyEsc(r.name || r.range_name || r.country || '')}</option>`).join('');
   }
+  const activeRanges = ranges.filter(r => r.active !== false && String(r.range_status || r.status || '').toLowerCase() !== 'blocked');
+  const pullSel = document.getElementById('ba-pull-range');
+  if (pullSel) {
+    pullSel.innerHTML = activeRanges.length
+      ? activeRanges.map(r => `<option value="${r.id}">${zyEsc(r.name || r.range_name || r.country || '')} (${Math.max(0, Number(r.owner_free_count ?? r.free_count ?? r.available ?? 0))} free)</option>`).join('')
+      : '<option value="">No active ranges</option>';
+  }
+  const impSel = document.getElementById('ba-imp-range');
+  if (impSel) {
+    impSel.innerHTML = activeRanges.length
+      ? activeRanges.map(r => `<option value="${r.id}">${zyEsc(r.name || r.range_name || r.country || '')}</option>`).join('')
+      : '<option value="">No active ranges</option>';
+  }
+  await Promise.all([
+    zyFillClients('ba-pull-client', 'My Agent Pool (hold in my account)'),
+    zyFillClients('ba-imp-client', 'My Agent Pool')
+  ]).catch(() => {});
 
   window._zyAgentPoolNumbers = zyList(numsRes);
   zyUpdateBulkPoolStat();
+  zySyncBulkPullRange();
   zyRenderBulkQueueUi();
 }
 

@@ -9464,6 +9464,43 @@ function readRawRequestBodyBuffer(req, maxBytes = 15 * 1024 * 1024) {
   });
 }
 
+const WN_PROXY_ASSET_CACHE = new Map();
+const WN_PROXY_ASSET_MAX_ENTRIES = 220;
+const WN_PROXY_ASSET_TTL_MS = 5 * 60 * 1000;
+const WN_PROXY_ASSET_MAX_BYTES = 2 * 1024 * 1024;
+
+function isWnProxyStaticAssetPath(pathname, ctLower = '') {
+  const p = String(pathname || '').toLowerCase();
+  if (/\.(?:js|mjs|css|png|jpg|jpeg|gif|svg|webp|ico|woff|woff2|ttf|eot|otf|wasm)(?:$|\?)/i.test(p)) {
+    return true;
+  }
+  if (ctLower && (ctLower.includes('javascript') || ctLower.includes('text/css') || ctLower.startsWith('image/') || ctLower.startsWith('font/') || ctLower.includes('application/font'))) {
+    return !ctLower.includes('text/html') && !ctLower.includes('application/json');
+  }
+  return false;
+}
+
+function getCachedWnProxyAsset(key) {
+  const hit = WN_PROXY_ASSET_CACHE.get(key);
+  if (!hit) return null;
+  if ((Date.now() - hit.ts) > WN_PROXY_ASSET_TTL_MS) {
+    WN_PROXY_ASSET_CACHE.delete(key);
+    return null;
+  }
+  WN_PROXY_ASSET_CACHE.delete(key);
+  WN_PROXY_ASSET_CACHE.set(key, hit);
+  return hit;
+}
+
+function setCachedWnProxyAsset(key, contentType, bodyBuf) {
+  if (!bodyBuf || bodyBuf.length > WN_PROXY_ASSET_MAX_BYTES) return;
+  if (WN_PROXY_ASSET_CACHE.size >= WN_PROXY_ASSET_MAX_ENTRIES) {
+    const oldest = WN_PROXY_ASSET_CACHE.keys().next().value;
+    if (oldest !== undefined) WN_PROXY_ASSET_CACHE.delete(oldest);
+  }
+  WN_PROXY_ASSET_CACHE.set(key, { ts: Date.now(), contentType, bodyBuf });
+}
+
 async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) {
@@ -9600,6 +9637,21 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
     return res.status(403).type('html').send(renderWnPortalProxyErrorHtml('Blocked Redirect', 'Navigation outside the linked fixed website is blocked.'));
   }
 
+  const isStaticAssetReq = (req.method === 'GET' || req.method === 'HEAD') && isWnProxyStaticAssetPath(upstreamUrlObj.pathname);
+  const assetCacheKey = `${activeOrigin}:${upstreamUrlObj.pathname}${upstreamUrlObj.search}`;
+  if (isStaticAssetReq && !isFresh) {
+    const cached = getCachedWnProxyAsset(assetCacheKey);
+    if (cached) {
+      res.status(200);
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Referrer-Policy', 'same-origin');
+      res.setHeader('Cache-Control', 'private, max-age=1800');
+      res.setHeader('X-WN-Portal-Cache', 'HIT');
+      res.setHeader('X-WN-Portal-Path', upstreamUrlObj.pathname + upstreamUrlObj.search);
+      return res.send(req.method === 'HEAD' ? Buffer.alloc(0) : cached.bodyBuf);
+    }
+  }
+
   const upstreamHeaders = {};
   const forwardHeaderNames = ['accept', 'accept-language', 'content-type', 'x-requested-with', 'authorization'];
   for (const hn of forwardHeaderNames) {
@@ -9704,17 +9756,20 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
   const rawArrayBuf = await upstreamRes.arrayBuffer();
   const payloadBuf = Buffer.from(rawArrayBuf);
 
+  const isHtmlResp = lowerCt.includes('text/html') || lowerCt.includes('application/xhtml+xml');
+  const isCacheableAssetResp = req.method === 'GET' && upstreamRes.status >= 200 && upstreamRes.status < 300 && !isHtmlResp && isWnProxyStaticAssetPath(upstreamUrlObj.pathname, lowerCt);
+
   res.status(upstreamRes.status);
   res.setHeader('Content-Type', contentType);
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', isCacheableAssetResp ? 'private, max-age=1800' : 'no-store');
   res.setHeader('X-WN-Portal-Path', upstreamUrlObj.pathname + upstreamUrlObj.search);
 
   const nsKey = usingSharedAgentJar
     ? `agent_${Number(portalCfg.agentId)}`
     : `${sRole}_${Number(sessionUser.id)}`;
 
-  if (lowerCt.includes('text/html') || lowerCt.includes('application/xhtml+xml')) {
+  if (isHtmlResp) {
     const htmlStr = payloadBuf.toString('utf-8');
     if (
       !usingSharedAgentJar &&
@@ -9736,10 +9791,16 @@ async function handleWnPortalProxyRequest(req, res, overrideOriginalUrl = null) 
   }
 
   if (lowerCt.includes('text/css')) {
-    const cssStr = payloadBuf.toString('utf-8');
-    return res.send(rewriteWnProxiedCss(cssStr, baseUrlObj, activeOrigin, upstreamUrlObj.pathname));
+    const cssOut = rewriteWnProxiedCss(payloadBuf.toString('utf-8'), baseUrlObj, activeOrigin, upstreamUrlObj.pathname);
+    if (isCacheableAssetResp) {
+      setCachedWnProxyAsset(assetCacheKey, contentType, Buffer.from(cssOut, 'utf-8'));
+    }
+    return res.send(cssOut);
   }
 
+  if (isCacheableAssetResp) {
+    setCachedWnProxyAsset(assetCacheKey, contentType, payloadBuf);
+  }
   return res.send(payloadBuf);
 }
 
@@ -11536,7 +11597,8 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const API_RULES = [
   { p: /^\/(backup|login-panels|cr-api-connections|lamix-connections|whitenoise-connections|whitenoise-excel|firewall|owner|providers|payout-rates|permissions)(\/|$)/, roles: ['owner'] },
   { p: /^\/(reports|dashboard|cli-routes)(\/|$)/, roles: ['owner'] },
-  { p: /^\/numbers\/(upload|import-to-range|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|move-range|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
+  { m: new Set(['POST']), p: /^\/numbers\/import-to-range$/, roles: ['owner', 'agent'] },
+  { p: /^\/numbers\/(upload|bulk-range-import|smart-sheet-preview|smart-sheet-commit|bulk-delete-many|move-range|download|test|blacklist|verify)(\/.*)?$/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/numbers$/, roles: ['owner'] },
   { m: new Set(['DELETE']), p: /^\/numbers\/[^/]+$/, roles: ['owner'] },
   { p: /^\/numbers\/(bulk-allocate|allocation-history)(\/.*)?$/, roles: ['owner', 'agent'] },
@@ -17213,14 +17275,22 @@ app.delete('/api/numbers/sms-ranges/:id/numbers', requireAuth, (req, res) => {
   });
 });
 
-// Import to existing or new range
+// Import to existing or new range (Owner full access; Agent can import single/bulk into existing active ranges)
 app.post('/api/numbers/import-to-range', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    const sRole = normRole(sessionUser?.role);
+    const isOwner = sRole === 'owner';
+    const isAgent = sRole === 'agent';
+    if (!isOwner && !isAgent) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+
     const payload = req.body || {};
     const numbersText = Array.isArray(payload.numbers)
       ? payload.numbers.map(v => String(v || '').trim()).filter(Boolean).join('\n')
       : String(payload.numbers || '');
-    const lines = numbersText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const lines = numbersText.split(/[\r\n,;]+/).map(l => l.trim()).filter(Boolean);
     if (!lines.length) {
       return res.status(400).json({ error: 'No numbers provided' });
     }
@@ -17229,6 +17299,10 @@ app.post('/api/numbers/import-to-range', (req, res) => {
     let rangeId = payload.range_id;
     let newRange = payload.new_range;
     let rng = null;
+
+    if (isAgent && newRange) {
+      return res.status(403).json({ error: 'Only Owner can create new ranges. Please select an existing active range.' });
+    }
 
     if (newRange) {
       const requestedNewName = String(newRange.name || newRange.range_name || newRange.country || 'Range').trim().replace(/\s+/g, ' ');
@@ -17292,18 +17366,45 @@ app.post('/api/numbers/import-to-range', (req, res) => {
       }
     }
 
+    const wnTags = getWhitenoiseProviderTags();
+    const isWnTargetRng = isWhitenoiseRecord(rng, null, wnTags);
+
+    if (isAgent) {
+      const rangeBlocked = rng.active === false || String(rng.range_status || rng.status || '').toLowerCase() === 'blocked';
+      if (rangeBlocked) {
+        return res.status(403).json({ error: 'Selected range is blocked or inactive.' });
+      }
+      if (isWnTargetRng && !hasWhitenoiseAccess(sessionUser)) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise workspace access is disabled for your account.' });
+      }
+    }
+
+    let targetClientRec = null;
+    if (isAgent && payload.target_client_id) {
+      const targetClientId = Number(payload.target_client_id);
+      const clients = readDb('clients') || [];
+      targetClientRec = clients.find(c => Number(c.id) === targetClientId);
+      if (!targetClientRec) {
+        return res.status(404).json({ error: 'Selected client not found' });
+      }
+      if (Number(targetClientRec.agent_id) !== Number(sessionUser.id)) {
+        return res.status(403).json({ error: 'Client does not belong to your agent account.' });
+      }
+      if (isWnTargetRng && !hasWhitenoiseAccess({ role: 'Client', id: targetClientRec.id, agent_id: targetClientRec.agent_id, whitenoise_access: targetClientRec.whitenoise_access })) {
+        return res.status(403).json({ error: `Client "${targetClientRec.username}" does not have Whitenoise access enabled.` });
+      }
+    }
+
     const countryOverride = (payload.country_override || '').trim();
     const numbers = readDb('numbers') || [];
     const added = [];
     const baseId = nextId(numbers, 'numbers');
 
-    // Filter out common CSV/text headers like 'number', 'phone', 'msisdn'
     const validLines = lines.filter(l => !/^(number|phone|msisdn|mobile|phone\s*number)$/i.test(l));
     if (!validLines.length) {
       return res.status(400).json({ error: 'No valid phone numbers found in input' });
     }
 
-    // Build digit lookup map of existing numbers in system
     const existingMap = new Map();
     for (const item of numbers) {
       const d = String(item.number || '').replace(/\D/g, '');
@@ -17312,49 +17413,109 @@ app.post('/api/numbers/import-to-range', (req, res) => {
 
     const seenInBatch = new Set();
     const duplicates = [];
+    let invalidSkipped = 0;
     const targetRangeId = Number(rng.id);
     const targetRangeName = rng.range_name || rng.name || rng.country || 'Range';
+    const visRangeName = scrubWhitenoiseName(targetRangeName, isOwner);
     const hadZeroNumbersBefore = !numbers.some(n => n && matchesRangeRef(n, targetRangeId, targetRangeName));
-    const isWnTargetRng = isWhitenoiseRecord(rng);
     const targetPtInfo = resolveRangeActivePayterms(rng, isWnTargetRng);
-    const targetPtMeta = getPaytermMeta(targetPtInfo.primary_payterm);
+    const targetPtMeta = getPaytermMeta(isWnTargetRng ? 'Monthly' : targetPtInfo.primary_payterm);
 
+    const agentRateUsd = isWnTargetRng
+      ? WHITENOISE_FIXED_AGENT_RATE_USD
+      : (getRangeAgentRate(rng, targetPtMeta.key) || Number(rng.payout || rng.rate || 0));
+
+    let agentQuotaPolicy = null;
+    if (isAgent) {
+      agentQuotaPolicy = resolveAllocationPolicy(sessionUser);
+    }
+
+    let clientRatePair = null;
+    if (isAgent && targetClientRec) {
+      clientRatePair = resolveClientRatePair({
+        agentId: Number(sessionUser.id),
+        rangeId: rng.id,
+        rangeName: targetRangeName,
+        payterm: targetPtMeta.key,
+        agentRateUsd,
+        clientRecord: targetClientRec,
+        isWhitenoise: isWnTargetRng
+      });
+    }
+
+    const pendingItems = [];
     for (let i = 0; i < validLines.length; i++) {
       const num = validLines[i];
       const digits = String(num).replace(/\D/g, '');
-      if (!digits) continue;
+      if (!digits || digits.length < 5 || digits.length > 24) {
+        invalidSkipped++;
+        continue;
+      }
 
-      // Check duplicate within the submitted list
       if (seenInBatch.has(digits)) {
         duplicates.push({ number: num, reason: 'Duplicate in submitted list' });
         continue;
       }
       seenInBatch.add(digits);
 
-      // Check duplicate in database
       const existing = existingMap.get(digits);
       if (existing) {
         if (Number(existing.range_id) === targetRangeId) {
           duplicates.push({ number: num, reason: 'Already exists in this range' });
         } else {
-          const otherRange = existing.range_name || existing.country || `Range #${existing.range_id}`;
+          const otherRange = isOwner
+            ? (existing.range_name || existing.country || `Range #${existing.range_id}`)
+            : scrubWhitenoiseName(existing.range_name || existing.country || `Range #${existing.range_id}`, false);
           duplicates.push({ number: num, reason: `Already in range "${otherRange}"` });
         }
         continue;
       }
 
-      const importNowIso = new Date().toISOString();
-      added.push({
+      pendingItems.push({ num, digits });
+    }
+
+    if (isAgent && agentQuotaPolicy && pendingItems.length > 0) {
+      if (agentQuotaPolicy.daily_remaining !== null && pendingItems.length > agentQuotaPolicy.daily_remaining) {
+        return res.status(400).json({ error: `Daily allocation limit exceeded. Remaining today: ${agentQuotaPolicy.daily_remaining}` });
+      }
+      if (agentQuotaPolicy.total_remaining !== null && pendingItems.length > agentQuotaPolicy.total_remaining) {
+        return res.status(400).json({ error: `Overall holding limit exceeded. Remaining allowed: ${agentQuotaPolicy.total_remaining}` });
+      }
+    }
+
+    const importNowIso = new Date().toISOString();
+    for (const item of pendingItems) {
+      const baseRec = {
         id: baseId + added.length,
-        number: num,
+        number: item.num,
         range_id: rng.id,
         range_name: targetRangeName,
         prefix: rng.prefix || '',
         app: 'Unassigned',
-        status: 'active',
-        agent_id: null,
-        client_id: null,
-        user: 'unallocated',
+        status: isAgent ? 'assigned' : 'active',
+        agent_id: isAgent ? Number(sessionUser.id) : null,
+        ...(isAgent ? {
+          agent_name: sessionUser.username,
+          agent_username: sessionUser.username,
+          agent_rate: agentRateUsd,
+          payout: agentRateUsd,
+          assigned_at: importNowIso,
+          assigned_date: importNowIso
+        } : {}),
+        client_id: (isAgent && targetClientRec) ? Number(targetClientRec.id) : null,
+        ...(isAgent && targetClientRec ? {
+          client_name: targetClientRec.username,
+          client_username: targetClientRec.username,
+          client_assigned_at: importNowIso,
+          client_assign_source: 'admin',
+          client_rate: clientRatePair.client_rate,
+          client_payout: clientRatePair.client_rate,
+          client_rate_pkr: clientRatePair.client_rate_pkr,
+          client_currency: clientRatePair.client_currency,
+          fx_usd_to_pkr: clientRatePair.fx_usd_to_pkr,
+          rate_source: clientRatePair.source
+        } : {}),
+        user: isAgent ? (targetClientRec ? targetClientRec.username : sessionUser.username) : 'unallocated',
         country: countryOverride || rng.country || '',
         provider: rng.provider || 'Manual',
         payterm: targetPtMeta.key,
@@ -17376,32 +17537,87 @@ app.post('/api/numbers/import-to-range', (req, res) => {
         allocated_at: importNowIso,
         last_sms: null,
         sms_count: 0,
-        notes: ''
-      });
-      existingMap.set(digits, { range_id: rng.id, range_name: targetRangeName });
+        notes: isAgent ? 'Added directly by Agent' : ''
+      };
+      added.push(baseRec);
+      existingMap.set(item.digits, { range_id: rng.id, range_name: targetRangeName });
     }
 
     if (added.length > 0) {
       numbers.push(...added);
       writeDb('numbers', numbers);
       if (hadZeroNumbersBefore) {
-        const resetInfo = resetRangeQuotasForRange(rng, 'Fresh numbers added to empty range by Owner');
+        const resetInfo = resetRangeQuotasForRange(rng, isAgent ? 'Fresh numbers added to empty range by Agent' : 'Fresh numbers added to empty range by Owner');
         rng.numbers_reset_at = resetInfo.resetAt;
         writeDb('sms_ranges', ranges);
       }
-      logAudit('Admin', 'Import Numbers', `Imported ${added.length} numbers to range "${targetRangeName}" (skipped ${duplicates.length} duplicate(s))`, 'Numbers');
+
+      if (isAgent) {
+        const history = readDb('allocation_history') || [];
+        history.unshift({
+          id: nextId(history, 'allocation_history'),
+          from_user: sessionUser.username || 'Agent',
+          to_user: targetClientRec ? targetClientRec.username : (sessionUser.username || 'Agent'),
+          to_user_id: targetClientRec ? Number(targetClientRec.id) : Number(sessionUser.id),
+          to_role: targetClientRec ? 'Client' : 'Agent',
+          target_id: targetClientRec ? Number(targetClientRec.id) : Number(sessionUser.id),
+          agent_id: Number(sessionUser.id),
+          range_id: rng.id,
+          range_name: targetRangeName,
+          payterm: targetPtMeta.key,
+          count: added.length,
+          number_ids: added.map(x => x.id),
+          assign_source: 'agent_direct_import',
+          timestamp: importNowIso,
+          status: 'completed',
+          notes: targetClientRec ? `Direct add & assign to ${targetClientRec.username}` : 'Direct add by Agent'
+        });
+        writeDb('allocation_history', history);
+
+        if (targetClientRec && clientRatePair) {
+          const termLbl = formatNotifPayterm(targetPtMeta.key, isWnTargetRng);
+          const rateLbl = formatNotifRate(clientRatePair.client_rate_pkr, 'PKR') || formatNotifRate(clientRatePair.client_rate, 'USD');
+          sendInstantNotification({
+            recipient_role: 'client',
+            recipient_id: Number(targetClientRec.id),
+            recipient_username: targetClientRec.username,
+            title: `Numbers Added (+${added.length}) — ${visRangeName}`,
+            message: `${added.length} number(s) added to your panel in range "${visRangeName}" on ${termLbl} term${rateLbl ? ` at ${rateLbl}` : ''} by ${sessionUser.username || 'Agent'}.`,
+            type: 'allocation',
+            category: 'numbers',
+            action_page: 'my-numbers',
+            payterm: termLbl,
+            rate_label: rateLbl,
+            status: 'added',
+            count: added.length,
+            range_id: rng.id,
+            range_name: visRangeName,
+            actor_role: 'Agent',
+            actor_name: sessionUser.username || 'Agent'
+          });
+        }
+      }
+
+      logAudit(
+        isAgent ? (sessionUser?.username || 'Agent') : 'Admin',
+        'Import Numbers',
+        `Imported ${added.length} numbers to range "${targetRangeName}" (skipped ${duplicates.length} duplicate(s))${targetClientRec ? ` → Client ${targetClientRec.username}` : ''}`,
+        'Numbers'
+      );
     }
 
     res.json({
       success: true,
       imported: added.length,
       skipped_duplicates: duplicates.length,
+      invalid_skipped: invalidSkipped,
       duplicates_detail: duplicates,
       range_id: rangeId,
-      range_name: targetRangeName,
+      range_name: visRangeName,
+      assigned_to_client: targetClientRec ? targetClientRec.username : null,
       message: added.length > 0
-        ? `Imported ${added.length} number(s).${duplicates.length ? ` Skipped ${duplicates.length} duplicate(s).` : ''}`
-        : `No numbers imported. All ${duplicates.length} number(s) were duplicates.`
+        ? `Added ${added.length} number(s)${targetClientRec ? ` to ${targetClientRec.username}` : ''}.${duplicates.length ? ` Skipped ${duplicates.length} duplicate(s).` : ''}`
+        : `No numbers added.${duplicates.length ? ` ${duplicates.length} duplicate(s).` : ''}${invalidSkipped ? ` ${invalidSkipped} invalid line(s).` : ''}`
     });
   } catch (err) {
     console.error('import-to-range error:', err);
@@ -25889,17 +26105,26 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
   }
 });
 
-// Bulk Allocate Numbers (Direct 3-Tier: Owner -> Agent -> Client)
+// Bulk Allocate Numbers (Direct 3-Tier: Owner -> Agent -> Client + Agent Self Bulk Pool Pull via target_type='self')
 app.post('/api/numbers/bulk-allocate', (req, res) => {
   try {
     const sessionUser = getSessionUser(req);
-    const sRole = (sessionUser?.role || '').toLowerCase();
-    const isOwner = sRole === 'owner' || sRole === 'admin';
+    const sRole = normRole(sessionUser?.role);
+    const isOwner = sRole === 'owner';
     const isAgent = sRole === 'agent';
 
-    const targetType = (req.body.target_type || 'client').toLowerCase();
-    const targetId = Number(req.body.target_id || req.body.client_id);
-    const count = parseInt(req.body.count) || 0;
+    const rawTargetType = String(req.body.target_type || 'client').toLowerCase();
+    const rawTargetId = Number(req.body.target_id || req.body.client_id || 0);
+    const assignToClientId = Number(req.body.assign_to_client_id || 0) || null;
+    const isAgentSelfPoolPull = isAgent && rawTargetType === 'self';
+
+    if (isAgentSelfPoolPull && rawTargetId && rawTargetId !== Number(sessionUser.id)) {
+      return res.status(403).json({ error: 'Agents can only pull numbers into their own account.' });
+    }
+
+    let targetType = isAgentSelfPoolPull ? 'agent' : rawTargetType;
+    let targetId = isAgentSelfPoolPull ? Number(sessionUser.id) : rawTargetId;
+    const count = parseInt(req.body.count, 10) || 0;
     const rangeId = req.body.range_id ? Number(req.body.range_id) : null;
     const rangeStart = String(req.body.range_start || '').trim();
     const rangeEnd = String(req.body.range_end || '').trim();
@@ -25910,8 +26135,13 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     if (isOwner && targetType !== 'agent') {
       return res.status(403).json({ error: 'Owner can only allocate numbers directly to Agents.' });
     }
-    if (isAgent && targetType !== 'client') {
+    if (isAgent && !isAgentSelfPoolPull && targetType !== 'client') {
       return res.status(403).json({ error: 'Agents can only allocate numbers to Clients.' });
+    }
+
+    let agentQuotaPolicy = null;
+    if (isAgentSelfPoolPull) {
+      agentQuotaPolicy = resolveAllocationPolicy(sessionUser);
     }
 
     const rawPayterm = String(req.body.payterm || '').trim();
@@ -25945,6 +26175,16 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       targetAgentRec = ag;
       toUsername = ag.username;
       toRole = 'Agent';
+      if (isAgentSelfPoolPull && assignToClientId) {
+        const clients = readDb('clients') || [];
+        const cl = clients.find(c => Number(c.id) === assignToClientId);
+        if (!cl) return res.status(404).json({ error: 'Client not found' });
+        if (Number(cl.agent_id) !== Number(sessionUser.id)) {
+          return res.status(403).json({ error: 'Client does not belong to your agent account.' });
+        }
+        targetClientRec = cl;
+        parentAgentId = Number(sessionUser.id);
+      }
     } else {
       const clients = readDb('clients') || [];
       const cl = clients.find(c => Number(c.id) === targetId);
@@ -25962,7 +26202,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     const wnTags = getWhitenoiseProviderTags();
     const wnAllowed = hasWhitenoiseAccess(sessionUser);
     let numbers = readDb('numbers') || [];
-    let pool = isAgent
+    let pool = (isAgent && !isAgentSelfPoolPull)
       ? numbers.filter(n => Number(n.agent_id) === Number(sessionUser.id) && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked')
       : numbers.filter(n => !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked');
 
@@ -25973,6 +26213,9 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       if (rng) {
         if (!isOwner && !wnAllowed && isWhitenoiseRecord(rng, wnRangesMap, wnTags)) {
           return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
+        }
+        if (isAgentSelfPoolPull && (rng.active === false || String(rng.range_status || rng.status || '').toLowerCase() === 'blocked')) {
+          return res.status(403).json({ error: 'Selected range is blocked or inactive.' });
         }
         pool = pool.filter(n => (n.range_id && Number(n.range_id) === rangeId) || (n.country === rng.country && n.provider === rng.provider));
       }
@@ -25992,11 +26235,17 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     }
 
     const allocCount = count > 0 ? Math.min(count, pool.length) : pool.length;
+    if (isAgentSelfPoolPull && agentQuotaPolicy) {
+      if (agentQuotaPolicy.daily_remaining !== null && allocCount > agentQuotaPolicy.daily_remaining) {
+        return res.status(400).json({ error: `Daily allocation limit exceeded. Remaining today: ${agentQuotaPolicy.daily_remaining}` });
+      }
+      if (agentQuotaPolicy.total_remaining !== null && allocCount > agentQuotaPolicy.total_remaining) {
+        return res.status(400).json({ error: `Overall holding limit exceeded. Remaining allowed: ${agentQuotaPolicy.total_remaining}` });
+      }
+    }
+
     const selectedNumbers = pool.slice(0, allocCount);
     const hasWnSelected = selectedNumbers.some(n => isWhitenoiseRecord(n, wnRangesMap, wnTags)) || (rng && isWhitenoiseRecord(rng, wnRangesMap, wnTags));
-
-    // Manual Agent/Admin bulk-allocate is NOT blocked by client self-allocate holding limits;
-    // assigned numbers are tagged client_assign_source = 'admin' so they remain returnable by date only.
 
     if (hasWnSelected) {
       if (!wnAllowed) {
@@ -26005,13 +26254,18 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       if (targetType === 'agent' && targetAgentRec && !hasWhitenoiseAccess({ role: 'Agent', id: targetAgentRec.id, whitenoise_access: targetAgentRec.whitenoise_access })) {
         return res.status(403).json({ error: `Agent "${targetAgentRec.username}" does not have Whitenoise access enabled.` });
       }
-      if (targetType === 'client' && targetClientRec && !hasWhitenoiseAccess({ role: 'Client', id: targetClientRec.id, agent_id: targetClientRec.agent_id, whitenoise_access: targetClientRec.whitenoise_access })) {
+      if (targetClientRec && !hasWhitenoiseAccess({ role: 'Client', id: targetClientRec.id, agent_id: targetClientRec.agent_id, whitenoise_access: targetClientRec.whitenoise_access })) {
         return res.status(403).json({ error: `Client "${targetClientRec.username}" (or their parent Agent) does not have Whitenoise access enabled.` });
       }
     }
 
+    const assignAsClientDirect = (targetType === 'client') || (isAgentSelfPoolPull && Boolean(targetClientRec));
+    const effClientTargetId = assignAsClientDirect && targetClientRec ? Number(targetClientRec.id) : null;
+    const effClientUsername = assignAsClientDirect && targetClientRec ? targetClientRec.username : '';
+
     const selectedIds = new Set(selectedNumbers.map(n => n.id));
-    const rngLabel = rng ? (rng.range_name || rng.name || rng.country) : (rangeStart && rangeEnd ? `${rangeStart} - ${rangeEnd}` : 'Direct');
+    const rngLabelRaw = rng ? (rng.range_name || rng.name || rng.country) : (rangeStart && rangeEnd ? `${rangeStart} - ${rangeEnd}` : 'Direct');
+    const rngLabel = scrubWhitenoiseName(rngLabelRaw, isOwner);
 
     const allRangesBulk = readDb('sms_ranges') || [];
     const explicitBulkRate = (req.body.client_rate !== undefined && req.body.client_rate !== null && !isNaN(Number(req.body.client_rate)))
@@ -26022,10 +26276,10 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       const isWnRangeObj = isWhitenoiseRecord(rng, wnRangesMap, wnTags);
       const rngPtInfo = resolveRangeActivePayterms(rng, isWnRangeObj);
       if (allocPayterm && !rngPtInfo.active_payterms.includes(allocPayterm)) {
-        return res.status(400).json({ error: `Payterm "${allocPayterm}" is not active on range "${rng.range_name || rng.name}". Allowed: ${rngPtInfo.active_payterms.join(', ')}.` });
+        return res.status(400).json({ error: `Payterm "${allocPayterm}" is not active on range "${rngLabel}". Allowed: ${rngPtInfo.active_payterms.join(', ')}.` });
       }
       if (req.body.client_payterm && !rngPtInfo.active_payterms.includes(req.body.client_payterm)) {
-        return res.status(400).json({ error: `Client payterm "${req.body.client_payterm}" is not active on range "${rng.range_name || rng.name}". Allowed: ${rngPtInfo.active_payterms.join(', ')}.` });
+        return res.status(400).json({ error: `Client payterm "${req.body.client_payterm}" is not active on range "${rngLabel}". Allowed: ${rngPtInfo.active_payterms.join(', ')}.` });
       }
     }
 
@@ -26050,11 +26304,12 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
               company_rate: WHITENOISE_FIXED_OWNER_COST_USD
             }
           : { payterm: ptMeta.key, payout_schedule: ptMeta.schedule, cycle_days: ptMeta.cycle_days, hold_days: ptMeta.hold_days };
-        if (targetType === 'agent') {
+        if (!assignAsClientDirect) {
           const agRate = isWn ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(rObj, ptMeta.key);
           return { ...n, ...paytermUpdate, agent_rate: agRate || n.agent_rate, payout: agRate || n.payout, agent_id: targetId, agent_name: toUsername, agent_username: toUsername, client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: toUsername, return_pending: false, return_request_id: null, inactivity_flagged: false, blocked_at: null, blocked_reason: '', status: 'assigned', assigned_at: bulkAllocNowIso, assigned_date: bulkAllocNowIso, allocated_at: bulkAllocNowIso, notes };
         } else {
           const effAgId = parentAgentId || (isAgent ? Number(sessionUser.id) : n.agent_id || null);
+          const agNameForRec = isAgentSelfPoolPull ? (sessionUser.username || n.agent_name || '') : (n.agent_name || '');
           const candClTerm = normalizePaytermKey(req.body.client_payterm || allocPayterm || n.client_payterm || n.payterm || ptInfo.primary_payterm);
           const effClientPayterm = isWn ? 'Monthly' : (ptInfo.active_payterms.includes(candClTerm) ? candClTerm : ptInfo.primary_payterm);
           const clPtMeta = getPaytermMeta(effClientPayterm);
@@ -26073,12 +26328,13 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
             ...n,
             ...paytermUpdate,
             agent_id: effAgId,
+            ...(agNameForRec ? { agent_name: agNameForRec, agent_username: agNameForRec } : {}),
             agent_rate: agRate || n.agent_rate,
             payout: agRate || n.payout,
-            client_id: targetId,
-            client_name: toUsername,
-            client_username: toUsername,
-            user: toUsername,
+            client_id: effClientTargetId,
+            client_name: effClientUsername,
+            client_username: effClientUsername,
+            user: effClientUsername,
             client_payterm: clPtMeta.key,
             payout_schedule: clPtMeta.schedule,
             cycle_days: clPtMeta.cycle_days,
@@ -26110,13 +26366,17 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     writeDb('numbers', numbers);
 
     const history = readDb('allocation_history') || [];
+    const effToUser = assignAsClientDirect ? effClientUsername : toUsername;
+    const effToRole = assignAsClientDirect ? 'Client' : 'Agent';
+    const effHistTargetId = assignAsClientDirect ? effClientTargetId : targetId;
     const entry = {
       id: nextId(history, 'allocation_history'),
-      from_user: isOwner ? 'Owner' : (sessionUser?.username || 'Agent'),
-      to_user: toUsername,
-      to_role: toRole,
-      target_id: targetId,
-      agent_id: targetType === 'agent' ? targetId : null,
+      from_user: (isOwner || isAgentSelfPoolPull) ? 'Owner' : (sessionUser?.username || 'Agent'),
+      to_user: effToUser,
+      to_user_id: effHistTargetId,
+      to_role: effToRole,
+      target_id: effHistTargetId,
+      agent_id: isAgentSelfPoolPull ? Number(sessionUser.id) : (targetType === 'agent' ? targetId : null),
       range_id: rangeId,
       range_name: rngLabel,
       payterm: hasWnSelected ? 'Monthly' : (allocPayterm || (rng?.payterm || 'From range')),
@@ -26124,7 +26384,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       range_end: rangeEnd,
       count: allocCount,
       number_ids: Array.from(selectedIds),
-      assign_source: targetType === 'client' ? 'admin' : 'agent_bulk',
+      assign_source: isAgentSelfPoolPull ? 'agent_self_pool' : (assignAsClientDirect ? 'admin' : 'agent_bulk'),
       timestamp: new Date().toISOString(),
       status: 'completed',
       notes: notes
@@ -26132,19 +26392,19 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     history.unshift(entry);
     writeDb('allocation_history', history);
 
-    logAudit(isOwner ? 'Owner' : (sessionUser?.username || 'Agent'), 'Bulk Allocate', `Allocated ${allocCount} numbers to ${toRole} '${toUsername}'`, 'Numbers');
+    logAudit(isOwner ? 'Owner' : (sessionUser?.username || 'Agent'), 'Bulk Allocate', `Allocated ${allocCount} numbers to ${effToRole} '${effToUser}'${isAgentSelfPoolPull ? ' (Direct Owner Pool Pull)' : ''}`, 'Numbers');
 
     const firstBulk = numbers.find(n => selectedIds.has(n.id)) || {};
     const bulkTermLabel = formatNotifPayterm(
-      targetType === 'client' ? (firstBulk.client_payterm || firstBulk.payterm || entry.payterm) : (firstBulk.payterm || entry.payterm),
+      assignAsClientDirect ? (firstBulk.client_payterm || firstBulk.payterm || entry.payterm) : (firstBulk.payterm || entry.payterm),
       Boolean(hasWnSelected || firstBulk.is_whitenoise)
     );
-    if (targetType === 'client') {
+    if (assignAsClientDirect && effClientTargetId) {
       const rateLabel = formatNotifRate(firstBulk.client_rate_pkr, 'PKR') || formatNotifRate(firstBulk.client_rate, 'USD');
       sendInstantNotification({
         recipient_role: 'client',
-        recipient_id: targetId,
-        recipient_username: toUsername,
+        recipient_id: effClientTargetId,
+        recipient_username: effClientUsername,
         title: `Numbers Added (+${allocCount}) — ${rngLabel}`,
         message: `${allocCount} number(s) added to your panel in range "${rngLabel}" on ${bulkTermLabel} term${rateLabel ? ` at ${rateLabel}` : ''} by ${sessionUser?.username || 'Agent'}.`,
         type: 'allocation',
@@ -26159,7 +26419,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
         actor_role: 'Agent',
         actor_name: sessionUser?.username || 'Agent'
       });
-    } else if (targetType === 'agent') {
+    } else if (targetType === 'agent' && !isAgentSelfPoolPull) {
       const rateLabel = formatNotifRate(firstBulk.agent_rate || firstBulk.payout, 'USD');
       sendInstantNotification({
         recipient_role: 'agent',
@@ -26181,7 +26441,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       });
     }
 
-    res.json({ success: true, allocated: allocCount, to_user: toUsername, ...entry });
+    res.json({ success: true, allocated: allocCount, to_user: effToUser, ...entry });
   } catch (err) {
     console.error('bulk-allocate error:', err);
     res.status(500).json({ error: err.message });

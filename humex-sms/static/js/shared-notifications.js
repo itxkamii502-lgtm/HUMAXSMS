@@ -102,6 +102,14 @@
     return 'system';
   }
 
+  function isHiddenOwnerNotif(n) {
+    if (ROLE !== 'owner' || !n) return false;
+    if (typeof window !== 'undefined' && window.ZY_OWNER_HIDE_REQUEST_RECORDS === false) return false;
+    if (inferCategory(n) === 'requests') return true;
+    const pg = String(n.action_page || '').toLowerCase();
+    return ['agent-requests', 'number-requests', 'registration-requests', 'payout-requests', 'wn-agent-requests', 'wn-payout-requests'].includes(pg);
+  }
+
   function visualMeta(n) {
     const t = String((n && n.type) || '').toLowerCase();
     const st = String((n && (n.status || (n.metadata && n.metadata.status))) || '').toLowerCase();
@@ -477,14 +485,16 @@
     try {
       const data = await reqJson('/api/notifications/header-feed');
       if (!data) return;
-      const list = Array.isArray(data.notifications) ? data.notifications.slice(0, 5) : [];
+      const rawList = Array.isArray(data.notifications) ? data.notifications : [];
+      const list = rawList.filter(n => !isHiddenOwnerNotif(n)).slice(0, 5);
+      const hiddenUnread = rawList.filter(n => isHiddenOwnerNotif(n) && n && !n.read).length;
       const wasLoaded = state.initialFeedLoaded;
       const freshUnread = wasLoaded
         ? list.filter(n => n && n.id && !n.read && !state.seenIds.has(Number(n.id)))
         : [];
       state.topFive = list;
-      state.unreadCount = Number(data.unread_count || 0);
-      state.totalCount = Number(data.total_count != null ? data.total_count : list.length);
+      state.unreadCount = Math.max(0, Number(data.unread_count || 0) - hiddenUnread);
+      state.totalCount = Number(data.total_count != null ? Math.max(0, Number(data.total_count) - rawList.filter(isHiddenOwnerNotif).length) : list.length);
       if (data.preferences) {
         state.prefs = normalizePrefs(data.preferences);
       }
@@ -687,11 +697,14 @@
         qs.set('scope', 'all');
       }
       const res = await reqJson(`/api/notifications?${qs.toString()}`);
-      state.page.items = Array.isArray(res && res.data) ? res.data : [];
+      const rawItems = Array.isArray(res && res.data) ? res.data : [];
+      const visibleItems = rawItems.filter(n => !isHiddenOwnerNotif(n));
+      const hiddenUnread = rawItems.filter(n => isHiddenOwnerNotif(n) && n && !n.read).length;
+      state.page.items = visibleItems;
       if (ROLE !== 'owner' || state.page.scope === 'mine') {
-        state.unreadCount = Number((res && res.unread_count) || 0);
-        state.totalCount = Number((res && res.total) || state.page.items.length);
-        state.topFive = state.page.items.slice(0, 5);
+        state.unreadCount = Math.max(0, Number((res && res.unread_count) || 0) - hiddenUnread);
+        state.totalCount = Math.max(0, Number((res && res.total) || visibleItems.length) - rawItems.filter(isHiddenOwnerNotif).length);
+        state.topFive = visibleItems.slice(0, 5);
         updateBadge(false);
       }
     } catch (err) {
@@ -888,7 +901,7 @@
               <button type="button" class="zy-ntab active" data-tab="all">All</button>
               <button type="button" class="zy-ntab" data-tab="unread">Unread <span class="zy-ntab-cnt" id="zy-np-tab-unread-count" style="display:none;"></span></button>
               <button type="button" class="zy-ntab" data-tab="numbers"><i class="fas fa-sim-card"></i> Numbers</button>
-              <button type="button" class="zy-ntab" data-tab="requests"><i class="fas fa-inbox"></i> Requests</button>
+              ${(ROLE === 'owner' && window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false) ? '' : `<button type="button" class="zy-ntab" data-tab="requests"><i class="fas fa-inbox"></i> Requests</button>`}
               <button type="button" class="zy-ntab" data-tab="payments"><i class="fas fa-wallet"></i> Payments</button>
               <button type="button" class="zy-ntab" data-tab="system"><i class="fas fa-bullhorn"></i> System</button>
             </div>

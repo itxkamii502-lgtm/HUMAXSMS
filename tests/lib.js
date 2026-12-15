@@ -53,6 +53,15 @@ export function makeFixture(overrides = {}) {
   W('sms_ranges', [{ id: 1, range_name: 'Ghana Orange NS2', name: 'Ghana Orange NS2', country: 'Ghana', provider: 'Orange', prefix: '233', cost: 0.02, payout: 0.01, currency: 'USD' }]);
   for (const f of ['sms_log', 'audit_logs', 'notifications', 'number_transfers', 'number_requests', 'allocation_history', 'sessions', 'whitenoise_connections', 'login_panels', 'cr_api_connections', 'number_ownership_ledger', 'whitenoise_daily_stats', 'whitenoise_upload_batches']) W(f, []);
   try { fs.rmSync(path.join(dir, 'sessions'), { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  try {
+    const sPath = path.join(dir, 'settings.json');
+    if (fs.existsSync(sPath)) {
+      const sObj = JSON.parse(fs.readFileSync(sPath, 'utf8') || '{}');
+      delete sObj.agent_alloc_mode;
+      delete sObj.client_alloc_mode;
+      fs.writeFileSync(sPath, JSON.stringify(sObj));
+    }
+  } catch (e) { /* ignore */ }
   fs.writeFileSync(path.join(dir, 'sms_log.journal.ndjson'), '');
   for (const [name, val] of Object.entries(overrides)) W(name, val);
   return dir;

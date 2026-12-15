@@ -3487,12 +3487,26 @@ td.zy-empty-cell {
 }
 
 .zy-loading-spinner {
-  width: 32px !important;
-  height: 32px !important;
-  border: 3px solid var(--sp-border, #e2e8f0) !important;
-  border-top-color: var(--sp-primary, #0284c7) !important;
-  border-radius: 50% !important;
-  animation: zy-spin 0.75s linear infinite !important;
+  display: none !important;
+  animation: none !important;
+}
+
+.zy-top-nav-progress {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 2px !important;
+  z-index: 99999 !important;
+  pointer-events: none !important;
+  background: linear-gradient(90deg, transparent 0%, var(--sp-primary, #0284c7) 45%, #38bdf8 65%, transparent 100%) !important;
+  background-size: 200% 100% !important;
+  animation: zy-top-progress-slide 0.9s linear infinite !important;
+}
+
+@keyframes zy-top-progress-slide {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
 }
 
 .zy-loading-text {

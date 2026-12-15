@@ -7,6 +7,20 @@
 
 /* Theme engine & sidebar toggle are provided by shared-brand-theme.js & shared-ui-kit.js */
 const ZY_LOGO_SRC = window.ZY_LOGO_SRC || '/static/img/humex-sms-logo.png';
+const ZY_OWNER_HIDE_REQUEST_RECORDS = true;
+window.ZY_OWNER_HIDE_REQUEST_RECORDS = ZY_OWNER_HIDE_REQUEST_RECORDS;
+const ZY_OWNER_HIDDEN_PAGES = new Set([
+  'agent-requests',
+  'number-requests',
+  'registration-requests',
+  'payout-requests',
+  'wn-agent-requests',
+  'wn-payout-requests',
+  'clients',
+  'users',
+  'hierarchy'
+]);
+window.ZY_OWNER_HIDDEN_PAGES = ZY_OWNER_HIDDEN_PAGES;
 
 const ZY_ADMIN_MENU = [
   { t: null, c: '#2563eb', items: [
@@ -249,9 +263,12 @@ ZY_ADMIN_WN_MENU.forEach(g => g.items.forEach(([label, page]) => { ZY_ADMIN_LABE
 window.ZY_ADMIN_LABELS = ZY_ADMIN_LABELS;
 
 function zyRenderOwnerMenuHtml(menuDef) {
+  const hideReq = Boolean(window.ZY_OWNER_HIDE_REQUEST_RECORDS);
   return (menuDef || []).map((g, gi) => {
+    const visibleItems = (g.items || []).filter(([, page]) => !(hideReq && ZY_OWNER_HIDDEN_PAGES.has(page)));
+    if (!visibleItems.length) return '';
     if (!g.t) {
-      return g.items.map(([label, page, icon]) => {
+      return visibleItems.map(([label, page, icon]) => {
         const isSwitchMain = page === 'ws-switch-main';
         const isWnEnter = page === 'wn-workspace-enter';
         const href = (isSwitchMain || isWnEnter)
@@ -264,7 +281,7 @@ function zyRenderOwnerMenuHtml(menuDef) {
            <i class="fas fa-chevron-right zy-caret zy-caret-sm"></i></a>`;
       }).join('');
     }
-    const subItems = g.items.map(([label, page, icon]) => {
+    const subItems = visibleItems.map(([label, page, icon]) => {
       const isWnEnter = page === 'wn-workspace-enter';
       const href = isWnEnter
         ? '/ints/owner/WhitenoiseDashboard'
@@ -526,7 +543,7 @@ window.renderDashboard = renderDashboard = async function () {
           { label: 'Ranges Add', page: 'sms-ranges', icon: 'fa-table-list', tone: 'green' },
           { label: 'Agent Requests', page: 'agent-requests', icon: 'fa-sim-card', tone: 'blue' },
           { label: 'VPS Health', page: 'vps-health', icon: 'fa-server', tone: 'green' }
-        ],
+        ].filter(sc => !(window.ZY_OWNER_HIDE_REQUEST_RECORDS && ZY_OWNER_HIDDEN_PAGES.has(sc.page))),
         volumes: [
           { label: 'Yesterday SMS', value: yestSmsVal, page: 'my-sms' },
           { label: 'SMS Last 7 Days', value: last7Val, page: 'my-sms' },
@@ -848,9 +865,9 @@ window.zyVpsRefreshNow = async function(silent = false) {
             <div><small>Blocked Numbers</small><b style="color:#dc2626;">${Number(db.blocked_numbers || 0).toLocaleString()}</b></div>
             <div><small>SMS Ranges</small><b>${Number(db.total_ranges || 0).toLocaleString()}</b></div>
             <div><small>Agents</small><b>${Number(db.total_agents || 0).toLocaleString()}</b></div>
-            <div><small>Clients</small><b>${Number(db.total_clients || 0).toLocaleString()}</b></div>
+            ${ZY_OWNER_HIDE_REQUEST_RECORDS ? '' : `<div><small>Clients</small><b>${Number(db.total_clients || 0).toLocaleString()}</b></div>`}
             <div><small>Chat Messages</small><b>${Number(db.chat_messages || 0).toLocaleString()}</b></div>
-            <div><small>Pending Requests</small><b>${Number(db.pending_number_requests || 0).toLocaleString()}</b></div>
+            ${ZY_OWNER_HIDE_REQUEST_RECORDS ? '' : `<div><small>Pending Requests</small><b>${Number(db.pending_number_requests || 0).toLocaleString()}</b></div>`}
           </div>
         </div>
       </div>

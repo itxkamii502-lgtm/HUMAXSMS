@@ -1753,13 +1753,17 @@
   const ZyApiCache = (function () {
     const store = new Map();
     const revalidating = new Set();
-    const FRESH_TTL_MS = 10000;   // Instant sub-millisecond return when < 10s old
+    const FRESH_TTL_MS = 15000;   // Instant sub-millisecond return when < 15s old
     const STALE_FALLBACK_MS = 90000; // Serve recent stale snapshot if network blips
     const CACHEABLE_PREFIXES = [
       '/api/numbers/sms-ranges',
       '/api/numbers/no-rate-ranges',
       '/api/client/rate-card',
       '/api/agent/client-rates',
+      '/api/rates/agent-card',
+      '/api/whitenoise/portal',
+      '/api/whitenoise/dashboard-summary',
+      '/api/payments',
       '/api/dashboard/stats',
       '/api/sms/daily-stats',
       '/api/sms/period-stats',
@@ -1786,7 +1790,7 @@
       if (!entry) return null;
       const age = Date.now() - entry.ts;
       if (age <= FRESH_TTL_MS) {
-        return { data: cloneVal(entry.data), needsRevalidate: age > 3500 };
+        return { data: cloneVal(entry.data), needsRevalidate: age > 5000 };
       }
       return null;
     }

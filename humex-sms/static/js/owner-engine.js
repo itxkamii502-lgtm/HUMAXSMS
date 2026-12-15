@@ -595,6 +595,9 @@ function renderOwnerWnPortal() {
 }
 
 function loadPage(page) {
+  if (window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false && window.ZY_OWNER_HIDDEN_PAGES && window.ZY_OWNER_HIDDEN_PAGES.has(page)) {
+    page = String(page || '').startsWith('wn-') ? 'wn-dashboard' : 'dashboard';
+  }
   stopWebSockets();
   if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
   currentPage = page;
@@ -607,11 +610,6 @@ function loadPage(page) {
   const label = navEl ? navEl.querySelector('span')?.textContent || page : page;
   const bcEl = document.getElementById('breadcrumb') || document.querySelector('[data-breadcrumb="1"]');
   if (bcEl) bcEl.textContent = label;
-
-  const content = document.getElementById('page-content');
-  if (content && typeof window.zyShowSkeleton !== 'function') {
-    content.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
-  }
 
   const pages = {
     'dashboard': (...args) => (typeof window.renderDashboard === 'function' ? window.renderDashboard(...args) : (typeof renderDashboard === 'function' ? renderDashboard(...args) : null)),
@@ -8572,26 +8570,39 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
             oninput="if(window._agSearchT)clearTimeout(window._agSearchT);window._agSearchT=setTimeout(()=>renderAdminAgents(1,this.value),180)">
           ${search ? `<button class="btn btn-outline btn-sm" onclick="renderAdminAgents(1,'')"><i class="fas fa-times"></i> Clear</button>` : ''}
         </div>
-        ${buildTable(
-          ['Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions'],
-          visibleAgents.map(a => [
-            `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.whitenoise_access ? ' <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">WN</span>' : ''}${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
-            escapeHtml(a.full_name || '—'),
-            `<span class="text-success fw-600" title="Auto-earned from SMS traffic">$${zyFmtMoney((a.balance || 0), 4)}</span>`,
-            `<span class="monospace fw-600">${Number(a.clients_count || 0).toLocaleString()}</span>`,
-            `<span class="monospace fw-600">${Number(a.numbers_assigned || 0).toLocaleString()}</span>`,
-            `<span class="badge badge-green">${Number(a.today_otp || 0).toLocaleString()}</span>`,
-            (a.commission_rate || 0) + '%',
-            statusBadge(a.status || 'active'),
-            `<div style="display:inline-flex;gap:4px;align-items:center;">
-              <button class="btn btn-outline btn-sm" onclick="openViewUserModal(${Number(a.id)},'agent')" title="View Agent Details"><i class="fas fa-eye"></i></button>
-              <button class="btn btn-outline btn-sm" onclick="openEditAgentModal(${Number(a.id)})" title="Edit Agent"><i class="fas fa-pen"></i></button>
-              <button class="btn btn-outline btn-sm" data-username="${escapeHtml(a.username || '')}" onclick="openResetPasswordModal(${Number(a.id)}, this.dataset.username || '', 'agents', ${Boolean(a.two_fa)})" title="${a.two_fa ? 'Reset Password (Requires Agent 2FA OTP)' : 'Reset Password'}"><i class="fas fa-key"></i></button>
-              <button class="btn btn-${(a.status || 'active') === 'active' ? 'warning' : 'success'} btn-sm" onclick="toggleAgentAdmin(${Number(a.id)},'${escapeHtml(a.status || 'active')}')" title="${(a.status || 'active') === 'active' ? 'Suspend' : 'Activate'}"><i class="fas fa-${(a.status || 'active') === 'active' ? 'pause' : 'play'}"></i></button>
-            </div>`
-          ]),
-          { id: 'tbl-agents', title: 'Agents List', toolbar: true }
-        )}
+        ${(() => {
+          const hideReq = window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false;
+          const cols = hideReq
+            ? ['Username', 'Full Name', 'Balance', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']
+            : ['Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions'];
+          return buildTable(
+            cols,
+            visibleAgents.map(a => {
+              const row = [
+                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.whitenoise_access ? ' <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">WN</span>' : ''}${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
+                escapeHtml(a.full_name || '—'),
+                `<span class="text-success fw-600" title="Auto-earned from SMS traffic">$${zyFmtMoney((a.balance || 0), 4)}</span>`
+              ];
+              if (!hideReq) {
+                row.push(`<span class="monospace fw-600">${Number(a.clients_count || 0).toLocaleString()}</span>`);
+              }
+              row.push(
+                `<span class="monospace fw-600">${Number(a.numbers_assigned || 0).toLocaleString()}</span>`,
+                `<span class="badge badge-green">${Number(a.today_otp || 0).toLocaleString()}</span>`,
+                (a.commission_rate || 0) + '%',
+                statusBadge(a.status || 'active'),
+                `<div style="display:inline-flex;gap:4px;align-items:center;">
+                  <button class="btn btn-outline btn-sm" onclick="openViewUserModal(${Number(a.id)},'agent')" title="View Agent Details"><i class="fas fa-eye"></i></button>
+                  <button class="btn btn-outline btn-sm" onclick="openEditAgentModal(${Number(a.id)})" title="Edit Agent"><i class="fas fa-pen"></i></button>
+                  <button class="btn btn-outline btn-sm" data-username="${escapeHtml(a.username || '')}" onclick="openResetPasswordModal(${Number(a.id)}, this.dataset.username || '', 'agents', ${Boolean(a.two_fa)})" title="${a.two_fa ? 'Reset Password (Requires Agent 2FA OTP)' : 'Reset Password'}"><i class="fas fa-key"></i></button>
+                  <button class="btn btn-${(a.status || 'active') === 'active' ? 'warning' : 'success'} btn-sm" onclick="toggleAgentAdmin(${Number(a.id)},'${escapeHtml(a.status || 'active')}')" title="${(a.status || 'active') === 'active' ? 'Suspend' : 'Activate'}"><i class="fas fa-${(a.status || 'active') === 'active' ? 'pause' : 'play'}"></i></button>
+                </div>`
+              );
+              return row;
+            }),
+            { id: 'tbl-agents', title: 'Agents List', toolbar: true }
+          );
+        })()}
         ${pagination(page, totalAgents, 25, p => renderAdminAgents(p, search))}
       </div>
     `;
@@ -11145,7 +11156,7 @@ window.loadOwnerMethodVaultAccess = async function() {
               <div style="font-size:11.5px;color:#64748b;margin-top:3px;display:flex;gap:12px;flex-wrap:wrap;">
                 <span><i class="fas fa-film" style="color:#7c3aed;"></i> ${Number(ag.method_count || 0)} Methods</span>
                 <span><i class="fas fa-hard-drive" style="color:#0284c7;"></i> ${Number(ag.used_mb || 0).toFixed(1)} MB used</span>
-                <span><i class="fas fa-clock" style="color:#d97706;"></i> ${Number(ag.pending_requests || 0)} Pending Requests</span>
+                ${window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false ? '' : `<span><i class="fas fa-clock" style="color:#d97706;"></i> ${Number(ag.pending_requests || 0)} Pending Requests</span>`}
               </div>
             </div>
             <label class="zy-mv-switch-wrap" title="Enable or disable Apps Method Vault for this Agent and their Clients">

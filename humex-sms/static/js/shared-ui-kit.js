@@ -1010,6 +1010,7 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     if (typeof toast === 'function') toast(blockMsg, 'warning');
     return;
   }
+  const isAgentPanel = !isClientSelf && (String(window.USER_ROLE || window.ROLE || '').toLowerCase() === 'agent' || Boolean(window.AGENT_ID));
   const limitHint = isClientSelf
     ? `Per-Range Quota: Batch <b>${rangeBatchSize}</b> · Held <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b> · Daily Adds <b>${rangeTodayAdds}/${rangeDailyAdds}</b>`
     : window.zyFormatAllocLimitHint(policy, 'allocate');
@@ -1020,12 +1021,28 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     `<option value="${zyEsc(pt)}" ${pt === ptInfo.primary ? 'selected' : ''}>${zyEsc(ptInfo.labels[pt] || pt)}${isLockedPt ? ' (Locked)' : ''}</option>`
   ).join('');
 
+  const quickCounts = [1, 10, 50, 100].filter(n => !Number.isFinite(maxAllowed) || n <= maxAllowed);
+  const quickBtnsHtml = isAgentPanel ? `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+      ${quickCounts.map(n => `<button type="button" class="apx-btn apx-btn-small" style="font-size:11px;padding:3px 9px;" onclick="document.getElementById('sa-qty').value='${n}'">${n}</button>`).join('')}
+      ${Number.isFinite(maxAllowed) && maxAllowed > 0 ? `<button type="button" class="apx-btn apx-btn-small" style="font-size:11px;padding:3px 9px;" onclick="document.getElementById('sa-qty').value='${Math.max(1, maxAllowed)}'">Max (${maxAllowed.toLocaleString()})</button>` : ''}
+    </div>` : '';
+
+  const destHtml = isAgentPanel ? `
+    <div style="margin-bottom:12px;">
+      <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Assign To</label>
+      <select id="sa-dest-client" class="zy-select-pill">
+        <option value="">My Agent Pool (hold in my account)</option>
+      </select>
+    </div>` : '';
+
   zyModal('Self-Allocate Numbers', `
     <div id="zy-sa-err" class="zy-modal-alert is-error" style="display:none;"></div>
     <div class="zy-modal-summary-card" style="background:#f8fafc;border-radius:12px;padding:12px 14px;margin-bottom:14px;border:1px solid #e2e8f0;">
       <div style="font-weight:800;color:#0f172a;font-size:14px;">${zyEsc(rangeName)}</div>
       <div style="font-size:11.5px;color:#047857;margin-top:4px;">Mode: <b>Self-Allocate (Instant Pool Assignment)</b> · Payterm: <b>${zyEsc(ptInfo.active.join(', '))}</b>${poolStock !== null ? ` · Free Pool: <b>${poolStock.toLocaleString()}</b>` : ''}</div>
     </div>
+    ${destHtml}
     <div style="margin-bottom:12px;">
       <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Payment Term</label>
       <select id="sa-payterm" class="zy-select-pill" ${isLockedPt ? 'disabled' : ''}>${ptOptionsHtml}</select>
@@ -1033,6 +1050,7 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     <div style="margin-bottom:12px;">
       <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Quantity</label>
       <input type="number" id="sa-qty" class="zy-select-pill" min="1" ${Number.isFinite(maxAllowed) ? `max="${Math.max(1, maxAllowed)}"` : ''} value="${Math.min(rangeBatchSize, Number.isFinite(maxAllowed) ? Math.max(1, maxAllowed) : rangeBatchSize)}">
+      ${quickBtnsHtml}
       <div style="font-size:11.5px;color:#64748b;margin-top:6px;line-height:1.5;">${limitHint}</div>
     </div>
   `, `
@@ -1041,11 +1059,27 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
       <button type="button" class="zy-btn-pill-submit" id="zy-sa-submit-btn" onclick="zySubmitSelfAllocate('${zyEsc(rangeName)}','${zyEsc(rangeId || '')}')">Allocate Now</button>
     </div>
   `);
+
+  if (isAgentPanel && typeof apiFetch === 'function') {
+    apiFetch('/api/clients?limit=500', { silent: true }).then(cRes => {
+      const sel = document.getElementById('sa-dest-client');
+      if (!sel) return;
+      const cls = Array.isArray(cRes) ? cRes : ((cRes && cRes.data) || []);
+      const activeCls = cls.filter(cl => String(cl.status || 'active').toLowerCase() === 'active');
+      activeCls.forEach(cl => {
+        const opt = document.createElement('option');
+        opt.value = String(cl.id);
+        opt.textContent = `Direct to Client: ${cl.username || cl.full_name || ('Client #' + cl.id)}`;
+        sel.appendChild(opt);
+      });
+    }).catch(() => {});
+  }
 };
 
 window.zySubmitSelfAllocate = async function(rangeName, rangeId) {
   const qty = parseInt(document.getElementById('sa-qty')?.value || '0', 10);
   const pt = document.getElementById('sa-payterm')?.value || '';
+  const assignClientId = document.getElementById('sa-dest-client')?.value || '';
   const btn = document.getElementById('zy-sa-submit-btn');
   if (typeof window.zySetModalAlert === 'function') window.zySetModalAlert('zy-sa-err', '');
   if (!qty || qty < 1) {
@@ -1056,6 +1090,50 @@ window.zySubmitSelfAllocate = async function(rangeName, rangeId) {
   if (btn) { btn.disabled = true; btn.textContent = 'Allocating...'; }
   try {
     const token = typeof getAuthToken === 'function' ? getAuthToken() : '';
+    const isAgentRole = String(window.USER_ROLE || window.ROLE || '').toLowerCase() === 'agent' || Boolean(window.AGENT_ID);
+    let selfAgentId = Number(window.AGENT_ID || 0);
+    if (isAgentRole && !selfAgentId) {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem('agent_user') || sessionStorage.getItem('user') || '{}');
+        selfAgentId = Number(stored.id || 0);
+      } catch (_) {}
+    }
+    if (isAgentRole && (assignClientId || qty > 10) && selfAgentId && rangeId) {
+      const response = await fetch('/api/numbers/bulk-allocate', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}`, 'X-Session-Token': token } : {})
+        },
+        body: JSON.stringify({
+          target_type: 'self',
+          target_id: selfAgentId,
+          range_id: Number(rangeId) || rangeId,
+          count: qty,
+          payterm: pt || undefined,
+          assign_to_client_id: assignClientId ? Number(assignClientId) : undefined,
+          client_payterm: assignClientId ? (pt || undefined) : undefined
+        })
+      });
+      const rawText = await response.text();
+      let res = null;
+      try { res = JSON.parse(rawText); } catch (_) {}
+      if (!response.ok || !res || res.error) {
+        const cleanMsg = typeof window.zyHumanizeError === 'function'
+          ? window.zyHumanizeError((res && (res.error || res.message)) || rawText, response.status)
+          : ((res && res.error) || 'No numbers are currently available in this range.');
+        throw new Error(cleanMsg);
+      }
+      if (typeof closeModal === 'function') closeModal();
+      const allocatedActual = Number(res.allocated ?? res.allocated_count ?? qty) || 0;
+      const msg = res.message || `Allocated ${allocatedActual} number(s) from ${res.range || rangeName}`;
+      if (typeof toast === 'function') toast(msg, 'success');
+      else if (typeof zyFlash === 'function') zyFlash(msg);
+      if (typeof window._zyOnAllocModalDone === 'function') window._zyOnAllocModalDone();
+      return;
+    }
+
     const response = await fetch('/api/numbers/agent-allocate', {
       method: 'POST',
       credentials: 'include',
@@ -1094,6 +1172,289 @@ window.zySubmitSelfAllocate = async function(rangeName, rangeId) {
     else if (typeof toast === 'function') toast(cleanMsg, 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Allocate Now'; }
+  }
+};
+
+window.zyOpenAgentDirectAddModal = async function(opts = {}) {
+  const ws = opts.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+  const isWnWs = ws === 'whitenoise';
+  const defaultTab = opts.defaultTab === 'import' ? 'import' : 'pool';
+  window._zyOnDirectAddDone = typeof opts.onDone === 'function' ? opts.onDone : null;
+
+  zyModal(isWnWs ? 'Whitenoise Numbers — Direct Take / Add' : 'Direct Take / Add Numbers', `
+    <div id="zy-da-err" class="zy-modal-alert is-error" style="display:none;"></div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;border-bottom:1px solid #e2e8f0;padding-bottom:10px;">
+      <button type="button" id="zy-da-tab-pool" class="apx-btn apx-btn-small" style="font-weight:700;" onclick="zySwitchDirectAddTab('pool')">
+        <i class="fas fa-bolt"></i> Take from Owner Pool
+      </button>
+      <button type="button" id="zy-da-tab-import" class="apx-btn apx-btn-small" style="font-weight:700;" onclick="zySwitchDirectAddTab('import')">
+        <i class="fas fa-plus-circle"></i> Add / Paste Numbers
+      </button>
+    </div>
+
+    <div id="zy-da-pane-pool">
+      <div style="margin-bottom:12px;">
+        <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Select Range</label>
+        <select id="zy-da-pool-range" class="zy-select-pill" onchange="zySyncDirectAddPoolRange()"></select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Payment Term</label>
+          <select id="zy-da-pool-payterm" class="zy-select-pill" ${isWnWs ? 'disabled' : ''}>
+            <option value="${isWnWs ? 'Monthly' : 'Weekly'}">${isWnWs ? 'Monthly (30/5) {W}' : 'Weekly (7/3)'}</option>
+          </select>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Destination</label>
+          <select id="zy-da-pool-client" class="zy-select-pill">
+            <option value="">My Agent Pool</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-bottom:10px;">
+        <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Quantity (Single or Bulk)</label>
+        <input type="number" id="zy-da-pool-qty" class="zy-select-pill" min="1" max="5000" value="10">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('zy-da-pool-qty').value='1'">1</button>
+          <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('zy-da-pool-qty').value='10'">10</button>
+          <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('zy-da-pool-qty').value='50'">50</button>
+          <button type="button" class="apx-btn apx-btn-small" onclick="document.getElementById('zy-da-pool-qty').value='100'">100</button>
+          <button type="button" id="zy-da-pool-max-btn" class="apx-btn apx-btn-small" onclick="zySetDirectAddMax()">Max</button>
+        </div>
+        <div id="zy-da-pool-stock" style="font-size:11.5px;color:#64748b;margin-top:6px;">Loading pool availability…</div>
+      </div>
+    </div>
+
+    <div id="zy-da-pane-import" style="display:none;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Target Range *</label>
+          <select id="zy-da-imp-range" class="zy-select-pill"></select>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Assign To</label>
+          <select id="zy-da-imp-client" class="zy-select-pill">
+            <option value="">My Agent Pool</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+          <label style="font-size:12px;font-weight:700;color:#475569;">Numbers (Single or Bulk — one per line / comma)</label>
+          <label class="apx-btn apx-btn-small" style="cursor:pointer;margin:0;">
+            <i class="fas fa-file-arrow-up"></i> Upload .txt/.csv
+            <input type="file" id="zy-da-imp-file" accept=".txt,.csv,text/plain,text/csv" style="display:none;" onchange="zyLoadDirectAddFile(this)">
+          </label>
+        </div>
+        <textarea id="zy-da-imp-text" class="zy-select-pill" rows="6" style="height:auto;min-height:128px;padding:10px;font-family:monospace;font-size:12.5px;" placeholder="233500000101&#10;233500000102&#10;233500000103" oninput="zyCountDirectAddLines()"></textarea>
+        <div id="zy-da-imp-count" style="font-size:11.5px;color:#64748b;margin-top:5px;">0 number(s) ready</div>
+      </div>
+    </div>
+  `, `
+    <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;width:100%;">
+      <button type="button" class="zy-btn-pill-cancel" onclick="closeModal()">Close</button>
+      <button type="button" class="zy-btn-pill-submit" id="zy-da-submit-btn" onclick="zySubmitAgentDirectAdd('${zyEsc(ws)}')">Submit</button>
+    </div>
+  `);
+
+  window._zyDaState = { tab: defaultTab, ws, ranges: [] };
+  window.zySwitchDirectAddTab = function(tab) {
+    window._zyDaState.tab = tab;
+    const pPool = document.getElementById('zy-da-pane-pool');
+    const pImp = document.getElementById('zy-da-pane-import');
+    const bPool = document.getElementById('zy-da-tab-pool');
+    const bImp = document.getElementById('zy-da-tab-import');
+    const sBtn = document.getElementById('zy-da-submit-btn');
+    if (pPool) pPool.style.display = tab === 'pool' ? 'block' : 'none';
+    if (pImp) pImp.style.display = tab === 'import' ? 'block' : 'none';
+    if (bPool) {
+      bPool.style.background = tab === 'pool' ? 'var(--sp-primary, #2563eb)' : '';
+      bPool.style.color = tab === 'pool' ? '#fff' : '';
+    }
+    if (bImp) {
+      bImp.style.background = tab === 'import' ? 'var(--sp-primary, #2563eb)' : '';
+      bImp.style.color = tab === 'import' ? '#fff' : '';
+    }
+    if (sBtn) sBtn.textContent = tab === 'pool' ? 'Take Numbers Now' : 'Add Numbers Now';
+  };
+  window.zyCountDirectAddLines = function() {
+    const raw = String(document.getElementById('zy-da-imp-text')?.value || '');
+    const count = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean).length;
+    const el = document.getElementById('zy-da-imp-count');
+    if (el) el.textContent = `${count} number(s) ready`;
+  };
+  window.zyLoadDirectAddFile = function(input) {
+    const file = input?.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function() {
+      const ta = document.getElementById('zy-da-imp-text');
+      if (ta) {
+        const cur = ta.value.trim();
+        ta.value = cur ? `${cur}\n${String(reader.result || '').trim()}` : String(reader.result || '').trim();
+        window.zyCountDirectAddLines();
+      }
+    };
+    reader.readAsText(file);
+  };
+  window.zySyncDirectAddPoolRange = function() {
+    const sel = document.getElementById('zy-da-pool-range');
+    const rid = sel?.value;
+    const r = (window._zyDaState.ranges || []).find(x => String(x.id) === String(rid));
+    const stockEl = document.getElementById('zy-da-pool-stock');
+    const ptSel = document.getElementById('zy-da-pool-payterm');
+    const stock = Math.max(0, Number(r?.owner_free_count ?? r?.free_count ?? r?.available ?? 0));
+    if (stockEl) stockEl.innerHTML = r ? `Available in Owner pool: <b>${stock.toLocaleString()}</b>` : 'No ranges found.';
+    if (ptSel && r) {
+      const ptInfo = window.zyResolveRangeActivePayterms(r);
+      ptSel.innerHTML = ptInfo.active.map(pt => `<option value="${zyEsc(pt)}" ${pt === ptInfo.primary ? 'selected' : ''}>${zyEsc(ptInfo.labels[pt] || pt)}</option>`).join('');
+      ptSel.disabled = ptInfo.active.length === 1;
+    }
+  };
+  window.zySetDirectAddMax = function() {
+    const sel = document.getElementById('zy-da-pool-range');
+    const rid = sel?.value;
+    const r = (window._zyDaState.ranges || []).find(x => String(x.id) === String(rid));
+    const stock = Math.max(1, Number(r?.owner_free_count ?? r?.free_count ?? r?.available ?? 1));
+    const qtyEl = document.getElementById('zy-da-pool-qty');
+    if (qtyEl) qtyEl.value = String(Math.min(stock, 5000));
+  };
+
+  window.zySwitchDirectAddTab(defaultTab);
+
+  try {
+    const [rRes, cRes] = await Promise.all([
+      apiFetch(`/api/numbers/sms-ranges?workspace=${encodeURIComponent(ws)}`, { silent: true }).catch(() => []),
+      apiFetch('/api/clients?limit=500', { silent: true }).catch(() => ({ data: [] }))
+    ]);
+    const ranges = (Array.isArray(rRes) ? rRes : ((rRes && rRes.data) || []))
+      .filter(r => r.active !== false && String(r.range_status || r.status || '').toLowerCase() !== 'blocked');
+    window._zyDaState.ranges = ranges;
+    const poolSel = document.getElementById('zy-da-pool-range');
+    const impSel = document.getElementById('zy-da-imp-range');
+    if (poolSel) {
+      poolSel.innerHTML = ranges.length
+        ? ranges.map(r => {
+            const nm = r.range_name || r.name || r.country || `Range #${r.id}`;
+            const st = Math.max(0, Number(r.owner_free_count ?? r.free_count ?? r.available ?? 0));
+            return `<option value="${r.id}">${zyEsc(nm)} (${st} free)</option>`;
+          }).join('')
+        : '<option value="">No active ranges</option>';
+      if (opts.rangeId) poolSel.value = String(opts.rangeId);
+    }
+    if (impSel) {
+      impSel.innerHTML = ranges.length
+        ? ranges.map(r => `<option value="${r.id}">${zyEsc(r.range_name || r.name || r.country || `Range #${r.id}`)}</option>`).join('')
+        : '<option value="">No active ranges</option>';
+      if (opts.rangeId) impSel.value = String(opts.rangeId);
+    }
+    const cls = (Array.isArray(cRes) ? cRes : ((cRes && cRes.data) || []))
+      .filter(cl => String(cl.status || 'active').toLowerCase() === 'active');
+    ['zy-da-pool-client', 'zy-da-imp-client'].forEach(selId => {
+      const cSel = document.getElementById(selId);
+      if (!cSel) return;
+      cls.forEach(cl => {
+        const opt = document.createElement('option');
+        opt.value = String(cl.id);
+        opt.textContent = `Direct to Client: ${cl.username || cl.full_name || ('Client #' + cl.id)}`;
+        cSel.appendChild(opt);
+      });
+    });
+    window.zySyncDirectAddPoolRange();
+  } catch (_) {}
+};
+
+window.zySubmitAgentDirectAdd = async function(ws) {
+  const st = window._zyDaState || { tab: 'pool' };
+  const btn = document.getElementById('zy-da-submit-btn');
+  if (typeof window.zySetModalAlert === 'function') window.zySetModalAlert('zy-da-err', '');
+  const token = typeof getAuthToken === 'function' ? getAuthToken() : '';
+  let selfAgentId = Number(window.AGENT_ID || 0);
+  if (!selfAgentId) {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem('agent_user') || sessionStorage.getItem('user') || '{}');
+      selfAgentId = Number(stored.id || 0);
+    } catch (_) {}
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Processing...'; }
+  try {
+    if (st.tab === 'pool') {
+      const rangeId = document.getElementById('zy-da-pool-range')?.value;
+      const qty = parseInt(document.getElementById('zy-da-pool-qty')?.value || '0', 10);
+      const pt = document.getElementById('zy-da-pool-payterm')?.value || '';
+      const clientId = document.getElementById('zy-da-pool-client')?.value || '';
+      if (!rangeId) throw new Error('Please select a range.');
+      if (!qty || qty < 1) throw new Error('Please enter a valid quantity.');
+      if (!selfAgentId && typeof apiFetch === 'function') {
+        const me = await apiFetch('/api/auth/me', { silent: true }).catch(() => null);
+        if (me && me.id) selfAgentId = Number(me.id);
+      }
+      const res = await fetch('/api/numbers/bulk-allocate', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}`, 'X-Session-Token': token } : {})
+        },
+        body: JSON.stringify({
+          target_type: 'self',
+          target_id: selfAgentId,
+          range_id: Number(rangeId),
+          count: qty,
+          payterm: pt || undefined,
+          assign_to_client_id: clientId ? Number(clientId) : undefined,
+          client_payterm: clientId ? (pt || undefined) : undefined
+        })
+      });
+      const txt = await res.text();
+      let data = null;
+      try { data = JSON.parse(txt); } catch (_) {}
+      if (!res.ok || !data || data.error) {
+        throw new Error((data && data.error) || 'Failed to take numbers from pool.');
+      }
+      if (typeof closeModal === 'function') closeModal();
+      const msg = data.message || `Allocated ${data.allocated || qty} number(s) from ${data.range || 'pool'}`;
+      if (typeof toast === 'function') toast(msg, 'success');
+      if (typeof window._zyOnDirectAddDone === 'function') window._zyOnDirectAddDone();
+    } else {
+      const rangeId = document.getElementById('zy-da-imp-range')?.value;
+      const clientId = document.getElementById('zy-da-imp-client')?.value || '';
+      const rawNumbers = String(document.getElementById('zy-da-imp-text')?.value || '').trim();
+      if (!rangeId) throw new Error('Please select a range.');
+      if (!rawNumbers) throw new Error('Please enter or upload at least one number.');
+      const res = await fetch('/api/numbers/import-to-range', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}`, 'X-Session-Token': token } : {})
+        },
+        body: JSON.stringify({
+          range_id: Number(rangeId),
+          numbers: rawNumbers,
+          target_client_id: clientId ? Number(clientId) : undefined
+        })
+      });
+      const txt = await res.text();
+      let data = null;
+      try { data = JSON.parse(txt); } catch (_) {}
+      if (!res.ok || !data || data.error) {
+        throw new Error((data && data.error) || 'Failed to add numbers.');
+      }
+      if (typeof closeModal === 'function') closeModal();
+      const msg = `Added ${Number(data.imported || 0)} number(s)${Number(data.skipped_duplicates || 0) ? ` · ${data.skipped_duplicates} duplicate(s) skipped` : ''}`;
+      if (typeof toast === 'function') toast(msg, 'success');
+      if (typeof window._zyOnDirectAddDone === 'function') window._zyOnDirectAddDone();
+    }
+  } catch (err) {
+    const msg = (err && err.message) || 'Action failed.';
+    if (typeof window.zySetModalAlert === 'function') window.zySetModalAlert('zy-da-err', msg);
+    else if (typeof toast === 'function') toast(msg, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = (window._zyDaState && window._zyDaState.tab === 'pool') ? 'Take Numbers Now' : 'Add Numbers Now';
+    }
   }
 };
 
@@ -1911,6 +2272,46 @@ function zyShowSkeleton(page, targetId = 'page-content') {
   el.innerHTML = zySkeleton('auto', page);
 }
 window.zyShowSkeleton = zyShowSkeleton;
+
+let _zyQuietLoaderTimer = null;
+let _zyQuietLoaderFailSafe = null;
+let _zyQuietLoaderObs = null;
+
+function zyClearQuietLoader() {
+  if (_zyQuietLoaderTimer) { clearTimeout(_zyQuietLoaderTimer); _zyQuietLoaderTimer = null; }
+  if (_zyQuietLoaderFailSafe) { clearTimeout(_zyQuietLoaderFailSafe); _zyQuietLoaderFailSafe = null; }
+  if (_zyQuietLoaderObs) { try { _zyQuietLoaderObs.disconnect(); } catch (_) {} _zyQuietLoaderObs = null; }
+  const bar = document.getElementById('zy-top-nav-progress');
+  if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+}
+window.zyClearQuietLoader = zyClearQuietLoader;
+
+function zyScheduleQuietLoader(targetId = 'page-content') {
+  zyClearQuietLoader();
+  const host = document.getElementById(targetId);
+  if (host && typeof MutationObserver !== 'undefined') {
+    let settled = false;
+    _zyQuietLoaderObs = new MutationObserver(() => {
+      if (settled) return;
+      const hasContent = host.children.length > 0 || (host.textContent && host.textContent.trim().length > 0);
+      if (hasContent && !host.querySelector('.zy-loading')) {
+        settled = true;
+        setTimeout(() => zyClearQuietLoader(), 60);
+      }
+    });
+    _zyQuietLoaderObs.observe(host, { childList: true, subtree: true });
+  }
+  _zyQuietLoaderTimer = setTimeout(() => {
+    _zyQuietLoaderTimer = null;
+    if (!document.body || document.getElementById('zy-top-nav-progress')) return;
+    const bar = document.createElement('div');
+    bar.id = 'zy-top-nav-progress';
+    bar.className = 'zy-top-nav-progress';
+    document.body.appendChild(bar);
+  }, 260);
+  _zyQuietLoaderFailSafe = setTimeout(() => zyClearQuietLoader(), 6000);
+}
+window.zyScheduleQuietLoader = zyScheduleQuietLoader;
 
 /* ═══════════════════════════════════════════════════════════════
    HUMEX SMS — V4 Dashboard Helpers (Breadcrumb, UTC Clock, KPI Cards, SVG Sparklines, Recent SMS)
@@ -6276,14 +6677,17 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const payPage = cfg.paymentsPage || (isOwner ? 'wn-payout-requests' : 'wn-payments');
   window.zyWnDashboardWithdraw = typeof cfg.onWithdraw === 'function' ? cfg.onWithdraw : null;
 
+  const hideOwnerReq = isOwner && window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false;
   let headerActionHtml = '';
   if (isOwner) {
-    headerActionHtml = `
-      <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-payout-requests') : loadPage('wn-payout-requests')">
-        <i class="fas fa-hand-holding-dollar"></i>
-        <span>Agent Payouts</span>
-      </button>
-    `;
+    if (!hideOwnerReq) {
+      headerActionHtml = `
+        <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-payout-requests') : loadPage('wn-payout-requests')">
+          <i class="fas fa-hand-holding-dollar"></i>
+          <span>Agent Payouts</span>
+        </button>
+      `;
+    }
   } else if (availAmt > 0 && winOpen) {
     headerActionHtml = `
       <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-ready"
@@ -6331,12 +6735,12 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
             </div>
             <div class="zy-wn-cycle-bal zy-ud-num">${zyEsc(fmtAmt(curMonthEarned))}</div>
           </div>
-          <div class="zy-wn-cycle-cta">
+          ${hideOwnerReq ? '' : `<div class="zy-wn-cycle-cta">
             <button type="button" class="zy-wn-sec-btn" onclick="window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}')">
               <i class="fas fa-wallet"></i>
               <span>${zyEsc(cfg.paymentsBtnLabel || (isOwner ? 'Agent Payouts' : 'Payments'))}</span>
             </button>
-          </div>
+          </div>`}
         </div>
 
         <div class="zy-wn-cycle-rollover">
@@ -6418,7 +6822,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
   if (typeof zyUpdateBreadcrumb === 'function') zyUpdateBreadcrumb('wn-portal', 'Whitenoise');
   if (typeof zyCrumb === 'function') zyCrumb(['Whitenoise', 'Portal']);
 
-  container.innerHTML = `<div class="zy-loading" style="padding:36px;text-align:center;">Loading Web Portal…</div>`;
+  container.innerHTML = '';
 
   const validateClientHttpUrl = (raw) => {
     const s = String(raw || '').trim();
@@ -6480,7 +6884,7 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
       initialDisplayPath = agentLastPath;
     }
 
-    const proxyEntrySrc = `/wn-portal-proxy/?v=${encodeURIComponent(String(st.updated_at || Date.now()))}`;
+    const proxyEntrySrc = `/wn-portal-proxy/?v=${encodeURIComponent(String(st.updated_at || '1'))}`;
     const tabWindowName = (() => {
       try {
         return 'zy_wn_portal_' + btoa(new URL(safeUrl).origin).replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);

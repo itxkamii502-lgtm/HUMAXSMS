@@ -549,9 +549,9 @@
         window.ZyNavCtrl.mountFreshHost('page-content');
       }
 
-      // 2. Show smooth skeleton state matching current theme before async fetch starts
-      if (typeof window.zyShowSkeleton === 'function') {
-        window.zyShowSkeleton(page);
+      // 2. Schedule quiet delayed hairline loader (no jarring skeleton stripes on fast renders)
+      if (typeof window.zyScheduleQuietLoader === 'function') {
+        window.zyScheduleQuietLoader('page-content');
       }
 
       // 3. Delegate to real page renderer
@@ -635,8 +635,8 @@
           window.ZyNavCtrl.begin(safePopPage);
           window.ZyNavCtrl.mountFreshHost('page-content');
         }
-        if (typeof window.zyShowSkeleton === 'function') {
-          window.zyShowSkeleton(safePopPage);
+        if (typeof window.zyScheduleQuietLoader === 'function') {
+          window.zyScheduleQuietLoader('page-content');
         }
         prev(safePopPage);
         const label = resolveLabel(page);

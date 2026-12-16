@@ -354,12 +354,37 @@ async function run() {
       !paidInOldSplit,
       JSON.stringify({ wCount: wItems.length, nwCount: nwItems.length, oldFreshW, oldLive10NW, paidInOldSplit }));
 
-    // 13. Frontend wiring checks for Auto-First-25 toggle card and Old Pending 2-box split
+    // 13. Independent Whitenoise vs Main API toggle via PUT /api/agent/auto-first25-mode { workspace }
+    const wnOnlyOn = await ag1('PUT', '/api/agent/auto-first25-mode', { enabled: true, workspace: 'whitenoise' });
+    const [rcMainSplit, rcWnSplit] = await Promise.all([
+      clLive10('GET', '/api/client/rate-card?workspace=main'),
+      clLive10('GET', '/api/client/rate-card?workspace=whitenoise')
+    ]);
+    const r1Split = (rcMainSplit.data?.ranges || []).find(r => r.range_id === 1);
+    const r2Split = (rcWnSplit.data?.ranges || []).find(r => r.range_id === 2);
+    check('13. Enabling Auto Rule on Whitenoise workspace leaves Main API in classic mode independently',
+      wnOnlyOn.status === 200 &&
+      wnOnlyOn.data?.wn_auto_first25_request_mode === true &&
+      wnOnlyOn.data?.auto_first25_request_mode === false &&
+      r1Split?.allocation_mode === 'request' &&
+      r2Split?.allocation_mode === 'self_allocate',
+      JSON.stringify({ wnOnlyOn: wnOnlyOn.data, r1Mode: r1Split?.allocation_mode, r2Mode: r2Split?.allocation_mode }));
+
+    // 14. Frontend wiring checks for CRS & WN Ranges Add Auto-First-25 checkbox, clean pgSmsRanges, and Old Pending 2-box split
     const agentPagesJs = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
     const clientPagesJs = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
-    check('13. Frontend wires CRS Auto-First-25 checkbox and Old Pending Top/Bottom split without Paid/Old-Weeks clutter',
+    const agRangesSlice = agentPagesJs.slice(
+      agentPagesJs.indexOf('async function pgSmsRanges'),
+      agentPagesJs.indexOf('function zyViewAgentRange')
+    );
+    check('14. Frontend wires CRS + WN Ranges Add Auto-First-25 cards, restores clean pgSmsRanges without Bulk/Paste header buttons, and wires Old Pending 2-box split',
       agentPagesJs.includes('crs-auto25-card') &&
+      agentPagesJs.includes('wn-auto25-card') &&
       agentPagesJs.includes('zyCrsToggleAutoFirst25Mode') &&
+      agentPagesJs.includes('zyWnToggleAutoFirst25Mode') &&
+      !agRangesSlice.includes('Take Bulk from Pool') &&
+      !agRangesSlice.includes('Add / Paste Numbers') &&
+      !agRangesSlice.includes('addToRangeBtnHtml') &&
       agentPagesJs.includes('1. Withdrawable Old Pending') &&
       agentPagesJs.includes('2. Non-Withdrawable Old Pending') &&
       !agentPagesJs.includes('Old Weeks Unpaid') &&

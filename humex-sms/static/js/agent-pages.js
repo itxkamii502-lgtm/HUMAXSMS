@@ -35,25 +35,24 @@ async function pgSmsRanges(opts = {}) {
           ${isWnWs ? 'Monthly (30/5) {W} termination ranges, agent payout rates, and real-time Whitenoise pool stock.' : 'Master catalog of available API termination ranges, payout rates, and real-time pool stock.'}
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="apx-btn apx-btn-small zy-btn-alloc-solid" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'pool', onDone: window._zyAgtRangesReloadFn })">
-          <i class="fas fa-bolt"></i> Take Bulk from Pool
-        </button>
-        <button type="button" class="apx-btn apx-btn-small" style="background:#0ea5e9;color:#fff;border-color:#0284c7;" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'import', onDone: window._zyAgtRangesReloadFn })">
-          <i class="fas fa-plus-circle"></i> Add / Paste Numbers
-        </button>
-      </div>
     </div>
+    ${isWnWs ? '<div id="wn-auto25-card" style="margin-bottom:12px;"></div>' : ''}
     <div class="apx-card zy-theme-card zy-cl-ranges-zoom zy-cl-ranges-compact" style="border-radius:10px;overflow:hidden;">
       <div class="apx-card-body" id="agt-ranges-table-host" style="padding:0;"></div>
     </div>`;
 
   try {
-    const [rangesRes, myNumsRes, policy] = await Promise.all([
+    const [rangesRes, myNumsRes, policy, wnAutoRes] = await Promise.all([
       apiFetch(`/api/numbers/sms-ranges?workspace=${encodeURIComponent(ws)}`).catch(() => []),
       apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&workspace=${encodeURIComponent(ws)}&limit=100000` : `/api/numbers?workspace=${encodeURIComponent(ws)}&limit=100000`).catch(() => ({ total: 0, data: [] })),
-      typeof zyFetchAllocPolicy === 'function' ? zyFetchAllocPolicy() : Promise.resolve({ mode: 'request' })
+      typeof zyFetchAllocPolicy === 'function' ? zyFetchAllocPolicy() : Promise.resolve({ mode: 'request' }),
+      isWnWs ? apiFetch('/api/agent/auto-first25-mode?workspace=whitenoise').catch(() => ({ wn_auto_first25_request_mode: false })) : Promise.resolve(null)
     ]);
+
+    if (isWnWs) {
+      window._zyWnAuto25Enabled = Boolean(wnAutoRes && (wnAutoRes.wn_auto_first25_request_mode ?? wnAutoRes.enabled));
+      if (typeof zyWnRenderAuto25Card === 'function') zyWnRenderAuto25Card();
+    }
 
     const list = zyList(rangesRes).slice().sort((a, b) => String(a.range_name || a.name || a.country || '').localeCompare(String(b.range_name || b.name || b.country || ''), undefined, { sensitivity: 'base' }));
     const myNums = zyList(myNumsRes);
@@ -169,10 +168,6 @@ async function pgSmsRanges(opts = {}) {
       const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
       const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
 
-      const addToRangeBtnHtml = !isBlockedRange
-        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn" style="background:#0ea5e9;color:#fff;border-color:#0284c7;" onclick="zyOpenAgentDirectAddModal({ workspace: '${zyEsc(ws)}', defaultTab: 'import', rangeId: ${r.id || 'null'}, rangeName: '${zyEsc(rName)}', onDone: window._zyAgtRangesReloadFn })" title="Add or paste new numbers directly into ${zyEsc(rName)}"><i class="fas fa-plus"></i> Add</button>`
-        : '';
-
       return [
         { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>${isBlockedRange ? '<span class="zy-cl-rate-sub" style="color:#dc2626;display:block;margin-top:2px;">Blocked</span>' : ''}` },
         { v: rateSortVal, h: paytermCellHtml },
@@ -181,7 +176,6 @@ async function pgSmsRanges(opts = {}) {
         { v: freeVal, h: freeCellHtml },
         { v: '', h: `<div class="zy-cl-act-row">
           ${allocBtnHtml}
-          ${addToRangeBtnHtml}
           ${returnBtnHtml}
         </div>` }
       ];
@@ -432,34 +426,61 @@ async function zyCrsReload(force = true) {
   }
 }
 
-function zyCrsRenderAuto25Card() {
-  const host = document.getElementById('crs-auto25-card');
-  if (!host) return;
-  const enabled = Boolean(window._zyCrsState && window._zyCrsState.auto_first25_request_mode);
-  host.innerHTML = `
+function zyBuildAutoFirst25CardHtml({ enabled, scope, cbId, handlerName }) {
+  const isWn = scope === 'whitenoise';
+  const scopeTitle = isWn ? 'Whitenoise Auto Rule' : 'Auto Rule';
+  const activeDesc = isWn
+    ? 'Live held numbers per client are checked right now across Whitenoise Monthly {W} ranges: clients holding <strong>&lt; 25</strong> numbers in a range auto <strong>Self-Allocate</strong> up to 25; once holding <strong>25+</strong>, any additional numbers (including same-day add-ons) automatically use <strong>Request</strong>.'
+    : 'Live held numbers per client are checked right now across API ranges: clients holding <strong>&lt; 25</strong> numbers in a range auto <strong>Self-Allocate</strong> up to 25; once holding <strong>25+</strong>, any additional numbers (including same-day add-ons up to your per-range Max Hold) automatically use <strong>Request</strong>.';
+  const offDesc = isWn
+    ? 'Tick this option if you want clients in Whitenoise to automatically Self-Allocate their first 25 numbers per range and switch to Request for anything above 25. While unticked, Whitenoise remains standard Request mode.'
+    : 'Tick this option if you want clients to automatically Self-Allocate their first 25 numbers per range and switch to Request for anything above 25. While unticked, each range follows its own Client Mode &amp; limits.';
+  return `
     <div class="apx-card zy-theme-card" style="border-radius:10px;padding:13px 16px;border:1.5px solid ${enabled ? '#10b981' : 'var(--sp-border,#cbd5e1)'};background:${enabled ? 'rgba(16,185,129,0.06)' : ''};">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
         <div style="flex:1 1 360px;min-width:250px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span style="font-weight:800;font-size:13.5px;color:var(--sp-text-primary);">
-              <i class="fas fa-sliders" style="color:${enabled ? '#059669' : '#64748b'};margin-right:5px;"></i> Auto Rule: First 25 Self-Allocate &rarr; Request (&gt;25)
+              <i class="fas fa-sliders" style="color:${enabled ? '#059669' : '#64748b'};margin-right:5px;"></i> ${scopeTitle}: First 25 Self-Allocate &rarr; Request (&gt;25)
             </span>
             ${enabled
               ? `<span class="badge badge-green" style="font-size:10.5px;">Active Live Rule</span>`
-              : `<span class="badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10.5px;">Disabled (Per-Range Classic Mode)</span>`}
+              : `<span class="badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10.5px;">${isWn ? 'Disabled (Request Only)' : 'Disabled (Per-Range Classic Mode)'}</span>`}
           </div>
           <div style="font-size:12px;color:var(--sp-text-secondary);margin-top:4px;line-height:1.45;">
-            ${enabled
-              ? 'Live held numbers per client are checked right now across API &amp; Whitenoise: clients holding <strong>&lt; 25</strong> numbers in a range auto <strong>Self-Allocate</strong> up to 25; once holding <strong>25+</strong>, any additional numbers (including same-day add-ons up to your per-range Max Hold) automatically use <strong>Request</strong>.'
-              : 'Tick this option if you want clients to automatically Self-Allocate their first 25 numbers per range and switch to Request for anything above 25. While unticked, each range follows its own Client Mode &amp; limits.'}
+            ${enabled ? activeDesc : offDesc}
           </div>
         </div>
         <label style="display:inline-flex;align-items:center;gap:10px;cursor:pointer;padding:8px 14px;border-radius:8px;border:1px solid ${enabled ? '#10b981' : 'var(--sp-border,#cbd5e1)'};background:var(--sp-bg-surface,#ffffff);font-weight:700;font-size:12.5px;color:var(--sp-text-primary);user-select:none;">
-          <input type="checkbox" id="crs-auto25-checkbox" ${enabled ? 'checked' : ''} onchange="zyCrsToggleAutoFirst25Mode(this.checked, this)" style="width:17px;height:17px;accent-color:#059669;cursor:pointer;">
+          <input type="checkbox" id="${cbId}" ${enabled ? 'checked' : ''} onchange="${handlerName}(this.checked, this)" style="width:17px;height:17px;accent-color:#059669;cursor:pointer;">
           <span>${enabled ? 'Enabled (First 25 Self &rarr; Request)' : 'Enable Auto First-25 Rule'}</span>
         </label>
       </div>
     </div>`;
+}
+
+function zyCrsRenderAuto25Card() {
+  const host = document.getElementById('crs-auto25-card');
+  if (!host) return;
+  const enabled = Boolean(window._zyCrsState && window._zyCrsState.auto_first25_request_mode);
+  host.innerHTML = zyBuildAutoFirst25CardHtml({
+    enabled,
+    scope: 'main',
+    cbId: 'crs-auto25-checkbox',
+    handlerName: 'zyCrsToggleAutoFirst25Mode'
+  });
+}
+
+function zyWnRenderAuto25Card() {
+  const host = document.getElementById('wn-auto25-card');
+  if (!host) return;
+  const enabled = Boolean(window._zyWnAuto25Enabled);
+  host.innerHTML = zyBuildAutoFirst25CardHtml({
+    enabled,
+    scope: 'whitenoise',
+    cbId: 'wn-auto25-checkbox',
+    handlerName: 'zyWnToggleAutoFirst25Mode'
+  });
 }
 
 window.zyCrsToggleAutoFirst25Mode = async function(checked, cbEl) {
@@ -468,7 +489,7 @@ window.zyCrsToggleAutoFirst25Mode = async function(checked, cbEl) {
   try {
     const res = await apiFetch('/api/agent/auto-first25-mode', {
       method: 'PUT',
-      body: JSON.stringify({ enabled: Boolean(checked) })
+      body: JSON.stringify({ enabled: Boolean(checked), workspace: 'main' })
     });
     if (res && res.success) {
       window._zyCrsState.auto_first25_request_mode = Boolean(res.auto_first25_request_mode);
@@ -481,6 +502,28 @@ window.zyCrsToggleAutoFirst25Mode = async function(checked, cbEl) {
   } catch (err) {
     if (window._zyCrsState) window._zyCrsState.auto_first25_request_mode = prev;
     zyCrsRenderAuto25Card();
+    if (typeof toast === 'function') toast(err.message || 'Failed to update rule', 'error');
+  }
+};
+
+window.zyWnToggleAutoFirst25Mode = async function(checked, cbEl) {
+  const prev = Boolean(window._zyWnAuto25Enabled);
+  if (cbEl) cbEl.disabled = true;
+  try {
+    const res = await apiFetch('/api/agent/auto-first25-mode', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: Boolean(checked), workspace: 'whitenoise' })
+    });
+    if (res && res.success) {
+      window._zyWnAuto25Enabled = Boolean(res.wn_auto_first25_request_mode ?? res.enabled);
+      zyWnRenderAuto25Card();
+      if (typeof toast === 'function') toast(res.message || 'Whitenoise Auto First-25 rule updated!', 'success');
+    } else {
+      throw new Error(res?.error || 'Failed to update Whitenoise Auto First-25 rule');
+    }
+  } catch (err) {
+    window._zyWnAuto25Enabled = prev;
+    zyWnRenderAuto25Card();
     if (typeof toast === 'function') toast(err.message || 'Failed to update rule', 'error');
   }
 };

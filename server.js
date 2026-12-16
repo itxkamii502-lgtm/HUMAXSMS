@@ -3093,12 +3093,18 @@ const CLIENT_RANGE_ACTIVE_HOLD_MAX = 50;
 const CLIENT_RANGE_WEEKLY_ADDS_MAX = 3;
 const CLIENT_RANGE_WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-function isAgentAutoFirst25Enabled(agentId, preloadedAgents = null) {
+function isAgentAutoFirst25Enabled(agentId, preloadedAgents = null, isWnRange = false) {
   const aid = Number(agentId);
   if (!aid) return false;
   const agents = Array.isArray(preloadedAgents) ? preloadedAgents : (readDb('agents') || []);
   const ag = agents.find(a => a && Number(a.id) === aid);
-  return Boolean(ag && ag.auto_first25_request_mode === true);
+  if (!ag) return false;
+  if (isWnRange) {
+    return ag.wn_auto_first25_request_mode !== undefined
+      ? Boolean(ag.wn_auto_first25_request_mode === true)
+      : Boolean(ag.auto_first25_request_mode === true);
+  }
+  return Boolean(ag.auto_first25_request_mode === true);
 }
 
 function resolveAutoFirst25ClientMode(heldCount) {
@@ -3374,22 +3380,23 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
   const clRecForQuota = clientsList.find(c => c && Number(c.id) === cid) || { id: cid };
   let agId = preloaded && preloaded.agentId ? Number(preloaded.agentId) : Number(clRecForQuota.agent_id || 0);
   const acr = agId ? findAgentClientRate(agId, rangeId, rangeName) : null;
-  let lim = limitsOverride;
-  if (!lim) {
-    lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
-  }
-  const batchSize = Math.max(1, Number(lim.batch_size || CLIENT_RANGE_DEFAULT_BATCH_SIZE));
-  const dailyAddsLimit = Math.max(1, Number(lim.daily_request_limit || CLIENT_RANGE_DEFAULT_DAILY_ADDS));
-  const maxHoldLimit = Math.max(batchSize, Number(lim.max_hold_limit || CLIENT_RANGE_DEFAULT_MAX_HOLD));
-  const dailyNumbersLimit = Math.max(batchSize, Number(lim.daily_numbers_limit || (batchSize * dailyAddsLimit)));
-
   const allRangesList = (preloaded && preloaded.ranges) || readDb('sms_ranges') || [];
   const matchedRangeRec = allRangesList.find(rng => matchesRangeRef(rng, rangeId, rangeName));
   const wnTags = getWhitenoiseProviderTags();
   const isWnRange = (preloaded && preloaded.isWhitenoise !== undefined)
     ? Boolean(preloaded.isWhitenoise)
     : ((matchedRangeRec && isWhitenoiseRecord(matchedRangeRec, null, wnTags)) || isWhitenoiseText(rangeName));
-  const useAutoFirst25 = isAgentAutoFirst25Enabled(agId, preloaded && preloaded.agents);
+  let lim = limitsOverride;
+  if (!lim) {
+    lim = resolveRangeClientLimits(acr, {
+      unconfiguredFallbackHold: isWnRange ? CLIENT_RANGE_ACTIVE_HOLD_MAX : CLIENT_RANGE_DEFAULT_MAX_HOLD
+    });
+  }
+  const batchSize = Math.max(1, Number(lim.batch_size || CLIENT_RANGE_DEFAULT_BATCH_SIZE));
+  const dailyAddsLimit = Math.max(1, Number(lim.daily_request_limit || CLIENT_RANGE_DEFAULT_DAILY_ADDS));
+  const maxHoldLimit = Math.max(batchSize, Number(lim.max_hold_limit || CLIENT_RANGE_DEFAULT_MAX_HOLD));
+  const dailyNumbersLimit = Math.max(batchSize, Number(lim.daily_numbers_limit || (batchSize * dailyAddsLimit)));
+  const useAutoFirst25 = isAgentAutoFirst25Enabled(agId, preloaded && preloaded.agents, isWnRange);
 
   const resetCutoffMs = (matchedRangeRec && matchedRangeRec.numbers_reset_at)
     ? (Date.parse(matchedRangeRec.numbers_reset_at) || 0)
@@ -11663,7 +11670,7 @@ const API_RULES = [
   { m: new Set(['PATCH', 'DELETE']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['POST']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
-  { p: /^\/agent\/(client-rates|pkr-target|allocation-history|client-payment-tracker)(\/|$)/, roles: ['agent'] },
+  { p: /^\/agent\/(client-rates|auto-first25-mode|pkr-target|allocation-history|client-payment-tracker)(\/|$)/, roles: ['agent'] },
   { p: /^\/agent\/leaderboard(\/|$)/, roles: ['agent'] },
   { p: /^\/agent\/live-access(\/|$)/, roles: ['agent'] },
   { p: /^\/user\/rate-pin(\/|$)/, roles: ['owner', 'agent'] },
@@ -14359,6 +14366,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     agent_id: agentId,
     has_rate_pin: Boolean(myAgentRec && myAgentRec.rate_pin_hash),
     auto_first25_request_mode: Boolean(myAgentRec && myAgentRec.auto_first25_request_mode === true),
+    wn_auto_first25_request_mode: isAgentAutoFirst25Enabled(agentId, allAgents, true),
     usd_to_pkr_rate: fx,
     pending_count: pendingCount,
     configured_count: items.length - pendingCount,
@@ -14371,6 +14379,26 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
   });
 });
 
+app.get('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  if (normRole(sessionUser.role) !== 'agent') {
+    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
+  }
+  const agentId = Number(sessionUser.id);
+  const allAgents = readDb('agents') || [];
+  const agRec = allAgents.find(a => a && Number(a.id) === agentId) || null;
+  if (!agRec) return res.status(404).json({ error: 'Agent account not found.' });
+  const ws = String(req.query?.workspace || '').trim().toLowerCase();
+  const mainMode = isAgentAutoFirst25Enabled(agentId, allAgents, false);
+  const wnMode = isAgentAutoFirst25Enabled(agentId, allAgents, true);
+  res.json({
+    success: true,
+    auto_first25_request_mode: mainMode,
+    wn_auto_first25_request_mode: wnMode,
+    enabled: ws === 'whitenoise' || ws === 'wn' ? wnMode : mainMode
+  });
+});
+
 app.put('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
   const sessionUser = req.sessionUser;
   if (normRole(sessionUser.role) !== 'agent') {
@@ -14378,25 +14406,43 @@ app.put('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
   }
   const agentId = Number(sessionUser.id);
   const enabled = Boolean(req.body?.enabled);
+  const ws = String(req.body?.workspace || '').trim().toLowerCase();
   const agents = readDb('agents') || [];
   const agIdx = agents.findIndex(a => a && Number(a.id) === agentId);
   if (agIdx === -1) return res.status(404).json({ error: 'Agent account not found.' });
-  agents[agIdx].auto_first25_request_mode = enabled;
+
+  if (ws === 'whitenoise' || ws === 'wn') {
+    agents[agIdx].wn_auto_first25_request_mode = enabled;
+  } else if (ws === 'main' || ws === 'api') {
+    agents[agIdx].auto_first25_request_mode = enabled;
+  } else {
+    agents[agIdx].auto_first25_request_mode = enabled;
+    agents[agIdx].wn_auto_first25_request_mode = enabled;
+  }
   writeDb('agents', agents);
+
+  const scopeLabel = (ws === 'whitenoise' || ws === 'wn')
+    ? 'Whitenoise Ranges'
+    : ((ws === 'main' || ws === 'api') ? 'API Ranges' : 'API & Whitenoise Ranges');
   logAudit(
     sessionUser.username || 'Agent',
     'Toggle Auto First-25 Rule',
     enabled
-      ? 'Enabled Auto Rule: First 25 Self-Allocate -> Request (>25) immediately on live held numbers'
-      : 'Disabled Auto First-25 Rule (restored per-range Client Mode)',
+      ? `Enabled Auto Rule (${scopeLabel}): First 25 Self-Allocate -> Request (>25) immediately on live held numbers`
+      : `Disabled Auto First-25 Rule (${scopeLabel})`,
     'Rates'
   );
+  const mainMode = isAgentAutoFirst25Enabled(agentId, agents, false);
+  const wnMode = isAgentAutoFirst25Enabled(agentId, agents, true);
   res.json({
     success: true,
-    auto_first25_request_mode: enabled,
+    workspace: ws || 'all',
+    enabled: (ws === 'whitenoise' || ws === 'wn') ? wnMode : mainMode,
+    auto_first25_request_mode: mainMode,
+    wn_auto_first25_request_mode: wnMode,
     message: enabled
-      ? 'Auto Rule enabled: Client held numbers checked live (<25 Self-Allocate, >=25 Request).'
-      : 'Auto Rule disabled: standard per-range Client Mode & limits active.'
+      ? `Auto Rule enabled for ${scopeLabel}: <25 Self-Allocate, 25+ Request.`
+      : `Auto Rule disabled for ${scopeLabel}: classic mode active.`
   });
 });
 
@@ -16482,13 +16528,20 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
 
   const allAgentsList = readDb('agents') || [];
   const allClientsList = readDb('clients') || [];
-  const useAutoFirst25RateCard = role === 'client'
-    ? isAgentAutoFirst25Enabled(targetAgentId, allAgentsList)
+  const useAutoFirst25Main = role === 'client'
+    ? isAgentAutoFirst25Enabled(targetAgentId, allAgentsList, false)
     : false;
+  const useAutoFirst25Wn = role === 'client'
+    ? isAgentAutoFirst25Enabled(targetAgentId, allAgentsList, true)
+    : false;
+  const useAutoFirst25RateCard = wsScope === 'whitenoise'
+    ? useAutoFirst25Wn
+    : (wsScope === 'main' ? useAutoFirst25Main : (useAutoFirst25Main || useAutoFirst25Wn));
   const card = [];
   for (const r of ranges) {
     const rangeName = r.range_name || r.name || r.country || 'Range';
     const isWnRng = isWhitenoiseRecord(r, null, wnTags);
+    const rangeAuto25 = isWnRng ? useAutoFirst25Wn : useAutoFirst25Main;
     const ptInfo = resolveRangeActivePayterms(r, isWnRng);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
@@ -16510,7 +16563,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
         for (const ptKey of ptInfo.active_payterms) paytermsPkrFallback[ptKey] = fallbackRatePkr;
       }
       const visRangeName = scrubWhitenoiseName(rangeName, false);
-      const unpubAllocMode = useAutoFirst25RateCard
+      const unpubAllocMode = rangeAuto25
         ? resolveAutoFirst25ClientMode(clientNumsInRange.length)
         : (isWnRng ? 'request' : resolveRangeAllocationMode(acr, fallbackClientAllocMode));
       card.push({
@@ -16532,13 +16585,13 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
         rate: fallbackRatePkr,
         payout: fallbackRatePkr,
         client_rate_pkr: fallbackRatePkr,
-        auto_first25_request_mode: useAutoFirst25RateCard,
+        auto_first25_request_mode: rangeAuto25,
         allocation_mode: unpubAllocMode,
-        auto_alloc_stage: useAutoFirst25RateCard
+        auto_alloc_stage: rangeAuto25
           ? (clientNumsInRange.length < CLIENT_RANGE_FIRST_SELF_ALLOC_CAP ? 'first_25_self' : 'request_more')
           : (unpubAllocMode === 'self_allocate' ? 'classic_self' : 'classic_request'),
         self_alloc_cap: CLIENT_RANGE_FIRST_SELF_ALLOC_CAP,
-        self_alloc_remaining: useAutoFirst25RateCard ? Math.max(0, CLIENT_RANGE_FIRST_SELF_ALLOC_CAP - clientNumsInRange.length) : 0,
+        self_alloc_remaining: rangeAuto25 ? Math.max(0, CLIENT_RANGE_FIRST_SELF_ALLOC_CAP - clientNumsInRange.length) : 0,
         allowed_quantities: [],
         batch_size: CLIENT_RANGE_DEFAULT_BATCH_SIZE,
         daily_request_limit: 0,
@@ -16574,7 +16627,9 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
       continue;
     }
 
-    const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
+    const lim = resolveRangeClientLimits(acr, {
+      unconfiguredFallbackHold: isWnRng ? CLIENT_RANGE_ACTIVE_HOLD_MAX : CLIENT_RANGE_DEFAULT_MAX_HOLD
+    });
     const allowedQty = lim.allowed_quantities;
     // Smart Priority Pool: Client uses Agent's Master Pool free numbers first, then Owner's unassigned pool
     let agentPoolAvailable = 0;
@@ -25921,7 +25976,9 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       if (clAgentId && !isEnabledForClient) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
-      const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
+      const lim = resolveRangeClientLimits(acr, {
+        unconfiguredFallbackHold: isWnMatched ? CLIENT_RANGE_ACTIVE_HOLD_MAX : CLIENT_RANGE_DEFAULT_MAX_HOLD
+      });
       const quota = getClientRangeQuota(sessionUser.id, effRid, effRname, { numbers, agentId: clAgentId, isWhitenoise: isWnMatched }, lim);
       const useAutoFirst25 = Boolean(quota.auto_first25_request_mode);
       if (useAutoFirst25) {
@@ -27889,7 +27946,9 @@ function handleCreateNumberRequest(req, res) {
       if (!isEnabledForReq) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
-      const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
+      const lim = resolveRangeClientLimits(acr, {
+        unconfiguredFallbackHold: isWnRange ? CLIENT_RANGE_ACTIVE_HOLD_MAX : CLIENT_RANGE_DEFAULT_MAX_HOLD
+      });
       const quota = getClientRangeQuota(sessionUser.id, resolvedRangeId, resolvedRangeName, { requests, agentId: effectiveAgentId, isWhitenoise: isWnRange }, lim);
       if (quota.allocation_mode !== 'request') {
         return res.status(403).json({

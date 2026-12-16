@@ -20,10 +20,10 @@ async function pgSmsRanges(opts) {
         <div class="page-title" style="font-size:19px;font-weight:800;">
           <i class="fas ${isWnWs ? 'fa-tower-cell' : 'fa-table-list'}" style="color:${isWnWs ? '#0d9488' : '#0ea5e9'};margin-right:6px;"></i> ${isWnWs ? 'Ranges Add (PKR · Fixed Rs. 2)' : 'Ranges Add (PKR)'}
         </div>
-        <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
+        <div id="cl-ranges-sub" class="page-subtitle" style="font-size:12.5px;font-weight:600;">
           ${isWnWs
-            ? 'Monthly {W} Whitenoise ranges in PKR (Request Only). Click Request to submit your allocation request.'
-            : 'Agent-approved Weekly (API) PKR ranges. Daily quota and limits appear inside each range popup.'}
+            ? 'Monthly {W} Whitenoise ranges in PKR — fixed client payout &amp; allocation limits.'
+            : 'Agent-approved Weekly (API) PKR ranges — transparent per-range allocation mode &amp; limits.'}
         </div>
       </div>
     </div>
@@ -46,6 +46,12 @@ async function pgSmsRanges(opts) {
     ZY_CLIENT_RANGE_LIST = list;
     window._zyClPolicy = policy || { mode: 'request' };
     const isSelfAlloc = window._zyClPolicy.mode === 'self_allocate';
+    const subEl = document.getElementById('cl-ranges-sub');
+    if (subEl && rateCardRes?.auto_first25_request_mode) {
+      subEl.textContent = isWnWs
+        ? 'Monthly {W} Whitenoise ranges in PKR. First 25 numbers per range auto Self-Allocate; beyond 25 uses Request.'
+        : 'Agent-approved Weekly (API) PKR ranges. First 25 numbers per range auto Self-Allocate; beyond 25 uses Request.';
+    }
 
     const host = document.getElementById('cl-ranges-table-host');
     if (!host) return;
@@ -120,11 +126,9 @@ async function pgSmsRanges(opts) {
       }
 
       const isWn = ptInfo.isWn;
-      const rowSelfAlloc = isWn
-        ? false
-        : ((r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
-          ? (r.allocation_mode === 'self_allocate')
-          : isSelfAlloc);
+      const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+        ? (r.allocation_mode === 'self_allocate')
+        : isSelfAlloc;
 
       let actionBtnHtml = '';
       if (isAdminReturnOnly) {
@@ -392,11 +396,9 @@ function zyViewClientRange(i) {
   const todayNums = Number(r.today_numbers || 0);
   const reqBlocked = isAdminReturnOnly || r.can_request_now === false || r.requested_today === true || r.can_request_today === false;
   const roomCount = Math.max(0, Number(r.available || 0));
-  const rowSelfAlloc = ptInfo.isWn
-    ? false
-    : ((r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
-      ? (r.allocation_mode === 'self_allocate')
-      : Boolean(window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate'));
+  const rowSelfAlloc = (r.allocation_mode === 'self_allocate' || r.allocation_mode === 'request')
+    ? (r.allocation_mode === 'self_allocate')
+    : Boolean(window._zyClPolicy && window._zyClPolicy.mode === 'self_allocate');
   const naCell = `<span class="zy-na">N/A</span>`;
 
   zyModal(`Range Specification: ${zyEsc(rName)}`, `
@@ -422,10 +424,10 @@ function zyViewClientRange(i) {
           <div><span style="color:#64748b;">Status:</span> ${r.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-red">Inactive</span>'}</div>
           ${isAdminReturnOnly
             ? `<div><span style="color:#64748b;">Mode:</span> <b style="color:#b45309;">Admin Assigned (Return Only)</b></div>`
-            : `<div><span style="color:#64748b;">Add Mode:</span> <b>${rowSelfAlloc ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)'}</b></div>
+            : `<div><span style="color:#64748b;">Add Mode:</span> <b>${r.auto_first25_request_mode ? (rowSelfAlloc ? 'Auto Self-Allocate (First 25)' : 'Request (25+ Agent Approval)') : (rowSelfAlloc ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)')}</b></div>
                <div><span style="color:#64748b;">Batch Size:</span> <b>${batchSize} numbers</b></div>
                <div><span style="color:#64748b;">Daily Limit:</span> <b>${todayAddsUsed}/${dailyAddsLimit} adds (${todayNums}/${dailyLimitNums} nums)</b></div>
-               <div><span style="color:#64748b;">Max Hold (Self-Alloc):</span> <b>${heldCount} / ${maxHoldNums} active</b></div>`}
+               <div><span style="color:#64748b;">Max Hold:</span> <b>${heldCount} / ${maxHoldNums} active</b></div>`}
           ${adminAssignedCount > 0 ? `<div><span style="color:#64748b;">Admin Assigned:</span> <b style="color:#b45309;">${adminAssignedCount} numbers</b> <small style="color:#64748b;">(not counted in limit)</small></div>` : ''}
           <div><span style="color:#64748b;">Room in Agent Pool:</span> <b style="color:#10b981;">${roomCount.toLocaleString()} numbers</b></div>
           <div><span style="color:#64748b;">Allowed CLIs:</span> <small style="display:block;color:#64748b;line-height:1.3;margin-top:2px;">${zyEsc(r.cli_list || 'All CLIs')}</small></div>

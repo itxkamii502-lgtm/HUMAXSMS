@@ -991,17 +991,21 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     return;
   }
   const isClientSelf = rangeObj && rangeObj.max_requestable_now != null;
+  const isAuto25Client = isClientSelf && Boolean(rangeObj.auto_first25_request_mode);
   const maxByDaily = (!isClientSelf && Number(policy.daily_limit) > 0) ? Math.max(0, Number(policy.daily_remaining ?? 0)) : Infinity;
   const maxByTotal = (!isClientSelf && Number(policy.total_limit) > 0) ? Math.max(0, Number(policy.total_remaining ?? 0)) : Infinity;
   const rangeBatchSize = isClientSelf ? Math.max(1, Number(rangeObj.batch_size || 25)) : 10;
   const rangeMaxHold = isClientSelf ? Math.max(rangeBatchSize, Number(rangeObj.max_hold_limit || 25)) : 50;
   const rangeDailyAdds = isClientSelf ? Math.max(1, Number(rangeObj.daily_adds_limit || rangeObj.daily_request_limit || 1)) : 1;
   const rangeTodayAdds = isClientSelf ? Number(rangeObj.today_adds_used || 0) : 0;
-  const clientCap = isClientSelf ? Math.max(0, Number(rangeObj.max_requestable_now || 0)) : Infinity;
+  const selfCapRem = isAuto25Client ? Math.max(0, Number(rangeObj.self_alloc_remaining ?? (25 - Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0)))) : Infinity;
+  const clientCap = isClientSelf ? Math.max(0, Math.min(selfCapRem, Number(rangeObj.max_requestable_now || 0))) : Infinity;
   const maxAllowed = Math.min(maxByDaily, maxByTotal, clientCap, poolStock !== null ? poolStock : Infinity, 5000);
   const blocked = maxAllowed <= 0 && (isClientSelf || Number(policy.daily_limit) > 0 || Number(policy.total_limit) > 0);
   if (blocked) {
-    let blockMsg = `Your daily allocation limit for "${rangeName}" has been reached (${rangeTodayAdds}/${rangeDailyAdds} adds today). Resets at 00:00 UTC (05:00 AM PKT).`;
+    let blockMsg = isAuto25Client
+      ? `First 25 Self-Allocate numbers in "${rangeName}" are already allocated. Use Request to add more.`
+      : `Daily limit reached for "${rangeName}" (${rangeTodayAdds}/${rangeDailyAdds} adds today).`;
     if (isClientSelf && rangeObj.block_reason === 'hold_limit') {
       blockMsg = `Maximum active holding limit reached for "${rangeName}" (${Number(rangeObj.held_count || 0)}/${rangeMaxHold}). Return previous-day numbers first to allocate more.`;
     } else if (!isClientSelf && Number(policy.total_limit) > 0 && Number(policy.total_remaining ?? 0) <= 0) {
@@ -1011,9 +1015,11 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     return;
   }
   const isAgentPanel = !isClientSelf && (String(window.USER_ROLE || window.ROLE || '').toLowerCase() === 'agent' || Boolean(window.AGENT_ID));
-  const limitHint = isClientSelf
-    ? `Per-Range Quota: Batch <b>${rangeBatchSize}</b> · Held <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b> · Daily Adds <b>${rangeTodayAdds}/${rangeDailyAdds}</b>`
-    : window.zyFormatAllocLimitHint(policy, 'allocate');
+  const limitHint = isAuto25Client
+    ? `First 25 Auto Self-Alloc: <b>${Math.min(25, Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0))}/25</b> · Remaining Self-Alloc: <b>${selfCapRem}</b> · Max Hold: <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b>`
+    : (isClientSelf
+      ? `Batch: <b>${rangeBatchSize}</b> · Today Adds: <b>${rangeTodayAdds}/${rangeDailyAdds}</b> · Max Hold: <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b>`
+      : window.zyFormatAllocLimitHint(policy, 'allocate'));
 
   const ptInfo = window.zyResolveRangeActivePayterms(rangeObj || { range_name: rangeName });
   const isLockedPt = ptInfo.active.length === 1;

@@ -3087,10 +3087,24 @@ function getAgentRangeClientPkrRate(acr, payterm = 'Weekly') {
 const CLIENT_RANGE_DEFAULT_BATCH_SIZE = 25;
 const CLIENT_RANGE_DEFAULT_DAILY_ADDS = 1;
 const CLIENT_RANGE_DEFAULT_MAX_HOLD = 25;
+const CLIENT_RANGE_FIRST_SELF_ALLOC_CAP = 25;
 const CLIENT_RANGE_DAILY_NUMBERS_MAX = 25;
 const CLIENT_RANGE_ACTIVE_HOLD_MAX = 50;
 const CLIENT_RANGE_WEEKLY_ADDS_MAX = 3;
 const CLIENT_RANGE_WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isAgentAutoFirst25Enabled(agentId, preloadedAgents = null) {
+  const aid = Number(agentId);
+  if (!aid) return false;
+  const agents = Array.isArray(preloadedAgents) ? preloadedAgents : (readDb('agents') || []);
+  const ag = agents.find(a => a && Number(a.id) === aid);
+  return Boolean(ag && ag.auto_first25_request_mode === true);
+}
+
+function resolveAutoFirst25ClientMode(heldCount) {
+  const held = Math.max(0, Number(heldCount || 0));
+  return held < CLIENT_RANGE_FIRST_SELF_ALLOC_CAP ? 'self_allocate' : 'request';
+}
 
 function resolveRangeClientLimits(acr, opts = {}) {
   const unconfiguredFallbackHold = opts.unconfiguredFallbackHold || CLIENT_RANGE_ACTIVE_HOLD_MAX;
@@ -3355,16 +3369,13 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
   const todayIso = new Date(nowMs).toISOString().slice(0, 10);
   const weekCutoffMs = nowMs - CLIENT_RANGE_WEEKLY_WINDOW_MS;
 
-  // Resolve per-range limits from the client's Agent Client Rate Set if not supplied
+  // Resolve per-range limits & Agent toggle from the client's Managing Agent
+  const clientsList = (preloaded && preloaded.clients) || readDb('clients') || [];
+  const clRecForQuota = clientsList.find(c => c && Number(c.id) === cid) || { id: cid };
+  let agId = preloaded && preloaded.agentId ? Number(preloaded.agentId) : Number(clRecForQuota.agent_id || 0);
+  const acr = agId ? findAgentClientRate(agId, rangeId, rangeName) : null;
   let lim = limitsOverride;
   if (!lim) {
-    let agId = preloaded && preloaded.agentId ? Number(preloaded.agentId) : 0;
-    if (!agId) {
-      const clients = (preloaded && preloaded.clients) || readDb('clients') || [];
-      const clRec = clients.find(c => c && Number(c.id) === cid);
-      agId = clRec ? Number(clRec.agent_id || 0) : 0;
-    }
-    const acr = agId ? findAgentClientRate(agId, rangeId, rangeName) : null;
     lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
   }
   const batchSize = Math.max(1, Number(lim.batch_size || CLIENT_RANGE_DEFAULT_BATCH_SIZE));
@@ -3374,6 +3385,12 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
 
   const allRangesList = (preloaded && preloaded.ranges) || readDb('sms_ranges') || [];
   const matchedRangeRec = allRangesList.find(rng => matchesRangeRef(rng, rangeId, rangeName));
+  const wnTags = getWhitenoiseProviderTags();
+  const isWnRange = (preloaded && preloaded.isWhitenoise !== undefined)
+    ? Boolean(preloaded.isWhitenoise)
+    : ((matchedRangeRec && isWhitenoiseRecord(matchedRangeRec, null, wnTags)) || isWhitenoiseText(rangeName));
+  const useAutoFirst25 = isAgentAutoFirst25Enabled(agId, preloaded && preloaded.agents);
+
   const resetCutoffMs = (matchedRangeRec && matchedRangeRec.numbers_reset_at)
     ? (Date.parse(matchedRangeRec.numbers_reset_at) || 0)
     : 0;
@@ -3383,14 +3400,15 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
     return Number.isFinite(t) && t <= resetCutoffMs;
   };
 
-  // Admin/Agent manually assigned numbers do NOT count toward Client self-allocate limits;
-  // they remain tracked separately in admin_assigned_count & total_held_count for Return by Date.
+  // Admin/Agent manually assigned numbers do NOT count toward classic Client self-allocate hold limit;
+  // totalHeldCount tracks ALL live held numbers in the range for Auto First-25 threshold detection.
   const heldInRangeAll = numbers.filter(n =>
     n && Number(n.client_id) === cid && matchesRangeRef(n, rangeId, rangeName) && String(n.status || '').toLowerCase() !== 'blocked'
   );
   const adminAssignedCount = heldInRangeAll.filter(n => isClientAdminAssigned(n)).length;
   const heldCount = heldInRangeAll.length - adminAssignedCount;
   const totalHeldCount = heldInRangeAll.length;
+  const liveHeldForAuto25 = totalHeldCount;
 
   const clientRangeReqs = requests.filter(r => {
     if (!r || Number(r.client_id) !== cid) return false;
@@ -3440,52 +3458,83 @@ function getClientRangeQuota(clientId, rangeId, rangeName = '', preloaded = null
   }).length;
 
   const directTodayFromHistNums = directTodayHistory.reduce((s, h) => s + (parseInt(h.count, 10) || 0), 0);
-  const todayNumbers = todayReqNums + Math.max(directTodayNums, directTodayFromHistNums);
-  const todayAddsUsed = todayReqItems.length + Math.max(directTodayHistory.length, directTodayNums > 0 && directTodayHistory.length === 0 ? 1 : 0);
+  const selfTodayNumbers = Math.max(directTodayNums, directTodayFromHistNums);
+
+  // When Auto-First-25 is ON, daily/weekly Request quota tracks submitted Requests ONLY so taking first 25 never blocks same-day Requests.
+  // When Auto-First-25 is OFF, classic daily/weekly quota tracks both Requests and direct Self-Allocations.
+  const todayNumbers = useAutoFirst25
+    ? todayReqNums
+    : (todayReqNums + selfTodayNumbers);
+  const todayAddsUsed = useAutoFirst25
+    ? todayReqItems.length
+    : (todayReqItems.length + Math.max(directTodayHistory.length, directTodayNums > 0 ? 1 : 0));
 
   const weeklyEventsMs = [];
   for (const r of clientRangeReqs) {
     const ts = Date.parse(r.created || r.timestamp || '');
     if (Number.isFinite(ts) && ts >= weekCutoffMs) weeklyEventsMs.push(ts);
   }
-  for (const h of history) {
-    if (!h || h.quota_reset || String(h.status || '').toLowerCase() === 'undone') continue;
-    if (isHistoryAdminAssigned(h)) continue;
-    const isThisClient = (h.to_user_id != null && Number(h.to_user_id) === cid && String(h.to_role || '').toLowerCase() === 'client')
-      || (h.target_id != null && Number(h.target_id) === cid && String(h.to_role || '').toLowerCase() === 'client');
-    if (!isThisClient) continue;
-    if (h.request_id || /^(Allocated via Request #|Request #\d+)/i.test(String(h.notes || '').trim())) continue;
-    if (!matchesRangeRef(h, rangeId, rangeName)) continue;
-    if (isBeforeReset(h.timestamp || h.created)) continue;
-    const ts = Date.parse(h.timestamp || h.created || '');
-    if (Number.isFinite(ts) && ts >= weekCutoffMs) weeklyEventsMs.push(ts);
+  if (!useAutoFirst25) {
+    for (const h of history) {
+      if (!h || h.quota_reset || String(h.status || '').toLowerCase() === 'undone') continue;
+      if (isHistoryAdminAssigned(h)) continue;
+      const isThisClient = (h.to_user_id != null && Number(h.to_user_id) === cid && String(h.to_role || '').toLowerCase() === 'client')
+        || (h.target_id != null && Number(h.target_id) === cid && String(h.to_role || '').toLowerCase() === 'client');
+      if (!isThisClient) continue;
+      if (h.request_id || /^(Allocated via Request #|Request #\d+)/i.test(String(h.notes || '').trim())) continue;
+      if (!matchesRangeRef(h, rangeId, rangeName)) continue;
+      if (isBeforeReset(h.timestamp || h.created)) continue;
+      const ts = Date.parse(h.timestamp || h.created || '');
+      if (Number.isFinite(ts) && ts >= weekCutoffMs) weeklyEventsMs.push(ts);
+    }
   }
   weeklyEventsMs.sort((a, b) => a - b);
 
+  const fallbackMode = resolveClientDefaultAllocMode(clRecForQuota);
+  const classicAllocMode = isWnRange ? 'request' : resolveRangeAllocationMode(acr, fallbackMode);
+  const effectiveAllocMode = useAutoFirst25
+    ? resolveAutoFirst25ClientMode(liveHeldForAuto25)
+    : classicAllocMode;
+  const isAutoSelfStage = useAutoFirst25 && effectiveAllocMode === 'self_allocate';
+  const selfAllocRemaining = useAutoFirst25
+    ? Math.max(0, CLIENT_RANGE_FIRST_SELF_ALLOC_CAP - liveHeldForAuto25)
+    : (effectiveAllocMode === 'self_allocate' ? Math.max(0, maxHoldLimit - heldCount) : 0);
+
+  const effectiveHoldUsed = useAutoFirst25 ? totalHeldCount : heldCount;
   const weeklyAddsLimit = Math.max(CLIENT_RANGE_WEEKLY_ADDS_MAX, dailyAddsLimit * 7);
   const weeklyAddsUsed = weeklyEventsMs.length;
   const dailyAddsRemaining = Math.max(0, dailyAddsLimit - todayAddsUsed);
   const dailyRemaining = dailyAddsRemaining > 0 ? Math.max(0, dailyNumbersLimit - todayNumbers) : 0;
-  const holdRemaining = Math.max(0, maxHoldLimit - heldCount - pendingQty);
+  const holdRemaining = Math.max(0, maxHoldLimit - effectiveHoldUsed - pendingQty);
   const weeklyAddsRemaining = Math.max(0, weeklyAddsLimit - weeklyAddsUsed);
-  const maxRequestableNow = (dailyAddsRemaining > 0 && weeklyAddsRemaining > 0)
-    ? Math.min(batchSize, dailyRemaining, holdRemaining)
-    : 0;
+  const maxRequestableNow = isAutoSelfStage
+    ? Math.min(selfAllocRemaining, holdRemaining)
+    : ((dailyAddsRemaining > 0 && weeklyAddsRemaining > 0)
+        ? Math.min(batchSize, dailyRemaining, holdRemaining)
+        : 0);
   const canRequestNow = maxRequestableNow > 0 && !hasPendingRequest;
 
   let blockReason = null;
   if (!canRequestNow) {
     if (hasPendingRequest) blockReason = 'pending_request';
     else if (holdRemaining <= 0) blockReason = 'hold_limit';
-    else if (dailyAddsRemaining <= 0 || dailyRemaining <= 0) blockReason = 'daily_limit';
-    else if (weeklyAddsRemaining <= 0) blockReason = 'weekly_limit';
+    else if (!isAutoSelfStage && (dailyAddsRemaining <= 0 || dailyRemaining <= 0)) blockReason = 'daily_limit';
+    else if (!isAutoSelfStage && weeklyAddsRemaining <= 0) blockReason = 'weekly_limit';
   }
 
-  const nextWeeklySlotAt = (weeklyAddsRemaining <= 0 && weeklyEventsMs.length > 0)
+  const nextWeeklySlotAt = (!isAutoSelfStage && weeklyAddsRemaining <= 0 && weeklyEventsMs.length > 0)
     ? new Date(weeklyEventsMs[0] + CLIENT_RANGE_WEEKLY_WINDOW_MS).toISOString()
     : null;
 
   return {
+    auto_first25_request_mode: useAutoFirst25,
+    allocation_mode: effectiveAllocMode,
+    auto_alloc_stage: useAutoFirst25
+      ? (isAutoSelfStage ? 'first_25_self' : 'request_more')
+      : (effectiveAllocMode === 'self_allocate' ? 'classic_self' : 'classic_request'),
+    self_alloc_cap: useAutoFirst25 ? CLIENT_RANGE_FIRST_SELF_ALLOC_CAP : maxHoldLimit,
+    self_alloc_remaining: selfAllocRemaining,
+    self_today_numbers: selfTodayNumbers,
     batch_size: batchSize,
     daily_request_limit: dailyAddsLimit,
     daily_adds_limit: dailyAddsLimit,
@@ -14309,6 +14358,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     success: true,
     agent_id: agentId,
     has_rate_pin: Boolean(myAgentRec && myAgentRec.rate_pin_hash),
+    auto_first25_request_mode: Boolean(myAgentRec && myAgentRec.auto_first25_request_mode === true),
     usd_to_pkr_rate: fx,
     pending_count: pendingCount,
     configured_count: items.length - pendingCount,
@@ -14318,6 +14368,35 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     return_vault_held_count: vaultClient ? Number(vaultClient.held_count || 0) : 0,
     agent_clients: myClients,
     ranges: items
+  });
+});
+
+app.put('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  if (normRole(sessionUser.role) !== 'agent') {
+    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
+  }
+  const agentId = Number(sessionUser.id);
+  const enabled = Boolean(req.body?.enabled);
+  const agents = readDb('agents') || [];
+  const agIdx = agents.findIndex(a => a && Number(a.id) === agentId);
+  if (agIdx === -1) return res.status(404).json({ error: 'Agent account not found.' });
+  agents[agIdx].auto_first25_request_mode = enabled;
+  writeDb('agents', agents);
+  logAudit(
+    sessionUser.username || 'Agent',
+    'Toggle Auto First-25 Rule',
+    enabled
+      ? 'Enabled Auto Rule: First 25 Self-Allocate -> Request (>25) immediately on live held numbers'
+      : 'Disabled Auto First-25 Rule (restored per-range Client Mode)',
+    'Rates'
+  );
+  res.json({
+    success: true,
+    auto_first25_request_mode: enabled,
+    message: enabled
+      ? 'Auto Rule enabled: Client held numbers checked live (<25 Self-Allocate, >=25 Request).'
+      : 'Auto Rule disabled: standard per-range Client Mode & limits active.'
   });
 });
 
@@ -14982,9 +15061,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
 
       const combDaysPkr = [0, 0, 0, 0, 0, 0, 0];
       const combDaysSms = [0, 0, 0, 0, 0, 0, 0];
+      const unpaidDaysPkr = [0, 0, 0, 0, 0, 0, 0];
+      const unpaidDaysSms = [0, 0, 0, 0, 0, 0, 0];
       let combEarnedPkr = 0;
       let combEarnedUsd = 0;
       let combSmsCount = 0;
+      let unpaidSmsCount = 0;
       let combPaidPkr = 0;
       let combRemUnpaidPkr = 0;
       let latestSmsAt = null;
@@ -15006,10 +15088,17 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
         for (let di = 0; di < 7; di++) {
           combDaysPkr[di] += Number(b.day_pkr[di] || 0);
           combDaysSms[di] += Number(b.day_sms[di] || 0);
+          if (wkSelfRem > 0.01) {
+            unpaidDaysPkr[di] += Number(b.day_pkr[di] || 0);
+            unpaidDaysSms[di] += Number(b.day_sms[di] || 0);
+          }
         }
         combEarnedPkr += wkTotalPkr;
         combEarnedUsd += Number(b.week_total_usd || 0);
         combSmsCount += Number(b.week_sms_count || 0);
+        if (wkSelfRem > 0.01) {
+          unpaidSmsCount += Number(b.week_sms_count || 0);
+        }
         combPaidPkr += wkPaidPkr;
         combRemUnpaidPkr += wkSelfRem;
         if (b.last_sms_at && (!latestSmsAt || b.last_sms_at > latestSmsAt)) {
@@ -15094,12 +15183,16 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
         days: buildDaysForWeek(payAnchorWeekStart),
         days_pkr: combDaysPkr.map(v => round2(v)),
         days_sms: combDaysSms,
+        unpaid_days_pkr: unpaidDaysPkr.map(v => round2(v)),
+        unpaid_days_sms: unpaidDaysSms,
+        unpaid_sms_count: unpaidSmsCount,
         this_week_only_pkr: combEarnedPkr,
         week_total_pkr: combEarnedPkr,
         week_total_usd: round4(combEarnedUsd),
         week_sms_count: combSmsCount,
         last_sms_at: latestSmsAt,
         target_reached: combTargetReached,
+        withdrawable: Boolean(combRemUnpaidPkr > 0.01 && (combTargetReached || pendingRequests.length > 0)),
         progress_pct: combProgressPct,
         week_paid_pkr: combPaidPkr,
         week_remaining_unpaid_pkr: combRemUnpaidPkr,
@@ -15168,20 +15261,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       ? (priorUnpaidPkr > 0.01 ? Math.max(1, Number(ww.carried_weeks_count || priorUnpaidCount || 1)) : 0)
       : 0;
 
-    const carriedOverPkr = isCurrentWeek ? round2(Number(ww.carried_over_pkr || 0)) : 0;
-    const carriedWeeksCnt = isCurrentWeek ? Number(ww.carried_weeks_count || 0) : 0;
-    const combinedWeeksCnt = isCurrentWeek
-      ? Number(ww.combined_weeks_count || (carriedOverPkr > 0.01 ? carriedWeeksCnt + 1 : 1))
-      : 1;
-
-    // On Live Week: show ONLY this week's earned PKR in primary total; completed unpaid prior weeks live in Old Pending!
-    const effectiveWeekTotalPkr = isCurrentWeek
-      ? round2(weekTotalPkr + carriedOverPkr)
-      : weekTotalPkr;
-
-    const prevWeeksReadyPkr = (isCurrentWeek && prevWeeksFreePkr > 0 && (targetPkr <= 0 || prevWeeksFreePkr + 1e-6 >= targetPkr))
-      ? prevWeeksFreePkr
-      : 0;
+    // Live Week shows STRICTLY current Mon-Sun UTC week only (never mix prior unpaid pending into working week).
+    const carriedOverPkr = 0;
+    const carriedWeeksCnt = 0;
+    const combinedWeeksCnt = 1;
+    const effectiveWeekTotalPkr = weekTotalPkr;
+    const prevWeeksReadyPkr = 0;
 
     const priorTargetReached = false;
     const weekTargetReached = targetPkr > 0 ? (effectiveWeekTotalPkr + 1e-6 >= targetPkr) : (effectiveWeekTotalPkr > 0);
@@ -15285,15 +15370,23 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       if (wCmp !== 0) return wCmp;
       return a.username.localeCompare(b.username);
     });
-    const unpaidRows = oldPendingItems.filter(r => r.status !== 'paid' && Number(r.week_remaining_unpaid_pkr || 0) > 0.01);
+    const unpaidRows = oldPendingItems.filter(r =>
+      r.status !== 'paid' && (Number(r.week_remaining_unpaid_pkr || 0) > 0.01 || (Array.isArray(r.pending_requests) && r.pending_requests.length > 0))
+    );
+    const oldWithdrawableItems = unpaidRows.filter(r => Boolean(r.target_reached) || (Array.isArray(r.pending_requests) && r.pending_requests.length > 0));
+    const oldNonWithdrawableItems = unpaidRows.filter(r => !Boolean(r.target_reached) && !(Array.isArray(r.pending_requests) && r.pending_requests.length > 0));
     const paidRows = oldPendingItems.filter(r => r.status === 'paid');
     const unpaidWeeksTotal = unpaidRows.reduce((s, r) => s + Number(r.unpaid_weeks_count || 1), 0);
     const oldSummary = {
       total_rows: oldPendingItems.length,
       unpaid_rows: unpaidRows.length,
+      withdrawable_rows: oldWithdrawableItems.length,
+      withdrawable_pkr: round2(oldWithdrawableItems.reduce((s, r) => s + Number(r.week_remaining_unpaid_pkr || 0), 0)),
+      non_withdrawable_rows: oldNonWithdrawableItems.length,
+      non_withdrawable_pkr: round2(oldNonWithdrawableItems.reduce((s, r) => s + Number(r.week_remaining_unpaid_pkr || 0), 0)),
       unpaid_weeks_count: unpaidWeeksTotal,
       paid_rows: paidRows.length,
-      week_sms_count: oldPendingItems.reduce((s, r) => s + Number(r.week_sms_count || 0), 0),
+      week_sms_count: unpaidRows.reduce((s, r) => s + Number(r.unpaid_sms_count ?? r.week_sms_count ?? 0), 0),
       total_earned_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_total_pkr || 0), 0)),
       total_paid_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_paid_pkr || 0), 0)),
       total_remaining_unpaid_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.week_remaining_unpaid_pkr || 0), 0)),
@@ -15314,6 +15407,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       fx_usd_to_pkr: fx,
       server_time: now.toISOString(),
       old_pending_items: oldPendingItems,
+      old_withdrawable_items: oldWithdrawableItems,
+      old_non_withdrawable_items: oldNonWithdrawableItems,
       old_summary: oldSummary
     };
   }
@@ -16385,6 +16480,11 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     ? resolveClientDefaultAllocMode(sessionUser)
     : ((readDb('settings') || {}).client_alloc_mode === 'self_allocate' ? 'self_allocate' : 'request');
 
+  const allAgentsList = readDb('agents') || [];
+  const allClientsList = readDb('clients') || [];
+  const useAutoFirst25RateCard = role === 'client'
+    ? isAgentAutoFirst25Enabled(targetAgentId, allAgentsList)
+    : false;
   const card = [];
   for (const r of ranges) {
     const rangeName = r.range_name || r.name || r.country || 'Range';
@@ -16392,7 +16492,6 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     const ptInfo = resolveRangeActivePayterms(r, isWnRng);
     const acr = acrList.find(x => Number(x.range_id) === Number(r.id)) ||
                 acrList.find(x => String(x.range_name || '').trim().toLowerCase() === rangeName.trim().toLowerCase());
-    const effectiveRangeAllocMode = isWnRng ? 'request' : resolveRangeAllocationMode(acr, fallbackClientAllocMode);
     const isPublishedForClient = isWnRng
       ? (!acr || acr.published !== false)
       : Boolean(acr && acr.published !== false && Number(acr.client_rate_pkr) > 0);
@@ -16411,6 +16510,9 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
         for (const ptKey of ptInfo.active_payterms) paytermsPkrFallback[ptKey] = fallbackRatePkr;
       }
       const visRangeName = scrubWhitenoiseName(rangeName, false);
+      const unpubAllocMode = useAutoFirst25RateCard
+        ? resolveAutoFirst25ClientMode(clientNumsInRange.length)
+        : (isWnRng ? 'request' : resolveRangeAllocationMode(acr, fallbackClientAllocMode));
       card.push({
         id: r.id,
         range_id: r.id,
@@ -16430,7 +16532,13 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
         rate: fallbackRatePkr,
         payout: fallbackRatePkr,
         client_rate_pkr: fallbackRatePkr,
-        allocation_mode: effectiveRangeAllocMode,
+        auto_first25_request_mode: useAutoFirst25RateCard,
+        allocation_mode: unpubAllocMode,
+        auto_alloc_stage: useAutoFirst25RateCard
+          ? (clientNumsInRange.length < CLIENT_RANGE_FIRST_SELF_ALLOC_CAP ? 'first_25_self' : 'request_more')
+          : (unpubAllocMode === 'self_allocate' ? 'classic_self' : 'classic_request'),
+        self_alloc_cap: CLIENT_RANGE_FIRST_SELF_ALLOC_CAP,
+        self_alloc_remaining: useAutoFirst25RateCard ? Math.max(0, CLIENT_RANGE_FIRST_SELF_ALLOC_CAP - clientNumsInRange.length) : 0,
         allowed_quantities: [],
         batch_size: CLIENT_RANGE_DEFAULT_BATCH_SIZE,
         daily_request_limit: 0,
@@ -16479,9 +16587,15 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     }
     const poolAvailable = agentPoolAvailable + ownerPoolAvailable;
 
+    const previewAllocMode = isWnRng ? 'request' : resolveRangeAllocationMode(acr, fallbackClientAllocMode);
     const quota = role === 'client'
-      ? getClientRangeQuota(sessionUser.id, r.id, rangeName, { numbers, requests: allRequests, history: allHistory, agentId: targetAgentId }, lim)
+      ? getClientRangeQuota(sessionUser.id, r.id, rangeName, { numbers, requests: allRequests, history: allHistory, agentId: targetAgentId, agents: allAgentsList, clients: allClientsList, ranges, isWhitenoise: isWnRng }, lim)
       : {
+          auto_first25_request_mode: false,
+          allocation_mode: previewAllocMode,
+          auto_alloc_stage: previewAllocMode === 'self_allocate' ? 'classic_self' : 'classic_request',
+          self_alloc_cap: lim.max_hold_limit,
+          self_alloc_remaining: previewAllocMode === 'self_allocate' ? lim.max_hold_limit : 0,
           batch_size: lim.batch_size,
           daily_request_limit: lim.daily_request_limit,
           daily_adds_limit: lim.daily_request_limit,
@@ -16502,10 +16616,11 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
           weekly_adds_used: 0,
           weekly_adds_remaining: Math.max(CLIENT_RANGE_WEEKLY_ADDS_MAX, lim.daily_request_limit * 7),
           next_weekly_slot_at: null,
-          max_requestable_now: lim.batch_size,
+          max_requestable_now: Math.min(lim.batch_size, lim.max_hold_limit),
           can_request_now: true,
           block_reason: null
         };
+    const effectiveRangeAllocMode = quota.allocation_mode || previewAllocMode;
 
     const baseClientPkr = isWnRng ? WHITENOISE_FIXED_CLIENT_RATE_PKR : round2(acr.client_rate_pkr);
     const agBaseUsd = isWnRng ? WHITENOISE_FIXED_AGENT_RATE_USD : getRangeAgentRate(r, ptInfo.primary_payterm);
@@ -16543,9 +16658,9 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
       rate: baseClientPkr,
       payout: baseClientPkr,
       client_rate_pkr: baseClientPkr,
-      allocation_mode: effectiveRangeAllocMode,
       allowed_quantities: allowedQty,
       ...quota,
+      allocation_mode: effectiveRangeAllocMode,
       requests_today: quota.today_numbers,
       requested_today: !quota.can_request_now,
       can_request_today: quota.can_request_now,
@@ -16560,6 +16675,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
   res.json({
     success: true,
     currency: 'PKR',
+    auto_first25_request_mode: useAutoFirst25RateCard,
     usd_to_pkr_rate: fx,
     payterm_schedules: PAYTERM_DEFINITIONS,
     per_range_limits: {
@@ -25794,11 +25910,6 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
     }
 
     if (isClient) {
-      if (isWnMatched) {
-        return res.status(403).json({
-          error: 'Whitenoise ranges require Agent approval. Please submit a Number Request instead.'
-        });
-      }
       const effRid = matchedRng ? Number(matchedRng.id) : rId;
       const effRname = (matchedRng && (matchedRng.range_name || matchedRng.name)) || range_name || '';
       const clRec = (readDb('clients') || []).find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
@@ -25810,33 +25921,46 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       if (clAgentId && !isEnabledForClient) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
-      const effectiveRangeMode = resolveRangeAllocationMode(acr, policy.mode);
-      if (effectiveRangeMode !== 'self_allocate') {
-        return res.status(403).json({
-          error: `Self-allocate is disabled for "${effRname || 'this range'}". Please use Number Request instead.`
-        });
-      }
       const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
-      const quota = getClientRangeQuota(sessionUser.id, effRid, effRname, { numbers, agentId: clAgentId }, lim);
-      if (qty > lim.batch_size) {
-        return res.status(400).json({
-          error: `Batch size limit for "${effRname}" is ${lim.batch_size} numbers per allocation. You requested ${qty}.`
-        });
-      }
-      if (quota.daily_adds_remaining <= 0) {
-        return res.status(429).json({
-          error: `Daily limit reached for "${effRname}": max ${quota.daily_adds_limit} addition(s) per day (${quota.today_adds_used}/${quota.daily_adds_limit} used today).`
-        });
-      }
-      if (qty > quota.daily_remaining) {
-        return res.status(quota.daily_remaining <= 0 ? 429 : 400).json({
-          error: `Daily limit for "${effRname}": max ${quota.daily_numbers_limit} numbers/day (used ${quota.today_numbers}/${quota.daily_numbers_limit}, remaining ${quota.daily_remaining}).`
-        });
-      }
-      if (qty > quota.hold_remaining) {
-        return res.status(400).json({
-          error: `Active holding limit for "${effRname}": max ${quota.max_hold_limit} numbers per client (currently ${quota.held_count} held + ${quota.pending_qty} pending). Return numbers first to add more.`
-        });
+      const quota = getClientRangeQuota(sessionUser.id, effRid, effRname, { numbers, agentId: clAgentId, isWhitenoise: isWnMatched }, lim);
+      const useAutoFirst25 = Boolean(quota.auto_first25_request_mode);
+      if (useAutoFirst25) {
+        if (quota.allocation_mode !== 'self_allocate' || quota.self_alloc_remaining <= 0) {
+          return res.status(403).json({
+            error: `First ${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} numbers in "${effRname || 'this range'}" are already self-allocated. Please submit a Number Request for additional numbers.`
+          });
+        }
+        if (qty > quota.self_alloc_remaining) {
+          return res.status(400).json({
+            error: `You can self-allocate up to ${quota.self_alloc_remaining} more number(s) in "${effRname || 'this range'}" (first ${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} cap: currently ${quota.total_held_count}/${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} held).`
+          });
+        }
+        if (qty > quota.hold_remaining) {
+          return res.status(400).json({
+            error: `Active holding limit for "${effRname}": max ${quota.max_hold_limit} numbers per client (currently ${quota.held_count} held + ${quota.pending_qty} pending). Return numbers first to add more.`
+          });
+        }
+      } else {
+        if (quota.allocation_mode !== 'self_allocate') {
+          return res.status(403).json({
+            error: `Self-allocate is disabled for "${effRname || 'this range'}". Please submit a Number Request instead.`
+          });
+        }
+        if (quota.daily_adds_remaining <= 0 || quota.daily_remaining <= 0 || qty > quota.daily_remaining) {
+          return res.status(quota.daily_adds_remaining <= 0 || quota.daily_remaining <= 0 ? 429 : 400).json({
+            error: `Daily limit reached for "${effRname}": max ${quota.daily_numbers_limit} numbers/day (${quota.today_numbers}/${quota.daily_numbers_limit} used today).`
+          });
+        }
+        if (qty > quota.hold_remaining) {
+          return res.status(400).json({
+            error: `Active holding limit reached for "${effRname}": max ${quota.max_hold_limit} numbers per client (currently ${quota.held_count} held + ${quota.pending_qty} pending). Return numbers first to add more.`
+          });
+        }
+        if (qty > quota.batch_size) {
+          return res.status(400).json({
+            error: `Batch size limit for "${effRname}" is max ${quota.batch_size} numbers per self-allocation.`
+          });
+        }
       }
     }
 
@@ -27765,18 +27889,18 @@ function handleCreateNumberRequest(req, res) {
       if (!isEnabledForReq) {
         return res.status(400).json({ error: 'This range is not enabled by your Agent yet.' });
       }
-      const effectiveRangeMode = isWnRange ? 'request' : resolveRangeAllocationMode(acr, policy.mode);
-      if (effectiveRangeMode !== 'request') {
+      const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
+      const quota = getClientRangeQuota(sessionUser.id, resolvedRangeId, resolvedRangeName, { requests, agentId: effectiveAgentId, isWhitenoise: isWnRange }, lim);
+      if (quota.allocation_mode !== 'request') {
         return res.status(403).json({
-          error: `Number Request is disabled for "${resolvedRangeName}". Please use Self-Allocate instead.`
+          error: quota.auto_first25_request_mode
+            ? `First ${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} numbers in "${resolvedRangeName}" use instant Self-Allocate. Please use Self-Allocate first (currently ${quota.total_held_count}/${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} held).`
+            : `Range "${resolvedRangeName}" is configured for instant Self-Allocate. Please use Self-Allocate instead of submitting a Request.`
         });
       }
-      const lim = resolveRangeClientLimits(acr, { unconfiguredFallbackHold: CLIENT_RANGE_DEFAULT_MAX_HOLD });
       if (qty > lim.batch_size) {
         return res.status(400).json({ error: `Batch size limit for "${resolvedRangeName}" is max ${lim.batch_size} numbers. You requested ${qty}.` });
       }
-
-      const quota = getClientRangeQuota(sessionUser.id, resolvedRangeId, resolvedRangeName, { requests, agentId: effectiveAgentId }, lim);
       if (quota.has_pending_request) {
         return res.status(409).json({
           error: `You already have a pending request for "${resolvedRangeName}". Please wait for your Agent to review it before submitting another request.`

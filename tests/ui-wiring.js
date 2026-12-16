@@ -2269,8 +2269,9 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     !wnDashSlice.includes('1st–End Calendar Month') &&
     !wnDashSlice.includes('ws-switch-main') &&
     agentPagesJsSrc.includes("_zyAgtReqActiveTab = 'returns'") &&
-    clientPagesJsSrc.includes('const rowSelfAlloc = isWn') &&
-    clientPagesJsSrc.includes('const rowSelfAlloc = ptInfo.isWn') &&
+    clientPagesJsSrc.includes("const rowSelfAlloc = (r.allocation_mode === 'self_allocate'") &&
+    clientPagesJsSrc.includes("auto_first25_request_mode") &&
+    agentPagesJsSrc.includes("zyCrsToggleAutoFirst25Mode") &&
     sharedI18nJs.includes("${sideFoot ? '' : '<span class=\"zy-lang-code\" id=\"zy-lang-code\">EN</span>'}") &&
     !sharedI18nJs.includes("isDark ? 'LIGHT' : 'DARK'") &&
     panelCssSrc.includes('grid-template-columns: 1fr 1fr;')

@@ -911,6 +911,7 @@ function bootstrapFreshDataDir() {
           username: 'HUMAX#SMS',
           password: hashPassword(initialPass),
           role: 'Owner',
+          owner_scope: 'main',
           email: '',
           balance: 0,
           status: 'active',
@@ -918,14 +919,33 @@ function bootstrapFreshDataDir() {
           created: now,
           notes: 'System Owner',
           updated_at: now
+        },
+        {
+          id: 2,
+          username: 'Humax#WHT',
+          password: hashPassword(initialPass),
+          role: 'Owner',
+          owner_scope: 'whitenoise',
+          email: '',
+          balance: 0,
+          status: 'active',
+          numbers: 0,
+          two_fa: false,
+          two_fa_secret: null,
+          two_fa_backup_codes: [],
+          pending_2fa_secret: null,
+          rate_pin_hash: null,
+          created: now,
+          notes: 'Whitenoise Portal Owner',
+          updated_at: now
         }
       ]);
       if (envPass.length >= 6) {
-        console.log('[BOOTSTRAP] Initialized fresh users.json for Owner (HUMAX#SMS) using OWNER_INITIAL_PASSWORD.');
+        console.log('[BOOTSTRAP] Initialized fresh users.json for Owner (HUMAX#SMS & Humax#WHT) using OWNER_INITIAL_PASSWORD.');
       } else {
         console.log('====================================================================');
         console.log('[BOOTSTRAP] Fresh database initialized!');
-        console.log('[BOOTSTRAP] Owner Username: HUMAX#SMS');
+        console.log('[BOOTSTRAP] Owner Username: HUMAX#SMS (and Whitenoise: Humax#WHT)');
         console.log(`[BOOTSTRAP] Generated One-Time Password: ${initialPass}`);
         console.log('[BOOTSTRAP] Or change anytime via: node reset-owner-password.js "NewPass"');
         console.log('====================================================================');
@@ -935,17 +955,57 @@ function bootstrapFreshDataDir() {
       let usersChanged = false;
       for (const u of existingUsers) {
         if (!u) continue;
-        const isOwnerRec = Number(u.id) === 1 || String(u.role || '').trim().toLowerCase() === 'owner' || String(u.username || '').trim().toLowerCase() === 'kamran_bhatti';
-        if (isOwnerRec && String(u.username || '').trim() !== 'HUMAX#SMS') {
-          u.username = 'HUMAX#SMS';
-          u.role = 'Owner';
-          u.updated_at = new Date().toISOString();
-          usersChanged = true;
+        const unameLow = String(u.username || '').trim().toLowerCase();
+        const isWhtRec = String(u.owner_scope || '').trim().toLowerCase() === 'whitenoise' || unameLow === 'humax#wht';
+        if (isWhtRec) {
+          if (u.username !== 'Humax#WHT') { u.username = 'Humax#WHT'; usersChanged = true; }
+          if (u.role !== 'Owner') { u.role = 'Owner'; usersChanged = true; }
+          if (u.owner_scope !== 'whitenoise') { u.owner_scope = 'whitenoise'; usersChanged = true; }
+          continue;
         }
+        const isMainOwnerRec = Number(u.id) === 1 || unameLow === 'humax#sms' || unameLow === 'kamran_bhatti';
+        if (isMainOwnerRec) {
+          if (String(u.username || '').trim() !== 'HUMAX#SMS') {
+            u.username = 'HUMAX#SMS';
+            u.updated_at = new Date().toISOString();
+            usersChanged = true;
+          }
+          if (u.role !== 'Owner') { u.role = 'Owner'; usersChanged = true; }
+          if (u.owner_scope !== 'main') { u.owner_scope = 'main'; usersChanged = true; }
+        }
+      }
+      // Ensure dedicated Humax#WHT Whitenoise Owner exists; on first creation, inherit HUMAX#SMS live password hash (with independent 2FA off)
+      const hasWhtOwner = existingUsers.some(u => u && (String(u.owner_scope || '').trim().toLowerCase() === 'whitenoise' || String(u.username || '').trim().toLowerCase() === 'humax#wht'));
+      if (!hasWhtOwner) {
+        const mainOwner = existingUsers.find(u => u && (Number(u.id) === 1 || String(u.username || '').trim().toLowerCase() === 'humax#sms' || String(u.role || '').trim().toLowerCase() === 'owner'));
+        const maxId = existingUsers.reduce((mx, u) => Math.max(mx, Number(u && u.id) || 0), 1);
+        const nowIso = new Date().toISOString();
+        const seedPwdHash = (mainOwner && mainOwner.password) ? mainOwner.password : hashPassword(crypto.randomBytes(12).toString('base64url'));
+        existingUsers.push({
+          id: maxId + 1,
+          username: 'Humax#WHT',
+          password: seedPwdHash,
+          role: 'Owner',
+          owner_scope: 'whitenoise',
+          email: '',
+          balance: 0,
+          status: 'active',
+          numbers: 0,
+          two_fa: false,
+          two_fa_secret: null,
+          two_fa_backup_codes: [],
+          pending_2fa_secret: null,
+          rate_pin_hash: null,
+          created: nowIso,
+          notes: 'Whitenoise Portal Owner',
+          updated_at: nowIso
+        });
+        usersChanged = true;
+        console.log('[MIGRATION] Created Whitenoise Owner account (Humax#WHT) inheriting live HUMAX#SMS password with independent 2FA.');
       }
       if (usersChanged) {
         writeDb('users', existingUsers);
-        console.log('[MIGRATION] Updated Owner username to HUMAX#SMS (existing VPS password & 2FA preserved).');
+        console.log('[MIGRATION] Updated Owner accounts in users.json (existing VPS passwords & 2FA preserved).');
       }
     }
 
@@ -2609,10 +2669,37 @@ function isWhitenoiseRecord(obj, rangesMap = null, wnTags = null) {
   return false;
 }
 
+function getOwnerScope(userOrRef) {
+  if (!userOrRef) return '';
+  const role = normRole(userOrRef.role);
+  if (role !== 'owner') return '';
+  const rawScope = String(userOrRef.owner_scope || '').trim().toLowerCase();
+  if (rawScope === 'whitenoise') return 'whitenoise';
+  if (String(userOrRef.username || '').trim().toLowerCase() === 'humax#wht') return 'whitenoise';
+  return 'main';
+}
+
+function isProtectedOwnerAccount(u) {
+  if (!u || typeof u !== 'object') return false;
+  const roleLow = String(u.role || '').trim().toLowerCase();
+  const unameLow = String(u.username || '').trim().toLowerCase();
+  return Number(u.id) === 1 || roleLow === 'owner' || roleLow === 'admin' || unameLow === 'humax#sms' || unameLow === 'humax#wht';
+}
+
+function isNotifWhitenoiseRecord(n) {
+  if (!n || typeof n !== 'object') return false;
+  if (n.is_whitenoise === true) return true;
+  if (String(n.category || '').trim().toLowerCase() === 'whitenoise') return true;
+  const actionPage = String(n.action_page || '').trim().toLowerCase();
+  if (actionPage.startsWith('wn-') || actionPage.includes('whitenoise') || actionPage === 'cdr2') return true;
+  const paytermHay = `${n.payterm || ''} ${n.title || ''} ${n.message || ''} ${n.body || ''} ${n.range_name || ''}`.toLowerCase();
+  return paytermHay.includes('whitenoise') || paytermHay.includes('{w}') || paytermHay.includes('30/5') || paytermHay.includes('cdr 2');
+}
+
 function hasWhitenoiseAccess(userOrRef) {
   if (!userOrRef) return false;
   const role = normRole(userOrRef.role);
-  if (role === 'owner') return true;
+  if (role === 'owner') return getOwnerScope(userOrRef) === 'whitenoise';
   if (role === 'agent') {
     const agents = readDb('agents') || [];
     const ag = agents.find(a => Number(a.id) === Number(userOrRef.id) || (userOrRef.username && String(a.username || '').toLowerCase() === String(userOrRef.username).toLowerCase()));
@@ -8850,6 +8937,9 @@ function getScopedWhitenoiseStatsAsVirtualSms(sessionUser, opts = {}) {
 
 // ── Workspace Scope Helpers (main vs whitenoise) ──────────────────
 function resolveReqWorkspaceScope(req) {
+  const sUser = req && (req.sessionUser || getSessionUser(req));
+  const ownerScope = getOwnerScope(sUser);
+  if (ownerScope) return ownerScope;
   const raw = String((req && req.query && (req.query.workspace || req.query.scope)) || '').trim().toLowerCase();
   if (raw === 'main') return 'main';
   if (raw === 'whitenoise' || raw === 'wn') return 'whitenoise';
@@ -10120,8 +10210,7 @@ app.get(['/static/:file(*.html)', '/:file(*.html)'], (req, res, next) => {
     if (!forceLogout) {
       const activeUser = getSessionUser(req, { touch: false });
       if (activeUser) {
-        const uRole = (activeUser.role || '').toLowerCase();
-        return res.redirect(ROLE_HOME_URL[uRole] || '/ints/owner/SMSDashboard');
+        return res.redirect(getSessionHomeUrl(activeUser));
       }
     }
     return sendInjectedHtml(res, path.join(STATIC_DIR, 'login.html'), req);
@@ -10135,7 +10224,7 @@ app.get(['/static/:file(*.html)', '/:file(*.html)'], (req, res, next) => {
     const isOwner = userRole === 'owner' || userRole === 'admin';
     const allowed = DIRECT_HTML_ROLES[baseName];
     if (!allowed.includes(userRole) && !(isOwner && allowed.includes('owner'))) {
-      return res.redirect(ROLE_HOME_URL[userRole] || '/login');
+      return res.redirect(getSessionHomeUrl(user));
     }
   }
   const filePath = path.join(STATIC_DIR, path.basename(req.params.file || ''));
@@ -10900,6 +10989,7 @@ function sendInjectedHtml(res, filePath, req = null) {
             id: sUser.id,
             username: sUser.username,
             role: sUser.role,
+            owner_scope: isOwnerSession ? getOwnerScope(sUser) : undefined,
             email: sUser.email || '',
             full_name: sUser.full_name || sUser.username
           };
@@ -11303,6 +11393,7 @@ function getSessionUser(req, opts = {}) {
 
     session.id = dbUser.id;
     if (dbUser.username && session.username !== dbUser.username) session.username = dbUser.username;
+    if (normRole(session.role) === 'owner') session.owner_scope = getOwnerScope({ ...dbUser, role: 'Owner' });
     if (touch) session.lastActive = now;
     return session;
   }
@@ -11315,6 +11406,13 @@ const ROLE_HOME_URL = {
   agent: '/ints/agent/SMSDashboard',
   client: '/ints/client/SMSDashboard'
 };
+function getSessionHomeUrl(user) {
+  const r = String((user && user.role) || '').toLowerCase();
+  if ((r === 'owner' || r === 'admin') && getOwnerScope(user) === 'whitenoise') {
+    return '/ints/owner/WhitenoiseDashboard';
+  }
+  return ROLE_HOME_URL[r] || '/ints/owner/SMSDashboard';
+}
 
 // ── Strict Role Guard Middleware for Express Routes ────────────
 function requireRole(allowedRoles) {
@@ -11327,7 +11425,7 @@ function requireRole(allowedRoles) {
     const userRole = (user.role || '').toLowerCase();
     const isOwner = userRole === 'owner' || userRole === 'admin';
     if (!normalizedAllowed.includes(userRole) && !(isOwner && normalizedAllowed.includes('owner'))) {
-      return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+      return res.redirect(getSessionHomeUrl(user) || '/ints/login');
     }
     next();
   };
@@ -11366,8 +11464,7 @@ app.get('/ints/login', (req, res) => {
   if (!forceLogout) {
     const existingUser = getSessionUser(req, { touch: false });
     if (existingUser) {
-      const userRole = (existingUser.role || '').toLowerCase();
-      return res.redirect(ROLE_HOME_URL[userRole] || '/ints/owner/SMSDashboard');
+      return res.redirect(getSessionHomeUrl(existingUser));
     }
   } else {
     const token = getSessionToken(req);
@@ -11406,8 +11503,7 @@ app.get('/login', (req, res) => {
   if (!forceLogout) {
     const user = getSessionUser(req, { touch: false });
     if (user) {
-      const role = (user.role || '').toLowerCase();
-      return res.redirect(ROLE_HOME_URL[role] || '/ints/owner/SMSDashboard');
+      return res.redirect(getSessionHomeUrl(user));
     }
     return res.redirect('/ints/login');
   }
@@ -11417,8 +11513,7 @@ app.get('/login', (req, res) => {
 app.get('/', (req, res) => {
   const user = getSessionUser(req);
   if (user) {
-    const role = (user.role || '').toLowerCase();
-    return res.redirect(ROLE_HOME_URL[role] || '/ints/owner/SMSDashboard');
+    return res.redirect(getSessionHomeUrl(user));
   }
   return res.redirect('/ints/login');
 });
@@ -11427,8 +11522,7 @@ app.get('/', (req, res) => {
 app.get(['/owner', '/dashboard', '/agent', '/client'], (req, res) => {
   const user = getSessionUser(req);
   if (user) {
-    const role = (user.role || '').toLowerCase();
-    return res.redirect(ROLE_HOME_URL[role] || '/ints/login');
+    return res.redirect(getSessionHomeUrl(user));
   }
   return res.redirect('/ints/login');
 });
@@ -11444,12 +11538,15 @@ app.get('/ints/:role', (req, res) => {
   const userRole = (user.role || '').toLowerCase();
   const isOwnerOrAdmin = r => r === 'admin' || r === 'owner';
   if (userRole !== targetRole && !(isOwnerOrAdmin(userRole) && isOwnerOrAdmin(targetRole))) {
-    return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+    return res.redirect(getSessionHomeUrl(user));
   }
   if (!isMaintenanceBypassRole(user) && isMaintenanceModeActive()) {
     return res.status(503).set('Cache-Control', 'no-store').send(renderMaintenanceHtml(readDb('settings') || {}));
   }
   if (PANELS[targetRole]) {
+    if (isOwnerOrAdmin(targetRole)) {
+      return res.redirect(getSessionHomeUrl(user));
+    }
     return res.redirect(`/ints/${targetRole}/SMSDashboard`);
   }
   res.redirect('/ints/login');
@@ -11467,15 +11564,25 @@ app.get(['/ints/:role/:page', '/ints/:role/*'], (req, res) => {
   const userRole = (user.role || '').toLowerCase();
   const isOwnerOrAdmin = r => r === 'admin' || r === 'owner';
   if (userRole !== targetRole && !(isOwnerOrAdmin(userRole) && isOwnerOrAdmin(targetRole))) {
-    return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+    return res.redirect(getSessionHomeUrl(user));
   }
   if (!isMaintenanceBypassRole(user) && isMaintenanceModeActive()) {
     return res.status(503).set('Cache-Control', 'no-store').send(renderMaintenanceHtml(readDb('settings') || {}));
   }
+  if (isOwnerOrAdmin(targetRole)) {
+    const oScope = getOwnerScope(user);
+    const reqSlug = String(req.params.page || '').trim().toLowerCase();
+    if (oScope === 'whitenoise' && reqSlug === 'smsdashboard') {
+      return res.redirect('/ints/owner/WhitenoiseDashboard');
+    }
+    if (oScope === 'main' && (reqSlug === 'whitenoisedashboard' || reqSlug.startsWith('wn-'))) {
+      return res.redirect('/ints/owner/SMSDashboard');
+    }
+  }
   if (PANELS[targetRole]) {
     return sendInjectedHtml(res, PANELS[targetRole], req);
   }
-  res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+  res.redirect(getSessionHomeUrl(user));
 });
 
 function isUsernameTaken(newUsername, excludeId = null, currentTable = null) {
@@ -11487,8 +11594,16 @@ function isUsernameTaken(newUsername, excludeId = null, currentTable = null) {
 
   // Protect Owner & Admin fixed handles across entire system
   const isEditingOwner = (excludeId === 1 || String(excludeId) === '1') && currentTable === 'users';
+  const usersForOwnerCheck = currentTable === 'users' && excludeId != null ? (readDb('users') || []) : [];
+  const editingUserRec = excludeId != null ? usersForOwnerCheck.find(u => u && String(u.id) === String(excludeId)) : null;
+  const isEditingWnOwner = Boolean(editingUserRec && getOwnerScope(editingUserRec) === 'whitenoise');
   if (!isEditingOwner) {
     if (clean === 'humax#sms' || pure === 'humaxsms' || clean === 'kamran_bhatti' || pure === 'kamranbhatti' || clean === 'owner' || clean === 'admin') {
+      return true;
+    }
+  }
+  if (!isEditingWnOwner) {
+    if (clean === 'humax#wht' || pure === 'humaxwht') {
       return true;
     }
   }
@@ -11600,7 +11715,7 @@ function findUserAnywhere(identifier) {
       if (!x) return false;
       const u = String(x.username || '').trim().toLowerCase();
       const e = String(x.email || '').trim().toLowerCase();
-      return u === q || e === q || (u === 'humax#sms' && (q === 'owner' || q === 'admin'));
+      return u === q || (e && e === q) || (u === 'humax#sms' && (q === 'owner' || q === 'admin'));
     });
     if (found) {
       const defaultRole = tbl === 'agents' ? 'Agent' : tbl === 'clients' ? 'Client' : 'Owner';
@@ -11803,6 +11918,34 @@ app.use('/api', (req, res, next) => {
       break;
     }
   }
+
+  // 8. Dual Owner Scope Isolation (HUMAX#SMS = main API only, Humax#WHT = whitenoise only)
+  if (role === 'owner') {
+    const ownerScope = getOwnerScope(user);
+    const reqWsRaw = String((req.query && (req.query.workspace || req.query.scope)) || '').trim().toLowerCase();
+    if (ownerScope === 'main') {
+      if (
+        reqWsRaw === 'whitenoise' ||
+        reqWsRaw === 'wn' ||
+        /^\/(whitenoise|whitenoise-connections|whitenoise-excel|cdr2)(\/|$)/i.test(p) ||
+        /^\/owner\/whitenoise-portal(\/|$)/i.test(p) ||
+        /^\/numbers\/smart-sheet-(preview|commit)(\/|$)/i.test(p) ||
+        (WRITE_METHODS.has(method) && /^\/monthly-cycle(\/|$)/i.test(p))
+      ) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise belongs exclusively to the Humax#WHT portal.' });
+      }
+    } else if (ownerScope === 'whitenoise') {
+      if (
+        reqWsRaw === 'main' ||
+        /^\/(login-panels|cr-api-connections|lamix-connections|providers|payout-rates|cli-routes|services|backup|firewall|rate-limits|permissions|app-links|live-access)(\/|$)/i.test(p) ||
+        /^\/numbers\/(upload|bulk-range-import|verify|blacklist|lamix)(\/|$)/i.test(p) ||
+        /^\/owner\/vps-health(\/|$)/i.test(p) ||
+        (WRITE_METHODS.has(method) && /^\/(settings|announcements|registration-requests|payterms)(\/|$)/i.test(p))
+      ) {
+        return res.status(403).json({ error: 'Forbidden. This section belongs exclusively to the HUMAX#SMS panel.' });
+      }
+    }
+  }
   next();
 });
 
@@ -11968,12 +12111,14 @@ app.post('/api/auth/login', (req, res) => {
       role = 'Owner';
     }
 
+    const ownerScope = role === 'Owner' ? getOwnerScope({ ...user, role }) : '';
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const hashedToken = hashSessionToken(sessionToken);
     const userPayload = {
       id: user.id || 1,
       username: user.username,
       role: role,
+      ...(role === 'Owner' ? { owner_scope: ownerScope } : {}),
       email: user.email || '',
       two_fa: !!user.two_fa,
       source: source,
@@ -11981,7 +12126,7 @@ app.post('/api/auth/login', (req, res) => {
       commission_rate: user.commission_rate || 5.0,
       theme_key: user.theme_key || '',
       theme_mode: (user.theme_mode === 'dark' || user.theme_mode === 'light' || user.theme_mode === 'system') ? user.theme_mode : '',
-      whitenoise_access: hasWhitenoiseAccess({ ...user, role }),
+      whitenoise_access: hasWhitenoiseAccess({ ...user, role, ...(ownerScope ? { owner_scope: ownerScope } : {}) }),
       app_links_access: hasAppLinksAccess({ ...user, role }),
       method_vault_access: hasMethodVaultAccess({ ...user, role }),
       live_access_enabled: hasLiveAccess({ ...user, role }),
@@ -12110,6 +12255,7 @@ app.get('/api/user/profile', (req, res) => {
       id: u.id,
       username: u.username,
       role: found.role,
+      ...(normRole(found.role) === 'owner' ? { owner_scope: getOwnerScope(u) } : {}),
       chat_id: clientChatId || u.chat_id || '',
       full_name: u.full_name || u.name || '',
       email: u.email || '',
@@ -12119,7 +12265,7 @@ app.get('/api/user/profile', (req, res) => {
       theme_key: validUserThemeKey,
       two_fa: !!u.two_fa,
       two_fa_backup_count: Array.isArray(u.two_fa_backup_codes) ? u.two_fa_backup_codes.length : 0,
-      has_rate_pin: Boolean(u.rate_pin_hash),
+      has_rate_pin: (found.role === 'Agent' || (normRole(found.role) === 'owner' && getOwnerScope(u) !== 'whitenoise')) ? Boolean(u.rate_pin_hash) : false,
       rate_pin_updated_at: u.rate_pin_updated_at || null,
       status: u.status || 'active',
       avatar_url: u.avatar_url || ''
@@ -12131,7 +12277,7 @@ app.post('/api/user/rate-pin/create', (req, res) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
   const roleLc = normRole(sessionUser.role);
-  if (roleLc !== 'agent' && roleLc !== 'owner') {
+  if ((roleLc !== 'agent' && roleLc !== 'owner') || (roleLc === 'owner' && getOwnerScope(sessionUser) === 'whitenoise')) {
     return res.status(403).json({ success: false, error: 'Forbidden.' });
   }
   const found = findUserAnywhere(sessionUser.username);
@@ -12159,7 +12305,7 @@ app.post('/api/user/rate-pin/change', (req, res) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
   const roleLc = normRole(sessionUser.role);
-  if (roleLc !== 'agent' && roleLc !== 'owner') {
+  if ((roleLc !== 'agent' && roleLc !== 'owner') || (roleLc === 'owner' && getOwnerScope(sessionUser) === 'whitenoise')) {
     return res.status(403).json({ success: false, error: 'Forbidden.' });
   }
   const found = findUserAnywhere(sessionUser.username);
@@ -12198,7 +12344,7 @@ app.post('/api/user/rate-pin/forgot', (req, res) => {
   const sessionUser = getSessionUser(req);
   if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
   const roleLc = normRole(sessionUser.role);
-  if (roleLc !== 'agent' && roleLc !== 'owner') {
+  if ((roleLc !== 'agent' && roleLc !== 'owner') || (roleLc === 'owner' && getOwnerScope(sessionUser) === 'whitenoise')) {
     return res.status(403).json({ success: false, error: 'Forbidden.' });
   }
   const found = findUserAnywhere(sessionUser.username);
@@ -12586,7 +12732,13 @@ app.get('/api/auth/me', (req, res) => {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
   if (isPeek) {
-    return res.json({ success: true, active: true, id: sessionUser.id, role: sessionUser.role });
+    return res.json({
+      success: true,
+      active: true,
+      id: sessionUser.id,
+      role: sessionUser.role,
+      ...(normRole(sessionUser.role) === 'owner' ? { owner_scope: getOwnerScope(sessionUser) } : {})
+    });
   }
   const wnAccess = hasWhitenoiseAccess(sessionUser);
   const appLinksAccess = hasAppLinksAccess(sessionUser);
@@ -12603,8 +12755,9 @@ app.get('/api/auth/me', (req, res) => {
     id: sessionUser.id,
     username: sessionUser.username,
     role: sessionUser.role,
+    ...(normRole(sessionUser.role) === 'owner' ? { owner_scope: getOwnerScope(sessionUser) } : {}),
     chat_id: clientChatId || dbUser.chat_id || '',
-    has_rate_pin: (sessionUser.role === 'Agent' || sessionUser.role === 'Owner') ? Boolean(dbUser.rate_pin_hash) : false,
+    has_rate_pin: (sessionUser.role === 'Agent' || (sessionUser.role === 'Owner' && getOwnerScope(sessionUser) !== 'whitenoise')) ? Boolean(dbUser.rate_pin_hash) : false,
     agent_id: sessionUser.agent_id || null,
     payment_method: dbUser.payment_method || '',
     account_owner: dbUser.account_owner || dbUser.account_title || '',
@@ -12703,7 +12856,7 @@ function getScopedSmsList(req, fromDate = null) {
     list = [];
   }
   const wsScope = resolveReqWorkspaceScope(req);
-  const wnAllowed = isOwner || hasWhitenoiseAccess(sessionUser);
+  const wnAllowed = hasWhitenoiseAccess(sessionUser);
   if (wsScope === 'whitenoise' && !wnAllowed) {
     return [];
   }
@@ -12922,7 +13075,7 @@ app.get('/api/dashboard/stats', (req, res) => {
     traffic_24h: trafficData,
     profit_30d: profitData,
     app_distribution: appCounts,
-    pending_requests: reg_req.filter(x => x.status === 'pending').length + scopedPayReq.filter(x => x.status === 'pending').length,
+    pending_requests: (wsScope === 'whitenoise' ? 0 : reg_req.filter(x => x.status === 'pending').length) + scopedPayReq.filter(x => x.status === 'pending').length,
     blocked_ips_count: blocked.length
   };
   dashboardStatsCache.set(dashCacheKey, { expiresAt: nowMs + 15000, data: result });
@@ -12934,7 +13087,7 @@ app.get('/api/sms/daily-stats', (req, res) => {
   const sUser = req.sessionUser || getSessionUser(req) || {};
   const sRole = String(sUser.role || '').toLowerCase();
   const wsScope = resolveReqWorkspaceScope(req);
-  const wnAllowed = sRole === 'owner' || sRole === 'admin' || hasWhitenoiseAccess(sUser);
+  const wnAllowed = hasWhitenoiseAccess(sUser);
   if (wsScope === 'whitenoise' && !wnAllowed) {
     return res.status(403).json({ error: 'Whitenoise access is disabled for your account.' });
   }
@@ -13005,8 +13158,7 @@ app.get('/api/sms/period-stats', (req, res) => {
 
   const sessionUser = req.sessionUser || getSessionUser(req) || {};
   const sRole = (sessionUser.role || '').toLowerCase();
-  const isOwnerRole = sRole === 'owner' || sRole === 'admin';
-  const wnAllowedNow = isOwnerRole || hasWhitenoiseAccess(sessionUser);
+  const wnAllowedNow = hasWhitenoiseAccess(sessionUser);
   const wsScope = resolveReqWorkspaceScope(req);
   if (wsScope === 'whitenoise' && !wnAllowedNow) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
@@ -13470,7 +13622,7 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
   const isOwner = sRole === 'owner';
   const isAgent = sRole === 'agent';
   const isClient = sRole === 'client';
-  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (!hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
   }
 
@@ -13762,7 +13914,7 @@ app.get('/api/whitenoise/portal', requireAuth, (req, res) => {
   const sRole = normRole(sessionUser.role);
   const isOwner = sRole === 'owner';
   const isAgent = sRole === 'agent';
-  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (!hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
   }
 
@@ -13834,7 +13986,7 @@ app.put('/api/whitenoise/portal', requireAuth, (req, res) => {
   if (!isOwner && !isAgent) {
     return res.status(403).json({ error: 'Only Agents can configure the Web Portal URL.' });
   }
-  if (!isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (!hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
   }
 
@@ -14046,7 +14198,7 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
   const isOwner = role === 'owner' || role === 'admin';
   const isAgent = role === 'agent';
   const isClient = role === 'client';
-  const wnAllowed = isOwner || hasWhitenoiseAccess(_viewer);
+  const wnAllowed = hasWhitenoiseAccess(_viewer);
   const wnTags = getWhitenoiseProviderTags();
   const wsScope = resolveReqWorkspaceScope(req);
   if (wsScope === 'whitenoise' && !wnAllowed) {
@@ -14205,7 +14357,7 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
 app.get('/api/rates/agent-card', requireAuth, (req, res) => {
   const _viewer = req.sessionUser;
   const _isOwner = normRole(_viewer?.role) === 'owner';
-  const wnAllowed = _isOwner || hasWhitenoiseAccess(_viewer);
+  const wnAllowed = hasWhitenoiseAccess(_viewer);
   const wsScope = resolveReqWorkspaceScope(req);
   if (wsScope === 'whitenoise' && !wnAllowed) {
     return res.status(403).json({ error: 'Whitenoise workspace access is disabled for your account.' });
@@ -16779,7 +16931,12 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
     });
   }
   const isWnRng = isWhitenoiseRecord({ ...req.body, range_name: rangeName });
-  const ptInfo = resolveRangeActivePayterms({ ...req.body, range_name: rangeName }, isWnRng);
+  const oScopeCreateRng = getOwnerScope(req.sessionUser || getSessionUser(req));
+  if (oScopeCreateRng === 'main' && isWnRng) {
+    return res.status(403).json({ error: 'Forbidden. Whitenoise ranges can only be created in the Humax#WHT portal.' });
+  }
+  const effWnCreateRng = oScopeCreateRng === 'whitenoise' ? true : isWnRng;
+  const ptInfo = resolveRangeActivePayterms({ ...req.body, range_name: rangeName }, effWnCreateRng);
   const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
   const inactivityDays = Math.max(0, Math.min(365, parseInt(req.body.inactivity_days, 10) || 0));
   const rawRangeStatus = String(req.body.range_status || req.body.status || '').trim().toLowerCase();
@@ -16798,7 +16955,7 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
     inactivity_days: inactivityDays,
     range_status: rangeStatus,
     status: rangeStatus,
-    ...(isWnRng ? {
+    ...(effWnCreateRng ? {
       is_whitenoise: true,
       company_cost: WHITENOISE_FIXED_OWNER_COST_USD,
       cost: WHITENOISE_FIXED_OWNER_COST_USD,
@@ -16852,6 +17009,13 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
   const rangeNamePreview = String(req.body.range_name || req.body.name || prevName || '').trim().replace(/\s+/g, ' ');
   const isExistingWn = isWhitenoiseRecord(ranges[idx]);
   const isMergedWn = isWhitenoiseRecord({ ...ranges[idx], ...req.body, range_name: rangeNamePreview });
+  const oScopePatchRng = getOwnerScope(req.sessionUser || getSessionUser(req));
+  if (oScopePatchRng === 'main' && (isExistingWn || isMergedWn)) {
+    return res.status(403).json({ error: 'Forbidden. Whitenoise ranges belong exclusively to the Humax#WHT portal.' });
+  }
+  if (oScopePatchRng === 'whitenoise' && !isExistingWn) {
+    return res.status(403).json({ error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
+  }
 
   // If Owner has created a Rate Security PIN, enforce it when modifying existing standard (non-Whitenoise) range rates
   const submittedRatePin = req.body.rate_pin ?? req.headers['x-rate-pin'];
@@ -17057,6 +17221,14 @@ app.delete('/api/numbers/sms-ranges/:id', requireAuth, (req, res) => {
   const targetRange = ranges.find(r => Number(r.id) === id);
   if (!targetRange) {
     return res.status(404).json({ error: 'Range not found.' });
+  }
+  const oScopeDelRng = getOwnerScope(sessionUser);
+  const isTargetWnDel = isWhitenoiseRecord(targetRange);
+  if (oScopeDelRng === 'main' && isTargetWnDel) {
+    return res.status(403).json({ error: 'Forbidden. Whitenoise ranges belong exclusively to the Humax#WHT portal.' });
+  }
+  if (oScopeDelRng === 'whitenoise' && !isTargetWnDel) {
+    return res.status(403).json({ error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
   }
   const filtered = ranges.filter(r => Number(r.id) !== id);
   writeDb('sms_ranges', filtered);
@@ -17399,6 +17571,14 @@ app.delete('/api/numbers/sms-ranges/:id/numbers', requireAuth, (req, res) => {
   if (!targetRange) {
     return res.status(404).json({ error: 'Range not found.' });
   }
+  const oScopeDelNums = getOwnerScope(sessionUser);
+  const isTargetWnNums = isWhitenoiseRecord(targetRange);
+  if (oScopeDelNums === 'main' && isTargetWnNums) {
+    return res.status(403).json({ error: 'Forbidden. Whitenoise ranges belong exclusively to the Humax#WHT portal.' });
+  }
+  if (oScopeDelNums === 'whitenoise' && !isTargetWnNums) {
+    return res.status(403).json({ error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
+  }
 
   const otherRanges = ranges.filter(r => Number(r.id) !== id);
   const targetCountry = (targetRange.country || '').trim().toLowerCase();
@@ -17485,7 +17665,12 @@ app.post('/api/numbers/import-to-range', (req, res) => {
           duplicate_range_name: dupNewRng.range_name || dupNewRng.name
         });
       }
-      const isWnNew = isWhitenoiseRecord(newRange);
+      const oScopeNewImp = isOwner ? getOwnerScope(sessionUser) : '';
+      const isWnNewRaw = isWhitenoiseRecord(newRange);
+      if (oScopeNewImp === 'main' && isWnNewRaw) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise ranges can only be created in the Humax#WHT portal.' });
+      }
+      const isWnNew = oScopeNewImp === 'whitenoise' ? true : isWnNewRaw;
       const effNewPt = isWnNew ? 'Monthly' : normalizePaytermKey(newRange.payterm || newRange.payout_schedule || 'Weekly');
       const newMeta = getPaytermMeta(effNewPt);
       const payout = isWnNew ? WHITENOISE_FIXED_AGENT_RATE_USD : (parseFloat(newRange.payout || 0) || 0);
@@ -17540,6 +17725,15 @@ app.post('/api/numbers/import-to-range', (req, res) => {
     const wnTags = getWhitenoiseProviderTags();
     const isWnTargetRng = isWhitenoiseRecord(rng, null, wnTags);
 
+    if (isOwner) {
+      const oScopeImp = getOwnerScope(sessionUser);
+      if (oScopeImp === 'main' && isWnTargetRng) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise ranges belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopeImp === 'whitenoise' && !isWnTargetRng) {
+        return res.status(403).json({ error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
+      }
+    }
     if (isAgent) {
       const rangeBlocked = rng.active === false || String(rng.range_status || rng.status || '').toLowerCase() === 'blocked';
       if (rangeBlocked) {
@@ -19971,7 +20165,7 @@ app.get(['/api/payments', '/api/payments/balance', '/api/payments/summary'], req
 
   // Compute full internal wallet separation first so frozen Monthly {W} ledger NEVER leaks into Weekly
   const w = computeUserSplitWallets(sessionUser);
-  const wnAllowed = isOwner || hasWhitenoiseAccess(sessionUser);
+  const wnAllowed = hasWhitenoiseAccess(sessionUser);
   const wsScope = resolveReqWorkspaceScope(req);
   if (wsScope === 'whitenoise' && !wnAllowed) {
     return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
@@ -20322,7 +20516,7 @@ app.get('/api/statements', requireAuth, (req, res) => {
   }
 
   const wsScope = resolveReqWorkspaceScope(req);
-  if (wsScope === 'whitenoise' && !isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (wsScope === 'whitenoise' && !hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
   }
 
@@ -20408,7 +20602,7 @@ app.get('/api/credit-notes', requireAuth, (req, res) => {
   const sRole = normRole(req.sessionUser?.role);
   const isOwner = sRole === 'owner' || sRole === 'admin';
   const wsScope = resolveReqWorkspaceScope(req);
-  if (wsScope === 'whitenoise' && !isOwner && !hasWhitenoiseAccess(req.sessionUser)) {
+  if (wsScope === 'whitenoise' && !hasWhitenoiseAccess(req.sessionUser)) {
     return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
   }
   const isClient = sRole === 'client';
@@ -20755,7 +20949,7 @@ app.get('/api/numbers/allocation-history', (req, res) => {
   const isOwner = sRole === 'owner' || sRole === 'admin';
   const isAgent = sRole === 'agent';
   const wsScope = resolveReqWorkspaceScope(req);
-  if (wsScope === 'whitenoise' && sessionUser && !isOwner && !hasWhitenoiseAccess(sessionUser)) {
+  if (wsScope === 'whitenoise' && sessionUser && !hasWhitenoiseAccess(sessionUser)) {
     return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
   }
 
@@ -21790,7 +21984,7 @@ function registerPaginatedCrud(routePath, tableName) {
     if (['users', 'rate_limits', 'firewall_events'].includes(tableName) && !isOwner) {
       return res.status(403).json({ error: 'Access denied. Owner permissions required.' });
     }
-    if (wsScope === 'whitenoise' && !isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    if (wsScope === 'whitenoise' && !hasWhitenoiseAccess(sessionUser)) {
       return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
     }
 
@@ -21856,7 +22050,7 @@ function registerPaginatedCrud(routePath, tableName) {
           )
         );
       }
-      const wnRangesMap = (!isOwner && !hasWhitenoiseAccess(sessionUser)) || wsScope ? buildRangesLookupMap() : null;
+      const wnRangesMap = (!hasWhitenoiseAccess(sessionUser)) || wsScope ? buildRangesLookupMap() : null;
       const wnTags = wnRangesMap ? getWhitenoiseProviderTags() : null;
       const isNumberActuallyWn = (n) => {
         if (!isWhitenoiseRecord(n, wnRangesMap, wnTags)) return false;
@@ -21876,7 +22070,7 @@ function registerPaginatedCrud(routePath, tableName) {
       };
       if (wsScope === 'whitenoise') {
         data = data.filter(n => isNumberActuallyWn(n));
-      } else if (wsScope === 'main' || (!isOwner && !hasWhitenoiseAccess(sessionUser))) {
+      } else if (wsScope === 'main' || !hasWhitenoiseAccess(sessionUser)) {
         data = data.filter(n => !isNumberActuallyWn(n));
       }
     } else if (tableName === 'number_transfers') {
@@ -21921,7 +22115,7 @@ function registerPaginatedCrud(routePath, tableName) {
       }
       if (wsScope === 'whitenoise') {
         data = data.filter(isPayoutMonthlyRecord);
-      } else if (wsScope === 'main' || (!isOwner && !hasWhitenoiseAccess(sessionUser))) {
+      } else if (wsScope === 'main' || !hasWhitenoiseAccess(sessionUser)) {
         data = data.filter(p => !isPayoutMonthlyRecord(p));
       }
     } else if (tableName === 'bank_accounts') {
@@ -22251,9 +22445,19 @@ function registerPaginatedCrud(routePath, tableName) {
           if (wsScope === 'main') {
             row.balance = round2(split?.weekly_wallet?.balance_usd || 0);
             row.weekly_wallet = split?.weekly_wallet || null;
+            if (isOwner) {
+              delete row.whitenoise_access;
+              delete row.monthly_wallet;
+            }
           } else {
             row.balance = round2(split?.monthly_wallet?.balance_usd || 0);
             row.monthly_wallet = split?.monthly_wallet || null;
+            if (isOwner) {
+              row.whitenoise_access = Boolean(item.whitenoise_access);
+              delete row.app_links_access;
+              delete row.method_vault_access;
+              delete row.weekly_wallet;
+            }
           }
         }
         return row;
@@ -22382,12 +22586,13 @@ function registerPaginatedCrud(routePath, tableName) {
 
     // Strictly enforce role and zero initial balance on creation
     if (tableName === 'agents') {
+      const oScopeCreateAg = isOwner ? getOwnerScope(sessionUser) : '';
       item.role = 'Agent';
       item.balance = 0;
       item.status = String(item.status || '').trim().toLowerCase() || 'active';
-      item.whitenoise_access = Boolean(req.body && req.body.whitenoise_access);
-      item.app_links_access = Boolean(req.body && req.body.app_links_access);
-      item.method_vault_access = Boolean(req.body && req.body.method_vault_access);
+      item.whitenoise_access = oScopeCreateAg === 'main' ? false : Boolean(req.body && req.body.whitenoise_access);
+      item.app_links_access = oScopeCreateAg === 'whitenoise' ? false : Boolean(req.body && req.body.app_links_access);
+      item.method_vault_access = oScopeCreateAg === 'whitenoise' ? false : Boolean(req.body && req.body.method_vault_access);
       delete item.manager_id;
       delete item.manager_username;
     } else if (tableName === 'clients') {
@@ -22531,7 +22736,7 @@ function registerPaginatedCrud(routePath, tableName) {
           const mw = splitWallets.monthly_wallet;
           const mcCfg = splitWallets.holdSummary?.monthly_cycle || getMonthlyCycleConfig();
           const mLabel = mw.schedule || 'Monthly (1st–End · Paid 8th) {W}';
-          const canUseMonthly = isOwner || hasWhitenoiseAccess(sessionUser);
+          const canUseMonthly = hasWhitenoiseAccess(sessionUser);
           if (!canUseMonthly) {
             return res.status(403).json({ error: `${mLabel} payout is not enabled for your account.` });
           }
@@ -22793,9 +22998,28 @@ function registerPaginatedCrud(routePath, tableName) {
       if (String(item.role || item.recipient_role || '').toLowerCase() === 'client') {
         return res.status(403).json({ error: 'Forbidden. Client PKR payouts are managed exclusively by their Agent.' });
       }
+      const oScopePayGet = getOwnerScope(sessionUser);
+      if (oScopePayGet === 'main' && isPayoutMonthlyRecord(item)) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise payouts belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopePayGet === 'whitenoise' && !isPayoutMonthlyRecord(item)) {
+        return res.status(403).json({ error: 'Forbidden. Weekly API payouts belong exclusively to the HUMAX#SMS panel.' });
+      }
+    } else if (tableName === 'numbers') {
+      const oScopeNumGet = getOwnerScope(sessionUser);
+      const isWnItem = isWhitenoiseRecord(item, buildRangesLookupMap(), getWhitenoiseProviderTags());
+      if (oScopeNumGet === 'main' && isWnItem) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise numbers belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopeNumGet === 'whitenoise' && !isWnItem) {
+        return res.status(403).json({ error: 'Forbidden. Main API numbers belong exclusively to the HUMAX#SMS panel.' });
+      }
     }
 
     let safeItem = isAccountTable ? safeUser(item) : { ...item };
+    if (tableName === 'agents' && isOwner && getOwnerScope(sessionUser) === 'main') {
+      delete safeItem.whitenoise_access;
+    }
     if (tableName === 'clients' && isAgent && Number(item.agent_id) === Number(sessionUser.id)) {
       safeItem.client_password = item.client_pass_enc ? decryptClientPassword(item.client_pass_enc) : '';
     }
@@ -22998,14 +23222,17 @@ function registerPaginatedCrud(routePath, tableName) {
       }
     }
 
-    // Owner protection: Fixed HUMAX#SMS, cannot promote others to Owner
+    // Owner protection: Fixed HUMAX#SMS & Humax#WHT, cannot promote others to Owner
     if (tableName === 'users') {
-      if (existing && (existing.username === 'HUMAX#SMS' || existing.id === 1 || existing.role === 'Owner')) {
-        if (req.body.username && req.body.username !== 'HUMAX#SMS') {
-          return res.status(400).json({ error: 'Owner username is fixed (HUMAX#SMS) and cannot be changed.' });
+      if (existing && isProtectedOwnerAccount(existing)) {
+        if (req.body.username && req.body.username !== existing.username) {
+          return res.status(400).json({ error: `Owner username is fixed (${existing.username}) and cannot be changed.` });
         }
         if (req.body.role && req.body.role !== 'Owner') {
           return res.status(400).json({ error: 'Owner role cannot be changed.' });
+        }
+        if (req.body.owner_scope !== undefined && req.body.owner_scope !== existing.owner_scope) {
+          return res.status(400).json({ error: 'Owner portal scope cannot be changed.' });
         }
         if (req.body.status && req.body.status !== 'active') {
           return res.status(400).json({ error: 'Owner account cannot be suspended.' });
@@ -23013,7 +23240,7 @@ function registerPaginatedCrud(routePath, tableName) {
       } else {
         const reqRole = (req.body && req.body.role ? String(req.body.role).trim().toLowerCase() : '');
         if (reqRole === 'owner' || reqRole === 'admin') {
-          return res.status(400).json({ error: 'Cannot promote user to Owner. HUMAX#SMS is the fixed Owner.' });
+          return res.status(400).json({ error: 'Cannot promote user to Owner. Owner accounts are fixed.' });
         }
       }
     }
@@ -23023,6 +23250,16 @@ function registerPaginatedCrud(routePath, tableName) {
       const rateOrChainKeys = ['payout', 'client_payout', 'agent_rate', 'client_rate', 'company_rate', 'cost', 'company_cost', 'carrier_rate', 'agent_id', 'client_id', 'status'];
       if (!isOwner && rateOrChainKeys.some(k => req.body[k] !== undefined)) {
         return res.status(403).json({ error: 'Forbidden. Rates and allocation chain cannot be modified via PATCH.' });
+      }
+      if (isOwner) {
+        const oScopeNumPatch = getOwnerScope(sessionUser);
+        const isWnPatchNum = isWhitenoiseRecord(existing, buildRangesLookupMap(), getWhitenoiseProviderTags());
+        if (oScopeNumPatch === 'main' && isWnPatchNum) {
+          return res.status(403).json({ error: 'Forbidden. Whitenoise numbers belong exclusively to the Humax#WHT portal.' });
+        }
+        if (oScopeNumPatch === 'whitenoise' && !isWnPatchNum) {
+          return res.status(403).json({ error: 'Forbidden. Main API numbers belong exclusively to the HUMAX#SMS panel.' });
+        }
       }
     }
 
@@ -23040,6 +23277,16 @@ function registerPaginatedCrud(routePath, tableName) {
       }
       delete updates.balance;
       delete updates.balance_pkr;
+    }
+    if (tableName === 'agents' && isOwner) {
+      const oScopeAgPatch = getOwnerScope(sessionUser);
+      if (oScopeAgPatch === 'main') {
+        delete updates.whitenoise_access;
+      } else if (oScopeAgPatch === 'whitenoise') {
+        delete updates.app_links_access;
+        delete updates.method_vault_access;
+        delete updates.client_live_access_dedupe;
+      }
     }
     if (['agents', 'clients'].includes(tableName) && ('whitenoise_access' in updates)) {
       updates.whitenoise_access = Boolean(updates.whitenoise_access);
@@ -23093,6 +23340,16 @@ function registerPaginatedCrud(routePath, tableName) {
     }
 
     if (tableName === 'payout_requests') {
+      if (isOwner) {
+        const oScopePayPatch = getOwnerScope(sessionUser);
+        const isWnPayPatch = isPayoutMonthlyRecord(existing);
+        if (oScopePayPatch === 'main' && isWnPayPatch) {
+          return res.status(403).json({ error: 'Forbidden. Whitenoise payouts belong exclusively to the Humax#WHT portal.' });
+        }
+        if (oScopePayPatch === 'whitenoise' && !isWnPayPatch) {
+          return res.status(403).json({ error: 'Forbidden. Weekly API payouts belong exclusively to the HUMAX#SMS panel.' });
+        }
+      }
       const prevStatus = String(existing?.status || '').trim().toLowerCase();
       const nextStatus = updates.status !== undefined ? String(updates.status).trim().toLowerCase() : '';
       if (nextStatus === 'rejected') {
@@ -23321,8 +23578,28 @@ function registerPaginatedCrud(routePath, tableName) {
 
     const target = data.find(x => x.id === numId || String(x.id) === rawId);
     if (target) {
-      if (tableName === 'payout_requests' && isOwner && String(target.role || target.recipient_role || '').toLowerCase() === 'client') {
-        return res.status(403).json({ error: 'Forbidden. Client PKR payouts are managed exclusively by their Agent.' });
+      if (tableName === 'payout_requests' && isOwner) {
+        if (String(target.role || target.recipient_role || '').toLowerCase() === 'client') {
+          return res.status(403).json({ error: 'Forbidden. Client PKR payouts are managed exclusively by their Agent.' });
+        }
+        const oScopePayDel = getOwnerScope(sessionUser);
+        const isWnPayDel = isPayoutMonthlyRecord(target);
+        if (oScopePayDel === 'main' && isWnPayDel) {
+          return res.status(403).json({ error: 'Forbidden. Whitenoise payouts belong exclusively to the Humax#WHT portal.' });
+        }
+        if (oScopePayDel === 'whitenoise' && !isWnPayDel) {
+          return res.status(403).json({ error: 'Forbidden. Weekly API payouts belong exclusively to the HUMAX#SMS panel.' });
+        }
+      }
+      if (tableName === 'numbers' && isOwner) {
+        const oScopeNumDel = getOwnerScope(sessionUser);
+        const isWnDelNum = isWhitenoiseRecord(target, buildRangesLookupMap(), getWhitenoiseProviderTags());
+        if (oScopeNumDel === 'main' && isWnDelNum) {
+          return res.status(403).json({ error: 'Forbidden. Whitenoise numbers belong exclusively to the Humax#WHT portal.' });
+        }
+        if (oScopeNumDel === 'whitenoise' && !isWnDelNum) {
+          return res.status(403).json({ error: 'Forbidden. Main API numbers belong exclusively to the HUMAX#SMS panel.' });
+        }
       }
       if (tableName === 'bank_accounts') {
         if (!isOwner) {
@@ -23365,7 +23642,7 @@ function registerPaginatedCrud(routePath, tableName) {
 
       // Owner protection: Cannot delete Owner
       if (tableName === 'users') {
-        if (target.username === 'HUMAX#SMS' || target.id === 1 || (target.role || '').toLowerCase() === 'owner') {
+        if (isProtectedOwnerAccount(target)) {
           return res.status(400).json({ error: 'Owner account is fixed and cannot be deleted.' });
         }
       }
@@ -23478,12 +23755,21 @@ app.post('/api/numbers/bulk-delete-many', (req, res) => {
     if (!Array.isArray(numberIds) || !numberIds.length) {
       return res.status(400).json({ error: 'No number IDs provided' });
     }
+    const oScopeBulkDel = getOwnerScope(req.sessionUser || getSessionUser(req));
+    const wnRangesMapDel = oScopeBulkDel ? buildRangesLookupMap() : null;
+    const wnTagsDel = oScopeBulkDel ? getWhitenoiseProviderTags() : null;
     let numbers = readDb('numbers') || [];
     const initialCount = numbers.length;
     const idSet = new Set(numberIds.map(String));
     const removedItems = [];
     numbers = numbers.filter(n => {
       if (idSet.has(String(n.id)) || idSet.has(String(n.number))) {
+        if (oScopeBulkDel) {
+          const isWn = isWhitenoiseRecord(n, wnRangesMapDel, wnTagsDel);
+          if ((oScopeBulkDel === 'main' && isWn) || (oScopeBulkDel === 'whitenoise' && !isWn)) {
+            return true;
+          }
+        }
         removedItems.push(n);
         return false;
       }
@@ -23522,6 +23808,9 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
     let numbers = readDb('numbers') || [];
     const idSet = new Set(numberIds.map(String));
 
+    const oScopeBulkUn = isOwner ? getOwnerScope(sessionUser) : '';
+    const wnRangesMapUn = oScopeBulkUn ? buildRangesLookupMap() : null;
+    const wnTagsUn = oScopeBulkUn ? getWhitenoiseProviderTags() : null;
     let count = 0;
     const ownerRecalled = [];
     const unassignClients = new Map();
@@ -23542,6 +23831,10 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
           // Agent unallocates from Client back into Agent pool (agent_id remains)
           return { ...n, client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', return_pending: false, return_request_id: null, status: 'assigned' };
         } else if (isOwner) {
+          if (oScopeBulkUn) {
+            const isWn = isWhitenoiseRecord(n, wnRangesMapUn, wnTagsUn);
+            if ((oScopeBulkUn === 'main' && isWn) || (oScopeBulkUn === 'whitenoise' && !isWn)) return n;
+          }
           count++;
           ownerRecalled.push(n);
           if (n.client_id) {
@@ -23639,6 +23932,14 @@ app.post('/api/numbers/move-range', requireAuth, (req, res) => {
     if (!targetRange) {
       return res.status(404).json({ success: false, error: 'Destination range not found.' });
     }
+    const oScopeMoveRng = getOwnerScope(sessionUser);
+    const isWnDestRng = isWhitenoiseRecord(targetRange);
+    if (oScopeMoveRng === 'main' && isWnDestRng) {
+      return res.status(403).json({ success: false, error: 'Forbidden. Whitenoise ranges belong exclusively to the Humax#WHT portal.' });
+    }
+    if (oScopeMoveRng === 'whitenoise' && !isWnDestRng) {
+      return res.status(403).json({ success: false, error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
+    }
 
     // Mandatory Owner Security PIN verification with rate-limiting
     const ownerFound = findUserAnywhere(sessionUser.username);
@@ -23695,6 +23996,19 @@ app.post('/api/numbers/move-range', requireAuth, (req, res) => {
 
     const reqIdSet = new Set(numberIds.map(v => String(v).trim()).filter(Boolean));
     let numbers = readDb('numbers') || [];
+    const wnRangesMoveMap = buildRangesLookupMap();
+    const wnTagsMove = getWhitenoiseProviderTags();
+    for (const n of numbers) {
+      if (!n) continue;
+      if (!reqIdSet.has(String(n.id)) && !reqIdSet.has(String(n.number))) continue;
+      const isWnSrcNum = isWhitenoiseRecord(n, wnRangesMoveMap, wnTagsMove);
+      if (oScopeMoveRng === 'main' && isWnSrcNum) {
+        return res.status(403).json({ success: false, error: 'Forbidden. Whitenoise numbers belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopeMoveRng === 'whitenoise' && !isWnSrcNum) {
+        return res.status(403).json({ success: false, error: 'Forbidden. Main API numbers belong exclusively to the HUMAX#SMS panel.' });
+      }
+    }
     const hadZeroNumbersBefore = !numbers.some(n => n && matchesRangeRef(n, targetRange.id, targetRangeName));
     const nowIso = new Date().toISOString();
 
@@ -23878,10 +24192,17 @@ app.post('/api/numbers/revoke', requireAuth, (req, res) => {
     const revokedByTarget = new Map();
     const ownerRecalled = [];
 
+    const oScopeRev = isOwner ? getOwnerScope(sessionUser) : '';
+    const wnRangesMapRev = oScopeRev ? buildRangesLookupMap() : null;
+    const wnTagsRev = oScopeRev ? getWhitenoiseProviderTags() : null;
     numbers = numbers.map(n => {
       if (reqCount && revokedCount >= reqCount) return n;
       if (number && n.number !== number && !String(n.number).startsWith(String(number).replace('*', ''))) return n;
       if (isAgent && Number(n.agent_id) !== Number(sessionUser.id)) return n;
+      if (isOwner && oScopeRev) {
+        const isWn = isWhitenoiseRecord(n, wnRangesMapRev, wnTagsRev);
+        if ((oScopeRev === 'main' && isWn) || (oScopeRev === 'whitenoise' && !isWn)) return n;
+      }
 
       const matchesUser = targetUserId
         ? (isAgent
@@ -23990,6 +24311,14 @@ app.post('/api/numbers/:id/unassign', requireAuth, (req, res) => {
           });
         }
       } else if (isOwner) {
+        const oScopeSingleUn = getOwnerScope(sessionUser);
+        const isWnSingleUn = isWhitenoiseRecord(n, buildRangesLookupMap(), getWhitenoiseProviderTags());
+        if (oScopeSingleUn === 'main' && isWnSingleUn) {
+          return res.status(403).json({ error: 'Forbidden. Whitenoise numbers belong exclusively to the Humax#WHT portal.' });
+        }
+        if (oScopeSingleUn === 'whitenoise' && !isWnSingleUn) {
+          return res.status(403).json({ error: 'Forbidden. Main API numbers belong exclusively to the HUMAX#SMS panel.' });
+        }
         const prevAgentId = n.agent_id ? Number(n.agent_id) : null;
         const prevClientId = n.client_id ? Number(n.client_id) : null;
         const prevClientUser = n.client_username || n.user || '';
@@ -26382,6 +26711,7 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     const wnRangesMap = buildRangesLookupMap();
     const wnTags = getWhitenoiseProviderTags();
     const wnAllowed = hasWhitenoiseAccess(sessionUser);
+    const oScopeBulkAlloc = isOwner ? getOwnerScope(sessionUser) : '';
     let numbers = readDb('numbers') || [];
     let pool = (isAgent && !isAgentSelfPoolPull)
       ? numbers.filter(n => Number(n.agent_id) === Number(sessionUser.id) && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked')
@@ -26392,8 +26722,12 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       const ranges = readDb('sms_ranges') || [];
       rng = ranges.find(r => Number(r.id) === rangeId);
       if (rng) {
-        if (!isOwner && !wnAllowed && isWhitenoiseRecord(rng, wnRangesMap, wnTags)) {
+        const isWnRngBulk = isWhitenoiseRecord(rng, wnRangesMap, wnTags);
+        if (!wnAllowed && isWnRngBulk) {
           return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
+        }
+        if (oScopeBulkAlloc === 'whitenoise' && !isWnRngBulk) {
+          return res.status(403).json({ error: 'Forbidden. Main HUMAX ranges belong exclusively to the HUMAX#SMS panel.' });
         }
         if (isAgentSelfPoolPull && (rng.active === false || String(rng.range_status || rng.status || '').toLowerCase() === 'blocked')) {
           return res.status(403).json({ error: 'Selected range is blocked or inactive.' });
@@ -26407,8 +26741,10 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
       });
     }
 
-    if (!isOwner && !wnAllowed) {
+    if (!wnAllowed) {
       pool = pool.filter(n => !isWhitenoiseRecord(n, wnRangesMap, wnTags));
+    } else if (oScopeBulkAlloc === 'whitenoise') {
+      pool = pool.filter(n => isWhitenoiseRecord(n, wnRangesMap, wnTags));
     }
 
     if (!pool.length) {
@@ -27451,6 +27787,7 @@ app.get('/api/notifications', (req, res) => {
     if (sr !== 'owner') {
       list = list.filter(n => canAccessNotification(su, n));
     } else {
+      const oScopeNotif = getOwnerScope(su);
       const wantAll = scope === 'all' || role === 'all';
       if (!wantAll) {
         const targetRoleFilter = role ? String(role).trim().toLowerCase() : 'owner';
@@ -27469,6 +27806,11 @@ app.get('/api/notifications', (req, res) => {
           if (!targetU) return true;
           return String(targetU).trim().toLowerCase() === uname;
         });
+      }
+      if (oScopeNotif === 'main') {
+        list = list.filter(n => !isNotifWhitenoiseRecord(n));
+      } else if (oScopeNotif === 'whitenoise') {
+        list = list.filter(n => isNotifWhitenoiseRecord(n));
       }
     }
 
@@ -27514,7 +27856,12 @@ app.get('/api/notifications', (req, res) => {
 function canAccessNotification(su, n) {
   if (!su || !n) return false;
   const sr = normRole(su.role);
-  if (sr === 'owner') return true;
+  if (sr === 'owner') {
+    const oScope = getOwnerScope(su);
+    if (oScope === 'main') return !isNotifWhitenoiseRecord(n);
+    if (oScope === 'whitenoise') return isNotifWhitenoiseRecord(n);
+    return true;
+  }
   const rid = Number(su.id);
   const uname = String(su.username || '').trim().toLowerCase();
   const nr = String(n.recipient_role ?? n.role ?? '').trim().toLowerCase();
@@ -27535,18 +27882,22 @@ app.get('/api/notifications/header-feed', (req, res) => {
     const su = req.sessionUser;
     const sr = normRole(su && su.role);
     const isOwner = sr === 'owner';
+    const oScopeHeader = isOwner ? getOwnerScope(su) : '';
 
     const uname = String(su.username || '').trim().toLowerCase();
     const rid = isOwner ? (req.query.recipient_id ? Number(req.query.recipient_id) : null) : Number(su.id);
 
-    // Filter user notifications strictly by role
+    // Filter user notifications strictly by role & owner portal scope
     let filteredNotifs = Array.isArray(notifications) ? [...notifications] : [];
     if (!isOwner) {
       filteredNotifs = filteredNotifs.filter(n => canAccessNotification(su, n));
     } else {
       filteredNotifs = filteredNotifs.filter(n => {
         const nr = String(n.recipient_role ?? n.role ?? '').trim().toLowerCase();
-        return !nr || nr === 'owner' || nr === 'admin' || nr === 'all';
+        if (nr && nr !== 'owner' && nr !== 'admin' && nr !== 'all') return false;
+        if (oScopeHeader === 'main' && isNotifWhitenoiseRecord(n)) return false;
+        if (oScopeHeader === 'whitenoise' && !isNotifWhitenoiseRecord(n)) return false;
+        return true;
       });
     }
     const unreadCount = filteredNotifs.filter(n => !n.read).length;
@@ -27554,7 +27905,12 @@ app.get('/api/notifications/header-feed', (req, res) => {
     // Strictly scope SMS records by session role & chain (NEVER fall back to all logs when 0 matches)
     let recentSms = [];
     if (sr === 'owner') {
-      recentSms = Array.isArray(smsLog) ? [...smsLog] : [];
+      const wnRangesMapHdr = buildRangesLookupMap();
+      const wnTagsHdr = getWhitenoiseProviderTags();
+      recentSms = (Array.isArray(smsLog) ? smsLog : []).filter(s => {
+        const isWn = isWhitenoiseRecord(s, wnRangesMapHdr, wnTagsHdr);
+        return oScopeHeader === 'whitenoise' ? isWn : !isWn;
+      });
     } else if (sr === 'agent' && rid) {
       recentSms = (Array.isArray(smsLog) ? smsLog : []).filter(s => Number(s.agent_id) === rid);
     } else if (sr === 'client') {
@@ -27587,13 +27943,15 @@ app.get('/api/notifications/header-feed', (req, res) => {
       return row;
     });
 
-    // Latest Owner Broadcast (for popup modal on open)
-    const latestBroadcast = (Array.isArray(announcements) ? announcements : []).find(a => {
-      const aRole = (a.role || a.target_role || 'All').toLowerCase();
-      const isOwnerPost = a.sender_role === 'Owner' || a.sender_role === 'Admin' || a.is_broadcast;
-      const targetMatches = aRole === 'all' || aRole === sr || sr === 'owner';
-      return isOwnerPost && targetMatches && a.is_popup !== false;
-    }) || null;
+    // Latest Owner Broadcast (for popup modal on open — hidden in Whitenoise Owner Portal)
+    const latestBroadcast = (isOwner && oScopeHeader === 'whitenoise')
+      ? null
+      : ((Array.isArray(announcements) ? announcements : []).find(a => {
+          const aRole = (a.role || a.target_role || 'All').toLowerCase();
+          const isOwnerPost = a.sender_role === 'Owner' || a.sender_role === 'Admin' || a.is_broadcast;
+          const targetMatches = aRole === 'all' || aRole === sr || sr === 'owner';
+          return isOwnerPost && targetMatches && a.is_popup !== false;
+        }) || null);
 
     const foundUser = findUserAnywhere(su.username);
     const prefs = normalizeNotificationPrefs(foundUser && foundUser.user && foundUser.user.notification_prefs);
@@ -27802,7 +28160,7 @@ app.get('/api/agent-requests', requireAuth, (req, res) => {
       return res.status(403).json({ error: 'Access denied.' });
     }
     const wsScope = resolveReqWorkspaceScope(req);
-    if (wsScope === 'whitenoise' && !isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    if (wsScope === 'whitenoise' && !hasWhitenoiseAccess(sessionUser)) {
       return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
     }
 
@@ -27917,7 +28275,7 @@ function handleCreateNumberRequest(req, res) {
     const wnTags = getWhitenoiseProviderTags();
     const isWnRange = (matchedRng && isWhitenoiseRecord(matchedRng, null, wnTags)) || isWhitenoiseText(resolvedRangeName);
 
-    if (isWnRange && !isOwner && !hasWhitenoiseAccess(sessionUser)) {
+    if (isWnRange && !hasWhitenoiseAccess(sessionUser)) {
       return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
     }
 
@@ -28144,6 +28502,15 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
     });
     const isWnReq = Boolean(reqItem.is_whitenoise) || (rng && isWhitenoiseRecord(rng, wnRangesMap, wnTags)) || isWhitenoiseText(rangeLabel) || isWhitenoiseText(provider) || hasSelectedWn;
 
+    if (isOwner) {
+      const oScopeFul = getOwnerScope(sessionUser);
+      if (oScopeFul === 'main' && isWnReq) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise requests belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopeFul === 'whitenoise' && !isWnReq) {
+        return res.status(403).json({ error: 'Forbidden. Main API requests belong exclusively to the HUMAX#SMS panel.' });
+      }
+    }
     if (isWnReq) {
       if (isAgent && !hasWhitenoiseAccess(sessionUser)) {
         return res.status(403).json({ error: 'Forbidden. Whitenoise access is not enabled for your account.' });
@@ -28519,6 +28886,18 @@ app.post('/api/agent-requests/:id/reject', requireAuth, (req, res) => {
 
     if (!canReject) {
       return res.status(403).json({ error: 'Forbidden. You can only reject requests submitted by your downline.' });
+    }
+    if (isOwner) {
+      const oScopeRej = getOwnerScope(sessionUser);
+      const wnTagsRej = getWhitenoiseProviderTags();
+      const wnRangesRej = buildRangesLookupMap();
+      const isWnRej = Boolean(reqItem.is_whitenoise) || isWhitenoiseRecord(reqItem, wnRangesRej, wnTagsRej) || isWhitenoiseText(reqItem.range_name);
+      if (oScopeRej === 'main' && isWnRej) {
+        return res.status(403).json({ error: 'Forbidden. Whitenoise requests belong exclusively to the Humax#WHT portal.' });
+      }
+      if (oScopeRej === 'whitenoise' && !isWnRej) {
+        return res.status(403).json({ error: 'Forbidden. Main API requests belong exclusively to the HUMAX#SMS panel.' });
+      }
     }
 
     const reason = (req.body && req.body.reason) || 'Capacity unavailable at this time';
@@ -33518,7 +33897,7 @@ app.get('/api/sms/stats', (req, res) => {
   const sessionUser = getSessionUser(req);
   const sRole = (sessionUser?.role || '').toLowerCase();
   let sms = getScopedSmsList(req);
-  if (wsScope === 'whitenoise' && (sRole === 'owner' || sRole === 'admin' || hasWhitenoiseAccess(sessionUser))) {
+  if (wsScope === 'whitenoise' && hasWhitenoiseAccess(sessionUser)) {
     const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
       agent_id: req.query?.agent_id,
       client_id: req.query?.client_id
@@ -37807,10 +38186,16 @@ app.get('/api/reports/orphans', requireAuth, (req, res) => {
   const agentIds = new Set(agents.map(a => Number(a.id)));
   const clientIds = new Set(clients.map(c => Number(c.id)));
 
+  const oScopeOrph = getOwnerScope(sessionUser);
+  const wnRangesOrph = buildRangesLookupMap();
+  const wnTagsOrph = getWhitenoiseProviderTags();
   const orphanedClients = clients.filter(c => {
     return c.agent_id && !agentIds.has(Number(c.agent_id));
   });
   const orphanedNumbers = numbers.filter(n => {
+    const isWn = isWhitenoiseRecord(n, wnRangesOrph, wnTagsOrph);
+    if (oScopeOrph === 'main' && isWn) return false;
+    if (oScopeOrph === 'whitenoise' && !isWn) return false;
     const hasMissingClient = n.client_id && !clientIds.has(Number(n.client_id));
     const hasMissingAgent = n.agent_id && !agentIds.has(Number(n.agent_id));
     return hasMissingClient || hasMissingAgent;
@@ -39878,7 +40263,7 @@ app.use((req, res) => {
       return res.redirect('/ints/login');
     }
     const userRole = (user.role || '').toLowerCase();
-    return res.redirect(ROLE_HOME_URL[userRole] || '/ints/login');
+    return res.redirect(getSessionHomeUrl(user) || '/ints/login');
   } else {
     res.status(404).json({ error: 'Not found' });
   }

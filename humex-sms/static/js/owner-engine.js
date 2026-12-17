@@ -595,8 +595,23 @@ function renderOwnerWnPortal() {
 }
 
 function loadPage(page) {
+  const oScope = (typeof window.zyGetOwnerScope === 'function') ? window.zyGetOwnerScope() : 'main';
+  const wnOwnerPages = new Set([
+    'wn-dashboard', 'wn-panels', 'wn-cdr', 'wn-ranges', 'wn-smart-import', 'smart-sheet-import',
+    'wn-numbers', 'wn-bulk-allocation', 'wn-blocked-numbers', 'wn-agent-requests', 'wn-agents',
+    'wn-payout-requests', 'wn-account-balances', 'wn-credit-notes', 'wn-analytics', 'wn-profit-stats',
+    'wn-business-reports', 'wn-portal', 'cdr2', 'whitenoise-panels',
+    'my-profile', 'profile', 'profile-security', '2fa', 'notifications', 'allocation-history', 'number-transfers-log'
+  ]);
+  if (oScope === 'whitenoise') {
+    if (page === 'dashboard' || page === 'overview' || page === 'wn-portal' || !wnOwnerPages.has(String(page || '').toLowerCase())) {
+      page = 'wn-dashboard';
+    }
+  } else if (String(page || '').startsWith('wn-') || page === 'cdr2' || page === 'whitenoise-panels' || page === 'smart-sheet-import' || page === 'wn-workspace-enter') {
+    page = 'dashboard';
+  }
   if (window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false && window.ZY_OWNER_HIDDEN_PAGES && window.ZY_OWNER_HIDDEN_PAGES.has(page)) {
-    page = String(page || '').startsWith('wn-') ? 'wn-dashboard' : 'dashboard';
+    page = oScope === 'whitenoise' ? 'wn-dashboard' : 'dashboard';
   }
   stopWebSockets();
   if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
@@ -4913,7 +4928,7 @@ async function renderSmsRanges(opts = {}) {
           <div class="page-subtitle" style="font-size:12.5px;font-weight:600;">
             ${isWnWs
               ? 'Whitenoise isolated catalog: Monthly {W} ranges · Fixed Owner $0.01 · Agent $0.008 · Client Rs. 2'
-              : 'Standard API telecom master catalog: Country prefixes, carrier costs &amp; Weekly (7/3) payout rates (Whitenoise isolated in Whitenoise Mode)'}
+              : 'Standard API telecom master catalog: Country prefixes, carrier costs &amp; Weekly (7/3) payout rates'}
           </div>
         </div>
         <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -8407,6 +8422,7 @@ async function openAdminAddAgentModal() {
     toast('Maximum limit of 3 Agents reached. No more agents can be created.', 'warning');
     return;
   }
+  const isWnOwner = (typeof window.zyGetOwnerScope === 'function' ? window.zyGetOwnerScope() : 'main') === 'whitenoise';
   openModal('Add New Agent', `
     <div class="zy-acct-search-box">
       <label class="form-label" for="aa-existing-search"><i class="fas fa-search" style="margin-right:5px;"></i>Search Existing Agents</label>
@@ -8429,11 +8445,12 @@ async function openAdminAddAgentModal() {
       <div style="font-size:12px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;margin-bottom:12px;">
         <i class="fas fa-coins" style="color:#059669;margin-right:6px;"></i> Agent balance starts at <b>$0.00</b> and accumulates automatically from live SMS traffic (manual balance editing is disabled).
       </div>
+      ${isWnOwner ? `
       <div class="form-group" style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:10px 12px;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#312e81;margin:0;">
           <input type="checkbox" id="aa-wn-access"> Whitenoise Access (Numbers, Ranges &amp; CDR 2 · Monthly 30/5 {W})
         </label>
-      </div>
+      </div>` : `
       <div class="form-group" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#075985;margin:0;">
           <input type="checkbox" id="aa-applinks-access"> Apps Links Access (Show Apps Links Directory &amp; Allow Sharing with Clients)
@@ -8443,7 +8460,7 @@ async function openAdminAddAgentModal() {
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#5b21b6;margin:0;">
           <input type="checkbox" id="aa-vault-access"> Apps Method Video Vault Access (25 GB Shared Pool · Timed Watermarked Videos)
         </label>
-      </div>
+      </div>`}
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary" id="aa-submit-btn"><i class="fas fa-user-plus"></i> Create Agent</button>
@@ -8504,15 +8521,19 @@ async function submitAdminAddAgent(event) {
     const btn = document.getElementById('aa-submit-btn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Creating...'; }
 
+    const isWnOwner = (typeof window.zyGetOwnerScope === 'function' ? window.zyGetOwnerScope() : 'main') === 'whitenoise';
     const payload = {
       username, password,
       full_name: document.getElementById('aa-fullname').value,
       commission_rate: parseFloat(document.getElementById('aa-commission').value) || 5,
-      whitenoise_access: Boolean(document.getElementById('aa-wn-access')?.checked),
-      app_links_access: Boolean(document.getElementById('aa-applinks-access')?.checked),
-      method_vault_access: Boolean(document.getElementById('aa-vault-access')?.checked),
       status: 'active'
     };
+    if (isWnOwner) {
+      payload.whitenoise_access = Boolean(document.getElementById('aa-wn-access')?.checked);
+    } else {
+      payload.app_links_access = Boolean(document.getElementById('aa-applinks-access')?.checked);
+      payload.method_vault_access = Boolean(document.getElementById('aa-vault-access')?.checked);
+    }
 
     const result = await apiFetch('/api/agents', { method: 'POST', body: JSON.stringify(payload) });
     if (result && result.id) {
@@ -8535,7 +8556,8 @@ async function submitAdminAddAgent(event) {
 // ─── AGENTS ──────────────────────────────────────────────────────────
 async function renderAdminAgents(page = 1, search = '', opts = {}) {
   try {
-    const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+    const lockedScope = (typeof window.zyGetOwnerScope === 'function') ? window.zyGetOwnerScope() : 'main';
+    const ws = lockedScope === 'whitenoise' ? 'whitenoise' : 'main';
     const isWnWs = ws === 'whitenoise';
     const data = await apiFetch(`/api/agents?page=${page}&limit=25&workspace=${encodeURIComponent(ws)}`);
     const allAgents = data?.data || [];
@@ -8548,6 +8570,7 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
       ? allAgents.filter(a => String(a.username || '').toLowerCase().includes(q) || String(a.full_name || '').toLowerCase().includes(q))
       : allAgents;
 
+    const wnAllowedCount = allAgents.filter(a => Boolean(a.whitenoise_access)).length;
     const c = document.getElementById('page-content');
     if (typeof zyCrumb === 'function') {
       zyCrumb([isWnWs ? 'AGENTS & PAYOUTS' : 'AGENTS', 'Agents List']);
@@ -8555,13 +8578,13 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
     c.innerHTML = `
       <div class="page-header">
         <div>
-          <div class="page-title">${isWnWs ? 'Agents List' : 'All Agents'}</div>
-          <div class="page-subtitle">${isWnWs ? `${allAgents.length} Whitenoise-enabled agent(s) · Monthly {W}` : `${totalAgents} / 3 direct agents under Owner (Max 3 Agents allowed)`}</div>
+          <div class="page-title">${isWnWs ? 'Agents List · Whitenoise Access' : 'All Agents'}</div>
+          <div class="page-subtitle">${isWnWs ? `${wnAllowedCount} / ${allAgents.length} Agent(s) allowed for Whitenoise · Only allowed Agents &amp; their approved Clients can see Whitenoise` : `${totalAgents} / 3 direct agents under Owner (Max 3 Agents allowed)`}</div>
         </div>
         <div class="page-actions">
-          ${limitReached
+          ${isWnWs ? '' : (limitReached
             ? `<button class="btn btn-outline btn-sm" disabled style="opacity:0.7;cursor:not-allowed;" title="Maximum limit of 3 Agents reached"><i class="fas fa-lock"></i> Max 3 Agents Reached</button>`
-            : `<button class="btn btn-primary btn-sm" onclick="openAdminAddAgentModal()"><i class="fas fa-user-plus"></i> Add Agent (${totalAgents}/3)</button>`}
+            : `<button class="btn btn-primary btn-sm" onclick="openAdminAddAgentModal()"><i class="fas fa-user-plus"></i> Add Agent (${totalAgents}/3)</button>`)}
         </div>
       </div>
       <div class="card">
@@ -8572,14 +8595,37 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
         </div>
         ${(() => {
           const hideReq = window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false;
-          const cols = hideReq
-            ? ['Username', 'Full Name', 'Balance', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']
-            : ['Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions'];
+          const cols = isWnWs
+            ? ['Username', 'Full Name', 'Whitenoise Access', 'Balance', 'Numbers', 'Today OTP', 'Status', 'Actions']
+            : (hideReq
+                ? ['Username', 'Full Name', 'Balance', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']
+                : ['Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']);
           return buildTable(
             cols,
             visibleAgents.map(a => {
+              if (isWnWs) {
+                const isWnOn = Boolean(a.whitenoise_access);
+                const wnBadge = isWnOn
+                  ? `<span class="badge" style="background:#dcfce7;color:#166534;border:1px solid #86efac;font-weight:700;"><i class="fas fa-check-circle" style="margin-right:4px;"></i>Allowed</span>`
+                  : `<span class="badge" style="background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;font-weight:600;"><i class="fas fa-ban" style="margin-right:4px;"></i>Blocked</span>`;
+                return [
+                  `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${isWnOn ? ' <span class="badge" style="background:#ccfbf1;color:#0f766e;border:1px solid #99f6e4;font-size:10px;">WN</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
+                  escapeHtml(a.full_name || '—'),
+                  wnBadge,
+                  `<span class="text-success fw-600" title="Whitenoise Monthly {W} Balance">$${zyFmtMoney((a.balance || 0), 4)}</span>`,
+                  `<span class="monospace fw-600">${Number(a.numbers_assigned || 0).toLocaleString()}</span>`,
+                  `<span class="badge badge-green">${Number(a.today_otp || 0).toLocaleString()}</span>`,
+                  statusBadge(a.status || 'active'),
+                  `<div style="display:inline-flex;gap:5px;align-items:center;">
+                    <button class="btn btn-${isWnOn ? 'warning' : 'success'} btn-sm" onclick="toggleAgentWhitenoiseAccess(${Number(a.id)}, ${!isWnOn})" title="${isWnOn ? 'Revoke Whitenoise Access for this Agent' : 'Allow Whitenoise Access for this Agent'}">
+                      <i class="fas fa-${isWnOn ? 'ban' : 'check'}"></i> ${isWnOn ? 'Disallow WN' : 'Allow WN'}
+                    </button>
+                    <button class="btn btn-outline btn-sm" onclick="openEditAgentModal(${Number(a.id)})" title="Edit Whitenoise Permissions"><i class="fas fa-pen"></i></button>
+                  </div>`
+                ];
+              }
               const row = [
-                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.whitenoise_access ? ' <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">WN</span>' : ''}${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
+                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
                 escapeHtml(a.full_name || '—'),
                 `<span class="text-success fw-600" title="Auto-earned from SMS traffic">$${zyFmtMoney((a.balance || 0), 4)}</span>`
               ];
@@ -8609,6 +8655,22 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
   } catch (err) {
     console.error('Agents error:', err);
     toast('Failed to load agents', 'error');
+  }
+}
+
+async function toggleAgentWhitenoiseAccess(id, allow) {
+  try {
+    const res = await apiFetch(`/api/agents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ whitenoise_access: Boolean(allow) })
+    });
+    if (res) {
+      toast(allow ? 'Whitenoise access enabled for Agent' : 'Whitenoise access revoked for Agent', allow ? 'success' : 'info');
+      renderAdminAgents(1, '', { workspace: 'whitenoise' });
+    }
+  } catch (err) {
+    console.error('Toggle WN access error:', err);
+    toast(err.message || 'Failed to update Whitenoise access', 'error');
   }
 }
 
@@ -8685,6 +8747,7 @@ async function deleteAgentAdmin(id) {
 
 async function openEditAgentModal(id) {
   try {
+    const isWnOwner = (typeof window.zyGetOwnerScope === 'function' ? window.zyGetOwnerScope() : 'main') === 'whitenoise';
     const agent = await apiFetch(`/api/agents/${id}`);
     if (!agent) return;
     openModal(`Edit Agent — ${escapeHtml(agent.username)}`, `
@@ -8729,12 +8792,13 @@ async function openEditAgentModal(id) {
             <input type="number" id="edit-ag-alloc-total" min="0" value="${agent.alloc_total_limit ?? ''}" placeholder="Inherit">
           </div>
         </div>
-        <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:10px 14px;margin-bottom:10px;">
+        ${isWnOwner ? `
+        <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#312e81;margin:0;">
             <input type="checkbox" id="edit-ag-wn-access" ${agent.whitenoise_access ? 'checked' : ''}>
             Whitenoise Access (Numbers, Ranges &amp; CDR 2 · Monthly 30/5 {W})
           </label>
-        </div>
+        </div>` : `
         <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 14px;margin-bottom:10px;">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#075985;margin:0;">
             <input type="checkbox" id="edit-ag-applinks-access" ${agent.app_links_access ? 'checked' : ''}>
@@ -8746,7 +8810,7 @@ async function openEditAgentModal(id) {
             <input type="checkbox" id="edit-ag-vault-access" ${agent.method_vault_access ? 'checked' : ''}>
             Apps Method Video Vault Access (Upload Methods, Approve Client Requests &amp; Send Timed Videos)
           </label>
-        </div>
+        </div>`}
         <div class="form-actions">
           <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
           <button type="submit" class="btn btn-primary" id="edit-ag-btn"><i class="fas fa-save"></i> Save Changes</button>
@@ -8761,6 +8825,7 @@ async function openEditAgentModal(id) {
 
 async function submitEditAgent(event, id) {
   event.preventDefault();
+  const isWnOwner = (typeof window.zyGetOwnerScope === 'function' ? window.zyGetOwnerScope() : 'main') === 'whitenoise';
   const username = document.getElementById('edit-ag-user').value.trim();
   if (!username) { toast('Username is required', 'error'); return; }
   const agMode = document.getElementById('edit-ag-alloc-mode')?.value || '';
@@ -8771,13 +8836,16 @@ async function submitEditAgent(event, id) {
     full_name: document.getElementById('edit-ag-fullname').value.trim(),
     email: document.getElementById('edit-ag-email').value.trim(),
     commission_rate: parseFloat(document.getElementById('edit-ag-comm').value) || 0,
-    whitenoise_access: Boolean(document.getElementById('edit-ag-wn-access')?.checked),
-    app_links_access: Boolean(document.getElementById('edit-ag-applinks-access')?.checked),
-    method_vault_access: Boolean(document.getElementById('edit-ag-vault-access')?.checked),
     alloc_mode: agMode || null,
     alloc_daily_limit: agDailyRaw !== '' && agDailyRaw !== undefined ? Math.max(0, parseInt(agDailyRaw, 10) || 0) : null,
     alloc_total_limit: agTotalRaw !== '' && agTotalRaw !== undefined ? Math.max(0, parseInt(agTotalRaw, 10) || 0) : null
   };
+  if (isWnOwner) {
+    payload.whitenoise_access = Boolean(document.getElementById('edit-ag-wn-access')?.checked);
+  } else {
+    payload.app_links_access = Boolean(document.getElementById('edit-ag-applinks-access')?.checked);
+    payload.method_vault_access = Boolean(document.getElementById('edit-ag-vault-access')?.checked);
+  }
   const pass = document.getElementById('edit-ag-pass').value;
   if (pass) {
     if (pass.length < 6) { toast('Password must be at least 6 characters', 'error'); return; }
@@ -10754,52 +10822,12 @@ async function renderFxLimitsSettings() {
           </div>
           <div class="form-group">
             <label class="form-label" style="font-weight:600;"><i class="fas fa-calendar-alt"></i> Master Payterm List (Owner Only)</label>
-            <input type="text" value="${escapeHtml((data.payterms && data.payterms.length ? data.payterms.filter(p => !String(p).toLowerCase().includes('biweek')) : ['Weekly', 'Monthly']).join(', '))}" id="s-payterms" placeholder="Weekly, Monthly">
-            <div class="text-muted fs-11" style="margin-top:4px;">Active schedules: Weekly (7/3 · 3d hold) for standard routes, Monthly (30/5 {W} · 5d hold) for Whitenoise routes.</div>
+            <input type="text" value="${escapeHtml((data.payterms && data.payterms.length ? data.payterms.filter(p => !String(p).toLowerCase().includes('biweek') && !String(p).toLowerCase().includes('month')) : ['Weekly']).join(', '))}" id="s-payterms" placeholder="Weekly">
+            <div class="text-muted fs-11" style="margin-top:4px;">Active schedule: Weekly (7/3 · 3d hold) for live API routes.</div>
           </div>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:20px; width:100%;">
-          <div class="card">
-            <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;">
-              <div class="card-title"><i class="fas fa-calendar-check" style="color:#4f46e5;margin-right:6px;"></i> Auto-Advancing 30-Day Monthly Cycle</div>
-            </div>
-            <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:12px 14px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                <div style="font-size:12.5px;font-weight:700;color:#312e81;">
-                  Hold Duration: ${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}d Hold {W}
-                </div>
-                <span class="badge" style="background:#fff;color:#4338ca;border:1px solid #c7d2fe;font-weight:700;font-size:10.5px;">Cycle #${data.monthly_cycle?.cycle_number || 1} · ${data.monthly_cycle?.days_remaining ?? 30}d left</span>
-              </div>
-              <div class="form-row" style="align-items:end;margin-bottom:8px;">
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Cycle Anchor Start</label>
-                  <input type="date" id="s-mc-start" value="${escapeHtml(data.monthly_cycle?.anchor_start_date || data.monthly_cycle?.start_date || '')}" oninput="zySyncMonthlyCycleInputs('s-mc')">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Hold Days (5 / 10 / 15…)</label>
-                  <input type="number" id="s-mc-hold" min="0" max="90" step="1" value="${Number.isFinite(Number(data.monthly_cycle?.hold_days)) ? data.monthly_cycle.hold_days : 5}" oninput="zySyncMonthlyCycleInputs('s-mc')">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Active 30d End (Auto)</label>
-                  <input type="date" id="s-mc-end" value="${escapeHtml(data.monthly_cycle?.end_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
-                </div>
-                <div class="form-group" style="margin-bottom:0;">
-                  <label class="form-label" style="font-size:11.5px;">Company Clear Date (Auto)</label>
-                  <input type="date" id="s-mc-clear" value="${escapeHtml(data.monthly_cycle?.clear_date || '')}" readonly style="opacity:0.85;cursor:not-allowed;">
-                </div>
-              </div>
-              <div id="s-mc-preview-line" style="font-size:11px;color:#312e81;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-                <span>Active Window: <b>${escapeHtml(data.monthly_cycle?.start_date || '—')} → ${escapeHtml(data.monthly_cycle?.end_date || '—')}</b> (Strict 30d) · Unlocks: <b>${escapeHtml(data.monthly_cycle?.clear_date || '—')}</b></span>
-                <span>Next Auto Cycle: <b>${escapeHtml(data.monthly_cycle?.next_cycle_start || '—')}</b></span>
-              </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div class="text-muted fs-11" style="color:#4338ca;">Set once — auto-rolls every 30 days &amp; Hold Days update Owner, Agent &amp; Client payouts system-wide.</div>
-                <button type="button" class="btn btn-primary btn-sm" id="s-save-mc-btn" onclick="zySaveMonthlyCycleOnly()"><i class="fas fa-check"></i> Save Monthly Cycle</button>
-              </div>
-            </div>
-          </div>
-
           <div class="card">
             <div class="card-header" style="border-bottom:1px solid #eef2f6;padding-bottom:12px;margin-bottom:14px;">
               <div class="card-title"><i class="fas fa-sliders" style="color:var(--theme-btn-primary,#2563eb);margin-right:6px;"></i> Number Acquisition Mode &amp; Limits</div>

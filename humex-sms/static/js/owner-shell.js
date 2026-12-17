@@ -79,9 +79,6 @@ const ZY_ADMIN_MENU = [
       ['Security & Firewall', 'firewall-dashboard', 'fa-shield-halved'],
       ['Audit Logs', 'audit-logs', 'fa-clipboard-list'],
       ['Notifications', 'notifications', 'fa-bell'],
-  ] },
-  { t: null, c: '#0d9488', items: [
-      ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
   ] }
 ];
 
@@ -109,10 +106,31 @@ const ZY_ADMIN_WN_MENU = [
       ['Credit Notes', 'wn-credit-notes', 'fa-receipt'],
       ['Allocation & Transfer Log', 'allocation-history', 'fa-file-lines'],
   ] },
-  { t: null, c: '#2563eb', items: [
-      ['HUMAX Panel', 'ws-switch-main', 'fa-arrow-left'],
+  { t: "MY PROFILE", i: 'fa-user-shield', c: '#0d9488', items: [
+      ['My Profile', 'my-profile', 'fa-user'],
+      ['Notifications', 'notifications', 'fa-bell'],
   ] }
 ];
+
+window.zyGetOwnerScope = function () {
+  try {
+    if (window.HumexAuth && typeof window.HumexAuth.getOwnerScope === 'function') {
+      return window.HumexAuth.getOwnerScope();
+    }
+  } catch (_) {}
+  try {
+    const initU = window.__INITIAL_SESSION_USER__;
+    if (initU && initU.owner_scope) return String(initU.owner_scope).toLowerCase();
+    if (initU && String(initU.username || '').trim().toLowerCase() === 'humax#wht') return 'whitenoise';
+  } catch (_) {}
+  if (window._zyOwnerScope) return String(window._zyOwnerScope).toLowerCase();
+  try {
+    const au = JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || '{}');
+    if (au.owner_scope) return String(au.owner_scope).toLowerCase();
+    if (String(au.username || '').trim().toLowerCase() === 'humax#wht') return 'whitenoise';
+  } catch (_) {}
+  return 'main';
+};
 
 /* ── chart fallback: the admin pages use Chart.js from a CDN; if that is blocked
       we draw a simple line/bar chart ourselves so no page can crash ────────── */
@@ -301,17 +319,22 @@ function zyRenderOwnerMenuHtml(menuDef) {
 }
 
 window.zyRebuildSidebarMenu = function (ws) {
-  const activeWs = (ws === 'whitenoise' || ws === 'main')
-    ? ws
-    : (window.ZyWorkspace ? window.ZyWorkspace.get() : 'main');
-  const isWn = activeWs === 'whitenoise';
+  const lockedScope = window.zyGetOwnerScope ? window.zyGetOwnerScope() : 'main';
+  const isWn = lockedScope === 'whitenoise';
   const side = document.getElementById('zy-sidenav');
   if (!side) return;
   side.classList.add('zy-sidenav-owner');
   side.classList.toggle('zy-ws-sidebar-wn', isWn);
   side.innerHTML = zyRenderOwnerMenuHtml(isWn ? ZY_ADMIN_WN_MENU : ZY_ADMIN_MENU);
   const roleEl = document.getElementById('brand-role');
-  if (roleEl) roleEl.textContent = isWn ? 'Owner · Whitenoise' : 'Owner Panel';
+  if (roleEl) roleEl.textContent = isWn ? 'Whitenoise Owner Portal' : 'Owner Panel';
+  const homeLink = document.querySelector('.zy-crumb-left a[data-page]');
+  if (homeLink) {
+    const homePage = isWn ? 'wn-dashboard' : 'dashboard';
+    homeLink.setAttribute('data-page', homePage);
+    homeLink.setAttribute('href', isWn ? '/ints/owner/WhitenoiseDashboard' : '/ints/owner/SMSDashboard');
+    homeLink.setAttribute('onclick', `return window.zyNavClick ? window.zyNavClick(event, '${homePage}') : (event.preventDefault(), loadPage('${homePage}'), false)`);
+  }
   if (typeof window.zySyncNavHrefs === 'function') window.zySyncNavHrefs(side);
   const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
   const curPage = String(urlPage || (document.body && document.body.dataset && document.body.dataset.zyPage) || sessionStorage.getItem('admin_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
@@ -339,9 +362,8 @@ window.zyOnWorkspaceChange = function (ws) {
     logo.style.cursor = 'default';
   }
 
-  const initWs = window.ZyWorkspace && typeof window.ZyWorkspace.get === 'function'
-    ? window.ZyWorkspace.get()
-    : 'main';
+  const initWs = window.zyGetOwnerScope ? window.zyGetOwnerScope() : 'main';
+  window._zyOwnerScope = initWs;
   window.zyRebuildSidebarMenu(initWs);
 
   const foot = document.querySelector('.zy-side-foot');
@@ -362,33 +384,39 @@ window.zyOnWorkspaceChange = function (ws) {
   if (window._zyOwnerClockTimer) clearInterval(window._zyOwnerClockTimer);
   window._zyOwnerClockTimer = setInterval(tick, 1000);
 
-  let u = 'Owner';
+  let u = initWs === 'whitenoise' ? 'Humax#WHT' : 'HUMAX#SMS';
   try {
-    const au = JSON.parse(sessionStorage.getItem('admin_user')) || {};
-    if (au.username) u = au.username;
+    const initSess = window.__INITIAL_SESSION_USER__ || {};
+    const au = JSON.parse(sessionStorage.getItem('admin_user') || localStorage.getItem('admin_user') || '{}');
+    if (initSess.username) u = initSess.username;
+    else if (au.username) u = au.username;
   } catch (e) {}
   const sideUserEl = document.getElementById('panel-username-side');
   if (sideUserEl) sideUserEl.textContent = u;
   const roleEl = document.getElementById('brand-role');
-  if (roleEl) roleEl.textContent = initWs === 'whitenoise' ? 'Owner · Whitenoise' : 'Owner Panel';
+  if (roleEl) roleEl.textContent = initWs === 'whitenoise' ? 'Whitenoise Owner Portal' : 'Owner Panel';
 
   if (typeof apiFetch === 'function') {
     apiFetch('/api/auth/me', { silent: true })
       .then(me => {
         if (me && me.username) {
+          const resolvedScope = String(me.owner_scope || (String(me.username || '').trim().toLowerCase() === 'humax#wht' ? 'whitenoise' : 'main')).toLowerCase();
+          window._zyOwnerScope = resolvedScope;
           if (sideUserEl) sideUserEl.textContent = me.username;
           const topEl = document.getElementById('topbar-user');
           if (topEl) topEl.textContent = me.username;
           try {
             const au = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
-            if (au.username !== me.username) {
+            if (au.username !== me.username || au.owner_scope !== resolvedScope) {
               au.username = me.username;
+              au.owner_scope = resolvedScope;
               sessionStorage.setItem('admin_user', JSON.stringify(au));
               if (window.HumexAuth && typeof window.HumexAuth.setSession === 'function') {
-                window.HumexAuth.setSession({ ...au, id: me.id || au.id || 1, username: me.username, role: me.role || au.role || 'Owner' });
+                window.HumexAuth.setSession({ ...au, id: me.id || au.id || 1, username: me.username, role: me.role || au.role || 'Owner', owner_scope: resolvedScope });
               }
             }
           } catch (_) {}
+          window.zyRebuildSidebarMenu(resolvedScope);
         }
         if (me && window.BrandTheme && typeof window.BrandTheme.setUserTheme === 'function') {
           window.BrandTheme.setUserTheme(me.theme_key, me.theme_mode);
@@ -408,23 +436,12 @@ if (typeof window.zySyncAccordionActive === 'function') {
 
 const _zyPrevLoad = loadPage;
 loadPage = function (page) {
-  if (page === 'wn-workspace-enter') {
-    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
-      window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
-    }
-    return;
+  const lockedScope = window.zyGetOwnerScope ? window.zyGetOwnerScope() : 'main';
+  if (page === 'wn-workspace-enter' || page === 'ws-switch-main') {
+    page = lockedScope === 'whitenoise' ? 'wn-dashboard' : 'dashboard';
   }
   if (page === 'smart-sheet-import') {
-    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
-      window.ZyWorkspace.set('whitenoise', 'wn-smart-import');
-    }
-    return;
-  }
-  if (page === 'ws-switch-main') {
-    if (window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
-      window.ZyWorkspace.set('main', 'dashboard');
-    }
-    return;
+    page = lockedScope === 'whitenoise' ? 'wn-smart-import' : 'dashboard';
   }
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');
@@ -843,12 +860,6 @@ window.zyVpsRefreshNow = async function(silent = false) {
                 <td><b>${web.active || 0} / ${web.total || 0}</b></td>
                 <td class="zy-ud-num">—</td>
                 <td class="r"><span class="badge badge-green">Active</span></td>
-              </tr>
-              <tr>
-                <td><b>Whitenoise {W} Engine</b></td>
-                <td><b>${wn.active || 0} / ${wn.total || 0}</b></td>
-                <td class="zy-ud-num"><b>${Number(wn.ledger_rows || 0).toLocaleString()} rows</b></td>
-                <td class="r"><span class="badge badge-green">Ready</span></td>
               </tr>
             </tbody>
           </table>

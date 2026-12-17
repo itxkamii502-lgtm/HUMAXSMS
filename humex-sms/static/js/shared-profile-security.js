@@ -344,7 +344,7 @@
           </form>
         </div>
 
-        ${(['agent', 'owner'].includes(String(user.role || '').toLowerCase())) ? `
+        ${(String(user.role || '').toLowerCase() === 'agent' || (String(user.role || '').toLowerCase() === 'owner' && String(user.owner_scope || '').toLowerCase() !== 'whitenoise')) ? `
         <!-- CARD 4B: RATE-CHANGE SECURITY PIN -->
         <div id="pro-rate-pin-card" class="zy-pro-card">
           <div class="zy-pro-card-head">

@@ -70,8 +70,7 @@ try {
   let ownerIndex = users.findIndex(u => {
     if (!u) return false;
     const name = String(u.username || '').toLowerCase();
-    const role = String(u.role || '').toLowerCase();
-    return name === 'humax#sms' || name === 'kamran_bhatti' || role === 'owner';
+    return Number(u.id) === 1 || name === 'humax#sms' || name === 'kamran_bhatti';
   });
 
   if (ownerIndex === -1) {

@@ -526,11 +526,14 @@ async function redirectIfAlreadyAuthenticated() {
     if (res && res.ok) {
       const me = await res.json().catch(() => null);
       if (me && me.active && me.role) {
+        const isWnOwner = String(me.owner_scope || '').toLowerCase() === 'whitenoise' || String(me.username || '').trim().toLowerCase() === 'humax#wht';
         const target = window.HumexAuth
-          ? window.HumexAuth.getRoleRedirect(me.role)
+          ? window.HumexAuth.getRoleRedirect(me.role, me)
           : (String(me.role).toLowerCase() === 'agent'
               ? '/ints/agent/SMSDashboard'
-              : (String(me.role).toLowerCase() === 'client' ? '/ints/client/SMSDashboard' : '/ints/owner/SMSDashboard'));
+              : (String(me.role).toLowerCase() === 'client'
+                  ? '/ints/client/SMSDashboard'
+                  : (isWnOwner ? '/ints/owner/WhitenoiseDashboard' : '/ints/owner/SMSDashboard')));
         window.location.replace(target);
         return;
       }
@@ -683,12 +686,16 @@ loginForm.addEventListener('submit', async (e) => {
     }
 
     const nr = (role || '').toLowerCase();
-    let targetUrl = '/ints/owner/SMSDashboard';
-    if (nr === 'agent') {
-      targetUrl = '/ints/agent/SMSDashboard';
-    } else if (nr === 'client') {
-      targetUrl = '/ints/client/SMSDashboard';
-    }
+    const isWnOwner = String(userObj.owner_scope || data.owner_scope || '').toLowerCase() === 'whitenoise'
+      || String(userObj.username || u || '').trim().toLowerCase() === 'humax#wht';
+    if (isWnOwner && !userObj.owner_scope) userObj.owner_scope = 'whitenoise';
+    let targetUrl = window.HumexAuth && typeof window.HumexAuth.getRoleRedirect === 'function'
+      ? window.HumexAuth.getRoleRedirect(role, userObj)
+      : (nr === 'agent'
+          ? '/ints/agent/SMSDashboard'
+          : (nr === 'client'
+              ? '/ints/client/SMSDashboard'
+              : (isWnOwner ? '/ints/owner/WhitenoiseDashboard' : '/ints/owner/SMSDashboard')));
 
     window.location.replace(targetUrl);
   } catch (err) {

@@ -2025,7 +2025,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
   );
   assertCheck('Auth 23c: /ints/login redirects authenticated browser tabs back to dashboard unless ?logout=1, and login.html checks /api/auth/me?peek=1',
     serverJsSrc.includes("const forceLogout = String(req.query.logout || '') === '1';") &&
-    serverJsSrc.includes('return res.redirect(ROLE_HOME_URL[userRole]') &&
+    serverJsSrc.includes('return res.redirect(getSessionHomeUrl(') &&
     loginHtmlSrc.includes('redirectIfAlreadyAuthenticated') &&
     loginHtmlSrc.includes('/api/auth/me?peek=1') &&
     authGuardJs.includes('/ints/login?logout=1')
@@ -2228,9 +2228,12 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     wnDashSlice.includes('Yearly SMS') &&
     !wnDashSlice.includes('Today SMS')
   );
-  assertCheck('Workspace 30d: Owner, Agent, and Client wire My Profile -> Whitenoise switch, HUMAX Panel return, and Live Chat FAB preservation',
+  const ownerMainOnlySlice = speedAdminJs.slice(speedAdminJs.indexOf('const ZY_ADMIN_MENU = ['), speedAdminJs.indexOf('const ZY_ADMIN_WN_MENU = ['));
+  const ownerWnMenuSlice = speedAdminJs.slice(speedAdminJs.indexOf('const ZY_ADMIN_WN_MENU = ['), speedAdminJs.indexOf('window.zyGetOwnerScope'));
+  assertCheck('Workspace 30d: Dual Owner Portals separate menus cleanly while Agent & Client keep Whitenoise switch and HUMAX Panel return',
     speedAdminJs.includes('ZY_ADMIN_WN_MENU') &&
-    speedAdminJs.includes("'ws-switch-main'") &&
+    !ownerMainOnlySlice.includes("'wn-workspace-enter'") &&
+    !ownerWnMenuSlice.includes("'ws-switch-main'") &&
     speedAgentJs.includes('ZY_AGENT_WN_MENU') &&
     speedAgentJs.includes("'ws-switch-main'") &&
     speedClientJs.includes('ZY_CLIENT_WN_MENU') &&
@@ -2239,24 +2242,26 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     agentPagesJsSrc.includes('pgAgentWnDashboard') &&
     clientPagesJsSrc.includes('pgClientWnDashboard')
   );
-  const ownerWnMenuSlice = speedAdminJs.slice(speedAdminJs.indexOf('const ZY_ADMIN_WN_MENU = ['), speedAdminJs.indexOf('/* ── chart fallback'));
   const agentMainMenuSlice = speedAgentJs.slice(speedAgentJs.indexOf('const ZY_AGENT_MENU = ['), speedAgentJs.indexOf('const ZY_AGENT_WN_MENU = ['));
   const agentWnMenuSlice = speedAgentJs.slice(speedAgentJs.indexOf('const ZY_AGENT_WN_MENU = ['), speedAgentJs.indexOf('const ZY_LABELS = {'));
   const clientMainMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_MENU = ['), speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['));
   const clientWnMenuSlice = speedClientJs.slice(speedClientJs.indexOf('const ZY_CLIENT_WN_MENU = ['), speedClientJs.indexOf('const ZY_LABELS = {'));
-  assertCheck('Workspace 30e: Whitenoise sits below My Profile, Client/Agent WN menus hide Live Chat & Credit Notes (FAB kept), Agent uses folders, Client has 5 core pages + HUMAX Panel',
-    ownerMenuSlice.indexOf('"MY PROFILE"') < ownerMenuSlice.indexOf("'wn-workspace-enter'") &&
+  assertCheck('Workspace 30e: HUMAX#SMS hides Whitenoise completely; Humax#WHT includes MY PROFILE + Notifications without HUMAX Panel switch; Agent/Client menus stay unchanged',
+    !ownerMainOnlySlice.includes('wn-workspace-enter') &&
+    !ownerMainOnlySlice.toLowerCase().includes('whitenoise') &&
+    ownerWnMenuSlice.includes('MY PROFILE') &&
+    ownerWnMenuSlice.includes("'my-profile'") &&
+    ownerWnMenuSlice.includes("'notifications'") &&
+    !ownerWnMenuSlice.includes("'ws-switch-main'") &&
     agentMainMenuSlice.indexOf('"MY PROFILE"') < agentMainMenuSlice.indexOf("'wn-workspace-enter'") &&
     clientMainMenuSlice.indexOf("label: 'My Profile'") < clientMainMenuSlice.indexOf("page: 'wn-workspace-enter'") &&
-    !ownerWnMenuSlice.includes('MY PROFILE') && !ownerWnMenuSlice.includes("'WN ") &&
     !agentWnMenuSlice.includes('MY PROFILE') && !agentWnMenuSlice.includes("'client-rate-set'") && !agentWnMenuSlice.includes("'WN ") &&
     !agentWnMenuSlice.includes("'live-chat'") && !agentWnMenuSlice.includes("'wn-credit-notes'") &&
     agentWnMenuSlice.includes('"RANGES"') && agentWnMenuSlice.includes('"CDR 2"') && agentWnMenuSlice.includes('"CLIENT USERS"') && agentWnMenuSlice.includes('"PAYMENTS"') &&
     !clientWnMenuSlice.includes('children:') && !clientWnMenuSlice.includes('My Profile') && !clientWnMenuSlice.includes("'WN ") &&
     !clientWnMenuSlice.includes("'live-chat'") && !clientWnMenuSlice.includes("'wn-credit-notes'") &&
     clientWnMenuSlice.includes("'wn-dashboard'") && clientWnMenuSlice.includes("'wn-ranges'") && clientWnMenuSlice.includes("'wn-numbers'") && clientWnMenuSlice.includes("'wn-cdr'") && clientWnMenuSlice.includes("'wn-payments'") &&
-    ownerWnMenuSlice.includes("'HUMAX Panel'") && agentWnMenuSlice.includes("'HUMAX Panel'") && clientWnMenuSlice.includes("'HUMAX Panel'") &&
-    ownerWnMenuSlice.indexOf("'ws-switch-main'") > ownerWnMenuSlice.indexOf("'wn-dashboard'") &&
+    agentWnMenuSlice.includes("'HUMAX Panel'") && clientWnMenuSlice.includes("'HUMAX Panel'") &&
     agentWnMenuSlice.indexOf("'ws-switch-main'") > agentWnMenuSlice.indexOf("'wn-dashboard'") &&
     clientWnMenuSlice.indexOf("'ws-switch-main'") > clientWnMenuSlice.indexOf("'wn-dashboard'")
   );
@@ -2279,7 +2284,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
   const uploadHubSlice = ownerEngineJs.slice(ownerEngineJs.indexOf('upload: ['), ownerEngineJs.indexOf('history: ['));
   const wnRouterSetSlice = sharedRouterJs.slice(sharedRouterJs.indexOf('const WN_PAGE_SET = new Set(['), sharedRouterJs.indexOf('const SHARED_WS_PAGE_SET'));
   assertCheck('Workspace 30g: Owner Main Panel excludes Smart Excel Import, WN sidebar hosts SMS STATS + Monthly Smart Excel Import + wn-analytics routes',
-    !ownerMenuSlice.includes("'smart-sheet-import'") &&
+    !ownerMainOnlySlice.includes("'smart-sheet-import'") &&
     !uploadHubSlice.includes("'smart-sheet-import'") &&
     ownerWnMenuSlice.includes('"SMS STATS"') &&
     ownerWnMenuSlice.includes("'wn-cdr'") &&
@@ -2305,7 +2310,7 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
     clientPagesJsSrc.includes("'wn-portal': pgClientWnPortal") &&
     ownerEngineJs.includes("'wn-portal': renderOwnerWnPortal")
   );
-  // Runtime VM test: Owner Panel sidebar immediately switches to Whitenoise and stays there across wn-* / shared pages
+  // Runtime VM test: Dual Owner Portals stay strictly locked per Owner account (HUMAX#SMS vs Humax#WHT)
   {
     const makeClassList = () => {
       const set = new Set();
@@ -2317,85 +2322,76 @@ assertCheck('shared-ui-kit.js table empty row integrates zyEmptyState',
         list: () => Array.from(set)
       };
     };
-    const sideEl = { id: 'zy-sidenav', innerHTML: '', classList: makeClassList(), querySelectorAll: () => [], querySelector: () => null };
-    const roleEl = { id: 'brand-role', textContent: 'Owner Panel' };
-    const bcEl = { id: 'breadcrumb', textContent: 'Dashboard' };
-    const sessMap = new Map();
-    const vmLocation = { pathname: '/ints/owner/SMSDashboard', search: '', protocol: 'http:', host: 'localhost:3000' };
-    const histCalls = [];
-    const vmSandbox = {
-      window: null,
-      console,
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-      setInterval: () => 0,
-      clearInterval: () => {},
-      scrollTo: () => {},
-      location: vmLocation,
-      history: {
-        state: null,
-        pushState: (st, _t, url) => { histCalls.push(url); vmLocation.pathname = url; vmSandbox.history.state = st; },
-        replaceState: (st, _t, url) => { histCalls.push(url); vmLocation.pathname = url; vmSandbox.history.state = st; }
-      },
-      sessionStorage: {
-        getItem: k => (sessMap.has(k) ? sessMap.get(k) : null),
-        setItem: (k, v) => sessMap.set(k, String(v)),
-        removeItem: k => sessMap.delete(k)
-      },
-      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-      document: {
-        readyState: 'complete',
-        title: '',
-        body: { dataset: {}, classList: makeClassList() },
-        getElementById: id => (id === 'zy-sidenav' ? sideEl : id === 'brand-role' ? roleEl : id === 'breadcrumb' ? bcEl : null),
-        querySelector: () => null,
-        querySelectorAll: () => [],
-        addEventListener: () => {}
-      },
-      Chart: function () {},
-      addEventListener: () => {},
-      loadPage: function (p) { vmSandbox._enginePages.push(p); },
-      _enginePages: [],
-      renderDashboard: async function () {},
-      apiFetch: null
+    const makeOwnerSandbox = (initialUser, initialPath) => {
+      const sideEl = { id: 'zy-sidenav', innerHTML: '', classList: makeClassList(), querySelectorAll: () => [], querySelector: () => null };
+      const roleEl = { id: 'brand-role', textContent: 'Owner Panel' };
+      const bcEl = { id: 'breadcrumb', textContent: 'Dashboard' };
+      const sessMap = new Map();
+      sessMap.set('admin_user', JSON.stringify(initialUser));
+      const vmLocation = { pathname: initialPath, search: '', protocol: 'http:', host: 'localhost:3000' };
+      const vmSandbox = {
+        window: null,
+        console,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+        scrollTo: () => {},
+        location: vmLocation,
+        history: {
+          state: null,
+          pushState: (st, _t, url) => { vmLocation.pathname = url; vmSandbox.history.state = st; },
+          replaceState: (st, _t, url) => { vmLocation.pathname = url; vmSandbox.history.state = st; }
+        },
+        sessionStorage: {
+          getItem: k => (sessMap.has(k) ? sessMap.get(k) : null),
+          setItem: (k, v) => sessMap.set(k, String(v)),
+          removeItem: k => sessMap.delete(k)
+        },
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        document: {
+          readyState: 'complete',
+          title: '',
+          body: { dataset: {}, classList: makeClassList() },
+          getElementById: id => (id === 'zy-sidenav' ? sideEl : id === 'brand-role' ? roleEl : id === 'breadcrumb' ? bcEl : null),
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener: () => {}
+        },
+        Chart: function () {},
+        addEventListener: () => {},
+        loadPage: function (p) { vmSandbox._enginePages.push(p); },
+        _enginePages: [],
+        renderDashboard: async function () {},
+        apiFetch: null,
+        __INITIAL_SESSION_USER__: initialUser
+      };
+      vmSandbox.window = vmSandbox;
+      vm.runInNewContext(speedAdminJs, vmSandbox);
+      vm.runInNewContext(sharedRouterJs, vmSandbox);
+      return { vmSandbox, sideEl, roleEl, vmLocation };
     };
-    vmSandbox.window = vmSandbox;
-    vm.runInNewContext(speedAdminJs, vmSandbox);
-    vm.runInNewContext(sharedRouterJs, vmSandbox);
 
-    const mainInitHtml = sideEl.innerHTML;
-    vmSandbox.loadPage('wn-workspace-enter');
-    const afterEnterHtml = sideEl.innerHTML;
-    const afterEnterWs = vmSandbox.document.body.dataset.zyWorkspace;
-    const afterEnterRole = roleEl.textContent;
-    const afterEnterPath = vmLocation.pathname;
+    const mainSb = makeOwnerSandbox({ id: 1, username: 'HUMAX#SMS', role: 'Owner', owner_scope: 'main' }, '/ints/owner/SMSDashboard');
+    const mainInitHtml = mainSb.sideEl.innerHTML;
+    mainSb.vmSandbox.loadPage('wn-dashboard');
+    const mainAfterWnAttempt = mainSb.vmLocation.pathname;
 
-    vmSandbox.loadPage('wn-panels');
-    const afterWnPanelsHtml = sideEl.innerHTML;
-    vmSandbox.loadPage('allocation-history');
-    const afterSharedAllocHtml = sideEl.innerHTML;
+    const wnSb = makeOwnerSandbox({ id: 2, username: 'Humax#WHT', role: 'Owner', owner_scope: 'whitenoise' }, '/ints/owner/WhitenoiseDashboard');
+    const wnInitHtml = wnSb.sideEl.innerHTML;
+    wnSb.vmSandbox.loadPage('cr-api-panels');
+    const wnAfterMainAttempt = wnSb.vmLocation.pathname;
 
-    vmSandbox.loadPage('ws-switch-main');
-    const afterBackMainHtml = sideEl.innerHTML;
-    const afterBackMainWs = vmSandbox.document.body.dataset.zyWorkspace;
-
-    assertCheck('Workspace 30i: Owner loadPage(wn-workspace-enter) immediately switches sidebar to ZY_ADMIN_WN_MENU and preserves it across WN & shared routes until HUMAX Panel return',
+    assertCheck('Workspace 30i: HUMAX#SMS locks to Main menu & redirects wn-* attempts; Humax#WHT locks to WN menu + My Profile & redirects Main attempts',
       mainInitHtml.includes('cr-api-panels') &&
-      afterEnterWs === 'whitenoise' &&
-      afterEnterRole === 'Owner · Whitenoise' &&
-      afterEnterPath === '/ints/owner/WhitenoiseDashboard' &&
-      afterEnterHtml.includes('wn-panels') &&
-      afterEnterHtml.includes('wn-smart-import') &&
-      afterEnterHtml.includes('ws-switch-main') &&
-      !afterEnterHtml.includes('cr-api-panels') &&
-      !afterEnterHtml.includes('lamix-panels') &&
-      afterWnPanelsHtml.includes('wn-panels') &&
-      !afterWnPanelsHtml.includes('cr-api-panels') &&
-      afterSharedAllocHtml.includes('wn-panels') &&
-      !afterSharedAllocHtml.includes('cr-api-panels') &&
-      afterBackMainWs === 'main' &&
-      afterBackMainHtml.includes('cr-api-panels') &&
-      !afterBackMainHtml.includes('wn-panels')
+      !mainInitHtml.includes('wn-panels') &&
+      !mainInitHtml.includes('wn-workspace-enter') &&
+      mainAfterWnAttempt === '/ints/owner/SMSDashboard' &&
+      wnInitHtml.includes('wn-panels') &&
+      wnInitHtml.includes('my-profile') &&
+      !wnInitHtml.includes('cr-api-panels') &&
+      !wnInitHtml.includes('ws-switch-main') &&
+      wnAfterMainAttempt === '/ints/owner/WhitenoiseDashboard'
     );
   }
 })();

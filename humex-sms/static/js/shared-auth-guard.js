@@ -88,8 +88,21 @@
     }
   }
 
-  function getRoleRedirect(role) {
+  function getOwnerScope(userObj) {
+    try {
+      const candidate = userObj || getServerHydratedUser() || getActiveUser() || {};
+      const sc = String(candidate.owner_scope || '').trim().toLowerCase();
+      if (sc === 'whitenoise' || sc === 'main') return sc;
+      if (String(candidate.username || '').trim().toLowerCase() === 'humax#wht') return 'whitenoise';
+    } catch (_) {}
+    return 'main';
+  }
+
+  function getRoleRedirect(role, userObj) {
     const nr = normalizeRole(role);
+    if (nr === 'owner' && getOwnerScope(userObj) === 'whitenoise') {
+      return '/ints/owner/WhitenoiseDashboard';
+    }
     return ROLE_ROUTES[nr] || '/owner';
   }
 
@@ -376,6 +389,7 @@
     normalizeRole: normalizeRole,
     getActiveRole: getActiveRole,
     getActiveUser: getActiveUser,
+    getOwnerScope: getOwnerScope,
     isLoggedIn: isLoggedIn,
     getRoleRedirect: getRoleRedirect,
     getSessionTimeoutMs: getSessionTimeoutMs,

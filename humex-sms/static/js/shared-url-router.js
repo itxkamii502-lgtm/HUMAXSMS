@@ -289,13 +289,41 @@
     'live-chat', 'allocation-history', 'number-transfers-log'
   ]);
 
+  const WN_OWNER_ALLOWED_PAGES = new Set([
+    ...WN_PAGE_SET,
+    'cdr2', 'whitenoise-panels', 'smart-sheet-import',
+    'my-profile', 'profile', 'profile-security', '2fa',
+    'notifications', 'allocation-history', 'number-transfers-log'
+  ]);
+
+  function getOwnerPortalScope() {
+    if (role !== 'owner' && role !== 'admin') return '';
+    try {
+      if (window.HumexAuth && typeof window.HumexAuth.getOwnerScope === 'function') {
+        return window.HumexAuth.getOwnerScope();
+      }
+    } catch (_) {}
+    try {
+      const initU = window.__INITIAL_SESSION_USER__;
+      if (initU && initU.owner_scope) return String(initU.owner_scope).toLowerCase();
+      if (initU && String(initU.username || '').trim().toLowerCase() === 'humax#wht') return 'whitenoise';
+    } catch (_) {}
+    if (window._zyOwnerScope) return String(window._zyOwnerScope).toLowerCase();
+    return 'main';
+  }
+
   function canAccessWhitenoiseWs() {
-    if (role === 'owner' || role === 'admin') return true;
+    if (role === 'owner' || role === 'admin') {
+      return getOwnerPortalScope() === 'whitenoise';
+    }
     if (!window._zyAuthMeLoaded) return true;
     return Boolean(window.ZY_WHITENOISE_ACCESS);
   }
 
   function readWorkspaceMode() {
+    if (role === 'owner' || role === 'admin') {
+      return getOwnerPortalScope() === 'whitenoise' ? 'whitenoise' : 'main';
+    }
     try {
       const saved = String(sessionStorage.getItem(WS_KEY) || '').toLowerCase();
       if (saved === 'whitenoise' && canAccessWhitenoiseWs()) return 'whitenoise';
@@ -306,7 +334,9 @@
   function syncWorkspaceBodyAttr(mode) {
     try {
       let m;
-      if (mode === 'whitenoise' || mode === 'main') {
+      if (role === 'owner' || role === 'admin') {
+        m = getOwnerPortalScope() === 'whitenoise' ? 'whitenoise' : 'main';
+      } else if (mode === 'whitenoise' || mode === 'main') {
         m = mode;
       } else if (typeof mode === 'string' && mode.trim()) {
         const raw = mode.trim().toLowerCase();
@@ -335,10 +365,15 @@
     isSharedPage: (p) => SHARED_WS_PAGE_SET.has(String(p || '').toLowerCase().trim()),
     sync: syncWorkspaceBodyAttr,
     set: function (mode, targetPage) {
-      const next = (String(mode || '').toLowerCase() === 'whitenoise' && canAccessWhitenoiseWs()) ? 'whitenoise' : 'main';
+      let next = (String(mode || '').toLowerCase() === 'whitenoise' && canAccessWhitenoiseWs()) ? 'whitenoise' : 'main';
+      if (role === 'owner' || role === 'admin') {
+        next = getOwnerPortalScope() === 'whitenoise' ? 'whitenoise' : 'main';
+      }
       try { sessionStorage.setItem(WS_KEY, next); } catch (_) {}
       syncWorkspaceBodyAttr(next);
-      const dest = targetPage || (next === 'whitenoise' ? 'wn-dashboard' : 'dashboard');
+      const dest = (role === 'owner' || role === 'admin')
+        ? (next === 'whitenoise' ? (WN_OWNER_ALLOWED_PAGES.has(String(targetPage || '').toLowerCase()) ? targetPage : 'wn-dashboard') : (WN_PAGE_SET.has(String(targetPage || '').toLowerCase()) ? 'dashboard' : (targetPage || 'dashboard')))
+        : (targetPage || (next === 'whitenoise' ? 'wn-dashboard' : 'dashboard'));
       if (typeof window.zyCloseSidebar === 'function') window.zyCloseSidebar();
       if (typeof window.loadPage === 'function') window.loadPage(dest);
       return next;
@@ -348,6 +383,23 @@
 
   function syncWorkspaceForPage(page) {
     const p = String(page || 'dashboard').toLowerCase().trim();
+    if (role === 'owner' || role === 'admin') {
+      const oScope = getOwnerPortalScope();
+      if (oScope === 'whitenoise') {
+        try { sessionStorage.setItem(WS_KEY, 'whitenoise'); } catch (_) {}
+        syncWorkspaceBodyAttr('whitenoise');
+        if (p === 'dashboard' || p === 'overview' || p === 'wn-portal' || !WN_OWNER_ALLOWED_PAGES.has(p)) {
+          return 'wn-dashboard';
+        }
+        return p;
+      }
+      try { sessionStorage.setItem(WS_KEY, 'main'); } catch (_) {}
+      syncWorkspaceBodyAttr('main');
+      if (WN_PAGE_SET.has(p) || p === 'cdr2' || p === 'whitenoise-panels' || p === 'smart-sheet-import' || p === 'wn-workspace-enter') {
+        return 'dashboard';
+      }
+      return p;
+    }
     if (WN_PAGE_SET.has(p)) {
       if (!canAccessWhitenoiseWs()) {
         try { sessionStorage.setItem(WS_KEY, 'main'); } catch (_) {}
@@ -453,8 +505,13 @@
     } catch (e) {}
   }
   window.zySyncBodyPageClass = syncBodyPageClass;
-  const _initPage = pageFromUrl() || 'dashboard';
-  if (WN_PAGE_SET.has(_initPage) && canAccessWhitenoiseWs()) {
+  const _ownerHome = (role === 'owner' && getOwnerPortalScope() === 'whitenoise') ? 'wn-dashboard' : 'dashboard';
+  const _initPage = pageFromUrl() || _ownerHome;
+  if (role === 'owner') {
+    const _oWs = getOwnerPortalScope() === 'whitenoise' ? 'whitenoise' : 'main';
+    try { sessionStorage.setItem(WS_KEY, _oWs); } catch (_) {}
+    syncWorkspaceBodyAttr(_oWs);
+  } else if (WN_PAGE_SET.has(_initPage) && canAccessWhitenoiseWs()) {
     try { sessionStorage.setItem(WS_KEY, 'whitenoise'); } catch (_) {}
     syncWorkspaceBodyAttr('whitenoise');
   }
@@ -463,7 +520,7 @@
   let isNavigatingHistory = false;
   let first = true;
   let historyInitialized = false;
-  let activeRouterPage = pageFromUrl() || 'dashboard';
+  let activeRouterPage = pageFromUrl() || _ownerHome;
   const prev = window.loadPage;
 
   function currentUrlKey() {
@@ -499,17 +556,25 @@
     window.loadPage = function (page) {
       if (page === 'wn-workspace-enter') {
         first = false;
-        window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+        if (role === 'owner') {
+          window.loadPage(getOwnerPortalScope() === 'whitenoise' ? 'wn-dashboard' : 'dashboard');
+        } else {
+          window.ZyWorkspace.set('whitenoise', 'wn-dashboard');
+        }
         return;
       }
       if (page === 'ws-switch-main') {
         first = false;
-        window.ZyWorkspace.set('main', 'dashboard');
+        if (role === 'owner') {
+          window.loadPage(getOwnerPortalScope() === 'whitenoise' ? 'wn-dashboard' : 'dashboard');
+        } else {
+          window.ZyWorkspace.set('main', 'dashboard');
+        }
         return;
       }
       if (page === 'smart-sheet-import' && role === 'owner') {
         first = false;
-        window.ZyWorkspace.set('whitenoise', 'wn-smart-import');
+        window.loadPage(getOwnerPortalScope() === 'whitenoise' ? 'wn-smart-import' : 'dashboard');
         return;
       }
       if (page === 'apps-method') {
@@ -569,9 +634,10 @@
           const curKey = currentUrlKey();
           if (isInitialCall || !historyInitialized) {
             historyInitialized = true;
-            // If user landed directly on a deep subpage (not dashboard), seed Dashboard behind it so Back returns to Dashboard instead of Chrome New Tab
-            if (page && page !== 'dashboard' && (!history.state || !history.state.zySpa)) {
-              history.replaceState({ page: 'dashboard', role, zySpa: true }, '', urlFor('dashboard'));
+            const homeSlug = (role === 'owner' && getOwnerPortalScope() === 'whitenoise') ? 'wn-dashboard' : 'dashboard';
+            // If user landed directly on a deep subpage (not dashboard), seed Home behind it so Back returns cleanly instead of Chrome New Tab
+            if (page && page !== homeSlug && page !== 'dashboard' && (!history.state || !history.state.zySpa)) {
+              history.replaceState({ page: homeSlug, role, zySpa: true }, '', urlFor(homeSlug));
               history.pushState({ page, role, zySpa: true }, '', targetUrl);
             } else {
               history.replaceState({ page, role, zySpa: true }, '', targetUrl);
@@ -661,9 +727,11 @@
         window.loadPage(page);
       } else if (!page && typeof history.replaceState === 'function') {
         try {
-          const curPage = sessionStorage.getItem(
+          const defaultHome = (role === 'owner' && getOwnerPortalScope() === 'whitenoise') ? 'wn-dashboard' : 'dashboard';
+          let curPage = sessionStorage.getItem(
             role === 'owner' ? 'admin_current_page' : `${role}_current_page`
-          ) || 'dashboard';
+          ) || defaultHome;
+          curPage = syncWorkspaceForPage(curPage);
           activeRouterPage = curPage;
           historyInitialized = true;
           syncBodyPageClass(curPage);

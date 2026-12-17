@@ -224,21 +224,23 @@ function ymdOffset(daysOffset) {
   const srv = await startServer(dir, port);
   try {
     const owner = await srv.login('HUMAX#SMS', 'ownerpass1');
+    const wnOwner = await srv.login('Humax#WHT', 'ownerpass1');
     const wnAgent = await srv.login('wn_agent', 'agentpass1');
     const apiAgent = await srv.login('api_agent', 'agentpass2');
     const wnClient = await srv.login('wn_client', 'clientpass1');
     const apiClient = await srv.login('api_client', 'clientpass2');
-    check('All 5 accounts login cleanly', owner.ok && wnAgent.ok && apiAgent.ok && wnClient.ok && apiClient.ok);
+    check('All 6 accounts (HUMAX#SMS, Humax#WHT, Agents & Clients) login cleanly', owner.ok && wnOwner.ok && wnAgent.ok && apiAgent.ok && wnClient.ok && apiClient.ok);
 
     // 1. /api/whitenoise/dashboard-summary permissions & NO today_sms
+    const noAccessOwner = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: owner.cookie });
     const noAccessAg = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: apiAgent.cookie });
     const noAccessCl = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: apiClient.cookie });
-    check('RBAC: Agent & Client without whitenoise_access receive 403 on /api/whitenoise/dashboard-summary',
-      noAccessAg.status === 403 && noAccessCl.status === 403,
-      `ag=${noAccessAg.status} cl=${noAccessCl.status}`
+    check('RBAC: HUMAX#SMS (main owner) plus Agent & Client without whitenoise_access receive 403 on /api/whitenoise/dashboard-summary',
+      noAccessOwner.status === 403 && noAccessAg.status === 403 && noAccessCl.status === 403,
+      `ow=${noAccessOwner.status} ag=${noAccessAg.status} cl=${noAccessCl.status}`
     );
 
-    const owSum = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: owner.cookie });
+    const owSum = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: wnOwner.cookie });
     const agSum = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: wnAgent.cookie });
     const clSum = await srv.api('GET', '/api/whitenoise/dashboard-summary', { cookie: wnClient.cookie });
     check('Whitenoise Dashboard Summary returns strictly Yesterday/7d/30d/Yearly SMS and NEVER today_sms',
@@ -255,14 +257,17 @@ function ymdOffset(daysOffset) {
       JSON.stringify({ ow: owSum.data, ag: agSum.data, cl: clSum.data })
     );
 
-    // 2. Ranges isolation
+    // 2. Ranges isolation (HUMAX#SMS = main only, Humax#WHT = whitenoise only, cross-scope = 403)
     const mainRanges = await srv.api('GET', '/api/numbers/sms-ranges?workspace=main', { cookie: owner.cookie });
-    const wnRanges = await srv.api('GET', '/api/numbers/sms-ranges?workspace=whitenoise', { cookie: owner.cookie });
-    check('Owner Ranges workspace=main hides WN ranges, workspace=whitenoise returns ONLY WN ranges',
+    const mainDeniedWn = await srv.api('GET', '/api/numbers/sms-ranges?workspace=whitenoise', { cookie: owner.cookie });
+    const wnRanges = await srv.api('GET', '/api/numbers/sms-ranges?workspace=whitenoise', { cookie: wnOwner.cookie });
+    const wnDeniedMain = await srv.api('GET', '/api/numbers/sms-ranges?workspace=main', { cookie: wnOwner.cookie });
+    check('Owner Ranges strictly isolate HUMAX#SMS (Main only) vs Humax#WHT (Whitenoise only) and return 403 on cross-scope',
       mainRanges.status === 200 && wnRanges.status === 200 &&
+      mainDeniedWn.status === 403 && wnDeniedMain.status === 403 &&
       mainRanges.data.some(r => r.id === 10) && !mainRanges.data.some(r => r.id === 20) &&
       wnRanges.data.some(r => r.id === 20) && !wnRanges.data.some(r => r.id === 10),
-      `main=${JSON.stringify(mainRanges.data.map(r => r.id))} wn=${JSON.stringify(wnRanges.data.map(r => r.id))}`
+      `main=${JSON.stringify(mainRanges.data.map(r => r.id))} wn=${JSON.stringify(wnRanges.data.map(r => r.id))} deny=${mainDeniedWn.status}/${wnDeniedMain.status}`
     );
 
     // 3. Numbers pool isolation
@@ -366,37 +371,35 @@ function ymdOffset(daysOffset) {
       !hostEl.innerHTML.includes('Today SMS')
     );
 
-    // 8. Smart Excel Import strictly isolates owner_ranges & rejects cross-workspace commits
+    // 8. Smart Excel Import belongs exclusively to Humax#WHT (403 for HUMAX#SMS) & rejects cross-workspace commits
     const csvBuf = Buffer.from('Range,Number\nUK Test New,447711223344\nUSA WN Test,+15557778899\n', 'utf8');
     const previewMainForm = new FormData();
     previewMainForm.append('file', new Blob([csvBuf], { type: 'text/csv' }), 'numbers.csv');
-    const prevMainRes = await fetch(`${srv.base}/api/numbers/smart-sheet-preview?workspace=main`, {
+    const prevMainDeniedRes = await fetch(`${srv.base}/api/numbers/smart-sheet-preview?workspace=main`, {
       method: 'POST',
       headers: { Cookie: owner.cookie },
       body: previewMainForm
     });
-    const prevMain = await prevMainRes.json();
 
     const previewWnForm = new FormData();
     previewWnForm.append('file', new Blob([csvBuf], { type: 'text/csv' }), 'numbers.csv');
     const prevWnRes = await fetch(`${srv.base}/api/numbers/smart-sheet-preview?workspace=whitenoise`, {
       method: 'POST',
-      headers: { Cookie: owner.cookie },
+      headers: { Cookie: wnOwner.cookie },
       body: previewWnForm
     });
     const prevWn = await prevWnRes.json();
 
-    check('Smart Excel Import workspace=main returns ONLY Main Weekly ranges; workspace=whitenoise returns ONLY WN Monthly ranges',
-      prevMainRes.status === 200 && prevWnRes.status === 200 &&
-      (prevMain.owner_ranges || []).some(r => r.id === 10) &&
-      !(prevMain.owner_ranges || []).some(r => r.id === 20) &&
+    check('Smart Excel Import rejects HUMAX#SMS (403) and returns ONLY WN Monthly ranges for Humax#WHT',
+      prevMainDeniedRes.status === 403 &&
+      prevWnRes.status === 200 &&
       (prevWn.owner_ranges || []).some(r => r.id === 20) &&
       !(prevWn.owner_ranges || []).some(r => r.id === 10)
     );
 
     // Try committing Whitenoise preview into Main range #10 -> must block mismatch!
     const crossCommit = await srv.api('POST', '/api/numbers/smart-sheet-commit', {
-      cookie: owner.cookie,
+      cookie: wnOwner.cookie,
       body: {
         preview_token: prevWn.preview_token,
         workspace: 'whitenoise',
@@ -410,16 +413,20 @@ function ymdOffset(daysOffset) {
       String(crossCommit.data?.results?.[0]?.error || '').toLowerCase().includes('workspace mismatch')
     );
 
-    // 9. Zero Biweekly / 15/3 UI options anywhere in Owner, Agent, Client panels & wn-smart-import wired
+    // 9. Zero Biweekly / 15/3 UI options anywhere in Owner, Agent, Client panels & wn-smart-import wired without Owner cross-panel toggles
     const ownerEngineSrc = fs.readFileSync(path.resolve('humex-sms/static/js/owner-engine.js'), 'utf8');
     const agentPagesSrc = fs.readFileSync(path.resolve('humex-sms/static/js/agent-pages.js'), 'utf8');
     const clientPagesSrc = fs.readFileSync(path.resolve('humex-sms/static/js/client-pages.js'), 'utf8');
     const ownerShellSrc = fs.readFileSync(path.resolve('humex-sms/static/js/owner-shell.js'), 'utf8');
     const routerSrc = fs.readFileSync(path.resolve('humex-sms/static/js/shared-url-router.js'), 'utf8');
     const hasBiweeklyUi = /Biweekly\s*\(15\/3\)|value=["']Biweekly["']|15\/3/i.test(ownerEngineSrc + '\n' + agentPagesSrc + '\n' + clientPagesSrc);
-    check('Frontend UI contains ZERO Biweekly / 15/3 options and wires wn-smart-import across menu & router',
+    const ownerMainMenuSlice = ownerShellSrc.slice(ownerShellSrc.indexOf('const ZY_ADMIN_MENU = ['), ownerShellSrc.indexOf('const ZY_ADMIN_WN_MENU = ['));
+    const ownerWnMenuSlice = ownerShellSrc.slice(ownerShellSrc.indexOf('const ZY_ADMIN_WN_MENU = ['), ownerShellSrc.indexOf('window.zyGetOwnerScope'));
+    check('Frontend UI contains ZERO Biweekly / 15/3 options, wires wn-smart-import for Humax#WHT, and removes cross-portal Owner toggles',
       !hasBiweeklyUi &&
-      ownerShellSrc.includes("'wn-smart-import'") &&
+      ownerWnMenuSlice.includes("'wn-smart-import'") &&
+      !ownerMainMenuSlice.includes("'wn-workspace-enter'") &&
+      !ownerWnMenuSlice.includes("'ws-switch-main'") &&
       ownerEngineSrc.includes("'wn-smart-import'") &&
       routerSrc.includes("'wn-smart-import'")
     );
@@ -442,7 +449,7 @@ function ymdOffset(daysOffset) {
     );
 
     const newWnRange = await srv.api('POST', '/api/numbers/sms-ranges', {
-      cookie: owner.cookie,
+      cookie: wnOwner.cookie,
       body: {
         range_name: 'Germany Whitenoise New',
         country: 'Germany',
@@ -510,19 +517,22 @@ function ymdOffset(daysOffset) {
         : (payoutAttempt.status === 400 && String(payoutAttempt.data?.error || '').includes('5th to 8th')))
     );
 
-    // 12. Owner SMS Stats, Business Reports, Blocked Numbers & No-Rate Ranges workspace isolation
+    // 12. Owner SMS Stats, Business Reports, Blocked Numbers & No-Rate Ranges strict scope isolation (HUMAX#SMS vs Humax#WHT)
     const [statsMain, statsWn, repMain, repWn, blkMain, blkWn, noRateMain, noRateWn] = await Promise.all([
       srv.api('GET', '/api/sms/stats?workspace=main', { cookie: owner.cookie }),
-      srv.api('GET', '/api/sms/stats?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/sms/stats?workspace=whitenoise', { cookie: wnOwner.cookie }),
       srv.api('GET', '/api/reports/business?workspace=main', { cookie: owner.cookie }),
-      srv.api('GET', '/api/reports/business?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/reports/business?workspace=whitenoise', { cookie: wnOwner.cookie }),
       srv.api('GET', '/api/numbers/blocked?workspace=main', { cookie: owner.cookie }),
-      srv.api('GET', '/api/numbers/blocked?workspace=whitenoise', { cookie: owner.cookie }),
+      srv.api('GET', '/api/numbers/blocked?workspace=whitenoise', { cookie: wnOwner.cookie }),
       srv.api('GET', '/api/numbers/no-rate-ranges?workspace=main', { cookie: owner.cookie }),
-      srv.api('GET', '/api/numbers/no-rate-ranges?workspace=whitenoise', { cookie: owner.cookie })
+      srv.api('GET', '/api/numbers/no-rate-ranges?workspace=whitenoise', { cookie: wnOwner.cookie })
     ]);
-    check('Owner stats, business reports, blocked numbers & no-rate ranges stay strictly isolated per workspace',
+    const mainStatsDeny = await srv.api('GET', '/api/sms/stats?workspace=whitenoise', { cookie: owner.cookie });
+    const wnStatsDeny = await srv.api('GET', '/api/sms/stats?workspace=main', { cookie: wnOwner.cookie });
+    check('Owner stats, business reports, blocked numbers & no-rate ranges stay strictly isolated per Owner scope',
       statsMain.status === 200 && statsWn.status === 200 &&
+      mainStatsDeny.status === 403 && wnStatsDeny.status === 403 &&
       repMain.status === 200 && repWn.status === 200 &&
       blkMain.status === 200 && blkWn.status === 200 &&
       noRateMain.status === 200 && noRateWn.status === 200 &&

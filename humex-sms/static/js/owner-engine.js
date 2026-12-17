@@ -767,9 +767,10 @@ function buildCrApiTableHtml(connections) {
       if (dupCnt > 0) diagBadges.push(`<span class="fs-11 text-muted">Dup: ${dupCnt.toLocaleString()}</span>`);
       if (invCnt > 0) diagBadges.push(`<span class="fs-11 text-danger">Invalid: <b>${invCnt}</b></span>`);
       if (cn.last_saturated) diagBadges.push(`<span class="badge badge-warning" style="font-size:10px;padding:1px 6px;">Cap Hit — Use Sync Today</span>`);
+      const isMdr = Boolean(cn.is_mdr_api);
       return [
         cn.id,
-        `<div><strong>${escapeHtml(cn.panel_name || '—')}</strong><div class="fs-11 text-muted">TZ: ${escapeHtml(fmtCrTzOffset(tzOff))}</div></div>`,
+        `<div><strong>${escapeHtml(cn.panel_name || '—')}</strong><div class="fs-11 text-muted">TZ: ${escapeHtml(fmtCrTzOffset(tzOff))}${isMdr ? ' · <span class="badge badge-blue" style="font-size:10px;padding:1px 5px;">MDR · 200</span>' : ''}</div></div>`,
         `<span class="fs-12 text-muted">${escapeHtml((cn.panel_url || '').length > 40 ? cn.panel_url.slice(0, 40) + '…' : (cn.panel_url || ''))}</span>`,
         `<span class="monospace">${escapeHtml(cn.token_masked || '—')}</span>`,
         `<span class="badge badge-blue"><i class="fas fa-bolt"></i> ${Number(cn.interval) || 10}s</span>`,
@@ -781,9 +782,9 @@ function buildCrApiTableHtml(connections) {
         Number(cn.total_pulled) || 0,
         statusBadge(cn.active ? 'active' : 'paused'),
         `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
-          <button class="btn btn-outline btn-sm" onclick="pullCrApiConnNow(${cn.id}, false)" title="Pull latest 2,000 OTPs now"><i class="fas fa-rotate"></i> Pull</button>
-          <button class="btn btn-primary btn-sm" onclick="pullCrApiConnNow(${cn.id}, true)" title="Deep Sync Today (up to 5,000 OTPs + date range backfill)"><i class="fas fa-cloud-arrow-down"></i> Sync Today</button>
-          <button class="btn btn-outline btn-sm" onclick="openEditCrApiModal(${cn.id})" title="Edit interval & upstream timezone"><i class="fas fa-sliders"></i></button>
+          <button class="btn btn-outline btn-sm" onclick="pullCrApiConnNow(${cn.id}, false)" title="Pull latest ${isMdr ? '200' : '2,000'} OTPs now"><i class="fas fa-rotate"></i> Pull</button>
+          <button class="btn btn-primary btn-sm" onclick="pullCrApiConnNow(${cn.id}, true)" title="Deep Sync Today (${isMdr ? 'up to 200 OTPs + fromdate/todate' : 'up to 5,000 OTPs + date range backfill'})"><i class="fas fa-cloud-arrow-down"></i> Sync Today</button>
+          <button class="btn btn-outline btn-sm" onclick="openEditCrApiModal(${cn.id})" title="Edit interval, format &amp; upstream timezone"><i class="fas fa-sliders"></i></button>
           <button class="btn btn-${cn.active ? 'warning' : 'success'} btn-sm" onclick="toggleCrApiConn(${cn.id}, ${!cn.active})" title="${cn.active ? 'Stop / Pause connection' : 'Start / Resume connection'}"><i class="fas fa-${cn.active ? 'stop' : 'play'}"></i> ${cn.active ? 'Stop' : 'Resume'}</button>
           ${cn.active ? '' : `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;" onclick="deleteCrApiConn(${cn.id}, '${escapeHtml(String(cn.panel_name || 'CR API Connection')).replace(/'/g, "\\'")}')" title="Protected Remove (Owner Password Required)"><i class="fas fa-shield-halved"></i></button>`}
         </div>`
@@ -858,21 +859,36 @@ function crTzSelectOptionsHtml(selectedMin = 0) {
   return opts.map(([val, lbl]) => `<option value="${val}" ${val === sel ? 'selected' : ''}>${lbl}</option>`).join('');
 }
 
+function crApiStyleOptionsHtml(selected = 'auto') {
+  const cur = String(selected || 'auto').toLowerCase();
+  const opts = [
+    ['auto', 'Auto-Detect by URL (Recommended)'],
+    ['standard', 'Standard CR API (viewstats / dt1 / up to 2,000 records)'],
+    ['mdr', 'Reseller MDR API (mdr.php · fromdate/todate · max 200 records)']
+  ];
+  return opts.map(([val, lbl]) => `<option value="${val}" ${val === cur ? 'selected' : ''}>${lbl}</option>`).join('');
+}
+
 function openAddCrApiModal() {
   openModal('Add CR API Connection', `
     <form id="cr-api-form" onsubmit="submitAddCrApi(event)">
-      <p class="fs-12 text-muted" style="margin-bottom:14px;">Connect external panel's CR API — incoming OTPs are auto-pulled cleanly without losing same-second or high-volume bursts.</p>
+      <p class="fs-12 text-muted" style="margin-bottom:14px;">Connect external panel's CR API — supports both Standard CR APIs and Reseller MDR endpoints (<code>/crapi/reseller/mdr.php</code>).</p>
       <div class="form-group">
         <label class="form-label">Panel Name *</label>
-        <input id="cr-panel-name" placeholder="e.g. HUMAX SMS / Remote Panel" required>
+        <input id="cr-panel-name" placeholder="e.g. HUMAX SMS / MOAPI Purple" required>
       </div>
       <div class="form-group">
         <label class="form-label">Panel URL (CR API URL) *</label>
-        <input id="cr-panel-url" placeholder="https://humaxsms.com/api/viewstats" required>
+        <input id="cr-panel-url" placeholder="https://panel.com/api/viewstats or http://ip/crapi/reseller/mdr.php" required>
       </div>
       <div class="form-group">
         <label class="form-label">Token *</label>
         <input id="cr-token" placeholder="token key" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">API Format</label>
+        <select id="cr-api-style">${crApiStyleOptionsHtml('auto')}</select>
+        <div class="fs-11 text-muted" style="margin-top:4px;">Leave as Auto-Detect — URLs ending in <code>mdr.php</code> automatically use <code>fromdate</code>/<code>todate</code> and max 200 records.</div>
       </div>
       <div class="form-group">
         <label class="form-label">Auto-Pull Every (seconds, min 5s)</label>
@@ -901,6 +917,10 @@ function openEditCrApiModal(id) {
         <input id="cr-edit-name" value="${escapeHtml(cn.panel_name || '')}" required>
       </div>
       <div class="form-group">
+        <label class="form-label">API Format</label>
+        <select id="cr-edit-api-style">${crApiStyleOptionsHtml(cn.api_style || 'auto')}</select>
+      </div>
+      <div class="form-group">
         <label class="form-label">Auto-Pull Interval (seconds, min 5s)</label>
         <input id="cr-edit-interval" type="number" min="5" value="${Number(cn.interval) || 10}" required>
       </div>
@@ -920,12 +940,13 @@ function openEditCrApiModal(id) {
 async function submitEditCrApi(event, id) {
   event.preventDefault();
   const panel_name = document.getElementById('cr-edit-name')?.value.trim();
+  const api_style = document.getElementById('cr-edit-api-style')?.value || 'auto';
   const interval = Math.max(5, parseInt(document.getElementById('cr-edit-interval')?.value) || 10);
   const tz_offset_minutes = parseInt(document.getElementById('cr-edit-tz')?.value || '0', 10) || 0;
   try {
     await apiFetch(`/api/cr-api-connections/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ panel_name, interval, tz_offset_minutes })
+      body: JSON.stringify({ panel_name, api_style, interval, tz_offset_minutes })
     });
     closeModal();
     toast('✅ CR API settings saved', 'success');
@@ -940,12 +961,13 @@ async function submitAddCrApi(event) {
   const panel_name = document.getElementById('cr-panel-name')?.value.trim();
   const panel_url = document.getElementById('cr-panel-url')?.value.trim();
   const token = document.getElementById('cr-token')?.value.trim();
+  const api_style = document.getElementById('cr-api-style')?.value || 'auto';
   const interval = Math.max(5, parseInt(document.getElementById('cr-interval')?.value) || 10);
   const tz_offset_minutes = parseInt(document.getElementById('cr-tz-offset')?.value || '0', 10) || 0;
   if (!panel_name || !panel_url || !token) { toast('Fill in all required fields', 'error'); return; }
   try {
     await apiFetch('/api/cr-api-connections', {
-      method: 'POST', body: JSON.stringify({ panel_name, panel_url, token, interval, tz_offset_minutes })
+      method: 'POST', body: JSON.stringify({ panel_name, panel_url, token, api_style, interval, tz_offset_minutes })
     });
     closeModal();
     toast('✅ Connected! Auto-pulling every ' + interval + 's...', 'success');

@@ -5127,7 +5127,7 @@ function applyCrApiTimezoneOffset(rawDt, offsetMinutes) {
   return new Date(ms - off * 60000).toISOString();
 }
 
-function parseCrApiRow(row) {
+function parseCrApiRow(row, options = {}) {
   let num = '';
   let cli = '';
   let msg = '';
@@ -5189,22 +5189,68 @@ function parseCrApiRow(row) {
     payoutVal = extractCrApiRate(row);
   }
 
+  if (options && options.decodeHtml && msg && /&(?:lt|gt|quot|amp|apos|nbsp|#\d+|#x[\da-f]+);/i.test(msg)) {
+    msg = decodeHtmlEntities(msg).trim();
+  }
+
   return { num, cli, msg, dt, rowRange, rowCountry, rowProvider, rowCurrency, rowExtId, payoutVal };
 }
 
-function buildCrApiPollUrl(base, token, { recordsLimit = 2000, backfill = false, tzOffsetMinutes = 0 } = {}) {
+function isResellerMdrCrApi(connOrUrl) {
+  if (connOrUrl && typeof connOrUrl === 'object') {
+    const mode = String(connOrUrl.api_style || connOrUrl.cr_api_mode || '').trim().toLowerCase();
+    if (mode === 'mdr' || mode === 'reseller_mdr') return true;
+    if (mode === 'standard') return false;
+    connOrUrl = connOrUrl.panel_url || '';
+  }
+  const urlStr = String(connOrUrl || '').trim();
+  if (!urlStr) return false;
+  return /\/reseller\/mdr\.php(?:$|[?#])/i.test(urlStr)
+    || /\/mdr\.php(?:$|[?#])/i.test(urlStr)
+    || /[?&](fromdate|todate|searchnumber|searchcli)=/i.test(urlStr);
+}
+
+function fmtCrSqlDateTime(msUtc, tzOffsetMinutes = 0) {
+  const shifted = new Date(msUtc + Number(tzOffsetMinutes || 0) * 60000);
+  return shifted.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function buildCrApiPollUrl(base, token, { recordsLimit = 2000, backfill = false, tzOffsetMinutes = 0, mdrMode = false } = {}) {
   const hasTokenParam = /[?&]token=/i.test(base);
   const hasRecordsParam = /[?&]records=/i.test(base);
-  const hasDtRange = /[?&](dt1|fdate1|from)=/i.test(base);
   const params = [];
   if (!hasTokenParam) params.push(`token=${encodeURIComponent(token)}`);
-  if (!hasRecordsParam && recordsLimit > 0) params.push(`records=${recordsLimit}`);
-  if (backfill && !hasDtRange) {
-    // Compute today's date in the upstream panel's timezone (or UTC if 0)
-    const nowShifted = new Date(Date.now() + Number(tzOffsetMinutes || 0) * 60000);
-    const todayYmd = nowShifted.toISOString().slice(0, 10);
-    params.push(`dt1=${encodeURIComponent(`${todayYmd} 00:00:00`)}`);
-    params.push(`dt2=${encodeURIComponent(`${todayYmd} 23:59:59`)}`);
+
+  if (mdrMode) {
+    const cappedLimit = Math.min(200, Math.max(1, Number(recordsLimit) || 200));
+    const hasFromDate = /[?&]fromdate=/i.test(base);
+    const hasToDate = /[?&]todate=/i.test(base);
+    const hasSearchNum = /[?&]searchnumber=/i.test(base);
+    const hasSearchCli = /[?&]searchcli=/i.test(base);
+    const nowMs = Date.now();
+    if (!hasFromDate) {
+      const fromStr = backfill
+        ? `${fmtCrSqlDateTime(nowMs - 24 * 3600 * 1000, tzOffsetMinutes).slice(0, 10)} 00:00:00`
+        : fmtCrSqlDateTime(nowMs - 16 * 3600 * 1000, tzOffsetMinutes);
+      params.push(`fromdate=${encodeURIComponent(fromStr)}`);
+    }
+    if (!hasToDate) {
+      const tomorrowYmd = fmtCrSqlDateTime(nowMs + 24 * 3600 * 1000, tzOffsetMinutes).slice(0, 10);
+      params.push(`todate=${encodeURIComponent(`${tomorrowYmd} 23:59:59`)}`);
+    }
+    if (!hasSearchNum) params.push('searchnumber=');
+    if (!hasSearchCli) params.push('searchcli=');
+    if (!hasRecordsParam) params.push(`records=${cappedLimit}`);
+  } else {
+    const hasDtRange = /[?&](dt1|fdate1|from)=/i.test(base);
+    if (!hasRecordsParam && recordsLimit > 0) params.push(`records=${recordsLimit}`);
+    if (backfill && !hasDtRange) {
+      // Compute today's date in the upstream panel's timezone (or UTC if 0)
+      const nowShifted = new Date(Date.now() + Number(tzOffsetMinutes || 0) * 60000);
+      const todayYmd = nowShifted.toISOString().slice(0, 10);
+      params.push(`dt1=${encodeURIComponent(`${todayYmd} 00:00:00`)}`);
+      params.push(`dt2=${encodeURIComponent(`${todayYmd} 23:59:59`)}`);
+    }
   }
   if (!params.length) return base;
   const sep = base.includes('?') ? '&' : '?';
@@ -5239,13 +5285,14 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
   }
   crApiInFlight.add(connId);
   const isBackfill = Boolean(options && options.backfill);
+  const isMdrMode = isResellerMdrCrApi(conn);
   const tzOffsetMin = Number(conn.tz_offset_minutes || 0);
   let pulled = 0;
   let fetchedRows = 0;
   let dupSkipped = 0;
   let unregisteredSkipped = 0;
   let invalidSkipped = 0;
-  let usedLimit = isBackfill ? 5000 : 2000;
+  let usedLimit = isMdrMode ? 200 : (isBackfill ? 5000 : 2000);
   let saturated = false;
   let lastStatus = '';
   const pulledAt = new Date().toISOString();
@@ -5253,20 +5300,26 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
   try {
     const base = assertSafeExternalUrl(conn.panel_url, 'CR API Panel URL');
 
-    // Attempt higher fetch window (2000 normal, 5000 + dt1/dt2 on backfill) with automatic graceful fallback to 500
-    const candidatePlans = isBackfill
+    // Attempt higher fetch window (2000 normal, 5000 + dt1/dt2 on backfill) with automatic graceful fallback to 500.
+    // Reseller MDR endpoints (mdr.php) enforce a strict 200-record cap and fromdate/todate GET parameters.
+    const candidatePlans = isMdrMode
       ? [
-          { recordsLimit: 5000, backfill: true },
-          { recordsLimit: 5000, backfill: false },
-          { recordsLimit: 2000, backfill: false },
-          { recordsLimit: 500, backfill: false },
-          { recordsLimit: 200, backfill: false }
+          { recordsLimit: 200, backfill: isBackfill, mdrMode: true },
+          { recordsLimit: 100, backfill: isBackfill, mdrMode: true }
         ]
-      : [
-          { recordsLimit: 2000, backfill: false },
-          { recordsLimit: 500, backfill: false },
-          { recordsLimit: 200, backfill: false }
-        ];
+      : (isBackfill
+          ? [
+              { recordsLimit: 5000, backfill: true },
+              { recordsLimit: 5000, backfill: false },
+              { recordsLimit: 2000, backfill: false },
+              { recordsLimit: 500, backfill: false },
+              { recordsLimit: 200, backfill: false }
+            ]
+          : [
+              { recordsLimit: 2000, backfill: false },
+              { recordsLimit: 500, backfill: false },
+              { recordsLimit: 200, backfill: false }
+            ]);
 
     let json = null;
     let lastFetchErr = null;
@@ -5275,7 +5328,8 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
       const pollUrl = buildCrApiPollUrl(base, conn.token, {
         recordsLimit: plan.recordsLimit,
         backfill: plan.backfill,
-        tzOffsetMinutes: tzOffsetMin
+        tzOffsetMinutes: tzOffsetMin,
+        mdrMode: Boolean(plan.mdrMode)
       });
       try {
         const candidateJson = await fetchCrApiJson(pollUrl, plan.recordsLimit >= 5000 ? 35000 : 25000);
@@ -5289,8 +5343,9 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
           || candidateJson?.status === true
           || candidateJson?.status === 1
           || (!stStr && Array.isArray(rowsCand) && !candidateJson?.error);
-        const errTxt = (candidateJson && (candidateJson.msg || candidateJson.message || candidateJson.error)) || '';
-        const isEmptyNoRecords = !okSt && errTxt && /no records found|no data|empty/i.test(errTxt);
+        const rawErrDesc = (candidateJson && (candidateJson.msg || candidateJson.message || candidateJson.error || candidateJson.description)) || '';
+        const errTxt = rawErrDesc || (!okSt && /^error\b/i.test(stStr) ? String(candidateJson.status || '').trim() : '');
+        const isEmptyNoRecords = !okSt && /no records found|no records|no data|empty/i.test(`${errTxt} ${stStr}`);
         if (okSt || isEmptyNoRecords || pi === candidatePlans.length - 1) {
           json = candidateJson;
           usedLimit = plan.recordsLimit;
@@ -5318,8 +5373,9 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
       || (!statusStr && Array.isArray(rowsCandidate) && !json?.error);
 
     if (!isOkStatus) {
-      const errTxt = (json && (json.msg || json.message || json.error)) || '';
-      if (errTxt && /no records found|no data|empty/i.test(errTxt)) {
+      const rawErrDesc = (json && (json.msg || json.message || json.error || json.description)) || '';
+      const errTxt = rawErrDesc || (/^error\b/i.test(statusStr) ? String(json.status || '').trim() : '');
+      if (/no records found|no records|no data|empty/i.test(`${errTxt} ${statusStr}`)) {
         lastStatus = 'Active — Waiting for new SMS';
         crApiBackoff.delete(connId);
         const allConns = readDb('cr_api_connections') || [];
@@ -5356,7 +5412,7 @@ async function pollSingleCrApiConnection(connId, force = false, options = {}) {
     const batchContentOccMap = new Map();
 
     for (const row of rowsToProcess) {
-      const parsed = parseCrApiRow(row);
+      const parsed = parseCrApiRow(row, { decodeHtml: isMdrMode });
       const { num, cli, msg, dt, rowRange, rowCountry, rowProvider, rowCurrency, rowExtId, payoutVal } = parsed;
 
       if (!num || !msg) {
@@ -6433,15 +6489,18 @@ function formatWhitenoisePhone(raw) {
 
 function decodeHtmlEntities(str) {
   if (!str) return '';
-  return String(str)
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+  return String(str).replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (full, ent) => {
+    const low = ent.toLowerCase();
+    if (low === 'amp') return '&';
+    if (low === 'lt') return '<';
+    if (low === 'gt') return '>';
+    if (low === 'quot') return '"';
+    if (low === 'apos' || low === '#39') return "'";
+    if (low === 'nbsp') return ' ';
+    if (low.startsWith('#x')) return String.fromCharCode(parseInt(low.slice(2), 16));
+    if (low.startsWith('#')) return String.fromCharCode(parseInt(low.slice(1), 10));
+    return full;
+  });
 }
 
 function parseWhitenoiseWebSmsHtml(html) {
@@ -28983,6 +29042,8 @@ function sanitizeCrApiConn(c) {
   const { token, ...rest } = c;
   return {
     ...rest,
+    api_style: c.api_style || 'auto',
+    is_mdr_api: isResellerMdrCrApi(c),
     has_token: Boolean(token),
     token_masked: (token && token.length > 8) ? `${token.slice(0, 4)}…${token.slice(-4)}` : (token ? '••••••••' : '—')
   };
@@ -29037,12 +29098,16 @@ app.post('/api/cr-api-connections', (req, res) => {
 
   const rawTzOff = req.body.tz_offset_minutes !== undefined ? Number(req.body.tz_offset_minutes) : 0;
   const tzOffsetMin = Number.isFinite(rawTzOff) ? Math.max(-720, Math.min(840, Math.round(rawTzOff))) : 0;
+  const rawApiStyle = String(req.body.api_style || 'auto').trim().toLowerCase();
+  const apiStyle = ['auto', 'standard', 'mdr'].includes(rawApiStyle) ? rawApiStyle : 'auto';
+  const isMdr = isResellerMdrCrApi({ panel_url: cleanUrl, api_style: apiStyle });
 
   const item = {
     id: nextId(data, 'cr_api_connections'),
     panel_name: cleanName,
     panel_url: cleanUrl,
     token: cleanToken,
+    api_style: apiStyle,
     interval: req.body.interval ? Math.max(5, parseInt(req.body.interval)) : 10,
     tz_offset_minutes: tzOffsetMin,
     active: req.body.active !== undefined ? Boolean(req.body.active) : true,
@@ -29052,7 +29117,7 @@ app.post('/api/cr-api-connections', (req, res) => {
     last_pulled_new: 0,
     last_dup_skipped: 0,
     last_invalid_skipped: 0,
-    last_fetch_limit: 2000,
+    last_fetch_limit: isMdr ? 200 : 2000,
     last_saturated: false,
     total_pulled: 0,
     created: new Date().toISOString()
@@ -29110,6 +29175,10 @@ app.patch('/api/cr-api-connections/:id', (req, res) => {
   if (req.body.tz_offset_minutes !== undefined) {
     const rawTz = Number(req.body.tz_offset_minutes);
     if (Number.isFinite(rawTz)) updates.tz_offset_minutes = Math.max(-720, Math.min(840, Math.round(rawTz)));
+  }
+  if (req.body.api_style !== undefined) {
+    const rawStyle = String(req.body.api_style || 'auto').trim().toLowerCase();
+    if (['auto', 'standard', 'mdr'].includes(rawStyle)) updates.api_style = rawStyle;
   }
   if (req.body.active !== undefined) {
     updates.active = Boolean(req.body.active);

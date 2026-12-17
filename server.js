@@ -24720,25 +24720,24 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
     let vaultClientName = '';
     const wnEligible = [];
 
+    let blockedWnCount = 0;
+
     if (isClient) {
       const returnedByRange = new Map();
-      // Split Client selections into Whitenoise (requires Agent approval) vs Weekly/Regular (immediate with Vault routing)
+      // Whitenoise numbers cannot be returned by Clients; Weekly/Regular return immediately with Vault routing
       numbers = numbers.map(n => {
         if (!n) return n;
         if (!idSet.has(String(n.id)) && !idSet.has(String(n.number))) return n;
         if (Number(n.client_id) !== Number(sessionUser.id)) return n;
 
+        if (isWhitenoiseRecord(n, wnRangesMap, wnTags)) {
+          blockedWnCount++;
+          return n;
+        }
+
         const assignedDate = getNumberAssignedDateKey(n, true);
         if (assignedDate && assignedDate >= todayIso) {
           blockedTodayCount++;
-          return n;
-        }
-        if (isWhitenoiseRecord(n, wnRangesMap, wnTags)) {
-          if (n.return_pending) {
-            skippedPendingCount++;
-            return n;
-          }
-          wnEligible.push(n);
           return n;
         }
         count++;
@@ -24763,30 +24762,15 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
         return ret.updated;
       });
 
-      let wnSubmittedCount = 0;
-      let wnReqIds = [];
-      if (wnEligible.length > 0) {
-        const wnRes = createClientWhitenoiseReturnRequests({
-          clientUser: sessionUser,
-          numbers,
-          eligibleNums: wnEligible,
-          skippedTodayCount: blockedTodayCount,
-          skippedPendingCount
-        });
-        numbers = wnRes.updatedNumbers;
-        wnSubmittedCount = wnRes.count;
-        wnReqIds = wnRes.createdReqs.map(r => r.id);
-      }
-
-      if (count === 0 && wnSubmittedCount === 0) {
+      if (count === 0) {
+        if (blockedWnCount > 0) {
+          return res.status(403).json({
+            error: 'Whitenoise numbers cannot be returned from the Client portal.'
+          });
+        }
         if (blockedTodayCount > 0) {
           return res.status(400).json({
             error: `Numbers allocated today (${todayIso}) cannot be returned on the same day. You can return them starting tomorrow.`
-          });
-        }
-        if (skippedPendingCount > 0) {
-          return res.status(400).json({
-            error: `${skippedPendingCount} selected Monthly Route {W} number(s) already have a pending Return Request awaiting Agent approval.`
           });
         }
         return res.status(400).json({ error: 'No eligible numbers found to return.' });
@@ -24869,21 +24853,21 @@ app.post(['/api/numbers/:id/return', '/api/numbers/return', '/api/numbers/bulk-r
       }
       const parts = [];
       if (count > 0) parts.push(`Returned ${count} number(s).`);
-      if (wnSubmittedCount > 0) parts.push(`Submitted Return Request for ${wnSubmittedCount} Monthly Route {W} number(s) — awaiting your Agent's approval.`);
+      if (blockedWnCount > 0) parts.push(`${blockedWnCount} Whitenoise number(s) cannot be returned by Client.`);
       if (blockedTodayCount > 0) parts.push(`${blockedTodayCount} number(s) allocated today unlock tomorrow.`);
-      if (skippedPendingCount > 0) parts.push(`${skippedPendingCount} already pending approval.`);
 
       return res.json({
         success: true,
         returned: count,
-        return_request_submitted: wnSubmittedCount > 0,
-        pending_approval: wnSubmittedCount > 0,
-        return_request_count: wnSubmittedCount,
-        return_request_ids: wnReqIds,
+        return_request_submitted: false,
+        pending_approval: false,
+        return_request_count: 0,
+        return_request_ids: [],
         routed_to_vault: routedToVaultCount > 0,
         vault_client_username: vaultClientName,
         skipped_today: blockedTodayCount,
-        skipped_pending: skippedPendingCount,
+        skipped_whitenoise: blockedWnCount,
+        skipped_pending: 0,
         message: parts.join(' ')
       });
     }
@@ -24996,6 +24980,9 @@ app.get('/api/numbers/range-return-batches', requireAuth, (req, res) => {
     const wnRangesMap = buildRangesLookupMap();
     const wnTags = getWhitenoiseProviderTags();
     const isWnTarget = (matchedRng && isWhitenoiseRecord(matchedRng, wnRangesMap, wnTags)) || isWhitenoiseText(effRangeName);
+    if (isClient && isWnTarget) {
+      return res.status(403).json({ error: 'Whitenoise numbers cannot be returned from the Client portal.' });
+    }
 
     const numbers = readDb('numbers') || [];
     const heldInRange = numbers.filter(n => {
@@ -25130,6 +25117,13 @@ app.post('/api/numbers/return-by-date', requireAuth, (req, res) => {
     const wnTags = getWhitenoiseProviderTags();
     const isWnTarget = (matchedRng && isWhitenoiseRecord(matchedRng, wnRangesMap, wnTags)) || isWhitenoiseText(effRangeName);
 
+    // Client Whitenoise Return is disabled (Clients can add Whitenoise numbers only, never return them)
+    if (isClient && isWnTarget) {
+      return res.status(403).json({
+        error: 'Whitenoise numbers cannot be returned from the Client portal.'
+      });
+    }
+
     const todayIso = getTodayUtcDateKey();
     if (dateSet.size > 0) {
       for (const d of dateSet) {
@@ -25144,56 +25138,6 @@ app.post('/api/numbers/return-by-date', requireAuth, (req, res) => {
     let numbers = readDb('numbers') || [];
     const nowIso = new Date().toISOString();
     const vaultCache = new Map();
-
-    // Client Whitenoise Return -> Submit Return Request to Agent for Approval
-    if (isClient && isWnTarget) {
-      const wnEligible = [];
-      let skippedTodayCount = 0;
-      let skippedPendingCount = 0;
-      for (const n of numbers) {
-        if (!n) continue;
-        if (Number(n.client_id) !== Number(sessionUser.id)) continue;
-        if (!matchesRangeRef(n, effRangeId, effRangeName)) continue;
-        const dateStr = getNumberAssignedDateKey(n, true) || 'Unknown';
-        let matchesDate = false;
-        if (dateSet.size > 0) matchesDate = dateSet.has(dateStr);
-        else if (dateStr !== 'Unknown') matchesDate = (!cleanFrom || dateStr >= cleanFrom) && (!cleanTo || dateStr <= cleanTo);
-        if (!matchesDate) continue;
-        if (dateStr !== 'Unknown' && dateStr >= todayIso) { skippedTodayCount++; continue; }
-        if (n.return_pending) { skippedPendingCount++; continue; }
-        wnEligible.push(n);
-      }
-      if (!wnEligible.length) {
-        if (skippedTodayCount > 0) {
-          return res.status(400).json({ error: `Numbers allocated today (${todayIso}) cannot be returned on the same day. You can return them starting tomorrow.` });
-        }
-        if (skippedPendingCount > 0) {
-          return res.status(400).json({ error: `Selected numbers already have a pending Return Request awaiting Agent approval.` });
-        }
-        return res.status(400).json({ error: `No eligible Monthly Route {W} numbers matched the selected date(s) in "${effRangeName}".` });
-      }
-      const wnRes = createClientWhitenoiseReturnRequests({
-        clientUser: sessionUser,
-        numbers,
-        eligibleNums: wnEligible,
-        skippedTodayCount,
-        skippedPendingCount
-      });
-      writeDb('numbers', wnRes.updatedNumbers);
-      logAudit(sessionUser.username, 'Whitenoise Return Request', `Requested return of ${wnRes.count} Monthly Route {W} number(s) in "${effRangeName}"`, 'Numbers');
-      return res.json({
-        success: true,
-        return_request_submitted: true,
-        pending_approval: true,
-        returned: 0,
-        returned_count: 0,
-        request_count: wnRes.count,
-        request_ids: wnRes.createdReqs.map(r => r.id),
-        range_id: effRangeId,
-        range_name: effRangeName,
-        message: `Return request submitted for ${wnRes.count} Monthly Route {W} number(s) in "${effRangeName}". Numbers will remain on your panel until your Agent approves.`
-      });
-    }
 
     const returnedIds = [];
     const returnedDates = new Set();

@@ -150,14 +150,15 @@ async function pgSmsRanges(opts) {
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-req" onclick="zyOpenClientRateCardRequestModal(${i})" title="Request Numbers (up to ${maxReqNow} now)">Request</button>`;
       }
 
-      const returnTip = isWn
-        ? 'Submit Monthly Route {W} return request to your Agent'
-        : (adminAssignedCount > 0
-          ? `Return numbers from ${rName} by date (${heldCount} self-allocated, ${adminAssignedCount} admin-added)`
-          : `Return numbers from ${rName} by date (${totalHeldCount} held)`);
-      const returnBtnHtml = totalHeldCount > 0
-        ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return</button>`
-        : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`;
+      const hideWnReturnBtn = isWnWs || isWn;
+      const returnTip = adminAssignedCount > 0
+        ? `Return numbers from ${rName} by date (${heldCount} self-allocated, ${adminAssignedCount} admin-added)`
+        : `Return numbers from ${rName} by date (${totalHeldCount} held)`;
+      const returnBtnHtml = hideWnReturnBtn
+        ? ''
+        : (totalHeldCount > 0
+            ? `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid" onclick="zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)" title="${zyEsc(returnTip)}"><i class="fas fa-rotate-left"></i> Return</button>`
+            : `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-return-solid is-disabled" disabled title="No numbers held in this range to return"><i class="fas fa-rotate-left"></i> Return</button>`);
 
       // Plain bold black rate cell (no box, no "Weekly (7/3)", no "/ SMS")
       const rateLines = [];
@@ -454,7 +455,7 @@ function zyViewClientRange(i) {
       </div>
     </div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>
-     ${totalHeldCount > 0 ? `<button class="zy-btn-grey" style="color:#dc2626;border-color:#fecaca;" onclick="closeModal();zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>` : ''}
+     ${(!ptInfo.isWn && window._zyClRangesWorkspace !== 'whitenoise' && totalHeldCount > 0) ? `<button class="zy-btn-grey" style="color:#dc2626;border-color:#fecaca;" onclick="closeModal();zyOpenRangeReturnModal(${rId || 'null'}, '${zyEsc(rName)}', window._zyClRangesReloadFn || pgSmsRanges)"><i class="fas fa-rotate-left"></i> Return (${totalHeldCount})</button>` : ''}
      ${isAdminReturnOnly
        ? ''
        : (rowSelfAlloc
@@ -744,10 +745,12 @@ window.zyClientReturnSelected = async function() {
   const idSet = new Set(ids.map(String));
   const rawNums = window._zyClientRawNums || [];
   const hasWn = rawNums.some(n => idSet.has(String(n.id)) && zyClientIsWhitenoiseObj(n));
-  const confirmMsg = hasWn
-    ? `Submit return for ${ids.length} selected number(s)?\n\nMonthly Route {W} numbers require your Agent's approval and stay active until accepted. Weekly numbers return immediately.`
-    : `Return ${ids.length} selected number(s)?`;
-  if (!(await zyConfirm(confirmMsg, { title: hasWn ? 'Submit Return Request' : 'Return Numbers', confirmLabel: hasWn ? 'Submit Return' : 'Return' }))) return;
+  if (window._zyClNumbersWorkspace === 'whitenoise' || hasWn) {
+    toast('Whitenoise numbers cannot be returned from the Client portal.', 'error');
+    return;
+  }
+  const confirmMsg = `Return ${ids.length} selected number(s)?`;
+  if (!(await zyConfirm(confirmMsg, { title: 'Return Numbers', confirmLabel: 'Return' }))) return;
 
   try {
     const res = await apiFetch('/api/numbers/bulk-return', {

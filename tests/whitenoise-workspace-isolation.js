@@ -575,6 +575,33 @@ function ymdOffset(daysOffset) {
       noAccessReadPortal.status === 403
     );
 
+    // 14. Client Whitenoise Return Disabled (UI hides Return next to WN ranges; Backend rejects 403 while keeping Main API Client return & Agent return active)
+    const [clRetBulkWn, clRetBatchesWn, clRetByDateWn, clRetBatchesMain, agRetBatchesWn] = await Promise.all([
+      srv.api('POST', '/api/numbers/bulk-return', { cookie: wnClient.cookie, body: { number_ids: [201] } }),
+      srv.api('GET', '/api/numbers/range-return-batches?range_id=20', { cookie: wnClient.cookie }),
+      srv.api('POST', '/api/numbers/return-by-date', { cookie: wnClient.cookie, body: { range_id: 20, dates: [todayYmd] } }),
+      srv.api('GET', '/api/numbers/range-return-batches?range_id=10', { cookie: wnClient.cookie }),
+      srv.api('GET', '/api/numbers/range-return-batches?range_id=20', { cookie: wnAgent.cookie })
+    ]);
+    check('Client Whitenoise return is hidden in client-pages.js and blocked (403) on backend, while Main Weekly Client return & Agent WN return stay active',
+      clRetBulkWn.status === 403 &&
+      clRetBatchesWn.status === 403 &&
+      clRetByDateWn.status === 403 &&
+      clRetBatchesMain.status === 200 &&
+      agRetBatchesWn.status === 200 &&
+      clientPagesSrc.includes('const hideWnReturnBtn = isWnWs || isWn;') &&
+      clientPagesSrc.includes("window._zyClRangesWorkspace !== 'whitenoise'"),
+      JSON.stringify({
+        bulkWn: clRetBulkWn.status,
+        batchWn: clRetBatchesWn.status,
+        dateWn: clRetByDateWn.status,
+        batchMain: clRetBatchesMain.status,
+        agBatchWn: agRetBatchesWn.status,
+        ui1: clientPagesSrc.includes('const hideWnReturnBtn = isWnWs || isWn;'),
+        ui2: clientPagesSrc.includes("window._zyClRangesWorkspace !== 'whitenoise'")
+      })
+    );
+
     const ok = summary('Whitenoise Workspace Isolation');
     await srv.stop();
     fs.rmSync(dir, { recursive: true, force: true });

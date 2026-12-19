@@ -13572,13 +13572,19 @@ async function zySubmitSmartQuickCreateRange(event, groupKey) {
 }
 
 // ══════════════════════════════════════════════════════════════════
-//  OWNER APPS LINKS DIRECTORY (Global for All Agents · 25/Page Server Pagination)
+//  OWNER APPS LINKS DIRECTORY (Global · 25–1500/Page · Apps/Websites · Checked · Adult Filter)
 // ══════════════════════════════════════════════════════════════════
 let _ownerAppLinksTab = 'all';
 let _ownerAppLinksList = [];
 let _ownerAppLinksQuery = '';
 let _ownerAppLinksPage = 1;
-let _ownerAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, latest_count: 0, all_count: 0, visible_count: 0, hidden_count: 0 };
+let _ownerAppLinksLimit = (() => {
+  try {
+    const v = parseInt(localStorage.getItem('owner_applinks_limit') || '25', 10);
+    return [25, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 25;
+  } catch (_) { return 25; }
+})();
+let _ownerAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, latest_count: 0, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, blocked_adult_count: 0, visible_count: 0, hidden_count: 0 };
 let _ownerAppLinksSearchTimer = null;
 
 async function renderOwnerAppLinks(tabOverride, pageOverride) {
@@ -13600,44 +13606,67 @@ async function renderOwnerAppLinks(tabOverride, pageOverride) {
       <div class="page-header">
         <div>
           <div class="page-title"><i class="fas fa-link" style="color:#0284c7;margin-right:8px;"></i>Apps Links Directory</div>
-          <div class="page-subtitle">All visible links added here are automatically available to every Agent (25 per page). Each Agent chooses which apps to allow for their Clients.</div>
+          <div class="page-subtitle">Apps and Websites are separated automatically. Mark items Checked to highlight them red and move them into your Checked tab. Adult/NSFW links are auto-detected, blocked from Clients, and reported here.</div>
         </div>
         <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" id="owner-al-scan-btn" onclick="zyOwnerRunAppLinksSafetyScan()">
+            <i class="fas fa-shield-halved" style="color:#dc2626;"></i> Safety Scan
+          </button>
           <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('owner-applinks-excel').click()">
             <i class="fas fa-file-excel" style="color:#059669;"></i> Upload Excel
           </button>
           <input type="file" id="owner-applinks-excel" accept=".xlsx,.xls,.csv" style="display:none;" onchange="zyOwnerUploadAppLinksExcel(this)">
           <button type="button" class="btn btn-primary btn-sm" onclick="zyOpenAppLinkModal(null)">
-            <i class="fas fa-plus"></i> Add App Link
+            <i class="fas fa-plus"></i> Add Link
           </button>
         </div>
       </div>
 
-      <div class="zy-smart-kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px;">
+      <div class="zy-smart-kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin-bottom:14px;">
         <div class="zy-smart-kpi zy-kpi-blue">
           <div class="zy-smart-kpi-val" id="own-al-kpi-total">—</div>
-          <div class="zy-smart-kpi-lbl">Total App Links</div>
+          <div class="zy-smart-kpi-lbl">Active Links</div>
         </div>
         <div class="zy-smart-kpi zy-kpi-green">
-          <div class="zy-smart-kpi-val" id="own-al-kpi-visible">—</div>
-          <div class="zy-smart-kpi-lbl">Visible to All Agents</div>
+          <div class="zy-smart-kpi-val" id="own-al-kpi-apps">—</div>
+          <div class="zy-smart-kpi-lbl">Apps</div>
         </div>
         <div class="zy-smart-kpi zy-kpi-amber">
-          <div class="zy-smart-kpi-val" id="own-al-kpi-hidden">—</div>
-          <div class="zy-smart-kpi-lbl">Hidden</div>
+          <div class="zy-smart-kpi-val" id="own-al-kpi-websites">—</div>
+          <div class="zy-smart-kpi-lbl">Websites</div>
+        </div>
+        <div class="zy-smart-kpi" style="border-color:rgba(220,38,38,0.32);">
+          <div class="zy-smart-kpi-val" id="own-al-kpi-checked" style="color:#dc2626;">—</div>
+          <div class="zy-smart-kpi-lbl">Checked</div>
+        </div>
+        <div class="zy-smart-kpi" style="border-color:rgba(153,27,27,0.38);">
+          <div class="zy-smart-kpi-val" id="own-al-kpi-blocked" style="color:#991b1b;">—</div>
+          <div class="zy-smart-kpi-lbl">Blocked Adult</div>
         </div>
       </div>
 
       <div class="card">
         <div class="zy-applinks-tabbar" style="flex-wrap:wrap;gap:8px;">
           <button type="button" id="own-al-tab-all" class="zy-applinks-tab" onclick="renderOwnerAppLinks('all', 1)">
-            <i class="fas fa-table-cells"></i> All Links (<span id="own-al-cnt-all">0</span>)
+            <i class="fas fa-table-cells"></i> All (<span id="own-al-cnt-all">0</span>)
+          </button>
+          <button type="button" id="own-al-tab-apps" class="zy-applinks-tab" onclick="renderOwnerAppLinks('apps', 1)">
+            <i class="fas fa-mobile-screen-button"></i> Apps (<span id="own-al-cnt-apps">0</span>)
+          </button>
+          <button type="button" id="own-al-tab-websites" class="zy-applinks-tab" onclick="renderOwnerAppLinks('websites', 1)">
+            <i class="fas fa-globe"></i> Websites (<span id="own-al-cnt-websites">0</span>)
           </button>
           <button type="button" id="own-al-tab-latest" class="zy-applinks-tab" onclick="renderOwnerAppLinks('latest', 1)">
             <i class="fas fa-bolt"></i> Latest (<span id="own-al-cnt-latest">0</span>)
           </button>
-          <div style="margin-left:auto;min-width:220px;">
-            <input type="search" id="owner-applinks-search" placeholder="Search app name, link, category…" value="${escapeHtml(_ownerAppLinksQuery)}" oninput="zyOwnerFilterAppLinks(this.value)" style="width:100%;padding:7px 10px;font-size:12.5px;">
+          <button type="button" id="own-al-tab-checked" class="zy-applinks-tab is-checked-tab" onclick="renderOwnerAppLinks('checked', 1)">
+            <i class="fas fa-check-double"></i> Checked (<span id="own-al-cnt-checked">0</span>)
+          </button>
+          <button type="button" id="own-al-tab-blocked_adult" class="zy-applinks-tab is-danger" onclick="renderOwnerAppLinks('blocked_adult', 1)">
+            <i class="fas fa-ban"></i> Blocked Adult (<span id="own-al-cnt-blocked">0</span>)
+          </button>
+          <div style="margin-left:auto;min-width:210px;">
+            <input type="search" id="owner-applinks-search" placeholder="Search name, link, category…" value="${escapeHtml(_ownerAppLinksQuery)}" oninput="zyOwnerFilterAppLinks(this.value)" style="width:100%;padding:7px 10px;font-size:12.5px;">
           </div>
         </div>
         <div id="owner-applinks-body"></div>
@@ -13656,7 +13685,7 @@ async function zyLoadOwnerAppLinksPage() {
   const qs = new URLSearchParams({
     tab: _ownerAppLinksTab || 'all',
     page: String(_ownerAppLinksPage || 1),
-    limit: '25'
+    limit: String(_ownerAppLinksLimit || 25)
   });
   if (_ownerAppLinksQuery.trim()) qs.set('search', _ownerAppLinksQuery.trim());
 
@@ -13666,9 +13695,13 @@ async function zyLoadOwnerAppLinksPage() {
     total: Number(res?.total || 0),
     filtered_total: Number(res?.filtered_total ?? res?.total ?? _ownerAppLinksList.length),
     page: Number(res?.page || _ownerAppLinksPage || 1),
-    limit: Number(res?.limit || 25),
+    limit: Number(res?.limit || _ownerAppLinksLimit || 25),
     total_pages: Number(res?.total_pages || 1),
     all_count: Number(res?.all_count ?? res?.total ?? 0),
+    apps_count: Number(res?.apps_count || 0),
+    websites_count: Number(res?.websites_count || 0),
+    checked_count: Number(res?.checked_count || 0),
+    blocked_adult_count: Number(res?.blocked_adult_count || 0),
     latest_count: Number(res?.latest_count || 0),
     visible_count: Number(res?.visible_count || 0),
     hidden_count: Number(res?.hidden_count || 0)
@@ -13677,21 +13710,35 @@ async function zyLoadOwnerAppLinksPage() {
 
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt('own-al-kpi-total', _ownerAppLinksMeta.all_count.toLocaleString());
-  setTxt('own-al-kpi-visible', _ownerAppLinksMeta.visible_count.toLocaleString());
-  setTxt('own-al-kpi-hidden', _ownerAppLinksMeta.hidden_count.toLocaleString());
+  setTxt('own-al-kpi-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
+  setTxt('own-al-kpi-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
+  setTxt('own-al-kpi-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
+  setTxt('own-al-kpi-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
   setTxt('own-al-cnt-all', _ownerAppLinksMeta.all_count.toLocaleString());
+  setTxt('own-al-cnt-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
+  setTxt('own-al-cnt-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
   setTxt('own-al-cnt-latest', _ownerAppLinksMeta.latest_count.toLocaleString());
+  setTxt('own-al-cnt-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
+  setTxt('own-al-cnt-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
 
-  const tAll = document.getElementById('own-al-tab-all');
-  const tLat = document.getElementById('own-al-tab-latest');
-  if (tAll) tAll.classList.toggle('active', _ownerAppLinksTab !== 'latest');
-  if (tLat) tLat.classList.toggle('active', _ownerAppLinksTab === 'latest');
+  ['all', 'apps', 'websites', 'latest', 'checked', 'blocked_adult'].forEach(t => {
+    const el = document.getElementById(`own-al-tab-${t}`);
+    if (el) el.classList.toggle('active', _ownerAppLinksTab === t);
+  });
 
   zyRenderOwnerAppLinksBody();
 }
 
 window.zyOwnerAppLinksGoPage = function(p) {
   _ownerAppLinksPage = Math.max(1, Number(p) || 1);
+  zyLoadOwnerAppLinksPage();
+};
+
+window.zyOwnerAppLinksSetLimit = function(val) {
+  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 25));
+  _ownerAppLinksLimit = n;
+  _ownerAppLinksPage = 1;
+  try { localStorage.setItem('owner_applinks_limit', String(n)); } catch (_) {}
   zyLoadOwnerAppLinksPage();
 };
 
@@ -13704,20 +13751,100 @@ function zyOwnerFilterAppLinks(q) {
   }, 240);
 }
 
+window.zyOwnerToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
+  const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
+  if (tr && nextChecked) tr.classList.add('is-checked-row');
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+    setTimeout(() => zyLoadOwnerAppLinksPage(), nextChecked ? 180 : 0);
+  } else if (tr && nextChecked) {
+    tr.classList.remove('is-checked-row');
+  }
+};
+
+window.zyOwnerBulkCheckPageAppLinks = async function(nextChecked) {
+  const ids = _ownerAppLinksList.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
+  if (!ids.length) return;
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
+    await zyLoadOwnerAppLinksPage();
+  }
+};
+
+window.zyOwnerRunAppLinksSafetyScan = async function() {
+  const btn = document.getElementById('owner-al-scan-btn');
+  if (btn) btn.disabled = true;
+  toast('Scanning links for adult / NSFW content…', 'info');
+  try {
+    const res = await apiFetch('/api/app-links/safety-scan', {
+      method: 'POST',
+      body: JSON.stringify({ deep_check: true })
+    });
+    if (res && res.success) {
+      toast(res.message || 'Safety scan finished.', res.newly_blocked ? 'warning' : 'success');
+      if (res.newly_blocked > 0) _ownerAppLinksTab = 'blocked_adult';
+      _ownerAppLinksPage = 1;
+      await zyLoadOwnerAppLinksPage();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.zyOwnerSafetyAction = async function(id, action) {
+  const res = await apiFetch(`/api/app-links/${id}/safety-action`, {
+    method: 'POST',
+    body: JSON.stringify({ action })
+  });
+  if (res && res.success) {
+    toast(action === 'approve' ? 'Approved and restored to active list.' : 'Moved to Blocked Adult.', action === 'approve' ? 'success' : 'warning');
+    await zyLoadOwnerAppLinksPage();
+  }
+};
+
 function zyRenderOwnerAppLinksBody() {
   const host = document.getElementById('owner-applinks-body');
   if (!host) return;
+  const isCheckedTab = _ownerAppLinksTab === 'checked';
+  const isBlockedTab = _ownerAppLinksTab === 'blocked_adult';
+
+  const limitSelectTop = typeof window.zyRenderAppLinksLimitSelect === 'function'
+    ? window.zyRenderAppLinksLimitSelect({ limit: _ownerAppLinksLimit, onLimitFn: 'zyOwnerAppLinksSetLimit', id: 'own-al-top-limit' })
+    : '';
 
   if (!_ownerAppLinksList.length) {
+    const emptyTitle = isBlockedTab
+      ? 'No Adult / NSFW Links Blocked'
+      : isCheckedTab
+        ? 'No Checked Items Yet'
+        : (_ownerAppLinksMeta.all_count || _ownerAppLinksMeta.checked_count ? 'No matching Links' : 'No App Links Added Yet');
+    const emptyDesc = isBlockedTab
+      ? 'Auto-detected adult or explicit links will appear here, completely hidden from Clients.'
+      : isCheckedTab
+        ? 'Click "Unchecked" on any App or Website row to mark it red and move it here.'
+        : 'Upload your Services Excel file (.xlsx / .csv) or click "+ Add Link" to get started.';
     host.innerHTML = `
+      <div class="zy-al-toolbar" style="padding:0 2px;">
+        <div class="zy-al-toolbar-left">${limitSelectTop}</div>
+      </div>
       <div class="empty-state" style="padding:36px 16px;">
-        <i class="fas fa-link" style="font-size:28px;color:var(--text-muted);margin-bottom:10px;"></i>
-        <div class="fw-700 fs-14" style="margin-bottom:4px;">${_ownerAppLinksMeta.all_count ? 'No matching App Links' : 'No App Links Added Yet'}</div>
-        <div class="fs-12 text-muted" style="margin-bottom:14px;">Upload your Services Excel file (.xlsx / .csv) or click "+ Add App Link" to get started.</div>
-        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('owner-applinks-excel').click()"><i class="fas fa-file-excel" style="color:#059669;"></i> Upload Excel</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="zyOpenAppLinkModal(null)"><i class="fas fa-plus"></i> Add App Link</button>
-        </div>
+        <i class="fas fa-${isBlockedTab ? 'shield-halved' : isCheckedTab ? 'check-double' : 'link'}" style="font-size:28px;color:var(--text-muted);margin-bottom:10px;"></i>
+        <div class="fw-700 fs-14" style="margin-bottom:4px;">${emptyTitle}</div>
+        <div class="fs-12 text-muted" style="margin-bottom:14px;">${emptyDesc}</div>
+        ${!isBlockedTab && !isCheckedTab ? `
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('owner-applinks-excel').click()"><i class="fas fa-file-excel" style="color:#059669;"></i> Upload Excel</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="zyOpenAppLinkModal(null)"><i class="fas fa-plus"></i> Add Link</button>
+          </div>
+        ` : ''}
       </div>
     `;
     return;
@@ -13731,19 +13858,37 @@ function zyRenderOwnerAppLinksBody() {
         total: _ownerAppLinksMeta.filtered_total,
         limit: _ownerAppLinksMeta.limit,
         onPageFn: 'zyOwnerAppLinksGoPage',
+        onLimitFn: 'zyOwnerAppLinksSetLimit',
         idPrefix: 'own-al'
       })
     : '';
 
   host.innerHTML = `
+    <div class="zy-al-toolbar">
+      <div class="zy-al-toolbar-left">
+        ${limitSelectTop}
+        <span style="font-size:12px;color:var(--text-muted);">
+          Showing <strong>${_ownerAppLinksList.length.toLocaleString()}</strong> of <strong>${_ownerAppLinksMeta.filtered_total.toLocaleString()}</strong>
+        </span>
+      </div>
+      <div class="zy-al-toolbar-right">
+        ${!isBlockedTab ? (isCheckedTab
+          ? `<button type="button" class="zy-al-check-btn is-checked" onclick="zyOwnerBulkCheckPageAppLinks(false)"><i class="fas fa-rotate-left"></i> Uncheck Page (${_ownerAppLinksList.length})</button>`
+          : `<button type="button" class="zy-al-check-btn" onclick="zyOwnerBulkCheckPageAppLinks(true)"><i class="fas fa-check-double"></i> Mark Page Checked (${_ownerAppLinksList.length})</button>`) : ''}
+      </div>
+    </div>
     <div class="zy-applinks-tbl-wrap">
       <table class="zy-dt zy-applinks-tbl zy-applinks-excel">
         <thead>
           <tr>
-            <th style="width:66px;text-align:center;">#</th>
-            <th style="width:26%;">App Name</th>
-            <th style="width:34%;">App Link</th>
-            <th style="width:34%;text-align:right;">Actions</th>
+            <th style="width:58px;text-align:center;">#</th>
+            <th style="width:24%;">Name</th>
+            <th style="width:105px;text-align:center;">Type</th>
+            <th style="width:26%;">Link</th>
+            ${isBlockedTab
+              ? `<th style="width:170px;">Detection Reason</th>`
+              : `<th style="width:128px;text-align:center;">Checked / Unchecked</th>`}
+            <th style="text-align:right;">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -13751,34 +13896,58 @@ function zyRenderOwnerAppLinksBody() {
             const vis = item.visible !== false;
             const safeHref = _safeHttpUrlFrontend(item.url);
             const rawUrl = String(item.url || '').trim();
+            const isApp = item.item_type === 'app';
+            const isChecked = Boolean(item.is_checked || isCheckedTab);
+            const rowCls = isBlockedTab ? 'is-adult-row' : (isChecked ? 'is-checked-row' : (vis ? '' : 'is-hidden-row'));
             return `
-              <tr class="${vis ? '' : 'is-hidden-row'}">
+              <tr class="${rowCls}">
                 <td class="zy-applink-num-td"><span class="zy-applink-num">${(offset + idx + 1).toLocaleString()}</span></td>
                 <td class="zy-applink-name-td">
                   <div class="zy-applink-name-line">
                     <span class="zy-applink-name-txt">${escapeHtml(item.name || 'App Link')}</span>
                     ${item.pinned_top ? `<span class="zy-applink-top-tag"><i class="fas fa-thumbtack"></i> TOP</span>` : ''}
                     ${item.category ? `<span class="zy-applink-cat-tag">${escapeHtml(item.category)}</span>` : ''}
-                    ${!vis ? `<span class="zy-applink-cat-tag">Hidden</span>` : ''}
+                    ${(!vis && !isBlockedTab) ? `<span class="zy-applink-cat-tag">Hidden</span>` : ''}
                   </div>
                   ${item.notes ? `<div class="zy-applink-card-note">${escapeHtml(item.notes)}</div>` : ''}
+                </td>
+                <td style="text-align:center;">
+                  <span class="zy-al-type-badge ${isApp ? 'is-app' : 'is-website'}">
+                    <i class="fas fa-${isApp ? 'mobile-screen-button' : 'globe'}"></i> ${isApp ? 'App' : 'Website'}
+                  </span>
                 </td>
                 <td class="zy-applink-url-td">
                   <a class="zy-applink-url-anchor" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(rawUrl)}">${escapeHtml(rawUrl || safeHref)}</a>
                 </td>
+                ${isBlockedTab ? `
+                  <td>
+                    <span class="zy-al-adult-reason"><i class="fas fa-triangle-exclamation"></i> ${escapeHtml(item.safety_reason || 'Adult / NSFW content')}</span>
+                  </td>
+                ` : `
+                  <td style="text-align:center;">
+                    <button type="button" class="zy-al-check-btn ${isChecked ? 'is-checked' : ''}" onclick="zyOwnerToggleAppLinkCheck(${Number(item.id)}, ${isChecked ? 'false' : 'true'}, this)" title="${isChecked ? 'Click to Uncheck and restore' : 'Click to mark Checked (turns red & moves to Checked tab)'}">
+                      <i class="fas fa-${isChecked ? 'check-square' : 'square'}"></i> ${isChecked ? 'Checked' : 'Unchecked'}
+                    </button>
+                  </td>
+                `}
                 <td style="text-align:right;white-space:nowrap;">
                   <div class="zy-applink-row-actions" style="justify-content:flex-end;">
-                    <button type="button" class="zy-applink-copy-btn" data-url="${escapeHtml(rawUrl || safeHref)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i> Copy</button>
-                    <a class="zy-applink-open-btn" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i></a>
-                    <label class="zy-applink-vis-toggle" title="${vis ? 'Visible to All Agents — click to hide' : 'Hidden — click to show'}">
-                      <input type="checkbox" ${vis ? 'checked' : ''} onchange="zyOwnerToggleAppLinkVisible(${Number(item.id)}, this.checked)">
-                      <span>${vis ? 'Show' : 'Hide'}</span>
-                    </label>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'top')" title="Move to Top">Top</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'up')" title="Move Up"><i class="fas fa-arrow-up"></i></button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'down')" title="Move Down"><i class="fas fa-arrow-down"></i></button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="zyOpenAppLinkModal(${Number(item.id)})" title="Edit"><i class="fas fa-pen"></i></button>
-                    <button type="button" class="btn btn-danger btn-sm" onclick="zyConfirmDeleteAppLink(${Number(item.id)})" title="Delete"><i class="fas fa-trash"></i></button>
+                    ${isBlockedTab ? `
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerSafetyAction(${Number(item.id)}, 'approve')" title="Approve & Restore for Agents/Clients"><i class="fas fa-check" style="color:#059669;"></i> Approve</button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="zyConfirmDeleteAppLink(${Number(item.id)})" title="Delete"><i class="fas fa-trash"></i></button>
+                    ` : `
+                      <button type="button" class="zy-applink-copy-btn" data-url="${escapeHtml(rawUrl || safeHref)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i> Copy</button>
+                      <a class="zy-applink-open-btn" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i></a>
+                      <label class="zy-applink-vis-toggle" title="${vis ? 'Visible to All Agents — click to hide' : 'Hidden — click to show'}">
+                        <input type="checkbox" ${vis ? 'checked' : ''} onchange="zyOwnerToggleAppLinkVisible(${Number(item.id)}, this.checked)">
+                        <span>${vis ? 'Show' : 'Hide'}</span>
+                      </label>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'top')" title="Move to Top">Top</button>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'up')" title="Move Up"><i class="fas fa-arrow-up"></i></button>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'down')" title="Move Down"><i class="fas fa-arrow-down"></i></button>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOpenAppLinkModal(${Number(item.id)})" title="Edit"><i class="fas fa-pen"></i></button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="zyConfirmDeleteAppLink(${Number(item.id)})" title="Delete"><i class="fas fa-trash"></i></button>
+                    `}
                   </div>
                 </td>
               </tr>
@@ -13800,7 +13969,7 @@ async function zyOwnerUploadAppLinksExcel(input) {
     fd.append('file', file);
     const res = await apiFetch('/api/app-links/import-excel', { method: 'POST', body: fd });
     if (res && res.success) {
-      toast(res.message || `Imported ${res.added || 0} app link(s)`, 'success');
+      toast(res.message || `Imported ${res.added || 0} app link(s)`, res.blocked_adult ? 'warning' : 'success');
       _ownerAppLinksPage = 1;
       await zyLoadOwnerAppLinksPage();
     }
@@ -13811,25 +13980,34 @@ async function zyOwnerUploadAppLinksExcel(input) {
 
 function zyOpenAppLinkModal(id) {
   const existing = id != null ? _ownerAppLinksList.find(x => Number(x.id) === Number(id)) : null;
-  openModal(existing ? `Edit App Link — ${escapeHtml(existing.name)}` : 'Add New App Link', `
+  const curType = existing?.explicit_item_type || '';
+  openModal(existing ? `Edit Link — ${escapeHtml(existing.name)}` : 'Add New App / Website Link', `
     <form onsubmit="zySaveAppLinkForm(event, ${existing ? Number(existing.id) : 'null'})">
       <div class="form-group">
-        <label class="form-label">App / Service Name *</label>
+        <label class="form-label">App / Website Name *</label>
         <input id="al-name" required value="${escapeHtml(existing?.name || '')}" placeholder="e.g. WhatsApp Business, Telegram, Facebook">
       </div>
       <div class="form-group">
-        <label class="form-label">App Link (Play Store / App Store / Web URL) *</label>
+        <label class="form-label">Link (Play Store / App Store / Website URL) *</label>
         <input id="al-url" type="url" required value="${escapeHtml(existing?.url || '')}" placeholder="https://play.google.com/store/apps/details?id=...">
       </div>
       <div class="form-row">
         <div class="form-group">
+          <label class="form-label">Type</label>
+          <select id="al-type">
+            <option value="" ${curType === '' ? 'selected' : ''}>Auto Detect (App / Website)</option>
+            <option value="app" ${curType === 'app' ? 'selected' : ''}>App</option>
+            <option value="website" ${curType === 'website' ? 'selected' : ''}>Website</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label class="form-label">Category (optional)</label>
           <input id="al-category" value="${escapeHtml(existing?.category || '')}" placeholder="e.g. Social, Banking, OTP">
         </div>
-        <div class="form-group">
-          <label class="form-label">Short Note (optional)</label>
-          <input id="al-notes" value="${escapeHtml(existing?.notes || '')}" placeholder="Optional note for users">
-        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Short Note (optional)</label>
+        <input id="al-notes" value="${escapeHtml(existing?.notes || '')}" placeholder="Optional note for users">
       </div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:14px;background:var(--bg-hover);padding:10px 12px;border-radius:8px;">
         <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;font-weight:600;margin:0;">
@@ -13841,7 +14019,7 @@ function zyOpenAppLinkModal(id) {
       </div>
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="al-save-btn"><i class="fas fa-save"></i> ${existing ? 'Save Changes' : 'Add App Link'}</button>
+        <button type="submit" class="btn btn-primary" id="al-save-btn"><i class="fas fa-save"></i> ${existing ? 'Save Changes' : 'Add Link'}</button>
       </div>
     </form>
   `);
@@ -13851,6 +14029,7 @@ async function zySaveAppLinkForm(event, id) {
   event.preventDefault();
   const name = document.getElementById('al-name')?.value.trim();
   const url = document.getElementById('al-url')?.value.trim();
+  const item_type = document.getElementById('al-type')?.value || '';
   const category = document.getElementById('al-category')?.value.trim() || '';
   const notes = document.getElementById('al-notes')?.value.trim() || '';
   const visible = Boolean(document.getElementById('al-visible')?.checked);
@@ -13861,13 +14040,17 @@ async function zySaveAppLinkForm(event, id) {
   if (btn) btn.disabled = true;
 
   const res = id != null
-    ? await apiFetch(`/api/app-links/${id}`, { method: 'PATCH', body: JSON.stringify({ name, url, category, notes, visible, pinned_top }) })
-    : await apiFetch('/api/app-links', { method: 'POST', body: JSON.stringify({ name, url, category, notes, visible, pinned_top }) });
+    ? await apiFetch(`/api/app-links/${id}`, { method: 'PATCH', body: JSON.stringify({ name, url, item_type, category, notes, visible, pinned_top }) })
+    : await apiFetch('/api/app-links', { method: 'POST', body: JSON.stringify({ name, url, item_type, category, notes, visible, pinned_top }) });
 
   if (btn) btn.disabled = false;
   if (res && res.success) {
     closeModal();
-    toast(id != null ? 'App link updated.' : 'App link added.', 'success');
+    if (res.safety_blocked) {
+      toast(res.message || 'Adult/NSFW link auto-blocked and hidden from Clients.', 'warning');
+    } else {
+      toast(id != null ? 'Link updated.' : 'Link added.', 'success');
+    }
     await zyLoadOwnerAppLinksPage();
   }
 }
@@ -13878,7 +14061,7 @@ async function zyOwnerToggleAppLinkVisible(id, visible) {
     body: JSON.stringify({ visible: Boolean(visible) })
   });
   if (res && res.success) {
-    toast(visible ? 'App is now visible to all Agents.' : 'App hidden from Agents.', 'info');
+    toast(visible ? 'Link is now visible to all Agents.' : 'Link hidden from Agents.', 'info');
     await zyLoadOwnerAppLinksPage();
   }
 }
@@ -13896,7 +14079,7 @@ async function zyOwnerReorderAppLink(id, action) {
 function zyConfirmDeleteAppLink(id) {
   const item = _ownerAppLinksList.find(x => Number(x.id) === Number(id));
   if (!item) return;
-  openModal('Delete App Link', `
+  openModal('Delete Link', `
     <p style="margin-bottom:16px;">Remove <strong>${escapeHtml(item.name)}</strong> from Apps Links directory?</p>
     <div class="form-actions">
       <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -13909,7 +14092,7 @@ async function zyExecuteDeleteAppLink(id) {
   const res = await apiFetch(`/api/app-links/${id}`, { method: 'DELETE' });
   if (res && res.success) {
     closeModal();
-    toast('App link deleted.', 'warning');
+    toast('Link deleted.', 'warning');
     await zyLoadOwnerAppLinksPage();
   }
 }

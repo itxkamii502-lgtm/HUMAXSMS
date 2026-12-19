@@ -6529,13 +6529,19 @@ window.zyAgtRejectReq = async function(id) {
 
 /* ── router ─────────────────────────────────────────────────── */
 (function zyHookAgentPages() {
-/* ── Apps Links Directory (Agent Catalog + Per-App Curation + Client Access) ── */
+/* ── Apps Links Directory (Agent Catalog + Apps/Websites + Checked + Adult Safety) ── */
 let _agentAppLinksTab = 'all';
 let _agentAppLinksData = [];
 let _agentAppLinksClients = [];
 let _agentAppLinksQuery = '';
 let _agentAppLinksPage = 1;
-let _agentAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, allowed_count: 0, latest_count: 0 };
+let _agentAppLinksLimit = (() => {
+  try {
+    const v = parseInt(localStorage.getItem('agent_applinks_limit') || '25', 10);
+    return [25, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 25;
+  } catch (_) { return 25; }
+})();
+let _agentAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, blocked_adult_count: 0, allowed_count: 0, latest_count: 0 };
 let _agentAppLinksSearchTimer = null;
 
 function _agentSafeUrl(raw) {
@@ -6570,27 +6576,44 @@ async function pgAppLinks(tabOverride, pageOverride) {
       <div class="zy-card" style="padding:16px 18px;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
           <div>
-            <div style="font-weight:800;font-size:15.5px;"><i class="fas fa-link" style="color:#0284c7;margin-right:7px;"></i>Apps Links Catalog</div>
-            <div style="font-size:12px;color:var(--text-muted,#64748b);margin-top:2px;">All Owner apps are listed here (25 per page). Allow only the apps you want your Clients to see, and star apps to feature them in <strong>Latest</strong>.</div>
+            <div style="font-weight:800;font-size:15.5px;"><i class="fas fa-link" style="color:#0284c7;margin-right:7px;"></i>Apps &amp; Websites Catalog</div>
+            <div style="font-size:12px;color:var(--text-muted,#64748b);margin-top:2px;">Apps and Websites are listed separately. Mark rows Checked to turn them red and move them to your <strong>Checked</strong> tab. Adult/NSFW links are auto-blocked and hidden from Clients.</div>
           </div>
-          <button type="button" class="zy-btn-blue-solid" style="height:34px;min-height:34px;padding:0 12px;font-size:12px;" onclick="zyAgentOpenAppLinkModal()">
-            <i class="fas fa-plus"></i> Add Custom App
-          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="zy-btn-grey" id="ag-al-scan-btn" style="height:34px;min-height:34px;padding:0 12px;font-size:12px;" onclick="zyAgentRunAppLinksSafetyScan()">
+              <i class="fas fa-shield-halved" style="color:#dc2626;"></i> Safety Scan
+            </button>
+            <button type="button" class="zy-btn-blue-solid" style="height:34px;min-height:34px;padding:0 12px;font-size:12px;" onclick="zyAgentOpenAppLinkModal()">
+              <i class="fas fa-plus"></i> Add Custom Link
+            </button>
+          </div>
         </div>
         <div class="zy-applinks-tabbar" style="flex-wrap:wrap;gap:8px;">
           <button type="button" id="ag-al-tab-all" class="zy-applinks-tab" onclick="pgAppLinks('all', 1)">
-            <i class="fas fa-table"></i> All Links (<span id="ag-al-cnt-all">0</span>)
+            <i class="fas fa-table"></i> All (<span id="ag-al-cnt-all">0</span>)
+          </button>
+          <button type="button" id="ag-al-tab-apps" class="zy-applinks-tab" onclick="pgAppLinks('apps', 1)">
+            <i class="fas fa-mobile-screen-button"></i> Apps (<span id="ag-al-cnt-apps">0</span>)
+          </button>
+          <button type="button" id="ag-al-tab-websites" class="zy-applinks-tab" onclick="pgAppLinks('websites', 1)">
+            <i class="fas fa-globe"></i> Websites (<span id="ag-al-cnt-websites">0</span>)
           </button>
           <button type="button" id="ag-al-tab-allowed" class="zy-applinks-tab" onclick="pgAppLinks('allowed', 1)">
-            <i class="fas fa-check-circle"></i> Allowed for Clients (<span id="ag-al-cnt-allowed">0</span>)
+            <i class="fas fa-check-circle"></i> Allowed (<span id="ag-al-cnt-allowed">0</span>)
           </button>
           <button type="button" id="ag-al-tab-latest" class="zy-applinks-tab" onclick="pgAppLinks('latest', 1)">
             <i class="fas fa-star"></i> Latest (<span id="ag-al-cnt-latest">0</span>)
           </button>
+          <button type="button" id="ag-al-tab-checked" class="zy-applinks-tab is-checked-tab" onclick="pgAppLinks('checked', 1)">
+            <i class="fas fa-check-double"></i> Checked (<span id="ag-al-cnt-checked">0</span>)
+          </button>
+          <button type="button" id="ag-al-tab-blocked_adult" class="zy-applinks-tab is-danger" onclick="pgAppLinks('blocked_adult', 1)">
+            <i class="fas fa-ban"></i> Blocked Adult (<span id="ag-al-cnt-blocked">0</span>)
+          </button>
           <button type="button" id="ag-al-tab-clients" class="zy-applinks-tab" onclick="pgAppLinks('clients', 1)">
             <i class="fas fa-users"></i> Client Access (<span id="ag-al-cnt-clients">0/0</span>)
           </button>
-          <div style="margin-left:auto;min-width:220px;">
+          <div style="margin-left:auto;min-width:210px;">
             <input type="search" id="agent-applinks-search" class="zy-input" placeholder="Search apps, links, clients…" value="${zyEsc(_agentAppLinksQuery)}" oninput="zyAgentFilterAppLinks(this.value)" style="margin:0;padding:7px 10px;">
           </div>
         </div>
@@ -6608,7 +6631,7 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
   if (!host) return;
 
   const setActiveTab = () => {
-    ['all', 'allowed', 'latest', 'clients'].forEach(t => {
+    ['all', 'apps', 'websites', 'allowed', 'latest', 'checked', 'blocked_adult', 'clients'].forEach(t => {
       const btn = document.getElementById(`ag-al-tab-${t}`);
       if (btn) btn.classList.toggle('active', _agentAppLinksTab === t);
     });
@@ -6622,7 +6645,7 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
   const qs = new URLSearchParams({
     tab: apiTab,
     page: String(_agentAppLinksPage || 1),
-    limit: '25'
+    limit: String(_agentAppLinksLimit || 25)
   });
   if (_agentAppLinksTab !== 'clients' && _agentAppLinksQuery.trim()) {
     qs.set('search', _agentAppLinksQuery.trim());
@@ -6638,9 +6661,13 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
     total: Number(linksRes?.total || 0),
     filtered_total: Number(linksRes?.filtered_total ?? linksRes?.total ?? _agentAppLinksData.length),
     page: Number(linksRes?.page || _agentAppLinksPage || 1),
-    limit: Number(linksRes?.limit || 25),
+    limit: Number(linksRes?.limit || _agentAppLinksLimit || 25),
     total_pages: Number(linksRes?.total_pages || 1),
     all_count: Number(linksRes?.all_count ?? linksRes?.total ?? 0),
+    apps_count: Number(linksRes?.apps_count || 0),
+    websites_count: Number(linksRes?.websites_count || 0),
+    checked_count: Number(linksRes?.checked_count || 0),
+    blocked_adult_count: Number(linksRes?.blocked_adult_count || 0),
     allowed_count: Number(linksRes?.allowed_count || 0),
     latest_count: Number(linksRes?.latest_count || 0)
   };
@@ -6653,8 +6680,12 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
 
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt('ag-al-cnt-all', _agentAppLinksMeta.all_count.toLocaleString());
+  setTxt('ag-al-cnt-apps', _agentAppLinksMeta.apps_count.toLocaleString());
+  setTxt('ag-al-cnt-websites', _agentAppLinksMeta.websites_count.toLocaleString());
   setTxt('ag-al-cnt-allowed', _agentAppLinksMeta.allowed_count.toLocaleString());
   setTxt('ag-al-cnt-latest', _agentAppLinksMeta.latest_count.toLocaleString());
+  setTxt('ag-al-cnt-checked', _agentAppLinksMeta.checked_count.toLocaleString());
+  setTxt('ag-al-cnt-blocked', _agentAppLinksMeta.blocked_adult_count.toLocaleString());
   setTxt('ag-al-cnt-clients', `${enabledClients}/${_agentAppLinksClients.length}`);
 
   zyRenderAgentAppLinksBody();
@@ -6662,6 +6693,14 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
 
 window.zyAgentAppLinksGoPage = function(p) {
   _agentAppLinksPage = Math.max(1, Number(p) || 1);
+  zyLoadAgentAppLinksPage(false);
+};
+
+window.zyAgentAppLinksSetLimit = function(val) {
+  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 25));
+  _agentAppLinksLimit = n;
+  _agentAppLinksPage = 1;
+  try { localStorage.setItem('agent_applinks_limit', String(n)); } catch (_) {}
   zyLoadAgentAppLinksPage(false);
 };
 
@@ -6676,6 +6715,65 @@ window.zyAgentFilterAppLinks = function(q) {
     _agentAppLinksPage = 1;
     zyLoadAgentAppLinksPage(false);
   }, 240);
+};
+
+window.zyAgentToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
+  const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
+  if (tr && nextChecked) tr.classList.add('is-checked-row');
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+    setTimeout(() => zyLoadAgentAppLinksPage(false), nextChecked ? 180 : 0);
+  } else if (tr && nextChecked) {
+    tr.classList.remove('is-checked-row');
+  }
+};
+
+window.zyAgentBulkCheckPageAppLinks = async function(nextChecked) {
+  const ids = _agentAppLinksData.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
+  if (!ids.length) return;
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
+    zyLoadAgentAppLinksPage(false);
+  }
+};
+
+window.zyAgentRunAppLinksSafetyScan = async function() {
+  const btn = document.getElementById('ag-al-scan-btn');
+  if (btn) btn.disabled = true;
+  toast('Scanning your custom links for adult / NSFW content…', 'info');
+  try {
+    const res = await apiFetch('/api/app-links/safety-scan', {
+      method: 'POST',
+      body: JSON.stringify({ deep_check: true })
+    });
+    if (res && res.success) {
+      toast(res.message || 'Safety scan finished.', res.newly_blocked ? 'warning' : 'success');
+      if (res.newly_blocked > 0) _agentAppLinksTab = 'blocked_adult';
+      _agentAppLinksPage = 1;
+      await zyLoadAgentAppLinksPage(false);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.zyAgentSafetyAction = async function(id, action) {
+  const res = await apiFetch(`/api/app-links/${id}/safety-action`, {
+    method: 'POST',
+    body: JSON.stringify({ action })
+  });
+  if (res && res.success) {
+    toast(action === 'approve' ? 'Approved and restored.' : 'Moved to Blocked Adult.', action === 'approve' ? 'success' : 'warning');
+    await zyLoadAgentAppLinksPage(false);
+  }
 };
 
 window.zyAgentToggleAppLinkAllow = async function(id, nextAllow) {
@@ -6720,15 +6818,24 @@ window.zyAgentBulkPageAppLinks = async function(allowFlag) {
 
 window.zyAgentOpenAppLinkModal = function(existingId) {
   const item = existingId ? _agentAppLinksData.find(x => Number(x.id) === Number(existingId)) : null;
-  zyModal(item ? 'Edit App Link' : 'Add Custom App Link for Your Clients', `
+  const curType = item?.explicit_item_type || '';
+  zyModal(item ? 'Edit Link' : 'Add Custom App / Website Link', `
     <div style="display:flex;flex-direction:column;gap:10px;">
       <div>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">App Name *</label>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Name *</label>
         <input type="text" id="ag-al-name" class="zy-input" placeholder="e.g. WhatsApp Business" value="${zyEsc(item ? item.name : '')}" maxlength="120">
       </div>
       <div>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">App URL *</label>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">URL *</label>
         <input type="url" id="ag-al-url" class="zy-input" placeholder="https://..." value="${zyEsc(item ? item.url : '')}" maxlength="500">
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Type</label>
+        <select id="ag-al-type" class="zy-input">
+          <option value="" ${curType === '' ? 'selected' : ''}>Auto Detect (App / Website)</option>
+          <option value="app" ${curType === 'app' ? 'selected' : ''}>App</option>
+          <option value="website" ${curType === 'website' ? 'selected' : ''}>Website</option>
+        </select>
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Category (Optional)</label>
@@ -6744,29 +6851,34 @@ window.zyAgentOpenAppLinkModal = function(existingId) {
     </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-    <button type="button" class="zy-btn-blue" onclick="zyAgentSaveAppLink(${item ? Number(item.id) : 'null'})"><i class="fas fa-save"></i> ${item ? 'Save Changes' : 'Add App Link'}</button>
+    <button type="button" class="zy-btn-blue" onclick="zyAgentSaveAppLink(${item ? Number(item.id) : 'null'})"><i class="fas fa-save"></i> ${item ? 'Save Changes' : 'Add Link'}</button>
   `);
 };
 
 window.zyAgentSaveAppLink = async function(editId) {
   const name = (document.getElementById('ag-al-name')?.value || '').trim();
   const url = (document.getElementById('ag-al-url')?.value || '').trim();
+  const item_type = document.getElementById('ag-al-type')?.value || '';
   const category = (document.getElementById('ag-al-cat')?.value || '').trim();
   const notes = (document.getElementById('ag-al-notes')?.value || '').trim();
   const pinned_top = Boolean(document.getElementById('ag-al-pin')?.checked);
   if (!name || !url) {
-    toast('App Name and URL are required.', 'error');
+    toast('Name and URL are required.', 'error');
     return;
   }
   const endpoint = editId ? `/api/app-links/${editId}` : '/api/app-links';
   const method = editId ? 'PATCH' : 'POST';
   const res = await apiFetch(endpoint, {
     method,
-    body: JSON.stringify({ name, url, category, notes, pinned_top })
+    body: JSON.stringify({ name, url, item_type, category, notes, pinned_top })
   });
   if (res && (res.success || res.data || res.id)) {
     closeModal();
-    toast(editId ? 'App link updated!' : 'App link added for your clients!', 'success');
+    if (res.safety_blocked) {
+      toast(res.message || 'Adult/NSFW link auto-blocked and hidden from Clients.', 'warning');
+    } else {
+      toast(editId ? 'Link updated!' : 'Link added for your clients!', 'success');
+    }
     zyLoadAgentAppLinksPage(false);
   }
 };
@@ -6774,7 +6886,7 @@ window.zyAgentSaveAppLink = async function(editId) {
 window.zyAgentDeleteAppLink = async function(id) {
   const res = await apiFetch(`/api/app-links/${id}`, { method: 'DELETE' });
   if (res && res.success) {
-    toast('App link deleted.', 'success');
+    toast('Link deleted.', 'success');
     zyLoadAgentAppLinksPage(false);
   }
 };
@@ -6820,14 +6932,27 @@ function zyRenderAgentAppLinksBody() {
     return;
   }
 
+  const isCheckedTab = _agentAppLinksTab === 'checked';
+  const isBlockedTab = _agentAppLinksTab === 'blocked_adult';
+  const limitSelectTop = typeof window.zyRenderAppLinksLimitSelect === 'function'
+    ? window.zyRenderAppLinksLimitSelect({ limit: _agentAppLinksLimit, onLimitFn: 'zyAgentAppLinksSetLimit', id: 'ag-al-top-limit' })
+    : '';
+
   const items = _agentAppLinksData;
   if (!items.length) {
-    const emptyMsg = _agentAppLinksTab === 'allowed'
-      ? 'No apps allowed for your Clients yet. Open <strong>All Links</strong> and click <strong>Allow</strong> on the apps you want Clients to see.'
-      : _agentAppLinksTab === 'latest'
-        ? 'No apps pinned to Latest yet. Click <strong>Latest</strong> on any app to feature it in your Clients’ Latest list.'
-        : 'No matching apps found.';
-    host.innerHTML = `<div class="zy-empty" style="padding:36px;">${emptyMsg}</div>`;
+    const emptyMsg = isBlockedTab
+      ? 'No adult / NSFW links detected or blocked. Clients are protected automatically.'
+      : isCheckedTab
+        ? 'No Checked items yet. Click <strong>Unchecked</strong> on any App or Website row to mark it red and move it here.'
+        : _agentAppLinksTab === 'allowed'
+          ? 'No apps allowed for your Clients yet. Open <strong>All</strong>, <strong>Apps</strong>, or <strong>Websites</strong> and click <strong>Allow</strong>.'
+          : _agentAppLinksTab === 'latest'
+            ? 'No apps pinned to Latest yet. Click <strong>Latest</strong> on any app to feature it in your Clients’ Latest list.'
+            : 'No matching links found.';
+    host.innerHTML = `
+      <div class="zy-al-toolbar"><div class="zy-al-toolbar-left">${limitSelectTop}</div></div>
+      <div class="zy-empty" style="padding:36px;">${emptyMsg}</div>
+    `;
     return;
   }
 
@@ -6839,32 +6964,41 @@ function zyRenderAgentAppLinksBody() {
         total: _agentAppLinksMeta.filtered_total,
         limit: _agentAppLinksMeta.limit,
         onPageFn: 'zyAgentAppLinksGoPage',
+        onLimitFn: 'zyAgentAppLinksSetLimit',
         idPrefix: 'ag-al'
       })
     : '';
 
   host.innerHTML = `
-    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
-      <div style="font-size:12px;color:var(--text-muted,#64748b);">
-        Page <strong>${_agentAppLinksMeta.page.toLocaleString()}</strong> of <strong>${_agentAppLinksMeta.total_pages.toLocaleString()}</strong> · Showing <strong>${items.length}</strong> of <strong>${_agentAppLinksMeta.filtered_total.toLocaleString()}</strong> apps
+    <div class="zy-al-toolbar">
+      <div class="zy-al-toolbar-left">
+        ${limitSelectTop}
+        <span style="font-size:12px;color:var(--text-muted,#64748b);">
+          Page <strong>${_agentAppLinksMeta.page.toLocaleString()}</strong> of <strong>${_agentAppLinksMeta.total_pages.toLocaleString()}</strong> · Showing <strong>${items.length.toLocaleString()}</strong> of <strong>${_agentAppLinksMeta.filtered_total.toLocaleString()}</strong>
+        </span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="zy-al-toggle-btn is-allowed" onclick="zyAgentBulkPageAppLinks(true)">
-          <i class="fas fa-check-double"></i> Allow Page (${items.length})
-        </button>
-        <button type="button" class="zy-al-toggle-btn" onclick="zyAgentBulkPageAppLinks(false)">
-          <i class="fas fa-ban"></i> Remove Page
-        </button>
+      <div class="zy-al-toolbar-right">
+        ${!isBlockedTab ? (isCheckedTab
+          ? `<button type="button" class="zy-al-check-btn is-checked" onclick="zyAgentBulkCheckPageAppLinks(false)"><i class="fas fa-rotate-left"></i> Uncheck Page (${items.length})</button>`
+          : `
+            <button type="button" class="zy-al-check-btn" onclick="zyAgentBulkCheckPageAppLinks(true)"><i class="fas fa-check-double"></i> Check Page (${items.length})</button>
+            <button type="button" class="zy-al-toggle-btn is-allowed" onclick="zyAgentBulkPageAppLinks(true)"><i class="fas fa-check-circle"></i> Allow Page (${items.length})</button>
+            <button type="button" class="zy-al-toggle-btn" onclick="zyAgentBulkPageAppLinks(false)"><i class="fas fa-ban"></i> Remove Page</button>
+          `) : ''}
       </div>
     </div>
     <div class="zy-applinks-tbl-wrap zy-applinks-excel-wrap">
       <table class="zy-dt zy-applinks-tbl zy-applinks-excel">
         <thead>
           <tr>
-            <th style="width:66px;text-align:center;">#</th>
-            <th style="width:28%;">App Name</th>
-            <th style="width:32%;">App Link</th>
-            <th style="width:34%;text-align:right;">Client Visibility &amp; Actions</th>
+            <th style="width:58px;text-align:center;">#</th>
+            <th style="width:22%;">Name</th>
+            <th style="width:102px;text-align:center;">Type</th>
+            <th style="width:24%;">Link</th>
+            ${isBlockedTab
+              ? `<th style="width:170px;">Detection Reason</th>`
+              : `<th style="width:128px;text-align:center;">Checked / Unchecked</th>`}
+            <th style="text-align:right;">Client Visibility &amp; Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -6874,8 +7008,11 @@ function zyRenderAgentAppLinksBody() {
             const isMine = Boolean(it.is_mine || (it.agent_id != null && Number(it.agent_id) === Number(AGENT_ID)));
             const isAllowed = Boolean(it.agent_allowed);
             const isLatest = Boolean(it.agent_latest);
+            const isApp = it.item_type === 'app';
+            const isChecked = Boolean(it.is_checked || isCheckedTab);
+            const rowCls = isBlockedTab ? 'is-adult-row' : (isChecked ? 'is-checked-row' : '');
             return `
-              <tr>
+              <tr class="${rowCls}">
                 <td class="zy-applink-num-td"><span class="zy-applink-num">${(offset + idx + 1).toLocaleString()}</span></td>
                 <td class="zy-applink-name-td">
                   <div class="zy-applink-name-line">
@@ -6885,23 +7022,44 @@ function zyRenderAgentAppLinksBody() {
                   </div>
                   ${it.notes ? `<div class="zy-applink-card-note">${zyEsc(it.notes)}</div>` : ''}
                 </td>
+                <td style="text-align:center;">
+                  <span class="zy-al-type-badge ${isApp ? 'is-app' : 'is-website'}">
+                    <i class="fas fa-${isApp ? 'mobile-screen-button' : 'globe'}"></i> ${isApp ? 'App' : 'Website'}
+                  </span>
+                </td>
                 <td class="zy-applink-url-td">
                   <a class="zy-applink-url-anchor" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer" title="${zyEsc(rawUrl)}">${zyEsc(rawUrl || href)}</a>
                 </td>
+                ${isBlockedTab ? `
+                  <td>
+                    <span class="zy-al-adult-reason"><i class="fas fa-triangle-exclamation"></i> ${zyEsc(it.safety_reason || 'Adult / NSFW content')}</span>
+                  </td>
+                ` : `
+                  <td style="text-align:center;">
+                    <button type="button" class="zy-al-check-btn ${isChecked ? 'is-checked' : ''}" onclick="zyAgentToggleAppLinkCheck(${Number(it.id)}, ${isChecked ? 'false' : 'true'}, this)" title="${isChecked ? 'Click to Uncheck and restore' : 'Click to mark Checked (turns red & moves to Checked tab)'}">
+                      <i class="fas fa-${isChecked ? 'check-square' : 'square'}"></i> ${isChecked ? 'Checked' : 'Unchecked'}
+                    </button>
+                  </td>
+                `}
                 <td style="text-align:right;white-space:nowrap;">
                   <div class="zy-applink-row-actions" style="justify-content:flex-end;">
-                    <button type="button" class="zy-al-toggle-btn ${isAllowed ? 'is-allowed' : ''}" onclick="zyAgentToggleAppLinkAllow(${Number(it.id)}, ${isAllowed ? 'false' : 'true'})" title="${isAllowed ? 'Allowed for Clients — click to remove' : 'Click to allow for your Clients'}">
-                      <i class="fas fa-${isAllowed ? 'check-circle' : 'plus-circle'}"></i> ${isAllowed ? 'Allowed' : 'Allow'}
-                    </button>
-                    <button type="button" class="zy-al-toggle-btn ${isLatest ? 'is-latest' : ''}" onclick="zyAgentToggleAppLinkLatest(${Number(it.id)}, ${isLatest ? 'false' : 'true'})" title="${isLatest ? 'Pinned to Latest — click to unpin' : 'Click to feature in Latest'}">
-                      <i class="fas fa-star"></i> ${isLatest ? 'In Latest' : 'Latest'}
-                    </button>
-                    <button type="button" class="zy-applink-copy-btn" data-url="${zyEsc(rawUrl || href)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i></button>
-                    <a class="zy-applink-open-btn" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i></a>
-                    ${isMine ? `
-                      <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyAgentOpenAppLinkModal(${Number(it.id)})" title="Edit"><i class="fas fa-pen"></i></button>
+                    ${isBlockedTab ? (isMine ? `
+                      <button type="button" class="zy-al-toggle-btn is-allowed" onclick="zyAgentSafetyAction(${Number(it.id)}, 'approve')"><i class="fas fa-check"></i> Approve</button>
                       <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#ef4444;" onclick="zyAgentDeleteAppLink(${Number(it.id)})" title="Delete"><i class="fas fa-trash"></i></button>
-                    ` : ''}
+                    ` : `<span style="font-size:11px;color:var(--text-muted,#64748b);font-weight:700;">Blocked by Owner</span>`) : `
+                      <button type="button" class="zy-al-toggle-btn ${isAllowed ? 'is-allowed' : ''}" onclick="zyAgentToggleAppLinkAllow(${Number(it.id)}, ${isAllowed ? 'false' : 'true'})" title="${isAllowed ? 'Allowed for Clients — click to remove' : 'Click to allow for your Clients'}">
+                        <i class="fas fa-${isAllowed ? 'check-circle' : 'plus-circle'}"></i> ${isAllowed ? 'Allowed' : 'Allow'}
+                      </button>
+                      <button type="button" class="zy-al-toggle-btn ${isLatest ? 'is-latest' : ''}" onclick="zyAgentToggleAppLinkLatest(${Number(it.id)}, ${isLatest ? 'false' : 'true'})" title="${isLatest ? 'Pinned to Latest — click to unpin' : 'Click to feature in Latest'}">
+                        <i class="fas fa-star"></i> ${isLatest ? 'In Latest' : 'Latest'}
+                      </button>
+                      <button type="button" class="zy-applink-copy-btn" data-url="${zyEsc(rawUrl || href)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i></button>
+                      <a class="zy-applink-open-btn" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i></a>
+                      ${isMine ? `
+                        <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyAgentOpenAppLinkModal(${Number(it.id)})" title="Edit"><i class="fas fa-pen"></i></button>
+                        <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#ef4444;" onclick="zyAgentDeleteAppLink(${Number(it.id)})" title="Delete"><i class="fas fa-trash"></i></button>
+                      ` : ''}
+                    `}
                   </div>
                 </td>
               </tr>

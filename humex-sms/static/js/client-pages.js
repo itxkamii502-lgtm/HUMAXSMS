@@ -2383,12 +2383,18 @@ window.zyClientWipeNotifications = async function() {
   if (window.HumexNotifications) return window.HumexNotifications.clearAll();
 };
 
-/* ── Apps Links Directory (Client View — 25/Page Server Pagination) ─ */
+/* ── Apps Links Directory (Client View — 25–1500/Page · Apps/Websites · Checked) ─ */
 let _clientAppLinksTab = 'latest';
 let _clientAppLinksData = [];
 let _clientAppLinksQuery = '';
 let _clientAppLinksPage = 1;
-let _clientAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, latest_count: 0 };
+let _clientAppLinksLimit = (() => {
+  try {
+    const v = parseInt(localStorage.getItem('client_applinks_limit') || '25', 10);
+    return [25, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 25;
+  } catch (_) { return 25; }
+})();
+let _clientAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, latest_count: 0 };
 let _clientAppLinksSearchTimer = null;
 
 function _clientSafeUrl(raw) {
@@ -2426,11 +2432,20 @@ async function pgAppLinks(tabOverride, pageOverride) {
           <button type="button" id="cl-al-tab-latest" class="zy-applinks-tab" onclick="pgAppLinks('latest', 1)">
             <i class="fas fa-bolt"></i> Latest (<span id="cl-al-cnt-latest">0</span>)
           </button>
+          <button type="button" id="cl-al-tab-apps" class="zy-applinks-tab" onclick="pgAppLinks('apps', 1)">
+            <i class="fas fa-mobile-screen-button"></i> Apps (<span id="cl-al-cnt-apps">0</span>)
+          </button>
+          <button type="button" id="cl-al-tab-websites" class="zy-applinks-tab" onclick="pgAppLinks('websites', 1)">
+            <i class="fas fa-globe"></i> Websites (<span id="cl-al-cnt-websites">0</span>)
+          </button>
           <button type="button" id="cl-al-tab-all" class="zy-applinks-tab" onclick="pgAppLinks('all', 1)">
-            <i class="fas fa-table-cells"></i> All Links (<span id="cl-al-cnt-all">0</span>)
+            <i class="fas fa-table-cells"></i> All (<span id="cl-al-cnt-all">0</span>)
+          </button>
+          <button type="button" id="cl-al-tab-checked" class="zy-applinks-tab is-checked-tab" onclick="pgAppLinks('checked', 1)">
+            <i class="fas fa-check-double"></i> Checked (<span id="cl-al-cnt-checked">0</span>)
           </button>
           <div style="margin-left:auto;min-width:210px;">
-            <input type="search" id="client-applinks-search" class="zy-input" placeholder="Search apps…" value="${zyEsc(_clientAppLinksQuery)}" oninput="zyClientFilterAppLinks(this.value)" style="margin:0;padding:7px 10px;">
+            <input type="search" id="client-applinks-search" class="zy-input" placeholder="Search apps or websites…" value="${zyEsc(_clientAppLinksQuery)}" oninput="zyClientFilterAppLinks(this.value)" style="margin:0;padding:7px 10px;">
           </div>
         </div>
         <div id="client-applinks-body"></div>
@@ -2446,17 +2461,17 @@ async function zyLoadClientAppLinksPage() {
   const host = document.getElementById('client-applinks-body');
   if (!host) return;
 
-  const tLat = document.getElementById('cl-al-tab-latest');
-  const tAll = document.getElementById('cl-al-tab-all');
-  if (tLat) tLat.classList.toggle('active', _clientAppLinksTab === 'latest');
-  if (tAll) tAll.classList.toggle('active', _clientAppLinksTab !== 'latest');
+  ['latest', 'apps', 'websites', 'all', 'checked'].forEach(t => {
+    const el = document.getElementById(`cl-al-tab-${t}`);
+    if (el) el.classList.toggle('active', _clientAppLinksTab === t);
+  });
 
-  host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading apps…</div>`;
+  host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading…</div>`;
 
   const qs = new URLSearchParams({
     tab: _clientAppLinksTab || 'latest',
     page: String(_clientAppLinksPage || 1),
-    limit: '25'
+    limit: String(_clientAppLinksLimit || 25)
   });
   if (_clientAppLinksQuery.trim()) qs.set('search', _clientAppLinksQuery.trim());
 
@@ -2466,22 +2481,36 @@ async function zyLoadClientAppLinksPage() {
     total: Number(res?.total || 0),
     filtered_total: Number(res?.filtered_total ?? res?.total ?? _clientAppLinksData.length),
     page: Number(res?.page || _clientAppLinksPage || 1),
-    limit: Number(res?.limit || 25),
+    limit: Number(res?.limit || _clientAppLinksLimit || 25),
     total_pages: Number(res?.total_pages || 1),
     all_count: Number(res?.all_count ?? res?.total ?? 0),
+    apps_count: Number(res?.apps_count || 0),
+    websites_count: Number(res?.websites_count || 0),
+    checked_count: Number(res?.checked_count || 0),
     latest_count: Number(res?.latest_count || 0)
   };
   _clientAppLinksPage = _clientAppLinksMeta.page;
 
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt('cl-al-cnt-latest', _clientAppLinksMeta.latest_count.toLocaleString());
+  setTxt('cl-al-cnt-apps', _clientAppLinksMeta.apps_count.toLocaleString());
+  setTxt('cl-al-cnt-websites', _clientAppLinksMeta.websites_count.toLocaleString());
   setTxt('cl-al-cnt-all', _clientAppLinksMeta.all_count.toLocaleString());
+  setTxt('cl-al-cnt-checked', _clientAppLinksMeta.checked_count.toLocaleString());
 
   zyRenderClientAppLinksBody();
 }
 
 window.zyClientAppLinksGoPage = function(p) {
   _clientAppLinksPage = Math.max(1, Number(p) || 1);
+  zyLoadClientAppLinksPage();
+};
+
+window.zyClientAppLinksSetLimit = function(val) {
+  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 25));
+  _clientAppLinksLimit = n;
+  _clientAppLinksPage = 1;
+  try { localStorage.setItem('client_applinks_limit', String(n)); } catch (_) {}
   zyLoadClientAppLinksPage();
 };
 
@@ -2494,12 +2523,51 @@ window.zyClientFilterAppLinks = function(q) {
   }, 240);
 };
 
+window.zyClientToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
+  const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
+  if (tr && nextChecked) tr.classList.add('is-checked-row');
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+    setTimeout(() => zyLoadClientAppLinksPage(), nextChecked ? 180 : 0);
+  } else if (tr && nextChecked) {
+    tr.classList.remove('is-checked-row');
+  }
+};
+
+window.zyClientBulkCheckPageAppLinks = async function(nextChecked) {
+  const ids = _clientAppLinksData.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
+  if (!ids.length) return;
+  const res = await apiFetch('/api/app-links/check-toggle', {
+    method: 'POST',
+    body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
+  });
+  if (res && res.success) {
+    toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
+    zyLoadClientAppLinksPage();
+  }
+};
+
 function zyRenderClientAppLinksBody() {
   const host = document.getElementById('client-applinks-body');
   if (!host) return;
+  const isCheckedTab = _clientAppLinksTab === 'checked';
   const items = _clientAppLinksData;
+  const limitSelectTop = typeof window.zyRenderAppLinksLimitSelect === 'function'
+    ? window.zyRenderAppLinksLimitSelect({ limit: _clientAppLinksLimit, onLimitFn: 'zyClientAppLinksSetLimit', id: 'cl-al-top-limit' })
+    : '';
+
   if (!items.length) {
-    host.innerHTML = `<div class="zy-empty" style="padding:36px;">${_clientAppLinksMeta.all_count ? 'No matching apps found.' : 'No apps allowed by your Agent yet.'}</div>`;
+    const emptyMsg = isCheckedTab
+      ? 'No Checked items yet. Click <strong>Unchecked</strong> on any App or Website to mark it red and move it here.'
+      : (_clientAppLinksMeta.all_count || _clientAppLinksMeta.checked_count ? 'No matching links found.' : 'No apps allowed by your Agent yet.');
+    host.innerHTML = `
+      <div class="zy-al-toolbar"><div class="zy-al-toolbar-left">${limitSelectTop}</div></div>
+      <div class="zy-empty" style="padding:36px;">${emptyMsg}</div>
+    `;
     return;
   }
 
@@ -2511,26 +2579,44 @@ function zyRenderClientAppLinksBody() {
         total: _clientAppLinksMeta.filtered_total,
         limit: _clientAppLinksMeta.limit,
         onPageFn: 'zyClientAppLinksGoPage',
+        onLimitFn: 'zyClientAppLinksSetLimit',
         idPrefix: 'cl-al'
       })
     : '';
 
   host.innerHTML = `
+    <div class="zy-al-toolbar">
+      <div class="zy-al-toolbar-left">
+        ${limitSelectTop}
+        <span style="font-size:12px;color:var(--text-muted,#64748b);">
+          Showing <strong>${items.length.toLocaleString()}</strong> of <strong>${_clientAppLinksMeta.filtered_total.toLocaleString()}</strong>
+        </span>
+      </div>
+      <div class="zy-al-toolbar-right">
+        ${isCheckedTab
+          ? `<button type="button" class="zy-al-check-btn is-checked" onclick="zyClientBulkCheckPageAppLinks(false)"><i class="fas fa-rotate-left"></i> Uncheck Page (${items.length})</button>`
+          : `<button type="button" class="zy-al-check-btn" onclick="zyClientBulkCheckPageAppLinks(true)"><i class="fas fa-check-double"></i> Check Page (${items.length})</button>`}
+      </div>
+    </div>
     <div class="zy-applinks-tbl-wrap">
       <table class="zy-dt zy-applinks-tbl zy-applinks-excel">
         <thead>
           <tr>
-            <th style="width:66px;text-align:center;">#</th>
-            <th style="width:32%;">App Name</th>
-            <th>App Link</th>
+            <th style="width:58px;text-align:center;">#</th>
+            <th style="width:26%;">Name</th>
+            <th style="width:102px;text-align:center;">Type</th>
+            <th>Link</th>
+            <th style="width:132px;text-align:center;">Checked / Unchecked</th>
           </tr>
         </thead>
         <tbody>
           ${items.map((it, idx) => {
             const href = _clientSafeUrl(it.url);
             const rawUrl = String(it.url || '').trim();
+            const isApp = it.item_type === 'app';
+            const isChecked = Boolean(it.is_checked || isCheckedTab);
             return `
-              <tr>
+              <tr class="${isChecked ? 'is-checked-row' : ''}">
                 <td class="zy-applink-num-td"><span class="zy-applink-num">${(offset + idx + 1).toLocaleString()}</span></td>
                 <td class="zy-applink-name-td">
                   <div class="zy-applink-name-line">
@@ -2540,6 +2626,11 @@ function zyRenderClientAppLinksBody() {
                   </div>
                   ${it.notes ? `<div class="zy-applink-card-note">${zyEsc(it.notes)}</div>` : ''}
                 </td>
+                <td style="text-align:center;">
+                  <span class="zy-al-type-badge ${isApp ? 'is-app' : 'is-website'}">
+                    <i class="fas fa-${isApp ? 'mobile-screen-button' : 'globe'}"></i> ${isApp ? 'App' : 'Website'}
+                  </span>
+                </td>
                 <td class="zy-applink-url-td">
                   <div class="zy-applink-url-wrap">
                     <a class="zy-applink-url-anchor" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer" title="${zyEsc(rawUrl)}">${zyEsc(rawUrl || href)}</a>
@@ -2548,6 +2639,11 @@ function zyRenderClientAppLinksBody() {
                       <a class="zy-applink-open-btn" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i> Open</a>
                     </div>
                   </div>
+                </td>
+                <td style="text-align:center;">
+                  <button type="button" class="zy-al-check-btn ${isChecked ? 'is-checked' : ''}" onclick="zyClientToggleAppLinkCheck(${Number(it.id)}, ${isChecked ? 'false' : 'true'}, this)" title="${isChecked ? 'Click to Uncheck and restore' : 'Click to mark Checked (turns red & moves to Checked tab)'}">
+                    <i class="fas fa-${isChecked ? 'check-square' : 'square'}"></i> ${isChecked ? 'Checked' : 'Unchecked'}
+                  </button>
                 </td>
               </tr>
             `;

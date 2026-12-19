@@ -5726,12 +5726,36 @@ window.zyCopyAppLinkUrl = function (btn) {
   } catch (_) {}
 };
 
+window.zyAppLinksPageSizeOptions = [25, 50, 100, 250, 500, 1000, 1500];
+
+window.zyRenderAppLinksLimitSelect = function(opts) {
+  const limit = Math.max(1, Number(opts?.limit) || 25);
+  const onLimitFn = String(opts?.onLimitFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
+  const id = String(opts?.id || 'al-limit').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!onLimitFn) return '';
+  const options = window.zyAppLinksPageSizeOptions;
+  const hasCurrent = options.includes(limit);
+  const optsHtml = (hasCurrent ? options : [...options, limit].sort((a, b) => a - b))
+    .map(n => `<option value="${n}" ${n === limit ? 'selected' : ''}>${n.toLocaleString()}</option>`)
+    .join('');
+  return `
+    <label class="zy-al-limit-wrap" for="${id}">
+      <span>Show</span>
+      <select id="${id}" class="zy-al-limit-select" onchange="${onLimitFn}(this.value)" aria-label="Rows per page">
+        ${optsHtml}
+      </select>
+      <span>/ page</span>
+    </label>
+  `;
+};
+
 window.zyRenderAppLinksPager = function(opts) {
   const page = Math.max(1, Number(opts?.page) || 1);
   const totalPages = Math.max(1, Number(opts?.totalPages) || 1);
   const total = Math.max(0, Number(opts?.total) || 0);
   const limit = Math.max(1, Number(opts?.limit) || 25);
   const onPageFn = String(opts?.onPageFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
+  const onLimitFn = String(opts?.onLimitFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
   const idPrefix = String(opts?.idPrefix || 'al').replace(/[^a-zA-Z0-9_-]/g, '');
   if (!total || !onPageFn) return '';
 
@@ -5756,15 +5780,20 @@ window.zyRenderAppLinksPager = function(opts) {
     return `<button type="button" class="zy-al-pg-btn${active}" onclick="${onPageFn}(${n})" ${n === page ? 'aria-current="page"' : ''}>${n.toLocaleString()}</button>`;
   }).join('');
 
+  const limitSelectHtml = onLimitFn
+    ? window.zyRenderAppLinksLimitSelect({ limit, onLimitFn, id: `${idPrefix}-pg-limit` })
+    : '';
+
   const jumpId = `${idPrefix}-pg-jump`;
   return `
     <div class="zy-al-pager" role="navigation" aria-label="Apps Links Pagination">
       <div class="zy-al-pager-info">
         Showing <strong>${start.toLocaleString()}–${end.toLocaleString()}</strong> of <strong>${total.toLocaleString()}</strong>
         <span class="zy-al-pager-sep">·</span>
-        Page <strong>${page.toLocaleString()}</strong> / <strong>${totalPages.toLocaleString()}</strong> (${limit}/page)
+        Page <strong>${page.toLocaleString()}</strong> / <strong>${totalPages.toLocaleString()}</strong> (${limit.toLocaleString()}/page)
       </div>
       <div class="zy-al-pager-controls">
+        ${limitSelectHtml}
         <button type="button" class="zy-al-pg-btn" onclick="${onPageFn}(${Math.max(1, page - 1)})" ${page <= 1 ? 'disabled' : ''}>
           <i class="fas fa-chevron-left"></i> Prev
         </button>

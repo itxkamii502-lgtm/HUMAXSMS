@@ -5,6 +5,8 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
+import dns from 'dns';
+import net from 'net';
 import zlib from 'zlib';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -11885,6 +11887,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/(audit-logs|login-activity)(\/|$)/, roles: ['owner'] },
   { p: /^\/rate-limits(\/|$)/, roles: ['owner'] },
   { m: WRITE_METHODS, p: /^\/(settings|services|registration-requests|payterms|monthly-cycle|announcements)(\/|$)/, roles: ['owner'] },
+  { m: new Set(['POST']), p: /^\/app-links\/check-toggle$/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/app-links(\/|$)/, roles: ['owner', 'agent'] },
   { m: WRITE_METHODS, p: /^\/numbers\/(sms-ranges|rate-card)(\/.*)?$/, roles: ['owner'] },
   { m: WRITE_METHODS, p: /^\/number-transfers(\/|$)/, roles: ['owner'] },
@@ -11907,6 +11910,7 @@ const API_RULES = [
 const CLIENT_ALLOW = [
   { p: /^\/(auth|user|account|notifications|support-tickets|chat)(\/|$)/ },
   { m: new Set(['GET']), p: /^\/(settings|announcements|payterms|monthly-cycle|app-links|live-access)(\/|$)/ },
+  { m: new Set(['POST']), p: /^\/app-links\/check-toggle$/ },
   { m: new Set(['GET']), p: /^\/numbers$/ },
   { m: new Set(['GET']), p: /^\/numbers\/sms-ranges$/ },
   { m: new Set(['GET']), p: /^\/numbers\/rate-card$/ },
@@ -18967,6 +18971,358 @@ function normalizeSafeHttpUrl(raw) {
   }
 }
 
+function normalizeAppLinkExplicitType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'app' || s === 'apps' || s === 'mobile_app' || s === 'apk') return 'app';
+  if (s === 'website' || s === 'websites' || s === 'web' || s === 'site' || s === 'url') return 'website';
+  return '';
+}
+
+function classifyAppLinkType(item) {
+  const explicit = normalizeAppLinkExplicitType(item && item.item_type);
+  if (explicit) return explicit;
+  const rawUrl = String((item && item.url) || '').trim().toLowerCase();
+  const cat = String((item && item.category) || '').trim().toLowerCase();
+  if (/^(market:\/\/|itms-apps:\/\/|itms-appss:\/\/)/.test(rawUrl)) return 'app';
+  if (/\.(apk|xapk|apkm|ipa|aab|dmg|msi|exe)(\?|#|$)/i.test(rawUrl)) return 'app';
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+    if (
+      host === 'play.google.com' ||
+      host === 'apps.apple.com' ||
+      host === 'itunes.apple.com' ||
+      host === 'apps.microsoft.com' ||
+      host === 'f-droid.org' ||
+      host.endsWith('.apkpure.com') || host === 'apkpure.com' || host === 'apkpure.net' ||
+      host.endsWith('.apkmirror.com') || host === 'apkmirror.com' ||
+      host.endsWith('.apkcombo.com') || host === 'apkcombo.com' ||
+      host.endsWith('.uptodown.com') || host === 'uptodown.com' ||
+      host === 'appgallery.huawei.com' ||
+      host === 'galaxystore.samsung.com' ||
+      (host === 'www.microsoft.com' && pathname.includes('/store/apps')) ||
+      (host === 'microsoft.com' && pathname.includes('/store/apps')) ||
+      pathname.startsWith('/store/apps') ||
+      pathname.includes('/app/id')
+    ) {
+      return 'app';
+    }
+  } catch (_) {}
+  if (/\b(mobile\s*app|android\s*app|ios\s*app|app\s*store|play\s*store|apk)\b/.test(cat)) return 'app';
+  return 'website';
+}
+
+function getAppLinksActorKey(user) {
+  if (!user) return '';
+  const r = normRole(user.role);
+  const id = Number(user.id || 0);
+  if (!r || !Number.isFinite(id) || id <= 0) return '';
+  return `${r}:${id}`;
+}
+
+function getUserAppLinksCheckedSet(user) {
+  const actorKey = getAppLinksActorKey(user);
+  if (!actorKey) return new Set();
+  const raw = readDb('app_links_user_checks');
+  const rows = Array.isArray(raw) ? raw : [];
+  const rec = rows.find(r => r && String(r.actor_key || '') === actorKey);
+  const ids = Array.isArray(rec?.checked_ids) ? rec.checked_ids.map(Number).filter(Number.isFinite) : [];
+  return new Set(ids);
+}
+
+function saveUserAppLinksCheckedSet(user, checkedSet) {
+  const actorKey = getAppLinksActorKey(user);
+  if (!actorKey) return;
+  const raw = readDb('app_links_user_checks');
+  const rows = Array.isArray(raw) ? raw.slice() : [];
+  const entry = {
+    actor_key: actorKey,
+    checked_ids: Array.from(checkedSet).map(Number).filter(id => Number.isFinite(id) && id > 0),
+    updated_at: new Date().toISOString()
+  };
+  const idx = rows.findIndex(r => r && String(r.actor_key || '') === actorKey);
+  if (idx >= 0) rows[idx] = entry;
+  else rows.push(entry);
+  writeDb('app_links_user_checks', rows);
+}
+
+function removeAppLinkIdFromAgentPrefs(id) {
+  const targetId = Number(id);
+  const prefRaw = readDb('agent_app_links');
+  if (!Array.isArray(prefRaw) || !prefRaw.length) return;
+  let dirty = false;
+  const cleaned = prefRaw.map(rec => {
+    if (!rec) return rec;
+    const a0 = Array.isArray(rec.allowed_ids) ? rec.allowed_ids : [];
+    const l0 = Array.isArray(rec.latest_ids) ? rec.latest_ids : [];
+    const a1 = a0.filter(x => Number(x) !== targetId);
+    const l1 = l0.filter(x => Number(x) !== targetId);
+    if (a1.length !== a0.length || l1.length !== l0.length) {
+      dirty = true;
+      return { ...rec, allowed_ids: a1, latest_ids: l1 };
+    }
+    return rec;
+  });
+  if (dirty) writeDb('agent_app_links', cleaned);
+}
+
+function removeAppLinkIdFromChecksAndPrefs(id) {
+  const targetId = Number(id);
+  removeAppLinkIdFromAgentPrefs(targetId);
+  const checksRaw = readDb('app_links_user_checks');
+  if (Array.isArray(checksRaw) && checksRaw.length) {
+    let dirty = false;
+    const cleaned = checksRaw.map(rec => {
+      if (!rec) return rec;
+      const c0 = Array.isArray(rec.checked_ids) ? rec.checked_ids : [];
+      const c1 = c0.filter(x => Number(x) !== targetId);
+      if (c1.length !== c0.length) {
+        dirty = true;
+        return { ...rec, checked_ids: c1 };
+      }
+      return rec;
+    });
+    if (dirty) writeDb('app_links_user_checks', cleaned);
+  }
+}
+
+const ADULT_TLDS = ['.xxx', '.porn', '.sex', '.sexy', '.adult', '.cams', '.camgirls', '.webcam', '.redlight'];
+const ADULT_DOMAINS = [
+  'pornhub.com', 'xvideos.com', 'xnxx.com', 'xhamster.com', 'redtube.com',
+  'youporn.com', 'tube8.com', 'spankbang.com', 'chaturbate.com', 'stripchat.com',
+  'cam4.com', 'livejasmin.com', 'bongacams.com', 'myfreecams.com', 'onlyfans.com',
+  'fansly.com', 'brazzers.com', 'bangbros.com', 'naughtyamerica.com', 'realitykings.com',
+  'mofos.com', 'eporner.com', 'hqporner.com', 'txxx.com', 'tnaflix.com', 'beeg.com',
+  'fapello.com', 'rule34.xxx', 'e-hentai.org', 'nhentai.net', 'hanime.tv',
+  'hentaihaven.xxx', 'motherless.com', 'literotica.com', 'sex.com',
+  'adultfriendfinder.com', 'ashleymadison.com', 'camsoda.com', 'slutroulette.com',
+  'porntrex.com', 'pornone.com', 'daftsex.com', 'yespornplease.com', 'jable.tv',
+  'missav.com', 'xv-ru.com', 'xnxx.tv', 'xvideos2.com', 'xhamsterlive.com',
+  'stripchat.global', 'flirt4free.com', 'imlive.com', 'cams.com', 'jerkmate.com'
+];
+
+const ADULT_PHRASE_PATTERNS = [
+  { re: /\b(porn|porno|pornography|pornhub|xvideos|xnxx|xhamster|redtube|youporn|spankbang|hentai|nsfw|erotica|erotic|blowjob|handjob|gangbang|creampie|bukkake|milf|bdsm|camgirl|camgirls|stripchat|chaturbate|onlyfans|fansly|brazzers|bangbros|fap|fapping|dildo|vibrator|fetish|xxx)\b/i, label: 'Explicit adult keyword' },
+  { re: /\b(sex|sexual|sexually|sexy|nude|nudes|nudity|escort|escorts|call\s+girls?|hookup\s+sex)\b/i, label: 'Sexual/adult term' },
+  { re: /\b(sex\s+(?:tape|video|videos|chat|cam|cams|site|sites|dating|game|games|app|club|live|story|stories|pics|photos)|live\s+sex|free\s+sex|hardcore\s+sex|adult\s+(?:video|videos|site|sites|content|dating|chat|cam|cams|entertainment|only|movies|pics|photos)|naked\s+girls?|hot\s+girls?\s+live|webcam\s+girls?|18\+\s*(?:adult|only|video|videos|cam|cams|chat|site|sites|girls?|dating)|rta-5042-1996-1400-1577-rta)\b/i, label: 'Explicit adult phrase' }
+];
+
+function detectAdultAppLinkSync({ name = '', url = '', category = '', notes = '' } = {}) {
+  const rawUrl = String(url || '').trim();
+  let host = '';
+  let urlText = '';
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+      for (const tld of ADULT_TLDS) {
+        if (host.endsWith(tld)) {
+          return { flagged: true, reason: `Explicit adult TLD (${tld})` };
+        }
+      }
+      for (const dom of ADULT_DOMAINS) {
+        if (host === dom || host.endsWith('.' + dom)) {
+          return { flagged: true, reason: `Blocked adult domain (${dom})` };
+        }
+      }
+      urlText = `${parsed.hostname} ${decodeURIComponent(parsed.pathname || '')} ${decodeURIComponent(parsed.search || '')}`;
+    } catch (_) {
+      urlText = rawUrl;
+    }
+  }
+
+  const combined = `${name} ${category} ${notes} ${urlText}`
+    .toLowerCase()
+    .replace(/[_./\\?&=#:\-+]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (combined) {
+    for (const { re, label } of ADULT_PHRASE_PATTERNS) {
+      const m = combined.match(re);
+      if (m) {
+        return { flagged: true, reason: `${label}: "${m[0]}"` };
+      }
+    }
+  }
+  return { flagged: false, reason: '' };
+}
+
+function isPrivateOrReservedIpv4(ip) {
+  const parts = String(ip).split('.').map(Number);
+  if (parts.length !== 4 || parts.some(p => !Number.isInteger(p) || p < 0 || p > 255)) return true;
+  const [a, b, c] = parts;
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && c === 0) return true;
+  if (a === 192 && b === 0 && c === 2) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPrivateOrReservedIp(ipRaw) {
+  const ip = String(ipRaw || '').trim().toLowerCase();
+  const ver = net.isIP(ip);
+  if (ver === 4) return isPrivateOrReservedIpv4(ip);
+  if (ver === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true;
+    if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true;
+    if (ip.startsWith('ff')) return true;
+    if (ip.startsWith('2001:db8:')) return true;
+    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateOrReservedIpv4(mapped[1]);
+    return false;
+  }
+  return true;
+}
+
+async function assertSafePublicUrl(urlRaw) {
+  let parsed;
+  try {
+    parsed = new URL(urlRaw);
+  } catch (_) {
+    return { safe: false, reason: 'invalid_url' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { safe: false, reason: 'unsupported_protocol' };
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname || hostname === 'localhost' || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
+    return { safe: false, reason: 'private_host' };
+  }
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) return { safe: false, reason: 'private_ip' };
+    return { safe: true, url: parsed.toString() };
+  }
+  try {
+    const records = await dns.promises.lookup(hostname, { all: true, verbatim: true });
+    if (!records || !records.length) return { safe: false, reason: 'dns_empty' };
+    for (const r of records) {
+      if (isPrivateOrReservedIp(r.address)) return { safe: false, reason: 'private_dns' };
+    }
+    return { safe: true, url: parsed.toString() };
+  } catch (_) {
+    return { safe: false, reason: 'dns_failed' };
+  }
+}
+
+async function scanUrlMetadataForAdultContent(rawUrl) {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= 2; hop++) {
+    const check = await assertSafePublicUrl(currentUrl);
+    if (!check.safe) return { flagged: false, reason: '', skipped: check.reason };
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3500);
+    try {
+      const resp = await fetch(check.url, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: ac.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 SafetyCheckBot/1.0', Accept: 'text/html' }
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc) return { flagged: false, reason: '' };
+        currentUrl = new URL(loc, check.url).toString();
+        const redirSync = detectAdultAppLinkSync({ url: currentUrl });
+        if (redirSync.flagged) return { flagged: true, reason: `Redirected to adult URL (${redirSync.reason})` };
+        continue;
+      }
+      const ctype = String(resp.headers.get('content-type') || '').toLowerCase();
+      if (!ctype.includes('text/html') || !resp.body) return { flagged: false, reason: '' };
+      const reader = resp.body.getReader();
+      let received = 0;
+      const chunks = [];
+      while (received < 65536) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          const remain = 65536 - received;
+          chunks.push(value.length > remain ? value.subarray(0, remain) : value);
+          received += Math.min(value.length, remain);
+        }
+      }
+      try { await reader.cancel(); } catch (_) {}
+      const html = Buffer.concat(chunks.map(u => Buffer.from(u))).toString('utf8');
+      if (/rta-5042-1996-1400-1577-rta/i.test(html)) {
+        return { flagged: true, reason: 'HTML declares RTA-5042 adult content rating' };
+      }
+      if (/<meta[^>]+name=["']rating["'][^>]+content=["'][^"']*(adult|mature|rta-5042|18\+|nsfw)[^"']*["']/i.test(html) ||
+          /<meta[^>]+content=["'][^"']*(adult|mature|rta-5042|18\+|nsfw)[^"']*["'][^>]+name=["']rating["']/i.test(html)) {
+        return { flagged: true, reason: 'HTML meta rating flagged as adult' };
+      }
+      const titleMatch = html.match(/<title[^>]*>([\s\S]{0,240}?)<\/title>/i);
+      const descMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{0,320})["']/i)
+        || html.match(/<meta[^>]+content=["']([^"']{0,320})["'][^>]+name=["']description["']/i);
+      const metaCheck = detectAdultAppLinkSync({
+        name: titleMatch ? titleMatch[1] : '',
+        notes: descMatch ? descMatch[1] : ''
+      });
+      if (metaCheck.flagged) {
+        return { flagged: true, reason: `Page metadata flagged (${metaCheck.reason})` };
+      }
+      return { flagged: false, reason: '' };
+    } catch (_) {
+      return { flagged: false, reason: '', skipped: 'fetch_error' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { flagged: false, reason: '' };
+}
+
+function notifyAdultLinkBlocked(item, actorUser, reason) {
+  const actorName = (actorUser && actorUser.username) || 'System';
+  const actorRole = actorUser ? normRole(actorUser.role) : 'System';
+  const cleanReason = String(reason || 'Adult / NSFW content detected').slice(0, 180);
+  const msg = `Auto-blocked "${item.name}" (${cleanReason}). Hidden from Clients and pending review in Blocked Adult tab.`;
+  logAudit(actorName, 'Adult App Link Blocked', `Auto-blocked "${item.name}" [${item.url}] — ${cleanReason}`, 'Apps Links');
+  sendInstantNotification({
+    recipient_role: 'owner',
+    title: 'Adult / NSFW Link Auto-Blocked',
+    message: msg,
+    type: 'warning',
+    category: 'system',
+    action_page: 'app_links',
+    actor_role: actorRole,
+    actor_name: actorName
+  });
+  if (item.agent_id != null && Number(item.agent_id) > 0) {
+    sendInstantNotification({
+      recipient_role: 'agent',
+      recipient_id: Number(item.agent_id),
+      title: 'Adult / NSFW Link Auto-Blocked',
+      message: msg,
+      type: 'warning',
+      category: 'system',
+      action_page: 'app_links',
+      actor_role: actorRole,
+      actor_name: actorName
+    });
+  } else {
+    sendInstantNotification({
+      recipient_role: 'agent',
+      title: 'Adult / NSFW Link Auto-Blocked',
+      message: msg,
+      type: 'warning',
+      category: 'system',
+      action_page: 'app_links',
+      actor_role: actorRole,
+      actor_name: actorName
+    });
+  }
+}
+
 function sortAppLinksList(list) {
   return (list || []).slice().sort((a, b) => {
     const ap = a.pinned_top ? 0 : 1;
@@ -18985,7 +19341,7 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
   const extracted = [];
   const seenKeys = new Set();
 
-  const pushApp = (nameRaw, urlRaw, categoryRaw = '', notesRaw = '') => {
+  const pushApp = (nameRaw, urlRaw, categoryRaw = '', notesRaw = '', typeRaw = '') => {
     const name = String(nameRaw || '').trim();
     const safeUrl = normalizeSafeHttpUrl(urlRaw);
     if (!name || !safeUrl) return;
@@ -18993,11 +19349,13 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
     const dedupKey = `${name.toLowerCase()}||${safeUrl.toLowerCase()}`;
     if (seenKeys.has(dedupKey)) return;
     seenKeys.add(dedupKey);
+    const normalizedType = normalizeAppLinkExplicitType(typeRaw);
     extracted.push({
       name: name.slice(0, 140),
       url: safeUrl,
       category: String(categoryRaw || '').trim().slice(0, 60),
-      notes: String(notesRaw || '').trim().slice(0, 240)
+      notes: String(notesRaw || '').trim().slice(0, 240),
+      item_type: normalizedType || ''
     });
   };
 
@@ -19025,17 +19383,19 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
     let nameCol = -1;
     let urlCol = -1;
     let catCol = -1;
+    let typeCol = -1;
     let notesCol = -1;
 
     for (let r = 0; r < Math.min(rows.length, 5); r++) {
       const row = rows[r];
-      let nC = -1, uC = -1, cC = -1, ntC = -1;
+      let nC = -1, uC = -1, cC = -1, tC = -1, ntC = -1;
       row.forEach((cell, idx) => {
         const t = cell.text.toLowerCase();
         if (!t) return;
         if (nC === -1 && /^(app|app\s*name|application|service|service\s*name|name|title|platform)$/.test(t)) nC = idx;
         else if (uC === -1 && /^(link|url|app\s*link|store\s*link|play\s*store|play\s*store\s*link|download|download\s*link|website|href)$/.test(t)) uC = idx;
-        else if (cC === -1 && /^(category|type|group|tag)$/.test(t)) cC = idx;
+        else if (tC === -1 && /^(type|item\s*type|kind|app\s*\/\s*website|app\s*or\s*website)$/.test(t)) tC = idx;
+        else if (cC === -1 && /^(category|group|tag)$/.test(t)) cC = idx;
         else if (ntC === -1 && /^(notes?|description|remarks?|info)$/.test(t)) ntC = idx;
       });
       if (nC !== -1 && (uC !== -1 || rows.slice(r + 1).some(rw => rw[nC] && rw[nC].link))) {
@@ -19043,6 +19403,7 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
         nameCol = nC;
         urlCol = uC;
         catCol = cC;
+        typeCol = tC;
         notesCol = ntC;
         break;
       }
@@ -19058,9 +19419,10 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
         const uCell = urlCol !== -1 ? (row[urlCol] || { text: '', link: '' }) : { text: '', link: '' };
         const urlVal = normalizeSafeHttpUrl(uCell.link) || normalizeSafeHttpUrl(uCell.text) || normalizeSafeHttpUrl(nCell.link);
         const catVal = catCol !== -1 ? (row[catCol]?.text || '') : '';
+        const typeVal = typeCol !== -1 ? (row[typeCol]?.text || '') : '';
         const noteVal = notesCol !== -1 ? (row[notesCol]?.text || '') : '';
         if (nCell.text && urlVal) {
-          pushApp(nCell.text, urlVal, catVal, noteVal);
+          pushApp(nCell.text, urlVal, catVal, noteVal, typeVal);
           continue;
         }
       }
@@ -19073,9 +19435,8 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
         if (cell.link && normalizeSafeHttpUrl(cell.link)) {
           foundUrl = normalizeSafeHttpUrl(cell.link);
           urlCellIdx = c;
-          // If the cell itself has a readable non-URL text, use it directly as app name!
           if (cell.text && !normalizeSafeHttpUrl(cell.text)) {
-            pushApp(cell.text, foundUrl, '', '');
+            pushApp(cell.text, foundUrl, '', '', '');
             foundUrl = null;
             break;
           }
@@ -19105,7 +19466,7 @@ function parseAppLinksExcelBuffer(buffer, filename = 'services.xlsx') {
             bestName = 'App Link';
           }
         }
-        pushApp(bestName, foundUrl, '', '');
+        pushApp(bestName, foundUrl, '', '', '');
       }
     }
   }
@@ -19165,7 +19526,8 @@ function filterAppLinksBySearch(list, rawSearch) {
     String(it.name || '').toLowerCase().includes(q) ||
     String(it.url || '').toLowerCase().includes(q) ||
     String(it.category || '').toLowerCase().includes(q) ||
-    String(it.notes || '').toLowerCase().includes(q)
+    String(it.notes || '').toLowerCase().includes(q) ||
+    String(it.item_type || '').toLowerCase().includes(q)
   );
 }
 
@@ -19177,81 +19539,145 @@ app.get('/api/app-links', requireAuth, (req, res) => {
   }
 
   const allLinks = sortAppLinksList(readDb('app_links') || []);
+  const checkedSet = getUserAppLinksCheckedSet(req.sessionUser);
   const tab = String(req.query.tab || (role === 'client' ? 'latest' : 'all')).trim().toLowerCase();
+  const typeFilter = normalizeAppLinkExplicitType(req.query.type || '');
   const search = String(req.query.search || '').trim();
   const rawLimit = parseInt(req.query.limit, 10);
   const limit = isDashWidget
     ? Math.min(20, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 10))
-    : Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 25));
+    : Math.min(2000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 25));
   const reqPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+
+  const enrichItem = (item, extra = {}) => {
+    const idNum = Number(item.id);
+    const resolvedType = classifyAppLinkType(item);
+    return {
+      ...item,
+      ...extra,
+      item_type: resolvedType,
+      explicit_item_type: normalizeAppLinkExplicitType(item.item_type) || '',
+      is_checked: checkedSet.has(idNum)
+    };
+  };
 
   let pool = [];
   let allCount = 0;
+  let appsCount = 0;
+  let websitesCount = 0;
   let allowedCount = 0;
   let latestCount = 0;
+  let checkedCount = 0;
+  let blockedAdultCount = 0;
   let visibleCount = 0;
   let hiddenCount = 0;
 
   if (role === 'owner') {
-    const ownerAll = allLinks.filter(item => !item.agent_id);
-    const ownerVisible = ownerAll.filter(item => item.visible !== false);
-    allCount = ownerAll.length;
-    visibleCount = ownerVisible.length;
-    hiddenCount = ownerAll.length - ownerVisible.length;
-    latestCount = ownerVisible.length;
-    allowedCount = visibleCount;
+    const ownerRaw = allLinks.filter(item => !item.agent_id).map(item => enrichItem(item));
+    const blockedList = ownerRaw.filter(item => item.safety_status === 'blocked_adult');
+    const safeAll = ownerRaw.filter(item => item.safety_status !== 'blocked_adult');
+    const activeAll = safeAll.filter(item => !item.is_checked);
+    const checkedList = safeAll.filter(item => item.is_checked);
+    const activeVisible = activeAll.filter(item => item.visible !== false);
+    const activeApps = activeAll.filter(item => item.item_type === 'app');
+    const activeWebsites = activeAll.filter(item => item.item_type === 'website');
+
+    allCount = activeAll.length;
+    appsCount = activeApps.length;
+    websitesCount = activeWebsites.length;
+    checkedCount = checkedList.length;
+    blockedAdultCount = blockedList.length;
+    visibleCount = activeVisible.length;
+    hiddenCount = activeAll.length - activeVisible.length;
+    latestCount = activeVisible.length;
+    allowedCount = activeVisible.length;
 
     if (isDashWidget) {
-      pool = sortLatestAppLinks(ownerVisible, it => Boolean(it.pinned_top));
+      pool = sortLatestAppLinks(activeVisible, it => Boolean(it.pinned_top));
+    } else if (tab === 'blocked_adult') {
+      pool = blockedList;
+    } else if (tab === 'checked') {
+      pool = checkedList;
+    } else if (tab === 'apps') {
+      pool = activeApps;
+    } else if (tab === 'websites') {
+      pool = activeWebsites;
     } else if (tab === 'latest') {
-      pool = sortLatestAppLinks(ownerVisible, it => Boolean(it.pinned_top));
+      pool = sortLatestAppLinks(activeVisible, it => Boolean(it.pinned_top));
     } else {
-      pool = ownerAll;
+      pool = activeAll;
     }
   } else if (role === 'agent') {
     const myId = Number(req.sessionUser.id);
     const { allowedSet, latestSet } = getAgentAppLinksPrefs(myId);
 
     const agentCatalog = [];
+    const blockedAdultList = [];
     for (let i = 0; i < allLinks.length; i++) {
       const item = allLinks[i];
       const isMine = item.agent_id != null && Number(item.agent_id) === myId;
+      if (item.safety_status === 'blocked_adult') {
+        if (isMine || !item.agent_id) {
+          blockedAdultList.push(enrichItem(item, {
+            is_mine: isMine,
+            agent_allowed: false,
+            agent_latest: false
+          }));
+        }
+        continue;
+      }
       if (!isMine && (item.agent_id || item.visible === false)) continue;
       const itemId = Number(item.id);
       const isAllowed = isMine ? (item.visible !== false) : allowedSet.has(itemId);
       const isLatest = isMine ? (item.visible !== false && Boolean(item.pinned_top)) : (isAllowed && latestSet.has(itemId));
-      agentCatalog.push({
-        ...item,
+      agentCatalog.push(enrichItem(item, {
         is_mine: isMine,
         agent_allowed: isAllowed,
         agent_latest: isLatest
-      });
+      }));
     }
 
-    const allowedList = agentCatalog.filter(it => it.agent_allowed);
+    const activeCatalog = agentCatalog.filter(it => !it.is_checked);
+    const checkedList = agentCatalog.filter(it => it.is_checked);
+    const activeApps = activeCatalog.filter(it => it.item_type === 'app');
+    const activeWebsites = activeCatalog.filter(it => it.item_type === 'website');
+    const allowedList = activeCatalog.filter(it => it.agent_allowed);
     const pinnedLatestList = sortLatestAppLinks(
-      agentCatalog.filter(it => it.agent_latest),
+      activeCatalog.filter(it => it.agent_latest),
       it => Boolean(it.agent_latest || it.pinned_top)
     );
 
-    allCount = agentCatalog.length;
+    allCount = activeCatalog.length;
+    appsCount = activeApps.length;
+    websitesCount = activeWebsites.length;
+    checkedCount = checkedList.length;
+    blockedAdultCount = blockedAdultList.length;
     allowedCount = allowedList.length;
     latestCount = pinnedLatestList.length;
-    visibleCount = allCount;
+    visibleCount = activeCatalog.length;
     hiddenCount = 0;
 
     if (isDashWidget) {
-      const dashBase = allowedList.length ? allowedList : agentCatalog;
+      const dashBase = allowedList.length ? allowedList : activeCatalog;
       pool = sortLatestAppLinks(dashBase, it => Boolean(it.agent_latest || (it.is_mine && it.pinned_top)));
+    } else if (tab === 'blocked_adult') {
+      pool = blockedAdultList;
+    } else if (tab === 'checked') {
+      pool = checkedList;
+    } else if (tab === 'apps') {
+      pool = activeApps;
+    } else if (tab === 'websites') {
+      pool = activeWebsites;
     } else if (tab === 'allowed') {
       pool = allowedList;
     } else if (tab === 'latest') {
       pool = pinnedLatestList;
     } else {
-      pool = agentCatalog;
+      pool = activeCatalog;
     }
   } else {
-    // Client: STRICTLY ONLY apps their managing Agent allowed (or Agent's own visible custom apps)
+    // Client: STRICTLY ONLY safe apps their managing Agent allowed (or Agent's own visible custom apps)
+    // Blocked adult items and counts are NEVER exposed to Clients.
     const clients = readDb('clients') || [];
     const cl = clients.find(c => Number(c.id) === Number(req.sessionUser.id));
     const agId = cl && cl.agent_id != null ? Number(cl.agent_id) : Number(req.sessionUser.agent_id || 0);
@@ -19261,47 +19687,62 @@ app.get('/api/app-links', requireAuth, (req, res) => {
     for (let i = 0; i < allLinks.length; i++) {
       const item = allLinks[i];
       if (item.visible === false) continue;
+      if (item.safety_status === 'blocked_adult') continue;
       const isAgentOwn = agId > 0 && item.agent_id != null && Number(item.agent_id) === agId;
       const isAllowedOwner = !item.agent_id && allowedSet.has(Number(item.id));
       if (!isAgentOwn && !isAllowedOwner) continue;
       const isLatest = isAgentOwn ? Boolean(item.pinned_top) : latestSet.has(Number(item.id));
-      clientAllowed.push({
-        ...item,
-        agent_latest: isLatest
-      });
+      clientAllowed.push(enrichItem(item, { agent_latest: isLatest }));
     }
 
+    const activeAllowed = clientAllowed.filter(it => !it.is_checked);
+    const checkedList = clientAllowed.filter(it => it.is_checked);
+    const activeApps = activeAllowed.filter(it => it.item_type === 'app');
+    const activeWebsites = activeAllowed.filter(it => it.item_type === 'website');
     const pinnedLatest = sortLatestAppLinks(
-      clientAllowed.filter(it => it.agent_latest),
+      activeAllowed.filter(it => it.agent_latest),
       it => Boolean(it.agent_latest)
     );
     const effectiveLatest = pinnedLatest.length
       ? pinnedLatest
-      : sortLatestAppLinks(clientAllowed, it => Boolean(it.pinned_top));
+      : sortLatestAppLinks(activeAllowed, it => Boolean(it.pinned_top));
 
-    allCount = clientAllowed.length;
-    allowedCount = clientAllowed.length;
+    allCount = activeAllowed.length;
+    appsCount = activeApps.length;
+    websitesCount = activeWebsites.length;
+    checkedCount = checkedList.length;
+    allowedCount = activeAllowed.length;
     latestCount = effectiveLatest.length;
-    visibleCount = clientAllowed.length;
+    visibleCount = activeAllowed.length;
     hiddenCount = 0;
 
     if (isDashWidget) {
-      pool = sortLatestAppLinks(clientAllowed, it => Boolean(it.agent_latest));
+      pool = sortLatestAppLinks(activeAllowed, it => Boolean(it.agent_latest));
+    } else if (tab === 'checked') {
+      pool = checkedList;
+    } else if (tab === 'apps') {
+      pool = activeApps;
+    } else if (tab === 'websites') {
+      pool = activeWebsites;
     } else if (tab === 'latest') {
       pool = effectiveLatest;
     } else {
-      pool = clientAllowed;
+      pool = activeAllowed;
     }
   }
 
-  const filtered = filterAppLinksBySearch(pool, search);
+  let typeFiltered = pool;
+  if (typeFilter && tab !== 'apps' && tab !== 'websites' && !isDashWidget) {
+    typeFiltered = pool.filter(it => it.item_type === typeFilter);
+  }
+  const filtered = filterAppLinksBySearch(typeFiltered, search);
   const filteredTotal = filtered.length;
   const totalPages = Math.max(1, Math.ceil(filteredTotal / limit));
   const safePage = isDashWidget ? 1 : Math.min(reqPage, totalPages);
   const start = (safePage - 1) * limit;
   const pageData = filtered.slice(start, start + limit);
 
-  res.json({
+  const responsePayload = {
     success: true,
     data: pageData,
     total: allCount,
@@ -19310,11 +19751,153 @@ app.get('/api/app-links', requireAuth, (req, res) => {
     limit,
     total_pages: totalPages,
     all_count: allCount,
+    apps_count: appsCount,
+    websites_count: websitesCount,
+    checked_count: checkedCount,
     allowed_count: allowedCount,
     latest_count: latestCount,
     visible_count: visibleCount,
     hidden_count: hiddenCount
+  };
+  if (role === 'owner' || role === 'agent') {
+    responsePayload.blocked_adult_count = blockedAdultCount;
+  }
+  res.json(responsePayload);
+});
+
+app.post('/api/app-links/check-toggle', requireAuth, (req, res) => {
+  if (!hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
+  }
+  const body = req.body || {};
+  const rawIds = Array.isArray(body.ids) ? body.ids : (body.id != null ? [body.id] : []);
+  const ids = Array.from(new Set(rawIds.map(Number).filter(id => Number.isFinite(id) && id > 0))).slice(0, 2000);
+  if (!ids.length) {
+    return res.status(400).json({ error: 'At least one App Link ID is required.' });
+  }
+  if (typeof body.checked !== 'boolean') {
+    return res.status(400).json({ error: 'checked boolean flag is required.' });
+  }
+
+  const checkedSet = getUserAppLinksCheckedSet(req.sessionUser);
+  for (const id of ids) {
+    if (body.checked) checkedSet.add(id);
+    else checkedSet.delete(id);
+  }
+  saveUserAppLinksCheckedSet(req.sessionUser, checkedSet);
+  res.json({
+    success: true,
+    updated_count: ids.length,
+    checked: body.checked,
+    checked_count: checkedSet.size
   });
+});
+
+app.post('/api/app-links/safety-scan', requireAuth, async (req, res) => {
+  const role = normRole(req.sessionUser.role);
+  if (role !== 'owner' && role !== 'agent') {
+    return res.status(403).json({ error: 'Only Owner or Agent can run safety scans.' });
+  }
+  if (role === 'agent' && !hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
+  }
+  const deepCheck = Boolean(req.body?.deep_check);
+  const myId = Number(req.sessionUser.id);
+  const list = readDb('app_links') || [];
+  const nowIso = new Date().toISOString();
+  let scanned = 0;
+  let newlyBlocked = 0;
+  let deepChecked = 0;
+  const blockedItems = [];
+
+  for (const item of list) {
+    if (!item || item.safety_status === 'blocked_adult' || item.safety_override === true) continue;
+    const inScope = role === 'owner'
+      ? !item.agent_id
+      : (item.agent_id != null && Number(item.agent_id) === myId);
+    if (!inScope) continue;
+    scanned++;
+
+    let detection = detectAdultAppLinkSync(item);
+    if (!detection.flagged && deepCheck && deepChecked < 25) {
+      deepChecked++;
+      detection = await scanUrlMetadataForAdultContent(item.url);
+    }
+    if (detection.flagged) {
+      item.safety_status = 'blocked_adult';
+      item.safety_reason = detection.reason;
+      item.safety_flagged_at = nowIso;
+      item.visible = false;
+      item.pinned_top = false;
+      item.updated_at = nowIso;
+      removeAppLinkIdFromAgentPrefs(item.id);
+      notifyAdultLinkBlocked(item, req.sessionUser, detection.reason);
+      newlyBlocked++;
+      blockedItems.push({ id: item.id, name: item.name, reason: detection.reason });
+    }
+  }
+
+  if (newlyBlocked > 0) {
+    writeDb('app_links', sortAppLinksList(list));
+  }
+
+  res.json({
+    success: true,
+    scanned,
+    deep_checked: deepChecked,
+    newly_blocked: newlyBlocked,
+    blocked_items: blockedItems,
+    message: newlyBlocked
+      ? `Scanned ${scanned} link(s) and auto-blocked ${newlyBlocked} adult/NSFW link(s).`
+      : `Scanned ${scanned} link(s) — no adult/NSFW content detected.`
+  });
+});
+
+app.post('/api/app-links/:id/safety-action', requireAuth, (req, res) => {
+  const role = normRole(req.sessionUser.role);
+  if (role !== 'owner' && role !== 'agent') {
+    return res.status(403).json({ error: 'Only Owner or Agent can manage link safety status.' });
+  }
+  if (role === 'agent' && !hasAppLinksAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Apps Links access is not enabled for your account.' });
+  }
+  const id = Number(req.params.id);
+  const action = String(req.body?.action || '').trim().toLowerCase();
+  if (action !== 'approve' && action !== 'block') {
+    return res.status(400).json({ error: 'action must be approve or block.' });
+  }
+  const list = readDb('app_links') || [];
+  const item = list.find(x => Number(x.id) === id);
+  if (!item) return res.status(404).json({ error: 'App link not found.' });
+  if (role === 'agent' && Number(item.agent_id) !== Number(req.sessionUser.id)) {
+    return res.status(403).json({ error: 'Agents can only review safety status for their own custom links.' });
+  }
+  if (role === 'owner' && item.agent_id != null) {
+    return res.status(403).json({ error: 'Owner manages global directory links.' });
+  }
+
+  const nowIso = new Date().toISOString();
+  if (action === 'approve') {
+    item.safety_status = 'safe';
+    item.safety_override = true;
+    item.safety_reason = '';
+    item.safety_flagged_at = null;
+    item.visible = true;
+    item.updated_at = nowIso;
+    logAudit(req.sessionUser.username || 'Admin', 'App Link Safety Approved', `Approved & restored "${item.name}"`, 'Apps Links');
+  } else {
+    item.safety_status = 'blocked_adult';
+    item.safety_override = false;
+    item.safety_reason = String(req.body?.reason || 'Manually marked as adult/NSFW').trim().slice(0, 180);
+    item.safety_flagged_at = nowIso;
+    item.visible = false;
+    item.pinned_top = false;
+    item.updated_at = nowIso;
+    removeAppLinkIdFromAgentPrefs(item.id);
+    notifyAdultLinkBlocked(item, req.sessionUser, item.safety_reason);
+  }
+  writeDb('app_links', sortAppLinksList(list));
+  res.json({ success: true, data: item });
 });
 
 app.post('/api/app-links/agent-toggle', requireAuth, (req, res) => {
@@ -19328,7 +19911,7 @@ app.post('/api/app-links/agent-toggle', requireAuth, (req, res) => {
   const myId = Number(req.sessionUser.id);
   const body = req.body || {};
   const rawIds = Array.isArray(body.ids) ? body.ids : (body.id != null ? [body.id] : []);
-  const ids = Array.from(new Set(rawIds.map(Number).filter(id => Number.isFinite(id) && id > 0))).slice(0, 200);
+  const ids = Array.from(new Set(rawIds.map(Number).filter(id => Number.isFinite(id) && id > 0))).slice(0, 2000);
   if (!ids.length) {
     return res.status(400).json({ error: 'At least one App Link ID is required.' });
   }
@@ -19346,7 +19929,7 @@ app.post('/api/app-links/agent-toggle', requireAuth, (req, res) => {
 
   for (const id of ids) {
     const item = byId.get(id);
-    if (!item) continue;
+    if (!item || item.safety_status === 'blocked_adult') continue;
     const isMine = item.agent_id != null && Number(item.agent_id) === myId;
     if (isMine) {
       if (hasAllow) {
@@ -19408,24 +19991,49 @@ app.post('/api/app-links', requireAuth, (req, res) => {
   const list = readDb('app_links') || [];
   const maxOrder = list.reduce((mx, x) => Math.max(mx, Number(x.sort_order) || 0), 0);
   const nowIso = new Date().toISOString();
+  const explicitType = normalizeAppLinkExplicitType(body.item_type);
+  const safetyOverride = Boolean(body.safety_override);
+  const detection = safetyOverride
+    ? { flagged: false, reason: '' }
+    : detectAdultAppLinkSync({
+        name,
+        url: safeUrl,
+        category: String(body.category || '').trim(),
+        notes: String(body.notes || '').trim()
+      });
+
   const item = {
     id: nextId(list, 'app_links'),
     name: name.slice(0, 140),
     url: safeUrl,
     category: String(body.category || '').trim().slice(0, 60),
     notes: String(body.notes || '').trim().slice(0, 240),
-    visible: body.visible !== false,
-    pinned_top: Boolean(body.pinned_top),
+    item_type: explicitType || '',
+    visible: detection.flagged ? false : (body.visible !== false),
+    pinned_top: detection.flagged ? false : Boolean(body.pinned_top),
     sort_order: Number.isFinite(Number(body.sort_order)) ? Number(body.sort_order) : (maxOrder + 10),
     agent_id: role === 'agent' ? Number(req.sessionUser.id) : null,
     created_by_role: role,
+    safety_status: detection.flagged ? 'blocked_adult' : 'safe',
+    safety_reason: detection.flagged ? detection.reason : '',
+    safety_flagged_at: detection.flagged ? nowIso : null,
+    safety_override: safetyOverride,
     created_at: nowIso,
     updated_at: nowIso
   };
   list.push(item);
   writeDb('app_links', sortAppLinksList(list));
+  if (detection.flagged) {
+    notifyAdultLinkBlocked(item, req.sessionUser, detection.reason);
+    return res.json({
+      success: true,
+      safety_blocked: true,
+      message: `Adult/NSFW link auto-blocked (${detection.reason}) and hidden from Clients.`,
+      data: { ...item, item_type: classifyAppLinkType(item) }
+    });
+  }
   logAudit(req.sessionUser.username || 'Admin', 'App Link Added', `Added app link "${item.name}"`, 'Apps Links');
-  res.json({ success: true, data: item });
+  res.json({ success: true, data: { ...item, item_type: classifyAppLinkType(item) } });
 });
 
 app.post('/api/app-links/import-excel', requireAuth, upload.single('file'), (req, res) => {
@@ -19453,14 +20061,27 @@ app.post('/api/app-links/import-excel', requireAuth, upload.single('file'), (req
     const defaultVisible = String(req.body?.default_visible ?? 'true') !== 'false';
     let added = 0;
     let updated = 0;
+    let blockedAdult = 0;
 
     for (const row of parsed) {
       const key = row.name.toLowerCase();
       const existing = byName.get(key);
+      const detection = detectAdultAppLinkSync(row);
       if (existing) {
         existing.url = row.url;
         if (row.category) existing.category = row.category;
         if (row.notes) existing.notes = row.notes;
+        if (row.item_type) existing.item_type = row.item_type;
+        if (detection.flagged && existing.safety_override !== true) {
+          existing.safety_status = 'blocked_adult';
+          existing.safety_reason = detection.reason;
+          existing.safety_flagged_at = nowIso;
+          existing.visible = false;
+          existing.pinned_top = false;
+          removeAppLinkIdFromAgentPrefs(existing.id);
+          notifyAdultLinkBlocked(existing, req.sessionUser, detection.reason);
+          blockedAdult++;
+        }
         existing.updated_at = nowIso;
         updated++;
       } else {
@@ -19471,29 +20092,39 @@ app.post('/api/app-links/import-excel', requireAuth, upload.single('file'), (req
           url: row.url,
           category: row.category || '',
           notes: row.notes || '',
-          visible: defaultVisible,
+          item_type: row.item_type || '',
+          visible: detection.flagged ? false : defaultVisible,
           pinned_top: false,
           sort_order: maxOrder,
           agent_id: null,
           created_by_role: 'owner',
+          safety_status: detection.flagged ? 'blocked_adult' : 'safe',
+          safety_reason: detection.flagged ? detection.reason : '',
+          safety_flagged_at: detection.flagged ? nowIso : null,
+          safety_override: false,
           created_at: nowIso,
           updated_at: nowIso
         };
         list.push(entry);
         byName.set(key, entry);
+        if (detection.flagged) {
+          notifyAdultLinkBlocked(entry, req.sessionUser, detection.reason);
+          blockedAdult++;
+        }
         added++;
       }
     }
 
     const sorted = sortAppLinksList(list);
     writeDb('app_links', sorted);
-    logAudit('Admin', 'App Links Excel Import', `Imported ${added} new, updated ${updated} from "${req.file.originalname || 'services.xlsx'}"`, 'Apps Links');
+    logAudit('Admin', 'App Links Excel Import', `Imported ${added} new, updated ${updated}${blockedAdult ? `, auto-blocked ${blockedAdult} adult` : ''} from "${req.file.originalname || 'services.xlsx'}"`, 'Apps Links');
     res.json({
       success: true,
       added,
       updated,
+      blocked_adult: blockedAdult,
       total: sorted.length,
-      message: `Imported ${added} new app link(s)${updated ? ` and updated ${updated} existing` : ''}.`
+      message: `Imported ${added} new link(s)${updated ? `, updated ${updated}` : ''}${blockedAdult ? `, auto-blocked ${blockedAdult} adult/NSFW link(s)` : ''}.`
     });
   } catch (err) {
     console.error('app-links import-excel error:', err);
@@ -19594,14 +20225,41 @@ app.patch('/api/app-links/:id', requireAuth, (req, res) => {
   }
   if ('category' in body) item.category = String(body.category || '').trim().slice(0, 60);
   if ('notes' in body) item.notes = String(body.notes || '').trim().slice(0, 240);
+  if ('item_type' in body) item.item_type = normalizeAppLinkExplicitType(body.item_type);
   if ('visible' in body) item.visible = Boolean(body.visible);
   if ('pinned_top' in body) item.pinned_top = Boolean(body.pinned_top);
   if ('sort_order' in body && Number.isFinite(Number(body.sort_order))) item.sort_order = Number(body.sort_order);
-  item.updated_at = new Date().toISOString();
+  if ('safety_override' in body) item.safety_override = Boolean(body.safety_override);
+
+  const nowIso = new Date().toISOString();
+  let safetyBlocked = false;
+  if (!item.safety_override && (body.name !== undefined || body.url !== undefined || body.category !== undefined || body.notes !== undefined)) {
+    const detection = detectAdultAppLinkSync(item);
+    if (detection.flagged) {
+      item.safety_status = 'blocked_adult';
+      item.safety_reason = detection.reason;
+      item.safety_flagged_at = nowIso;
+      item.visible = false;
+      item.pinned_top = false;
+      safetyBlocked = true;
+      removeAppLinkIdFromAgentPrefs(item.id);
+      notifyAdultLinkBlocked(item, req.sessionUser, detection.reason);
+    } else if (item.safety_status === 'blocked_adult') {
+      item.safety_status = 'safe';
+      item.safety_reason = '';
+      item.safety_flagged_at = null;
+    }
+  }
+  item.updated_at = nowIso;
 
   const sorted = sortAppLinksList(list);
   writeDb('app_links', sorted);
-  res.json({ success: true, data: item });
+  res.json({
+    success: true,
+    safety_blocked: safetyBlocked,
+    ...(safetyBlocked ? { message: `Adult/NSFW link auto-blocked (${item.safety_reason}) and hidden from Clients.` } : {}),
+    data: { ...item, item_type: classifyAppLinkType(item) }
+  });
 });
 
 app.delete('/api/app-links/:id', requireAuth, (req, res) => {
@@ -19621,24 +20279,8 @@ app.delete('/api/app-links/:id', requireAuth, (req, res) => {
   }
   const [removed] = list.splice(idx, 1);
   writeDb('app_links', sortAppLinksList(list));
-  // Clean deleted app link ID from any Agent curation lists
-  const prefRaw = readDb('agent_app_links');
-  if (Array.isArray(prefRaw) && prefRaw.length) {
-    let dirty = false;
-    const cleaned = prefRaw.map(rec => {
-      if (!rec) return rec;
-      const a0 = Array.isArray(rec.allowed_ids) ? rec.allowed_ids : [];
-      const l0 = Array.isArray(rec.latest_ids) ? rec.latest_ids : [];
-      const a1 = a0.filter(x => Number(x) !== id);
-      const l1 = l0.filter(x => Number(x) !== id);
-      if (a1.length !== a0.length || l1.length !== l0.length) {
-        dirty = true;
-        return { ...rec, allowed_ids: a1, latest_ids: l1 };
-      }
-      return rec;
-    });
-    if (dirty) writeDb('agent_app_links', cleaned);
-  }
+  // Clean deleted app link ID from Agent curation lists and per-user Checked lists
+  removeAppLinkIdFromChecksAndPrefs(id);
   logAudit(req.sessionUser.username || 'Admin', 'App Link Deleted', `Deleted app link "${removed.name}"`, 'Apps Links');
   res.json({ success: true, id });
 });
@@ -34665,7 +35307,7 @@ const ALLOWED_BACKUP_TABLES = new Set([
   'bank_accounts.json', 'agent_client_rates.json', 'number_requests.json', 'return_requests.json', 'number_transfers.json',
   'allocation_history.json', 'announcements.json', 'notifications.json', 'support_tickets.json',
   'chat_conversations.json', 'chat_messages.json', 'settings.json', 'permissions.json',
-  'services.json', 'app_links.json', 'agent_app_links.json', 'cli_routes.json', 'blacklist.json', 'blocked_ips.json',
+  'services.json', 'app_links.json', 'agent_app_links.json', 'app_links_user_checks.json', 'cli_routes.json', 'blacklist.json', 'blocked_ips.json',
   'firewall_events.json', 'rate_limits.json', 'audit_logs.json', 'login_activity.json',
   'registration_requests.json', 'cr_api_connections.json', 'lamix_connections.json', 'login_panels.json',
   'whitenoise_connections.json', 'meta.json'

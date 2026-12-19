@@ -430,6 +430,7 @@
     if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
     if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
     if (k === 'top-leaderboard' && role === 'client') return !window.ZY_LEADERBOARD_VISIBLE;
+    if (k === 'live-chat' && role === 'client') return window.ZY_LIVE_CHAT_ENABLED === false;
     return false;
   }
 

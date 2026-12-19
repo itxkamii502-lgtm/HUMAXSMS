@@ -2886,7 +2886,8 @@ async function pgClientWnPayments() {
       ((page === 'cdr2' || String(page || '').startsWith('wn-')) && !window.ZY_WHITENOISE_ACCESS) ||
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
       (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
-      (page === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE)
+      (page === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
+      (page === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)
     )) {
       if (String(page || '').startsWith('wn-') && window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
         window.ZyWorkspace.set('main', 'dashboard');

@@ -277,7 +277,7 @@ function broadcastWs(data, targetFilter = null) {
         return;
       }
 
-      if (data.type === 'client_leaderboard_visibility_updated' || data.type === 'client_leaderboard_updated') {
+      if (data.type === 'client_leaderboard_visibility_updated' || data.type === 'client_leaderboard_updated' || data.type === 'client_live_chat_config_updated') {
         const targetAgentId = Number(data.agent_id || 0);
         if (!targetAgentId) return;
         if (uRole === 'agent' && Number(u.id) === targetAgentId) {
@@ -2787,6 +2787,55 @@ function hasLiveAccess(userOrRef) {
   return false;
 }
 
+function buildLiveAccessBlockedClientSets() {
+  const ids = new Set();
+  const usernames = new Set();
+  const clients = readDb('clients') || [];
+  for (const c of clients) {
+    if (!c || String(c.status || '').trim().toLowerCase() === 'deleted') continue;
+    if (c.live_access_traffic_blocked === true) {
+      const cid = Number(c.id);
+      if (cid > 0) ids.add(cid);
+      const uname = String(c.username || '').trim().toLowerCase();
+      if (uname) usernames.add(uname);
+    }
+  }
+  return { ids, usernames, hasAny: ids.size > 0 || usernames.size > 0 };
+}
+
+function isLiveAccessTrafficBlockedForEntry(entry, sets = null) {
+  if (!entry) return false;
+  const s = sets || buildLiveAccessBlockedClientSets();
+  if (!s.hasAny) return false;
+  const cid = Number(entry.client_id || 0);
+  if (cid > 0 && s.ids.has(cid)) return true;
+  const cUname = String(entry.client_username || '').trim().toLowerCase();
+  if (cUname && s.usernames.has(cUname)) return true;
+  const uName = String(entry.user || '').trim().toLowerCase();
+  if (uName && s.usernames.has(uName)) return true;
+  return false;
+}
+
+function hasClientLiveChatAccess(userOrRef) {
+  if (!userOrRef) return true;
+  const role = normRole(userOrRef.role);
+  if (role === 'owner' || role === 'admin' || role === 'agent') return true;
+  if (role !== 'client') return true;
+  const clients = readDb('clients') || [];
+  const unameLow = String(userOrRef.username || '').trim().toLowerCase();
+  const cl = clients.find(c =>
+    c && (
+      (userOrRef.id != null && Number(c.id) === Number(userOrRef.id)) ||
+      (unameLow && String(c.username || '').trim().toLowerCase() === unameLow)
+    )
+  );
+  const aid = Number((cl && cl.agent_id) || userOrRef.agent_id || 0);
+  if (!aid) return true;
+  const ag = (readDb('agents') || []).find(a => a && Number(a.id) === aid);
+  if (!ag) return true;
+  return ag.client_live_chat_enabled !== false;
+}
+
 function normalizeLiveAccessDedupeMode(raw) {
   if (raw === false || raw === 0) return 'duplicate';
   const s = String(raw == null ? '' : raw).trim().toLowerCase();
@@ -4179,7 +4228,7 @@ function ingestSms({
       const wnRangesMap = buildRangesLookupMap();
       const wnTags = getWhitenoiseProviderTags();
       const isWn = isWhitenoiseRecord(entry, wnRangesMap, wnTags);
-      if (!isWn) {
+      if (!isWn && !isLiveAccessTrafficBlockedForEntry(entry)) {
         const rangeLabel = String(entry.range_name || entry.range_label || entry.range || entry.country || 'International').trim();
         const cliLabel = String(entry.cli || entry.app || entry.sender || 'SMS').trim();
         broadcastWs({
@@ -12189,6 +12238,8 @@ app.post('/api/auth/login', (req, res) => {
       app_links_access: hasAppLinksAccess({ ...user, role }),
       method_vault_access: hasMethodVaultAccess({ ...user, role }),
       live_access_enabled: hasLiveAccess({ ...user, role }),
+      live_chat_enabled: hasClientLiveChatAccess({ ...user, role }),
+      ...(role === 'Agent' ? { client_live_chat_enabled: user.client_live_chat_enabled !== false } : {}),
       ...(role === 'Agent' || role === 'Owner' ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) } : {})
     };
 
@@ -12833,11 +12884,15 @@ app.get('/api/auth/me', (req, res) => {
     whitenoise_access: wnAccess,
     app_links_access: appLinksAccess,
     live_access_enabled: liveAccessEnabled,
+    live_chat_enabled: hasClientLiveChatAccess(sessionUser),
     ...(sessionUser.role === 'Client'
       ? { live_access_dedupe_mode: resolveClientLiveAccessDedupeMode(sessionUser) }
       : {}),
     ...(sessionUser.role === 'Agent'
-      ? { client_live_access_dedupe: normalizeLiveAccessDedupeMode(dbUser.client_live_access_dedupe) }
+      ? {
+          client_live_access_dedupe: normalizeLiveAccessDedupeMode(dbUser.client_live_access_dedupe),
+          client_live_chat_enabled: dbUser.client_live_chat_enabled !== false
+        }
       : {}),
     ...(sessionUser.role === 'Agent' || sessionUser.role === 'Owner'
       ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) }
@@ -22387,6 +22442,7 @@ function registerPaginatedCrud(routePath, tableName) {
         safeCl.effective_live_access = hasLiveAccess({ ...copy, role: 'Client' });
         safeCl.live_access_dedupe = resolveClientLiveAccessDedupeMode({ ...copy, role: 'Client' });
         if (isAgent && Number(copy.agent_id) === Number(sessionUser.id)) {
+          safeCl.live_access_traffic_blocked = Boolean(copy.live_access_traffic_blocked);
           safeCl.client_password = copy.client_pass_enc ? decryptClientPassword(copy.client_pass_enc) : '';
         }
         return safeCl;
@@ -23220,7 +23276,13 @@ function registerPaginatedCrud(routePath, tableName) {
           }
           req.body.live_access_dedupe = normalizeLiveAccessDedupeMode(req.body.live_access_dedupe);
         }
-      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'live_access' in req.body || 'live_access_dedupe' in req.body)) {
+        if (req.body && ('live_access_traffic_blocked' in req.body)) {
+          if (!isAgent) {
+            return res.status(403).json({ error: 'Forbidden. Only managing Agent can silently block client traffic in Live Access.' });
+          }
+          req.body.live_access_traffic_blocked = Boolean(req.body.live_access_traffic_blocked);
+        }
+      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'live_access' in req.body || 'live_access_dedupe' in req.body || 'live_access_traffic_blocked' in req.body)) {
         return res.status(403).json({ error: 'Forbidden. Only Owner/authorized Agent may manage feature access.' });
       }
       if (tableName === 'numbers') {
@@ -23358,6 +23420,9 @@ function registerPaginatedCrud(routePath, tableName) {
     }
     if (tableName === 'clients' && ('live_access' in updates)) {
       updates.live_access = Boolean(updates.live_access);
+    }
+    if (tableName === 'clients' && ('live_access_traffic_blocked' in updates)) {
+      updates.live_access_traffic_blocked = Boolean(updates.live_access_traffic_blocked);
     }
     if (tableName === 'clients') {
       if (updates.auto_generate_chat_id === true) {
@@ -32407,11 +32472,14 @@ app.get('/api/live-access', requireAuth, (req, res) => {
     liveAccessSortedCache = { ref: smsAll, len: smsAll.length, headTs, tailTs, list: sorted };
   }
   const sorted = liveAccessSortedCache.list;
+  const blockedLaSets = buildLiveAccessBlockedClientSets();
   let lastUnfilteredKey = '';
   for (const raw of sorted) {
     if (!raw || raw.record_type === 'excel_stat') continue;
     if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;
+    if (blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(raw, blockedLaSets)) continue;
     const item = enrichSms(raw);
+    if (blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(item, blockedLaSets)) continue;
     const rangeName = String(item.range_name || item.range_label || item.range || item.country || 'International').trim();
     const cliName = String(item.cli || item.app || item.sender || 'SMS').trim();
     const cKey = makeLiveAccessConsecutiveKey(rangeName, cliName);
@@ -32532,6 +32600,70 @@ function handleAgentLiveAccessDedupeConfig(req, res) {
 }
 app.put('/api/agent/live-access/dedupe', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessDedupeConfig);
 app.post('/api/agent/live-access/dedupe', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessDedupeConfig);
+
+function handleAgentLiveAccessBlockClient(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const body = req.body || {};
+  const clientId = Number(body.client_id || 0);
+  if (!clientId) {
+    return res.status(400).json({ error: 'client_id is required.' });
+  }
+  const blocked = Boolean(body.blocked);
+  const clients = readDb('clients') || [];
+  const cIdx = clients.findIndex(c => c && Number(c.id) === clientId && String(c.status || '').toLowerCase() !== 'deleted');
+  if (cIdx === -1 || Number(clients[cIdx].agent_id) !== aid) {
+    return res.status(403).json({ error: 'Forbidden. You can only configure your own clients.' });
+  }
+  clients[cIdx].live_access_traffic_blocked = blocked;
+  writeDb('clients', clients);
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Client Live Access Traffic Filter Updated',
+    `${blocked ? 'Blocked' : 'Unblocked'} Client #${clientId} (${clients[cIdx].username || clientId}) incoming traffic in Live Access (CDR untouched)`,
+    'LiveAccess'
+  );
+  // Intentionally emit ZERO WS events to the Client so filtration stays 100% silent
+  return res.json({
+    success: true,
+    agent_id: aid,
+    client_id: clientId,
+    live_access_traffic_blocked: blocked
+  });
+}
+app.put('/api/agent/live-access/block-client', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessBlockClient);
+app.post('/api/agent/live-access/block-client', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessBlockClient);
+
+function handleAgentLiveChatConfig(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const body = req.body || {};
+  const enabled = body.enabled === undefined ? true : Boolean(body.enabled);
+  const agents = readDb('agents') || [];
+  const agIdx = agents.findIndex(a => a && Number(a.id) === aid);
+  if (agIdx === -1) {
+    return res.status(404).json({ error: 'Agent not found.' });
+  }
+  agents[agIdx].client_live_chat_enabled = enabled;
+  writeDb('agents', agents);
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Client Live Chat Visibility Updated',
+    `Set Agent #${aid} client_live_chat_enabled=${enabled}`,
+    'LiveChat'
+  );
+  broadcastWs({
+    type: 'client_live_chat_config_updated',
+    agent_id: aid,
+    enabled
+  });
+  return res.json({
+    success: true,
+    agent_id: aid,
+    enabled,
+    client_live_chat_enabled: enabled
+  });
+}
+app.put('/api/agent/live-chat-config', requireAuth, requireApiRole(['agent']), handleAgentLiveChatConfig);
+app.post('/api/agent/live-chat-config', requireAuth, requireApiRole(['agent']), handleAgentLiveChatConfig);
 
 // ── Per-Range Inactivity Auto-Scanner & Blocked Numbers System ───────────────
 function isBlockedNumberRecord(n) {
@@ -35389,6 +35521,7 @@ function sendChatWsEvent(payload, allowedActorKeys) {
     const msg = JSON.stringify(payload);
     wss.clients.forEach(client => {
       if (client.readyState !== 1 || !client.user || !client.user.actor_key) return;
+      if (normRole(client.user.role) === 'client' && !hasClientLiveChatAccess(client.user)) return;
       if (targets.has(client.user.actor_key)) {
         try { client.send(msg); } catch (_) {}
       }
@@ -36261,6 +36394,13 @@ function hydrateConversationForActor(conv, actor, allMessages) {
   };
 }
 
+app.use('/api/chat', requireAuth, (req, res, next) => {
+  if (normRole(req.sessionUser && req.sessionUser.role) === 'client' && !hasClientLiveChatAccess(req.sessionUser)) {
+    return res.status(403).json({ error: 'Live Chat is currently disabled.', code: 'LIVE_CHAT_DISABLED' });
+  }
+  next();
+});
+
 // GET /api/chat/bootstrap — strictly scoped inbox + contacts + unread total
 app.get('/api/chat/bootstrap', requireAuth, (req, res) => {
   const actor = resolveLiveChatActor(req.sessionUser);
@@ -36294,7 +36434,11 @@ app.get('/api/chat/bootstrap', requireAuth, (req, res) => {
   res.json({
     me: {
       ...actor,
-      method_vault_access: hasMethodVaultAccess(req.sessionUser)
+      method_vault_access: hasMethodVaultAccess(req.sessionUser),
+      live_chat_enabled: hasClientLiveChatAccess(req.sessionUser),
+      ...(actor.role === 'agent' ? {
+        client_live_chat_enabled: ((readDb('agents') || []).find(a => a && Number(a.id) === Number(actor.id))?.client_live_chat_enabled) !== false
+      } : {})
     },
     contacts,
     conversations,

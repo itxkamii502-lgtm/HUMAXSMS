@@ -460,9 +460,81 @@
       ...opts
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.code = data.code || '';
+      throw err;
+    }
     return data;
   }
+
+  function isClientPanelContext() {
+    try {
+      const role = String((state.me && state.me.role) || '').toLowerCase();
+      if (role) return role === 'client';
+      const p = String(window.location.pathname || '').toLowerCase();
+      if (p.startsWith('/ints/client') || p.includes('/client')) return true;
+      if (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID) return false;
+      if (typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID) return true;
+      const raw = sessionStorage.getItem('admin_user');
+      if (raw) {
+        const u = JSON.parse(raw);
+        return String((u && u.role) || '').toLowerCase() === 'client';
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function isClientLiveChatDisabled() {
+    if (!isClientPanelContext()) return false;
+    return window.ZY_LIVE_CHAT_ENABLED === false;
+  }
+
+  function canShowFloatingChatBall() {
+    if (window.__AUTH_BLOCKED__) return false;
+    if (isClientPanelContext()) {
+      return window.ZY_LIVE_CHAT_ENABLED === true;
+    }
+    return true;
+  }
+
+  function removeFloatingChatBallAndAlerts() {
+    const fab = document.getElementById('zy-live-chat-fab');
+    if (fab && fab.parentNode) fab.parentNode.removeChild(fab);
+    const stack = document.getElementById('zy-chat-alert-stack');
+    if (stack && stack.parentNode) stack.parentNode.removeChild(stack);
+  }
+
+  window.zySyncClientLiveChatUi = function (enabled) {
+    const on = Boolean(enabled);
+    window.ZY_LIVE_CHAT_ENABLED = on;
+    if (!on) {
+      removeFloatingChatBallAndAlerts();
+    }
+    document.querySelectorAll('.zy-mv-chat-btn').forEach(el => {
+      el.style.display = on ? '' : 'none';
+    });
+    const nav = document.getElementById('nav-live-chat');
+    if (nav) {
+      nav.classList.toggle('zy-nav-hidden', !on);
+      nav.hidden = !on;
+      if (on) nav.style.removeProperty('display');
+      else nav.style.setProperty('display', 'none', 'important');
+    }
+    if (!on && isClientPanelContext()) {
+      const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '').toLowerCase();
+      if (state.mounted || curPage === 'live-chat' || document.getElementById('zy-chat-shell')) {
+        HumexLiveChat.unmount();
+        try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
+        if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+      }
+    } else if (on && isClientPanelContext()) {
+      ensureFloatingChatBall();
+      syncSidebarBadge();
+      fetchBootstrap(true);
+    }
+  };
 
   // ── Audio Chime (ONLY triggered for Admin/Authority messages) ──
   function unlockAudio() {
@@ -508,6 +580,7 @@
   }
 
   function showAdminAlertToast(ev) {
+    if (isClientLiveChatDisabled()) return;
     let stack = document.getElementById('zy-chat-alert-stack');
     if (!stack) {
       stack = document.createElement('div');
@@ -579,7 +652,10 @@
   }
 
   function ensureFloatingChatBall() {
-    if (window.__AUTH_BLOCKED__) return null;
+    if (!canShowFloatingChatBall()) {
+      removeFloatingChatBallAndAlerts();
+      return null;
+    }
     let btn = document.getElementById('zy-live-chat-fab');
     if (btn) return btn;
     if (!document.body) return null;
@@ -655,6 +731,10 @@
 
   // ── Bootstrap & Data Synchronization ──
   async function fetchBootstrap(silent = true) {
+    if (isClientLiveChatDisabled()) {
+      window.zySyncClientLiveChatUi(false);
+      return;
+    }
     try {
       const data = await reqJson('/api/chat/bootstrap');
       const prevMv = state.me ? Boolean(state.me.method_vault_access) : null;
@@ -663,6 +743,21 @@
       const prevNightClosed = prevActiveConv ? Boolean(prevActiveConv.schedule_state && prevActiveConv.schedule_state.is_closed) : null;
 
       state.me = data.me || state.me;
+      if (state.me && state.me.role === 'agent' && typeof state.me.client_live_chat_enabled === 'boolean') {
+        window.ZY_AGENT_CLIENT_LIVE_CHAT_ENABLED = state.me.client_live_chat_enabled;
+        if (typeof window.zySyncAgentClientLiveChatUi === 'function') {
+          window.zySyncAgentClientLiveChatUi(state.me.client_live_chat_enabled);
+        }
+      }
+      if (state.me && state.me.role === 'client' && typeof state.me.live_chat_enabled === 'boolean') {
+        window.ZY_LIVE_CHAT_ENABLED = state.me.live_chat_enabled;
+        if (!state.me.live_chat_enabled) {
+          window.zySyncClientLiveChatUi(false);
+          return;
+        }
+      } else if (isClientPanelContext()) {
+        window.ZY_LIVE_CHAT_ENABLED = true;
+      }
       loadDraftsFromStorage();
       syncMethodVaultAccessFromMe(state.me);
 
@@ -697,6 +792,10 @@
         }
       }
     } catch (err) {
+      if ((err && (err.status === 403 || err.code === 'LIVE_CHAT_DISABLED')) && isClientPanelContext()) {
+        window.zySyncClientLiveChatUi(false);
+        return;
+      }
       if (!silent && typeof toast === 'function') toast(err.message || 'Failed to load Live Chat', 'error');
     }
   }
@@ -789,6 +888,7 @@
   }
 
   function handleWsEvent(ev) {
+    if (isClientLiveChatDisabled()) return;
     if (ev.type === 'chat:message' && ev.message) {
       const msg = ev.message;
       const convId = Number(ev.conversation_id);
@@ -1948,6 +2048,48 @@
       if (typeof toast === 'function') toast(err.message || 'Failed to update online visibility', 'error');
     } finally {
       state.togglingStealth = false;
+    }
+  }
+
+  async function toggleAgentClientLiveChat() {
+    if (!state.me || state.me.role !== 'agent' || state.togglingClientLiveChat) return;
+    state.togglingClientLiveChat = true;
+    const curOn = state.me.client_live_chat_enabled !== undefined
+      ? Boolean(state.me.client_live_chat_enabled)
+      : (window.ZY_AGENT_CLIENT_LIVE_CHAT_ENABLED !== false);
+    const nextOn = !curOn;
+    try {
+      const data = await reqJson('/api/agent/live-chat-config', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: nextOn })
+      });
+      const finalOn = data && typeof data.client_live_chat_enabled === 'boolean'
+        ? data.client_live_chat_enabled
+        : nextOn;
+      state.me.client_live_chat_enabled = finalOn;
+      if (typeof window.zySyncAgentClientLiveChatUi === 'function') {
+        window.zySyncAgentClientLiveChatUi(finalOn);
+      } else {
+        window.ZY_AGENT_CLIENT_LIVE_CHAT_ENABLED = finalOn;
+        const chatBtn = document.getElementById('zy-chat-client-toggle-btn');
+        if (chatBtn) {
+          chatBtn.classList.toggle('is-stealth', !finalOn);
+          chatBtn.classList.toggle('is-live', finalOn);
+          chatBtn.innerHTML = `<i class="fas fa-${finalOn ? 'comments' : 'comment-slash'}"></i><span>Clients Chat: ${finalOn ? 'ON' : 'OFF'}</span>`;
+        }
+      }
+      if (typeof toast === 'function') {
+        toast(
+          finalOn
+            ? 'Client Live Chat turned ON — Live Chat & floating ball visible to your clients.'
+            : 'Client Live Chat turned OFF — Live Chat & floating ball removed for your clients.',
+          'success'
+        );
+      }
+    } catch (err) {
+      if (typeof toast === 'function') toast(err.message || 'Failed to update Client Live Chat setting', 'error');
+    } finally {
+      state.togglingClientLiveChat = false;
     }
   }
 
@@ -4771,6 +4913,9 @@
     const isOwner = state.me && state.me.role === 'owner';
     const isAdminRole = Boolean(isAgent || isOwner);
     const isStealth = Boolean(state.me && state.me.chat_stealth);
+    const agentClientsChatOn = isAgent
+      ? (state.me.client_live_chat_enabled !== undefined ? Boolean(state.me.client_live_chat_enabled) : (window.ZY_AGENT_CLIENT_LIVE_CHAT_ENABLED !== false))
+      : true;
     const isProfileOpen = Boolean(state.mobileShowThread && state.activeConvId);
     const unreadChatsCount = state.conversations.filter(c => Number(c.unread_count || 0) > 0).length;
 
@@ -4812,6 +4957,10 @@
                 </button>
               ` : ''}
               ${isAgent ? `
+                <button type="button" class="zy-chat-stealth-btn ${agentClientsChatOn ? 'is-live' : 'is-stealth'}" id="zy-chat-client-toggle-btn" title="${agentClientsChatOn ? 'Clients Live Chat is ON — click to turn OFF Live Chat & floating ball for all your clients' : 'Clients Live Chat is OFF — click to turn ON Live Chat & floating ball for all your clients'}">
+                  <i class="fas fa-${agentClientsChatOn ? 'comments' : 'comment-slash'}"></i>
+                  <span>Clients Chat: ${agentClientsChatOn ? 'ON' : 'OFF'}</span>
+                </button>
                 <button type="button" class="zy-chat-new-grp-btn" id="zy-chat-new-group" title="Create Client Group"><i class="fas fa-users-line"></i> Group</button>
                 <button type="button" class="zy-chat-new-grp-btn is-ch" id="zy-chat-new-channel" title="Create Announcement Channel"><i class="fas fa-bullhorn"></i> Channel</button>
               ` : ''}
@@ -4845,6 +4994,10 @@
     const stealthBtn = document.getElementById('zy-chat-stealth-btn');
     if (stealthBtn) {
       stealthBtn.addEventListener('click', () => togglePresenceStealth());
+    }
+    const clientChatToggleBtn = document.getElementById('zy-chat-client-toggle-btn');
+    if (clientChatToggleBtn) {
+      clientChatToggleBtn.addEventListener('click', () => toggleAgentClientLiveChat());
     }
 
     const searchInp = document.getElementById('zy-chat-search');
@@ -5216,6 +5369,10 @@
   // Public API
   const HumexLiveChat = {
     async renderPage(containerId = 'page-content') {
+      if (isClientLiveChatDisabled()) {
+        window.zySyncClientLiveChatUi(false);
+        return;
+      }
       state.containerId = containerId;
       state.mounted = true;
       try {
@@ -5241,6 +5398,10 @@
       }
       renderWorkspace();
       await fetchBootstrap(false);
+      if (isClientLiveChatDisabled()) {
+        HumexLiveChat.unmount();
+        return;
+      }
       connectWs();
       const isDesktopVp = window.innerWidth > 768;
       if (state.activeConvId && state.conversations.some(c => Number(c.id) === Number(state.activeConvId))) {
@@ -5292,8 +5453,14 @@
   // Boot background live sync + bottom-right floating Live Chat ball on every panel page
   function initBackground() {
     if (window.__AUTH_BLOCKED__) return;
-    ensureFloatingChatBall();
-    syncSidebarBadge();
+    if (isClientLiveChatDisabled()) {
+      window.zySyncClientLiveChatUi(false);
+      return;
+    }
+    if (canShowFloatingChatBall()) {
+      ensureFloatingChatBall();
+      syncSidebarBadge();
+    }
     fetchBootstrap(true);
     connectWs();
   }

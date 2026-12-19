@@ -1535,6 +1535,39 @@
             window.zyHandleLeaderboardLiveUpdate(payload);
           }
         }
+        if (payload.type === 'client_live_chat_config_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
+          const enabled = payload.enabled !== false;
+          if (isAgentPanel) {
+            window.ZY_AGENT_CLIENT_LIVE_CHAT_ENABLED = enabled;
+            if (typeof window.zySyncAgentClientLiveChatUi === 'function') {
+              window.zySyncAgentClientLiveChatUi(enabled);
+            }
+          } else if (isClientPanel) {
+            window._zyAuthMeLoaded = true;
+            window.ZY_LIVE_CHAT_ENABLED = enabled;
+            try {
+              if (window.CLIENT_USER) window.CLIENT_USER.live_chat_enabled = enabled;
+              const rawSess = sessionStorage.getItem('admin_user');
+              if (rawSess) {
+                const sessObj = JSON.parse(rawSess);
+                sessObj.live_chat_enabled = enabled;
+                sessionStorage.setItem('admin_user', JSON.stringify(sessObj));
+              }
+            } catch (_) {}
+            if (typeof window.zySyncLiveChatNav === 'function') {
+              window.zySyncLiveChatNav(enabled);
+            } else if (typeof window.zySyncClientLiveChatUi === 'function') {
+              window.zySyncClientLiveChatUi(enabled);
+            }
+            const curClPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '').toLowerCase();
+            if ((curClPage === 'dashboard' || document.getElementById('zy-client-week-chart')) && typeof window.pgDashboard === 'function') {
+              window.pgDashboard();
+            }
+          }
+        }
         if (payload.type === 'client_leaderboard_updated') {
           if (typeof window.zyHandleLeaderboardLiveUpdate === 'function') {
             window.zyHandleLeaderboardLiveUpdate(payload);

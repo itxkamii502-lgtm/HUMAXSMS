@@ -304,6 +304,7 @@ window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
 window.ZY_LEADERBOARD_VISIBLE = false;
+window.ZY_LIVE_CHAT_ENABLED = null;
 window._zyAuthMeLoaded = false;
 window.zyOnWorkspaceChange = function () {
   if (typeof window.zyRebuildSidebarMenu === 'function') window.zyRebuildSidebarMenu();
@@ -327,6 +328,19 @@ window.zySyncLeaderboardNav = function(visible) {
   window.ZY_LEADERBOARD_VISIBLE = Boolean(visible);
   _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), window.ZY_LEADERBOARD_VISIBLE);
 };
+window.zySyncLiveChatNav = function(enabled) {
+  const on = enabled !== false;
+  window.ZY_LIVE_CHAT_ENABLED = on;
+  if (typeof window.zySyncClientLiveChatUi === 'function') {
+    window.zySyncClientLiveChatUi(on);
+  } else {
+    _zySetClientNavVisible(document.getElementById('nav-live-chat'), on);
+    if (!on) {
+      const fab = document.getElementById('zy-live-chat-fab');
+      if (fab && fab.parentNode) fab.parentNode.removeChild(fab);
+    }
+  }
+};
 window.zyRefreshWhitenoiseNav = function(me) {
   window._zyAuthMeLoaded = true;
   const allowed = Boolean(me && me.whitenoise_access);
@@ -341,6 +355,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (me && typeof me.live_access_enabled === 'boolean') {
     window.zySyncLiveAccessNav(me.live_access_enabled);
   }
+  const chatEnabled = (me && typeof me.live_chat_enabled === 'boolean') ? me.live_chat_enabled : true;
+  window.zySyncLiveChatNav(chatEnabled);
   const lbVisible = me && typeof me.leaderboard_visible === 'boolean' ? me.leaderboard_visible : true;
   window.zySyncLeaderboardNav(lbVisible);
   if (!mvAllowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
@@ -359,7 +375,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (
     (curPage === 'app-links' && !appAllowed) ||
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
-    (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE)
+    (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
+    (curPage === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)
   ) {
     try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
     if (typeof window.loadPage === 'function') window.loadPage('dashboard');
@@ -640,7 +657,9 @@ pgDashboard = async function () {
           { label: 'My Numbers', page: 'my-numbers', icon: 'fa-mobile-screen', tone: 'blue' },
           { label: 'Ranges Add', page: 'sms-overview', icon: 'fa-table-list', tone: 'green' },
           { label: 'Show Report', page: 'my-sms', icon: 'fa-comment-sms', tone: 'blue' },
-          { label: 'Live Chat', page: 'live-chat', icon: 'fa-comments', tone: 'green' },
+          ...((meRes && typeof meRes.live_chat_enabled === 'boolean' ? meRes.live_chat_enabled : window.ZY_LIVE_CHAT_ENABLED !== false)
+            ? [{ label: 'Live Chat', page: 'live-chat', icon: 'fa-comments', tone: 'green' }]
+            : []),
           { label: 'Payment Requests', page: 'payout-requests', icon: 'fa-wallet', tone: 'blue' },
           { label: 'Credit Notes', page: 'my-earnings', icon: 'fa-receipt', tone: 'green' }
         ],

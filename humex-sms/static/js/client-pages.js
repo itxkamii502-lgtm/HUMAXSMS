@@ -2460,45 +2460,57 @@ window.pgAppLinks = pgAppLinks;
 async function zyLoadClientAppLinksPage() {
   const host = document.getElementById('client-applinks-body');
   if (!host) return;
+  const ui = window.ZyInstantUi;
 
   ['latest', 'apps', 'websites', 'all', 'checked'].forEach(t => {
     const el = document.getElementById(`cl-al-tab-${t}`);
     if (el) el.classList.toggle('active', _clientAppLinksTab === t);
   });
 
-  host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading…</div>`;
+  const hasExisting = Boolean(host.querySelector('.zy-applinks-tbl'));
+  if (!hasExisting) {
+    host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading…</div>`;
+  }
 
-  const qs = new URLSearchParams({
-    tab: _clientAppLinksTab || 'latest',
-    page: String(_clientAppLinksPage || 1),
-    limit: String(_clientAppLinksLimit || 25)
-  });
-  if (_clientAppLinksQuery.trim()) qs.set('search', _clientAppLinksQuery.trim());
+  const doLoad = async () => {
+    const qs = new URLSearchParams({
+      tab: _clientAppLinksTab || 'latest',
+      page: String(_clientAppLinksPage || 1),
+      limit: String(_clientAppLinksLimit || 25)
+    });
+    if (_clientAppLinksQuery.trim()) qs.set('search', _clientAppLinksQuery.trim());
 
-  const res = await apiFetch('/api/app-links?' + qs.toString(), { silent: true }).catch(() => null);
-  _clientAppLinksData = Array.isArray(res?.data) ? res.data : [];
-  _clientAppLinksMeta = {
-    total: Number(res?.total || 0),
-    filtered_total: Number(res?.filtered_total ?? res?.total ?? _clientAppLinksData.length),
-    page: Number(res?.page || _clientAppLinksPage || 1),
-    limit: Number(res?.limit || _clientAppLinksLimit || 25),
-    total_pages: Number(res?.total_pages || 1),
-    all_count: Number(res?.all_count ?? res?.total ?? 0),
-    apps_count: Number(res?.apps_count || 0),
-    websites_count: Number(res?.websites_count || 0),
-    checked_count: Number(res?.checked_count || 0),
-    latest_count: Number(res?.latest_count || 0)
+    const res = await apiFetch('/api/app-links?' + qs.toString(), { silent: true }).catch(() => null);
+    _clientAppLinksData = Array.isArray(res?.data) ? res.data : [];
+    _clientAppLinksMeta = {
+      total: Number(res?.total || 0),
+      filtered_total: Number(res?.filtered_total ?? res?.total ?? _clientAppLinksData.length),
+      page: Number(res?.page || _clientAppLinksPage || 1),
+      limit: Number(res?.limit || _clientAppLinksLimit || 25),
+      total_pages: Number(res?.total_pages || 1),
+      all_count: Number(res?.all_count ?? res?.total ?? 0),
+      apps_count: Number(res?.apps_count || 0),
+      websites_count: Number(res?.websites_count || 0),
+      checked_count: Number(res?.checked_count || 0),
+      latest_count: Number(res?.latest_count || 0)
+    };
+    _clientAppLinksPage = _clientAppLinksMeta.page;
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt('cl-al-cnt-latest', _clientAppLinksMeta.latest_count.toLocaleString());
+    setTxt('cl-al-cnt-apps', _clientAppLinksMeta.apps_count.toLocaleString());
+    setTxt('cl-al-cnt-websites', _clientAppLinksMeta.websites_count.toLocaleString());
+    setTxt('cl-al-cnt-all', _clientAppLinksMeta.all_count.toLocaleString());
+    setTxt('cl-al-cnt-checked', _clientAppLinksMeta.checked_count.toLocaleString());
+
+    zyRenderClientAppLinksBody();
   };
-  _clientAppLinksPage = _clientAppLinksMeta.page;
 
-  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  setTxt('cl-al-cnt-latest', _clientAppLinksMeta.latest_count.toLocaleString());
-  setTxt('cl-al-cnt-apps', _clientAppLinksMeta.apps_count.toLocaleString());
-  setTxt('cl-al-cnt-websites', _clientAppLinksMeta.websites_count.toLocaleString());
-  setTxt('cl-al-cnt-all', _clientAppLinksMeta.all_count.toLocaleString());
-  setTxt('cl-al-cnt-checked', _clientAppLinksMeta.checked_count.toLocaleString());
-
-  zyRenderClientAppLinksBody();
+  if (hasExisting && ui) {
+    await ui.refreshKeepContent(host, doLoad);
+  } else {
+    await doLoad();
+  }
 }
 
 window.zyClientAppLinksGoPage = function(p) {
@@ -2525,29 +2537,46 @@ window.zyClientFilterAppLinks = function(q) {
 
 window.zyClientToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
   const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
-  if (tr && nextChecked) tr.classList.add('is-checked-row');
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
   });
+  if (!ui) {
+    if (tr && nextChecked) tr.classList.add('is-checked-row');
+    const res = await doReq();
+    if (res && res.success) {
+      toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+      setTimeout(() => zyLoadClientAppLinksPage(), nextChecked ? 180 : 0);
+    } else if (tr && nextChecked) {
+      tr.classList.remove('is-checked-row');
+    }
+    return;
+  }
+  const { result: res } = await ui.withRowAction(btnEl, doReq, {
+    lockKey: `cl-al-chk-${id}`,
+    optimisticPatch: () => { if (tr) tr.classList.toggle('is-checked-row', Boolean(nextChecked)); },
+    rollbackPatch: () => { if (tr) tr.classList.toggle('is-checked-row', !nextChecked); }
+  });
   if (res && res.success) {
     toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
-    setTimeout(() => zyLoadClientAppLinksPage(), nextChecked ? 180 : 0);
-  } else if (tr && nextChecked) {
-    tr.classList.remove('is-checked-row');
+    if (tr) await ui.patchRowOut(tr, 180);
+    await zyLoadClientAppLinksPage();
   }
 };
 
 window.zyClientBulkCheckPageAppLinks = async function(nextChecked) {
   const ids = _clientAppLinksData.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
   if (!ids.length) return;
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const run = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
   });
+  const res = ui ? (await ui.withRowAction(null, run, { lockKey: 'cl-al-bulk-chk' })).result : await run();
   if (res && res.success) {
     toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
-    zyLoadClientAppLinksPage();
+    await zyLoadClientAppLinksPage();
   }
 };
 

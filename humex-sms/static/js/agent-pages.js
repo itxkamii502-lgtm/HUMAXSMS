@@ -6629,6 +6629,7 @@ window.pgAppLinks = pgAppLinks;
 async function zyLoadAgentAppLinksPage(refreshClients) {
   const host = document.getElementById('agent-applinks-body');
   if (!host) return;
+  const ui = window.ZyInstantUi;
 
   const setActiveTab = () => {
     ['all', 'apps', 'websites', 'allowed', 'latest', 'checked', 'blocked_adult', 'clients'].forEach(t => {
@@ -6638,57 +6639,68 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
   };
   setActiveTab();
 
-  host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading…</div>`;
-
-  const reqs = [];
-  const apiTab = _agentAppLinksTab === 'clients' ? 'all' : _agentAppLinksTab;
-  const qs = new URLSearchParams({
-    tab: apiTab,
-    page: String(_agentAppLinksPage || 1),
-    limit: String(_agentAppLinksLimit || 25)
-  });
-  if (_agentAppLinksTab !== 'clients' && _agentAppLinksQuery.trim()) {
-    qs.set('search', _agentAppLinksQuery.trim());
-  }
-  reqs.push(apiFetch('/api/app-links?' + qs.toString(), { silent: true }).catch(() => null));
-  if (refreshClients || !_agentAppLinksClients.length || _agentAppLinksTab === 'clients') {
-    reqs.push(apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=500`, { silent: true }).catch(() => null));
+  const hasExisting = Boolean(host.querySelector('.zy-applinks-tbl') || host.querySelector('.zy-access-list'));
+  if (!hasExisting) {
+    host.innerHTML = `<div style="padding:30px;text-align:center;color:var(--text-muted,#64748b);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading…</div>`;
   }
 
-  const [linksRes, clientsRes] = await Promise.all(reqs);
-  _agentAppLinksData = Array.isArray(linksRes?.data) ? linksRes.data : [];
-  _agentAppLinksMeta = {
-    total: Number(linksRes?.total || 0),
-    filtered_total: Number(linksRes?.filtered_total ?? linksRes?.total ?? _agentAppLinksData.length),
-    page: Number(linksRes?.page || _agentAppLinksPage || 1),
-    limit: Number(linksRes?.limit || _agentAppLinksLimit || 25),
-    total_pages: Number(linksRes?.total_pages || 1),
-    all_count: Number(linksRes?.all_count ?? linksRes?.total ?? 0),
-    apps_count: Number(linksRes?.apps_count || 0),
-    websites_count: Number(linksRes?.websites_count || 0),
-    checked_count: Number(linksRes?.checked_count || 0),
-    blocked_adult_count: Number(linksRes?.blocked_adult_count || 0),
-    allowed_count: Number(linksRes?.allowed_count || 0),
-    latest_count: Number(linksRes?.latest_count || 0)
+  const doLoad = async () => {
+    const reqs = [];
+    const apiTab = _agentAppLinksTab === 'clients' ? 'all' : _agentAppLinksTab;
+    const qs = new URLSearchParams({
+      tab: apiTab,
+      page: String(_agentAppLinksPage || 1),
+      limit: String(_agentAppLinksLimit || 25)
+    });
+    if (_agentAppLinksTab !== 'clients' && _agentAppLinksQuery.trim()) {
+      qs.set('search', _agentAppLinksQuery.trim());
+    }
+    reqs.push(apiFetch('/api/app-links?' + qs.toString(), { silent: true }).catch(() => null));
+    if (refreshClients || !_agentAppLinksClients.length || _agentAppLinksTab === 'clients') {
+      reqs.push(apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=500`, { silent: true }).catch(() => null));
+    }
+
+    const [linksRes, clientsRes] = await Promise.all(reqs);
+    _agentAppLinksData = Array.isArray(linksRes?.data) ? linksRes.data : [];
+    _agentAppLinksMeta = {
+      total: Number(linksRes?.total || 0),
+      filtered_total: Number(linksRes?.filtered_total ?? linksRes?.total ?? _agentAppLinksData.length),
+      page: Number(linksRes?.page || _agentAppLinksPage || 1),
+      limit: Number(linksRes?.limit || _agentAppLinksLimit || 25),
+      total_pages: Number(linksRes?.total_pages || 1),
+      all_count: Number(linksRes?.all_count ?? linksRes?.total ?? 0),
+      apps_count: Number(linksRes?.apps_count || 0),
+      websites_count: Number(linksRes?.websites_count || 0),
+      checked_count: Number(linksRes?.checked_count || 0),
+      blocked_adult_count: Number(linksRes?.blocked_adult_count || 0),
+      allowed_count: Number(linksRes?.allowed_count || 0),
+      latest_count: Number(linksRes?.latest_count || 0)
+    };
+    _agentAppLinksPage = _agentAppLinksMeta.page;
+
+    if (clientsRes != null) {
+      _agentAppLinksClients = Array.isArray(clientsRes) ? clientsRes : (Array.isArray(clientsRes?.data) ? clientsRes.data : []);
+    }
+    const enabledClients = _agentAppLinksClients.filter(x => x.app_links_access).length;
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt('ag-al-cnt-all', _agentAppLinksMeta.all_count.toLocaleString());
+    setTxt('ag-al-cnt-apps', _agentAppLinksMeta.apps_count.toLocaleString());
+    setTxt('ag-al-cnt-websites', _agentAppLinksMeta.websites_count.toLocaleString());
+    setTxt('ag-al-cnt-allowed', _agentAppLinksMeta.allowed_count.toLocaleString());
+    setTxt('ag-al-cnt-latest', _agentAppLinksMeta.latest_count.toLocaleString());
+    setTxt('ag-al-cnt-checked', _agentAppLinksMeta.checked_count.toLocaleString());
+    setTxt('ag-al-cnt-blocked', _agentAppLinksMeta.blocked_adult_count.toLocaleString());
+    setTxt('ag-al-cnt-clients', `${enabledClients}/${_agentAppLinksClients.length}`);
+
+    zyRenderAgentAppLinksBody();
   };
-  _agentAppLinksPage = _agentAppLinksMeta.page;
 
-  if (clientsRes != null) {
-    _agentAppLinksClients = Array.isArray(clientsRes) ? clientsRes : (Array.isArray(clientsRes?.data) ? clientsRes.data : []);
+  if (hasExisting && ui) {
+    await ui.refreshKeepContent(host, doLoad);
+  } else {
+    await doLoad();
   }
-  const enabledClients = _agentAppLinksClients.filter(x => x.app_links_access).length;
-
-  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  setTxt('ag-al-cnt-all', _agentAppLinksMeta.all_count.toLocaleString());
-  setTxt('ag-al-cnt-apps', _agentAppLinksMeta.apps_count.toLocaleString());
-  setTxt('ag-al-cnt-websites', _agentAppLinksMeta.websites_count.toLocaleString());
-  setTxt('ag-al-cnt-allowed', _agentAppLinksMeta.allowed_count.toLocaleString());
-  setTxt('ag-al-cnt-latest', _agentAppLinksMeta.latest_count.toLocaleString());
-  setTxt('ag-al-cnt-checked', _agentAppLinksMeta.checked_count.toLocaleString());
-  setTxt('ag-al-cnt-blocked', _agentAppLinksMeta.blocked_adult_count.toLocaleString());
-  setTxt('ag-al-cnt-clients', `${enabledClients}/${_agentAppLinksClients.length}`);
-
-  zyRenderAgentAppLinksBody();
 }
 
 window.zyAgentAppLinksGoPage = function(p) {
@@ -6719,29 +6731,46 @@ window.zyAgentFilterAppLinks = function(q) {
 
 window.zyAgentToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
   const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
-  if (tr && nextChecked) tr.classList.add('is-checked-row');
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
   });
+  if (!ui) {
+    if (tr && nextChecked) tr.classList.add('is-checked-row');
+    const res = await doReq();
+    if (res && res.success) {
+      toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+      setTimeout(() => zyLoadAgentAppLinksPage(false), nextChecked ? 180 : 0);
+    } else if (tr && nextChecked) {
+      tr.classList.remove('is-checked-row');
+    }
+    return;
+  }
+  const { result: res } = await ui.withRowAction(btnEl, doReq, {
+    lockKey: `ag-al-chk-${id}`,
+    optimisticPatch: () => { if (tr) tr.classList.toggle('is-checked-row', Boolean(nextChecked)); },
+    rollbackPatch: () => { if (tr) tr.classList.toggle('is-checked-row', !nextChecked); }
+  });
   if (res && res.success) {
     toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
-    setTimeout(() => zyLoadAgentAppLinksPage(false), nextChecked ? 180 : 0);
-  } else if (tr && nextChecked) {
-    tr.classList.remove('is-checked-row');
+    if (tr) await ui.patchRowOut(tr, 180);
+    await zyLoadAgentAppLinksPage(false);
   }
 };
 
 window.zyAgentBulkCheckPageAppLinks = async function(nextChecked) {
   const ids = _agentAppLinksData.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
   if (!ids.length) return;
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const run = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
   });
+  const res = ui ? (await ui.withRowAction(null, run, { lockKey: 'ag-al-bulk-chk' })).result : await run();
   if (res && res.success) {
     toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
-    zyLoadAgentAppLinksPage(false);
+    await zyLoadAgentAppLinksPage(false);
   }
 };
 
@@ -6765,36 +6794,90 @@ window.zyAgentRunAppLinksSafetyScan = async function() {
   }
 };
 
-window.zyAgentSafetyAction = async function(id, action) {
-  const res = await apiFetch(`/api/app-links/${id}/safety-action`, {
+window.zyAgentSafetyAction = async function(id, action, btnEl) {
+  const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch(`/api/app-links/${id}/safety-action`, {
     method: 'POST',
     body: JSON.stringify({ action })
   });
+  const res = ui ? (await ui.withRowAction(btnEl, doReq, { lockKey: `ag-al-safety-${id}`, showSpinner: true })).result : await doReq();
   if (res && res.success) {
     toast(action === 'approve' ? 'Approved and restored.' : 'Moved to Blocked Adult.', action === 'approve' ? 'success' : 'warning');
+    if (ui && tr) await ui.patchRowOut(tr, 180);
     await zyLoadAgentAppLinksPage(false);
   }
 };
 
-window.zyAgentToggleAppLinkAllow = async function(id, nextAllow) {
-  const res = await apiFetch('/api/app-links/agent-toggle', {
+window.zyAgentToggleAppLinkAllow = async function(id, nextAllow, btnEl) {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/app-links/agent-toggle', {
     method: 'POST',
     body: JSON.stringify({ id: Number(id), allow: Boolean(nextAllow) })
   });
+  if (!ui) {
+    const res = await doReq();
+    if (res && res.success) {
+      toast(nextAllow ? 'App allowed for your Clients.' : 'App removed from your Clients.', 'success');
+      zyLoadAgentAppLinksPage(false);
+    }
+    return;
+  }
+  const prevHtml = btnEl ? btnEl.innerHTML : null;
+  const { result: res } = await ui.withRowAction(btnEl, doReq, {
+    lockKey: `ag-al-allow-${id}`,
+    optimisticPatch: () => {
+      if (btnEl) {
+        btnEl.classList.toggle('is-allowed', Boolean(nextAllow));
+        btnEl.innerHTML = `<i class="fas fa-${nextAllow ? 'check-circle' : 'plus-circle'}"></i> ${nextAllow ? 'Allowed' : 'Allow'}`;
+      }
+    },
+    rollbackPatch: () => {
+      if (btnEl && prevHtml !== null) {
+        btnEl.classList.toggle('is-allowed', !nextAllow);
+        btnEl.innerHTML = prevHtml;
+      }
+    }
+  });
   if (res && res.success) {
     toast(nextAllow ? 'App allowed for your Clients.' : 'App removed from your Clients.', 'success');
-    zyLoadAgentAppLinksPage(false);
+    await zyLoadAgentAppLinksPage(false);
   }
 };
 
-window.zyAgentToggleAppLinkLatest = async function(id, nextLatest) {
-  const res = await apiFetch('/api/app-links/agent-toggle', {
+window.zyAgentToggleAppLinkLatest = async function(id, nextLatest, btnEl) {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/app-links/agent-toggle', {
     method: 'POST',
     body: JSON.stringify({ id: Number(id), latest: Boolean(nextLatest) })
   });
+  if (!ui) {
+    const res = await doReq();
+    if (res && res.success) {
+      toast(nextLatest ? 'Pinned to Latest (and allowed for Clients).' : 'Removed from Latest.', 'success');
+      zyLoadAgentAppLinksPage(false);
+    }
+    return;
+  }
+  const prevHtml = btnEl ? btnEl.innerHTML : null;
+  const { result: res } = await ui.withRowAction(btnEl, doReq, {
+    lockKey: `ag-al-latest-${id}`,
+    optimisticPatch: () => {
+      if (btnEl) {
+        btnEl.classList.toggle('is-latest', Boolean(nextLatest));
+        btnEl.innerHTML = `<i class="fas fa-star"></i> ${nextLatest ? 'In Latest' : 'Latest'}`;
+      }
+    },
+    rollbackPatch: () => {
+      if (btnEl && prevHtml !== null) {
+        btnEl.classList.toggle('is-latest', !nextLatest);
+        btnEl.innerHTML = prevHtml;
+      }
+    }
+  });
   if (res && res.success) {
     toast(nextLatest ? 'Pinned to Latest (and allowed for Clients).' : 'Removed from Latest.', 'success');
-    zyLoadAgentAppLinksPage(false);
+    await zyLoadAgentAppLinksPage(false);
   }
 };
 
@@ -6920,7 +7003,7 @@ function zyRenderAgentAppLinksBody() {
               </div>
               <div style="display:flex;align-items:center;gap:10px;">
                 <span class="badge ${on ? 'badge-green' : ''}" style="${on ? '' : 'background:var(--bg-hover,#f1f5f9);color:#64748b;'}">${on ? 'Visible' : 'Hidden'}</span>
-                <button type="button" class="${on ? 'zy-btn-grey' : 'zy-btn-blue'}" onclick="zyAgentToggleClientAppLinks(${Number(cl.id)}, ${on ? 'false' : 'true'})">
+                <button type="button" class="${on ? 'zy-btn-grey' : 'zy-btn-blue'}" onclick="zyAgentToggleClientAppLinks(${Number(cl.id)}, ${on ? 'false' : 'true'}, this)">
                   <i class="fas fa-${on ? 'eye-slash' : 'check'}" style="margin-right:4px;"></i>${on ? 'Disable' : 'Enable'}
                 </button>
               </div>
@@ -7044,13 +7127,13 @@ function zyRenderAgentAppLinksBody() {
                 <td style="text-align:right;white-space:nowrap;">
                   <div class="zy-applink-row-actions" style="justify-content:flex-end;">
                     ${isBlockedTab ? (isMine ? `
-                      <button type="button" class="zy-al-toggle-btn is-allowed" onclick="zyAgentSafetyAction(${Number(it.id)}, 'approve')"><i class="fas fa-check"></i> Approve</button>
+                      <button type="button" class="zy-al-toggle-btn is-allowed" onclick="zyAgentSafetyAction(${Number(it.id)}, 'approve', this)"><i class="fas fa-check"></i> Approve</button>
                       <button type="button" class="apx-btn apx-btn-icon apx-btn-small" style="color:#ef4444;" onclick="zyAgentDeleteAppLink(${Number(it.id)})" title="Delete"><i class="fas fa-trash"></i></button>
                     ` : `<span style="font-size:11px;color:var(--text-muted,#64748b);font-weight:700;">Blocked by Owner</span>`) : `
-                      <button type="button" class="zy-al-toggle-btn ${isAllowed ? 'is-allowed' : ''}" onclick="zyAgentToggleAppLinkAllow(${Number(it.id)}, ${isAllowed ? 'false' : 'true'})" title="${isAllowed ? 'Allowed for Clients — click to remove' : 'Click to allow for your Clients'}">
+                      <button type="button" class="zy-al-toggle-btn ${isAllowed ? 'is-allowed' : ''}" onclick="zyAgentToggleAppLinkAllow(${Number(it.id)}, ${isAllowed ? 'false' : 'true'}, this)" title="${isAllowed ? 'Allowed for Clients — click to remove' : 'Click to allow for your Clients'}">
                         <i class="fas fa-${isAllowed ? 'check-circle' : 'plus-circle'}"></i> ${isAllowed ? 'Allowed' : 'Allow'}
                       </button>
-                      <button type="button" class="zy-al-toggle-btn ${isLatest ? 'is-latest' : ''}" onclick="zyAgentToggleAppLinkLatest(${Number(it.id)}, ${isLatest ? 'false' : 'true'})" title="${isLatest ? 'Pinned to Latest — click to unpin' : 'Click to feature in Latest'}">
+                      <button type="button" class="zy-al-toggle-btn ${isLatest ? 'is-latest' : ''}" onclick="zyAgentToggleAppLinkLatest(${Number(it.id)}, ${isLatest ? 'false' : 'true'}, this)" title="${isLatest ? 'Pinned to Latest — click to unpin' : 'Click to feature in Latest'}">
                         <i class="fas fa-star"></i> ${isLatest ? 'In Latest' : 'Latest'}
                       </button>
                       <button type="button" class="zy-applink-copy-btn" data-url="${zyEsc(rawUrl || href)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i></button>
@@ -7072,14 +7155,16 @@ function zyRenderAgentAppLinksBody() {
   `;
 }
 
-window.zyAgentToggleClientAppLinks = async function(clientId, enable) {
-  const res = await apiFetch(`/api/clients/${clientId}`, {
+window.zyAgentToggleClientAppLinks = async function(clientId, enable, btnEl) {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch(`/api/clients/${clientId}`, {
     method: 'PATCH',
     body: JSON.stringify({ app_links_access: Boolean(enable) })
   });
+  const res = ui ? (await ui.withRowAction(btnEl, doReq, { lockKey: `ag-al-cl-${clientId}`, showSpinner: true })).result : await doReq();
   if (res && (res.id || res.success)) {
     toast(enable ? 'Apps Links enabled for this client.' : 'Apps Links hidden for this client.', 'success');
-    zyLoadAgentAppLinksPage(true);
+    await zyLoadAgentAppLinksPage(true);
   }
 };
 

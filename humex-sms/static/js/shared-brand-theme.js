@@ -1358,6 +1358,7 @@
           syncMaintenanceNotice(isMaint);
           const curRole = getPanelRoleNormalized();
           if (isMaint && curRole !== 'owner' && curRole !== 'admin' && !isLoginPage()) {
+            try { window.ZyInstantUi?.clearCache?.(); } catch (_) {}
             window.location.reload();
             return;
           }
@@ -1389,6 +1390,7 @@
               syncMaintenanceNotice(Boolean(newSettings.maintenance_mode));
               const curRole = getPanelRoleNormalized();
               if (Boolean(newSettings.maintenance_mode) && curRole !== 'owner' && curRole !== 'admin' && !isLoginPage()) {
+                try { window.ZyInstantUi?.clearCache?.(); } catch (_) {}
                 window.location.reload();
                 return;
               }
@@ -1416,15 +1418,19 @@
                 if (!enabled && (curAgPage === 'live-access' || document.getElementById('zy-live-access-tbody'))) {
                   try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
                   if (typeof window.loadPage === 'function') window.loadPage('dashboard');
-                } else if (curAgPage === 'dashboard' && typeof window.pgDashboard === 'function') {
-                  window.pgDashboard();
-                } else if (curAgPage === 'my-clients' && typeof window.loadPage === 'function') {
-                  window.loadPage('my-clients');
-                } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
-                  window.zyLoadAgentLiveAccessClients(true);
+                } else if (!(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+                  const safeRun = fn => window.ZyInstantUi ? window.ZyInstantUi.preserveScroll(fn) : fn();
+                  if (curAgPage === 'dashboard' && typeof window.pgDashboard === 'function') {
+                    safeRun(() => window.pgDashboard());
+                  } else if (curAgPage === 'my-clients' && typeof window.loadPage === 'function') {
+                    safeRun(() => window.loadPage('my-clients'));
+                  } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+                    safeRun(() => window.zyLoadAgentLiveAccessClients(true));
+                  }
                 }
-              } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
-                window.zyLoadAgentLiveAccessClients(true);
+              } else if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function' && !(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+                if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.zyLoadAgentLiveAccessClients(true));
+                else window.zyLoadAgentLiveAccessClients(true);
               }
             } else if (isClientPanel && ('live_access_clients_enabled' in cfg) && !Boolean(cfg.live_access_clients_enabled)) {
               if (typeof window.zySyncLiveAccessNav === 'function') window.zySyncLiveAccessNav(false);
@@ -1432,8 +1438,9 @@
               if (curClPage === 'live-access' || document.getElementById('zy-live-access-tbody')) {
                 try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
                 if (typeof window.loadPage === 'function') window.loadPage('dashboard');
-              } else if ((curClPage === 'dashboard' || document.getElementById('zy-ud-live-access-body')) && typeof window.pgDashboard === 'function') {
-                window.pgDashboard();
+              } else if ((curClPage === 'dashboard' || document.getElementById('zy-ud-live-access-body')) && typeof window.pgDashboard === 'function' && !(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+                if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.pgDashboard());
+                else window.pgDashboard();
               }
             }
           }
@@ -1466,12 +1473,15 @@
             if (!enabled && (curPage === 'live-access' || document.getElementById('zy-live-access-tbody'))) {
               try { sessionStorage.setItem(isClientPanel ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
               if (typeof window.loadPage === 'function') window.loadPage('dashboard');
-            } else if ((curPage === 'dashboard' || document.getElementById('zy-client-week-chart') || document.getElementById('zy-agent-week-chart')) && typeof window.pgDashboard === 'function') {
-              window.pgDashboard();
-            } else if (isAgentPanel && document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
-              window.zyLoadAgentLiveAccessClients(true);
-            } else if (isAgentPanel && curPage === 'my-clients' && typeof window.loadPage === 'function') {
-              window.loadPage('my-clients');
+            } else if (!(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+              const safeRun = fn => window.ZyInstantUi ? window.ZyInstantUi.preserveScroll(fn) : fn();
+              if ((curPage === 'dashboard' || document.getElementById('zy-client-week-chart') || document.getElementById('zy-agent-week-chart')) && typeof window.pgDashboard === 'function') {
+                safeRun(() => window.pgDashboard());
+              } else if (isAgentPanel && document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
+                safeRun(() => window.zyLoadAgentLiveAccessClients(true));
+              } else if (isAgentPanel && curPage === 'my-clients' && typeof window.loadPage === 'function') {
+                safeRun(() => window.loadPage('my-clients'));
+              }
             }
           }
         }
@@ -1485,15 +1495,18 @@
               window._zyAgentLaDedupeMode = nextMode;
               if (typeof window.zySyncAgentDedupeButtons === 'function') window.zySyncAgentDedupeButtons();
             }
-            if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function') {
-              window.zyLoadAgentLiveAccessClients(true);
+            if (document.getElementById('zy-la-clients-panel') && typeof window.zyLoadAgentLiveAccessClients === 'function' && !(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+              if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.zyLoadAgentLiveAccessClients(true));
+              else window.zyLoadAgentLiveAccessClients(true);
             }
           } else if (isClientPanel) {
             window._zyLiveAccessDedupeMode = nextMode;
             if (document.getElementById('zy-live-access-tbody') && typeof window.zyFetchLiveAccessFeed === 'function') {
-              window.zyFetchLiveAccessFeed(true, window._zyLiveAccessPage || 1);
-            } else if (document.getElementById('zy-ud-live-access-body') && typeof window.pgDashboard === 'function') {
-              window.pgDashboard();
+              if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.zyFetchLiveAccessFeed(true, window._zyLiveAccessPage || 1));
+              else window.zyFetchLiveAccessFeed(true, window._zyLiveAccessPage || 1);
+            } else if (document.getElementById('zy-ud-live-access-body') && typeof window.pgDashboard === 'function' && !(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+              if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.pgDashboard());
+              else window.pgDashboard();
             }
           }
         }
@@ -1563,8 +1576,9 @@
               window.zySyncClientLiveChatUi(enabled);
             }
             const curClPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '').toLowerCase();
-            if ((curClPage === 'dashboard' || document.getElementById('zy-client-week-chart')) && typeof window.pgDashboard === 'function') {
-              window.pgDashboard();
+            if ((curClPage === 'dashboard' || document.getElementById('zy-client-week-chart')) && typeof window.pgDashboard === 'function' && !(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+              if (window.ZyInstantUi) window.ZyInstantUi.preserveScroll(() => window.pgDashboard());
+              else window.pgDashboard();
             }
           }
         }
@@ -1603,14 +1617,17 @@
             if (!enabled && (curPage === 'cdr2' || document.getElementById('cdr2-limit'))) {
               try { sessionStorage.setItem(isClientPanel ? 'client_current_page' : 'agent_current_page', 'dashboard'); } catch (_) {}
               if (typeof window.loadPage === 'function') window.loadPage('dashboard');
-            } else if (curPage === 'dashboard' && typeof window.pgDashboard === 'function') {
-              window.pgDashboard();
-            } else if ([
-              'payout-requests', 'my-balance', 'payment-requests', 'my-clients',
-              'my-numbers', 'my-sms-numbers', 'sms-overview', 'sms-ranges',
-              'client-rate-set', 'bulk-add', 'detailed-sms', 'my-sms'
-            ].includes(curPage) && typeof window.loadPage === 'function') {
-              window.loadPage(curPage);
+            } else if (!(window.ZyInstantUi && window.ZyInstantUi.isUserEditingOrModalOpen())) {
+              const safeRun = fn => window.ZyInstantUi ? window.ZyInstantUi.preserveScroll(fn) : fn();
+              if (curPage === 'dashboard' && typeof window.pgDashboard === 'function') {
+                safeRun(() => window.pgDashboard());
+              } else if ([
+                'payout-requests', 'my-balance', 'payment-requests', 'my-clients',
+                'my-numbers', 'my-sms-numbers', 'sms-overview', 'sms-ranges',
+                'client-rate-set', 'bulk-add', 'detailed-sms', 'my-sms'
+              ].includes(curPage) && typeof window.loadPage === 'function') {
+                safeRun(() => window.loadPage(curPage));
+              }
             }
           }
         }

@@ -7172,6 +7172,323 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
   renderView(data || {});
 };
 
+/* ═══════════════════════════════════════════════════════════════
+   HUMEX SMS — ZyInstantUi (Zero-Reload · Scroll Lock · Safe SWR · Rollback)
+   Pure frontend UI engine — zero backend data or polling modifications.
+   ═══════════════════════════════════════════════════════════════ */
+(function initZyInstantUi() {
+  if (window.ZyInstantUi) return;
+
+  const MAX_SWR_ENTRIES = 12;
+  const DEFAULT_SWR_TTL = 25000;
+  const _swrCache = new Map();
+  const _inFlight = new Set();
+  const _rowSeq = new Map();
+  let _syncCount = 0;
+
+  function ensureSyncBar() {
+    let bar = document.getElementById('zy-top-sync-bar');
+    if (!bar && document.body) {
+      bar = document.createElement('div');
+      bar.id = 'zy-top-sync-bar';
+      bar.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(bar);
+    }
+    return bar;
+  }
+
+  function startSyncBar() {
+    _syncCount++;
+    const bar = ensureSyncBar();
+    if (!bar) return;
+    bar.classList.remove('is-done');
+    bar.classList.add('is-active');
+  }
+
+  function stopSyncBar() {
+    _syncCount = Math.max(0, _syncCount - 1);
+    if (_syncCount > 0) return;
+    const bar = document.getElementById('zy-top-sync-bar');
+    if (!bar) return;
+    bar.classList.remove('is-active');
+    bar.classList.add('is-done');
+    setTimeout(() => {
+      if (_syncCount === 0) bar.classList.remove('is-done');
+    }, 240);
+  }
+
+  function getScopePrefix() {
+    try {
+      const sess = JSON.parse(sessionStorage.getItem('admin_user') || '{}');
+      const role = String(sess.role || window.USER_ROLE || (window.CLIENT_ID ? 'client' : window.AGENT_ID ? 'agent' : 'owner')).toLowerCase();
+      const uid = Number(sess.id || window.CLIENT_ID || window.AGENT_ID || 0);
+      const ownerScope = typeof window.zyGetOwnerScope === 'function' ? window.zyGetOwnerScope() : String(sess.owner_scope || 'main');
+      const ws = (window.ZyWorkspace && typeof window.ZyWorkspace.isWhitenoise === 'function' && window.ZyWorkspace.isWhitenoise()) ? 'whitenoise' : 'main';
+      return `${role}:${uid}:${ownerScope}:${ws}`;
+    } catch (_) {
+      return 'anon:0:main:main';
+    }
+  }
+
+  function swrKey(rawKey) {
+    return `${getScopePrefix()}::${String(rawKey || '')}`;
+  }
+
+  function clearCache() {
+    _swrCache.clear();
+  }
+
+  async function swrGet(rawKey, fetcher, opts = {}) {
+    const ttl = Number.isFinite(opts.ttlMs) ? opts.ttlMs : DEFAULT_SWR_TTL;
+    const key = swrKey(rawKey);
+    const now = Date.now();
+    const cached = _swrCache.get(key);
+    const fresh = cached && (now - cached.ts) < ttl;
+    if (fresh && opts.useFresh !== false) {
+      // Refresh LRU order
+      _swrCache.delete(key);
+      _swrCache.set(key, cached);
+      return { data: cached.data, fromCache: true };
+    }
+    const data = await fetcher();
+    if (data != null && !opts.skipStore) {
+      if (_swrCache.size >= MAX_SWR_ENTRIES) {
+        const oldestKey = _swrCache.keys().next().value;
+        if (oldestKey !== undefined) _swrCache.delete(oldestKey);
+      }
+      _swrCache.set(key, { data, ts: Date.now() });
+    }
+    return { data, fromCache: false };
+  }
+
+  function captureScroll() {
+    const snap = {
+      winX: window.scrollX || window.pageXOffset || 0,
+      winY: window.scrollY || window.pageYOffset || 0,
+      containers: []
+    };
+    const sels = document.querySelectorAll('.zy-applinks-tbl-wrap, .table-wrap, .zy-dt-wrap, .zy-table-wrap, [data-zy-scroll-keep]');
+    sels.forEach((el, idx) => {
+      if (el.scrollTop > 0 || el.scrollLeft > 0) {
+        snap.containers.push({ id: el.id || '', idx, top: el.scrollTop, left: el.scrollLeft });
+      }
+    });
+    return snap;
+  }
+
+  function restoreScroll(snap) {
+    if (!snap) return;
+    const apply = () => {
+      if (window.scrollY !== snap.winY || window.scrollX !== snap.winX) {
+        window.scrollTo(snap.winX, snap.winY);
+      }
+      if (snap.containers && snap.containers.length) {
+        const sels = document.querySelectorAll('.zy-applinks-tbl-wrap, .table-wrap, .zy-dt-wrap, .zy-table-wrap, [data-zy-scroll-keep]');
+        snap.containers.forEach(c => {
+          const el = c.id ? document.getElementById(c.id) : sels[c.idx];
+          if (el) {
+            el.scrollTop = c.top;
+            el.scrollLeft = c.left;
+          }
+        });
+      }
+    };
+    requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(apply);
+    });
+  }
+
+  async function preserveScroll(fn) {
+    const snap = captureScroll();
+    const prevFlag = window.__ZY_PRESERVE_SCROLL__;
+    window.__ZY_PRESERVE_SCROLL__ = true;
+    try {
+      return await fn();
+    } finally {
+      window.__ZY_PRESERVE_SCROLL__ = prevFlag;
+      restoreScroll(snap);
+    }
+  }
+
+  async function refreshKeepContent(hostEl, asyncLoadFn) {
+    const snap = captureScroll();
+    startSyncBar();
+    if (hostEl && hostEl.classList) hostEl.classList.add('is-zy-syncing');
+    try {
+      return await asyncLoadFn();
+    } finally {
+      if (hostEl && hostEl.classList) hostEl.classList.remove('is-zy-syncing');
+      stopSyncBar();
+      restoreScroll(snap);
+    }
+  }
+
+  function patchRowOut(rowEl, durationMs = 200) {
+    if (!rowEl) return Promise.resolve();
+    rowEl.classList.add('zy-row-removing');
+    return new Promise(resolve => setTimeout(resolve, durationMs));
+  }
+
+  async function withRowAction(btnEl, asyncFn, opts = {}) {
+    const lockKey = String(opts.lockKey || (btnEl ? (btnEl.id || btnEl.getAttribute('onclick') || '') : ''));
+    if (lockKey && _inFlight.has(lockKey) && opts.allowConcurrent !== true) {
+      return { skipped: true };
+    }
+    const seq = lockKey ? ((_rowSeq.get(lockKey) || 0) + 1) : 0;
+    if (lockKey) {
+      _inFlight.add(lockKey);
+      _rowSeq.set(lockKey, seq);
+    }
+
+    const prevHtml = btnEl ? btnEl.innerHTML : null;
+    const prevDisabled = btnEl ? btnEl.disabled : false;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.classList.add('is-zy-busy');
+      if (opts.showSpinner) {
+        btnEl.innerHTML = `<span class="zy-btn-mini-spin" aria-hidden="true"></span>${prevHtml}`;
+      }
+    }
+
+    let rollbackRan = false;
+    try {
+      if (typeof opts.optimisticPatch === 'function') opts.optimisticPatch();
+      startSyncBar();
+      const result = await asyncFn();
+      const isLatest = !lockKey || _rowSeq.get(lockKey) === seq;
+      if (result === false || (result && result.error && !result.success)) {
+        if (isLatest && typeof opts.rollbackPatch === 'function') {
+          rollbackRan = true;
+          opts.rollbackPatch(result);
+        }
+        if (result && result.error && typeof window.toast === 'function' && !opts.silentError) {
+          window.toast(result.error, 'error');
+        }
+      }
+      return { result, isLatest };
+    } catch (err) {
+      const isLatest = !lockKey || _rowSeq.get(lockKey) === seq;
+      if (isLatest && !rollbackRan && typeof opts.rollbackPatch === 'function') {
+        opts.rollbackPatch(err);
+      }
+      if (typeof window.toast === 'function' && !opts.silentError) {
+        window.toast((err && err.message) || opts.errorMessage || 'Action failed. Reverted.', 'error');
+      }
+      return { error: err, isLatest };
+    } finally {
+      stopSyncBar();
+      if (lockKey) _inFlight.delete(lockKey);
+      if (btnEl && btnEl.isConnected) {
+        btnEl.disabled = prevDisabled;
+        btnEl.classList.remove('is-zy-busy');
+        if (opts.showSpinner && prevHtml !== null) btnEl.innerHTML = prevHtml;
+      }
+    }
+  }
+
+  function isUserEditingOrModalOpen() {
+    const modalSelectors = [
+      '#modal-overlay.open', '#modal-overlay.active', '#modal-overlay.show',
+      '#zy-modal-overlay.open', '#zy-modal-overlay.active',
+      '.zy-modal-overlay.open', '.zy-modal-overlay.active', '.zy-modal-backdrop.open'
+    ];
+    for (const sel of modalSelectors) {
+      const el = document.querySelector(sel);
+      if (el && el.offsetParent !== null) return true;
+    }
+    const modalWrap = document.getElementById('modal-overlay') || document.getElementById('zy-modal-overlay');
+    if (modalWrap && window.getComputedStyle(modalWrap).display !== 'none' && modalWrap.children.length > 0 && modalWrap.classList.contains('active')) {
+      return true;
+    }
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      const tag = String(active.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+        const type = String(active.getAttribute('type') || '').toLowerCase();
+        if (type !== 'button' && type !== 'submit' && type !== 'checkbox' && type !== 'radio') {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function enforceButtonTypes(root) {
+    if (!root || !root.querySelectorAll) return;
+    const btns = root.querySelectorAll('button[onclick]:not([type])');
+    for (let i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('type', 'button');
+    }
+    if (root.matches && root.matches('button[onclick]:not([type])')) {
+      root.setAttribute('type', 'button');
+    }
+  }
+
+  function initButtonSubmitGuard() {
+    try {
+      enforceButtonTypes(document);
+      document.addEventListener('click', function (ev) {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('button[onclick]') : null;
+        if (btn && !btn.getAttribute('type')) {
+          btn.setAttribute('type', 'button');
+        }
+      }, true);
+      if (typeof MutationObserver === 'function' && document.documentElement) {
+        let scheduled = false;
+        const pending = new Set();
+        const flush = () => {
+          scheduled = false;
+          pending.forEach(node => { if (node && node.nodeType === 1) enforceButtonTypes(node); });
+          pending.clear();
+        };
+        const mo = new MutationObserver(muts => {
+          for (let i = 0; i < muts.length; i++) {
+            const added = muts[i].addedNodes;
+            for (let j = 0; j < added.length; j++) {
+              const n = added[j];
+              if (n && n.nodeType === 1) pending.add(n);
+            }
+          }
+          if (pending.size && !scheduled) {
+            scheduled = true;
+            requestAnimationFrame(flush);
+          }
+        });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    } catch (_) {}
+  }
+
+  // Clear scoped SWR cache automatically on logout click
+  document.addEventListener('click', function (ev) {
+    const logoutBtn = ev.target && ev.target.closest ? ev.target.closest('.zy-side-logout, [onclick*="logout"], [data-action="logout"]') : null;
+    if (logoutBtn) clearCache();
+  }, true);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initButtonSubmitGuard);
+  } else {
+    initButtonSubmitGuard();
+  }
+
+  window.ZyInstantUi = {
+    startSyncBar,
+    stopSyncBar,
+    captureScroll,
+    restoreScroll,
+    preserveScroll,
+    refreshKeepContent,
+    patchRowOut,
+    withRowAction,
+    isUserEditingOrModalOpen,
+    enforceButtonTypes,
+    swrGet,
+    clearCache
+  };
+})();
+
+
 
 
 

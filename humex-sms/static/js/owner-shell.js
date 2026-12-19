@@ -443,12 +443,16 @@ loadPage = function (page) {
   if (page === 'smart-sheet-import') {
     page = lockedScope === 'whitenoise' ? 'wn-smart-import' : 'dashboard';
   }
+  const prevPage = String(window._zyLastRenderedPage || document.body?.dataset?.zyPage || '');
+  const isSamePage = Boolean(prevPage && prevPage === String(page || ''));
+  const keepScroll = isSamePage || Boolean(window.__ZY_PRESERVE_SCROLL__);
+  window._zyLastRenderedPage = String(page || '');
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = ZY_ADMIN_LABELS[page] || bc.textContent || page;
   if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(OWNER_ROUTE_PARENT[page] || page);
   if (window.zyCloseSidebar) window.zyCloseSidebar();
-  window.scrollTo({ top: 0 });
+  if (!keepScroll) window.scrollTo({ top: 0 });
 };
 setTimeout(() => {
   const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;

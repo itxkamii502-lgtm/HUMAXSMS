@@ -997,11 +997,16 @@ async function pullCrApiConnNow(id, backfill = false) {
 }
 
 async function toggleCrApiConn(id, active) {
-  try {
-    await apiFetch(`/api/cr-api-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
-    toast(active ? '✅ Connection enabled' : '⏸️ Connection paused', 'info');
-    await renderCrApiPanels();
-  } catch (err) { toast('Failed to update connection', 'error'); }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/cr-api-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      toast(active ? '✅ Connection enabled' : '⏸️ Connection paused', 'info');
+      await (ui ? ui.preserveScroll(() => renderCrApiPanels()) : renderCrApiPanels());
+    } catch (err) { toast('Failed to update connection', 'error'); }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `cr-conn-${id}`, silentError: true });
+  return run();
 }
 
 window._zyProtectedDeleteCfg = null;
@@ -1750,13 +1755,18 @@ async function submitLamixCombineRanges(event, id) {
 }
 
 async function toggleLamixConn(id, active) {
-  try {
-    await apiFetch(`/api/lamix-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
-    toast(active ? 'Lamix connection resumed' : 'Lamix connection paused (0% idle load)', 'info');
-    await renderLamixPanels();
-  } catch (err) {
-    toast('Failed to update Lamix connection', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/lamix-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      toast(active ? 'Lamix connection resumed' : 'Lamix connection paused (0% idle load)', 'info');
+      await (ui ? ui.preserveScroll(() => renderLamixPanels()) : renderLamixPanels());
+    } catch (err) {
+      toast('Failed to update Lamix connection', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `lamix-conn-${id}`, silentError: true });
+  return run();
 }
 
 async function deleteLamixConn(id, name) {
@@ -3160,13 +3170,18 @@ async function pullWhitenoiseNow(id) {
 }
 
 async function toggleWhitenoiseConn(id, active) {
-  try {
-    await apiFetch(`/api/whitenoise-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
-    toast(active ? 'Whitenoise connection active' : 'Whitenoise connection paused', 'info');
-    await renderWhitenoisePanels();
-  } catch (err) {
-    toast('Failed to update Whitenoise connection', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/whitenoise-connections/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      toast(active ? 'Whitenoise connection active' : 'Whitenoise connection paused', 'info');
+      await (ui ? ui.preserveScroll(() => renderWhitenoisePanels()) : renderWhitenoisePanels());
+    } catch (err) {
+      toast('Failed to update Whitenoise connection', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `wn-conn-${id}`, silentError: true });
+  return run();
 }
 
 async function deleteWhitenoiseConn(id, name) {
@@ -7783,25 +7798,37 @@ async function renderRegistrationRequests() {
 }
 
 async function approveReg(id) {
-  try {
-    await apiFetch(`/api/registration-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) });
-    toast('Registration approved', 'success');
-    renderRegistrationRequests();
-  } catch (err) {
-    console.error('Approve error:', err);
-    toast('Failed to approve', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/registration-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) });
+      toast('Registration approved', 'success');
+      if (ui) await ui.preserveScroll(() => renderRegistrationRequests());
+      else renderRegistrationRequests();
+    } catch (err) {
+      console.error('Approve error:', err);
+      toast('Failed to approve', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `reg-act-${id}`, silentError: true });
+  return run();
 }
 
 async function rejectReg(id) {
-  try {
-    await apiFetch(`/api/registration-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-    toast('Registration rejected', 'warning');
-    renderRegistrationRequests();
-  } catch (err) {
-    console.error('Reject error:', err);
-    toast('Failed to reject', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/registration-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+      toast('Registration rejected', 'warning');
+      if (ui) await ui.preserveScroll(() => renderRegistrationRequests());
+      else renderRegistrationRequests();
+    } catch (err) {
+      console.error('Reject error:', err);
+      toast('Failed to reject', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `reg-act-${id}`, silentError: true });
+  return run();
 }
 
 // ─── PAYOUT REQUESTS ──────────────────────────────────────────────
@@ -8270,7 +8297,8 @@ async function submitApprovePayout(id) {
     _zyOwnerProofPicker = null;
     closeModal();
     toast('Payout marked as paid & receipt sent!', 'success');
-    renderPayoutRequests();
+    if (window.ZyInstantUi) await window.ZyInstantUi.preserveScroll(() => renderPayoutRequests());
+    else renderPayoutRequests();
   } catch (err) {
     console.error('Approve payout error:', err);
     toast(err.message || 'Failed to approve payout', 'error');
@@ -8279,14 +8307,20 @@ async function submitApprovePayout(id) {
 }
 
 async function markPayoutPending(id) {
-  try {
-    await apiFetch(`/api/payout-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
-    toast('Payout request kept in Pending queue and requester notified', 'info');
-    renderPayoutRequests();
-  } catch (err) {
-    console.error('Pending payout error:', err);
-    toast(err.message || 'Failed to mark payout as pending', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/payout-requests/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+      toast('Payout request kept in Pending queue and requester notified', 'info');
+      if (ui) await ui.preserveScroll(() => renderPayoutRequests());
+      else renderPayoutRequests();
+    } catch (err) {
+      console.error('Pending payout error:', err);
+      toast(err.message || 'Failed to mark payout as pending', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `payout-pending-${id}`, silentError: true });
+  return run();
 }
 
 // ─── MULTI-CURRENCY STATEMENTS & CREDIT NOTES ────────────────────
@@ -8681,19 +8715,25 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
 }
 
 async function toggleAgentWhitenoiseAccess(id, allow) {
-  try {
-    const res = await apiFetch(`/api/agents/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ whitenoise_access: Boolean(allow) })
-    });
-    if (res) {
-      toast(allow ? 'Whitenoise access enabled for Agent' : 'Whitenoise access revoked for Agent', allow ? 'success' : 'info');
-      renderAdminAgents(1, '', { workspace: 'whitenoise' });
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      const res = await apiFetch(`/api/agents/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ whitenoise_access: Boolean(allow) })
+      });
+      if (res) {
+        toast(allow ? 'Whitenoise access enabled for Agent' : 'Whitenoise access revoked for Agent', allow ? 'success' : 'info');
+        if (ui) await ui.preserveScroll(() => renderAdminAgents(1, '', { workspace: 'whitenoise' }));
+        else renderAdminAgents(1, '', { workspace: 'whitenoise' });
+      }
+    } catch (err) {
+      console.error('Toggle WN access error:', err);
+      toast(err.message || 'Failed to update Whitenoise access', 'error');
     }
-  } catch (err) {
-    console.error('Toggle WN access error:', err);
-    toast(err.message || 'Failed to update Whitenoise access', 'error');
-  }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `ag-wn-${id}`, silentError: true });
+  return run();
 }
 
 function openAgentBalanceModal(id, username, current) {
@@ -8743,28 +8783,39 @@ async function submitAgentBalance(event, id) {
 }
 
 async function toggleAgentAdmin(id, status) {
-  try {
-    const newS = status === 'active' ? 'suspended' : 'active';
-    await apiFetch(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify({ status: newS }) });
-    toast(`Agent ${newS}`, 'info');
-    renderAdminAgents();
-  } catch (err) {
-    console.error('Toggle agent error:', err);
-    toast('Failed to toggle agent', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      const newS = status === 'active' ? 'suspended' : 'active';
+      await apiFetch(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify({ status: newS }) });
+      toast(`Agent ${newS}`, 'info');
+      if (ui) await ui.preserveScroll(() => renderAdminAgents());
+      else renderAdminAgents();
+    } catch (err) {
+      console.error('Toggle agent error:', err);
+      toast('Failed to toggle agent', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `ag-toggle-${id}`, silentError: true });
+  return run();
 }
 
 async function deleteAgentAdmin(id) {
   if (!(await zyConfirm('Delete this agent?', { title: 'Delete Agent', confirmLabel: 'Delete', danger: true }))) return;
-
-  try {
-    await apiFetch(`/api/agents/${id}`, { method: 'DELETE' });
-    toast('Deleted', 'warning');
-    renderAdminAgents();
-  } catch (err) {
-    console.error('Delete agent error:', err);
-    toast('Failed to delete agent', 'error');
-  }
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      await apiFetch(`/api/agents/${id}`, { method: 'DELETE' });
+      toast('Deleted', 'warning');
+      if (ui) await ui.preserveScroll(() => renderAdminAgents());
+      else renderAdminAgents();
+    } catch (err) {
+      console.error('Delete agent error:', err);
+      toast('Failed to delete agent', 'error');
+    }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `ag-del-${id}`, silentError: true });
+  return run();
 }
 
 async function openEditAgentModal(id) {
@@ -9397,7 +9448,8 @@ async function toggleUser(id, status) {
     } else {
       toast(`User ${newStatus}`, 'info');
     }
-    renderUsers();
+    if (window.ZyInstantUi) await window.ZyInstantUi.preserveScroll(() => renderUsers());
+    else renderUsers();
   } catch (err) {
     console.error('Toggle user error:', err);
     toast('Failed to toggle user', 'error');
@@ -12889,18 +12941,24 @@ async function submitEditCli(event, id) {
 }
 
 async function toggleCliRoute(id, currentStatus) {
-  try {
-    const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
-    const res = await apiFetch(`/api/cli-routes/${id}`, { method: 'PATCH', body: JSON.stringify({ status: newStatus }) });
-    if (res && !res.error) {
-      toast(`CLI ${newStatus === 'active' ? 'activated' : 'deactivated'}`, 'success');
-      renderCliManager();
-    } else {
-      toast(res?.error || 'Failed to update CLI status', 'error');
+  const ui = window.ZyInstantUi;
+  const run = async () => {
+    try {
+      const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
+      const res = await apiFetch(`/api/cli-routes/${id}`, { method: 'PATCH', body: JSON.stringify({ status: newStatus }) });
+      if (res && !res.error) {
+        toast(`CLI ${newStatus === 'active' ? 'activated' : 'deactivated'}`, 'success');
+        if (ui) await ui.preserveScroll(() => renderCliManager());
+        else renderCliManager();
+      } else {
+        toast(res?.error || 'Failed to update CLI status', 'error');
+      }
+    } catch (err) {
+      toast('Failed to update CLI status', 'error');
     }
-  } catch (err) {
-    toast('Failed to update CLI status', 'error');
-  }
+  };
+  if (ui) return ui.withRowAction(null, run, { lockKey: `cli-toggle-${id}`, silentError: true });
+  return run();
 }
 
 async function deleteCliRoute(id) {
@@ -13680,53 +13738,65 @@ async function renderOwnerAppLinks(tabOverride, pageOverride) {
 async function zyLoadOwnerAppLinksPage() {
   const host = document.getElementById('owner-applinks-body');
   if (!host) return;
-  host.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading app links…</div>`;
+  const ui = window.ZyInstantUi;
+  const hasExisting = Boolean(host.querySelector('.zy-applinks-tbl'));
+  if (!hasExisting) {
+    host.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:13px;"><i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Loading app links…</div>`;
+  }
 
-  const qs = new URLSearchParams({
-    tab: _ownerAppLinksTab || 'all',
-    page: String(_ownerAppLinksPage || 1),
-    limit: String(_ownerAppLinksLimit || 25)
-  });
-  if (_ownerAppLinksQuery.trim()) qs.set('search', _ownerAppLinksQuery.trim());
+  const doLoad = async () => {
+    const qs = new URLSearchParams({
+      tab: _ownerAppLinksTab || 'all',
+      page: String(_ownerAppLinksPage || 1),
+      limit: String(_ownerAppLinksLimit || 25)
+    });
+    if (_ownerAppLinksQuery.trim()) qs.set('search', _ownerAppLinksQuery.trim());
 
-  const res = await apiFetch('/api/app-links?' + qs.toString()).catch(() => null);
-  _ownerAppLinksList = Array.isArray(res?.data) ? res.data : [];
-  _ownerAppLinksMeta = {
-    total: Number(res?.total || 0),
-    filtered_total: Number(res?.filtered_total ?? res?.total ?? _ownerAppLinksList.length),
-    page: Number(res?.page || _ownerAppLinksPage || 1),
-    limit: Number(res?.limit || _ownerAppLinksLimit || 25),
-    total_pages: Number(res?.total_pages || 1),
-    all_count: Number(res?.all_count ?? res?.total ?? 0),
-    apps_count: Number(res?.apps_count || 0),
-    websites_count: Number(res?.websites_count || 0),
-    checked_count: Number(res?.checked_count || 0),
-    blocked_adult_count: Number(res?.blocked_adult_count || 0),
-    latest_count: Number(res?.latest_count || 0),
-    visible_count: Number(res?.visible_count || 0),
-    hidden_count: Number(res?.hidden_count || 0)
+    const res = await apiFetch('/api/app-links?' + qs.toString()).catch(() => null);
+    _ownerAppLinksList = Array.isArray(res?.data) ? res.data : [];
+    _ownerAppLinksMeta = {
+      total: Number(res?.total || 0),
+      filtered_total: Number(res?.filtered_total ?? res?.total ?? _ownerAppLinksList.length),
+      page: Number(res?.page || _ownerAppLinksPage || 1),
+      limit: Number(res?.limit || _ownerAppLinksLimit || 25),
+      total_pages: Number(res?.total_pages || 1),
+      all_count: Number(res?.all_count ?? res?.total ?? 0),
+      apps_count: Number(res?.apps_count || 0),
+      websites_count: Number(res?.websites_count || 0),
+      checked_count: Number(res?.checked_count || 0),
+      blocked_adult_count: Number(res?.blocked_adult_count || 0),
+      latest_count: Number(res?.latest_count || 0),
+      visible_count: Number(res?.visible_count || 0),
+      hidden_count: Number(res?.hidden_count || 0)
+    };
+    _ownerAppLinksPage = _ownerAppLinksMeta.page;
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt('own-al-kpi-total', _ownerAppLinksMeta.all_count.toLocaleString());
+    setTxt('own-al-kpi-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
+    setTxt('own-al-kpi-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
+    setTxt('own-al-kpi-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
+    setTxt('own-al-kpi-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
+    setTxt('own-al-cnt-all', _ownerAppLinksMeta.all_count.toLocaleString());
+    setTxt('own-al-cnt-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
+    setTxt('own-al-cnt-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
+    setTxt('own-al-cnt-latest', _ownerAppLinksMeta.latest_count.toLocaleString());
+    setTxt('own-al-cnt-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
+    setTxt('own-al-cnt-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
+
+    ['all', 'apps', 'websites', 'latest', 'checked', 'blocked_adult'].forEach(t => {
+      const el = document.getElementById(`own-al-tab-${t}`);
+      if (el) el.classList.toggle('active', _ownerAppLinksTab === t);
+    });
+
+    zyRenderOwnerAppLinksBody();
   };
-  _ownerAppLinksPage = _ownerAppLinksMeta.page;
 
-  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  setTxt('own-al-kpi-total', _ownerAppLinksMeta.all_count.toLocaleString());
-  setTxt('own-al-kpi-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
-  setTxt('own-al-kpi-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
-  setTxt('own-al-kpi-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
-  setTxt('own-al-kpi-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
-  setTxt('own-al-cnt-all', _ownerAppLinksMeta.all_count.toLocaleString());
-  setTxt('own-al-cnt-apps', _ownerAppLinksMeta.apps_count.toLocaleString());
-  setTxt('own-al-cnt-websites', _ownerAppLinksMeta.websites_count.toLocaleString());
-  setTxt('own-al-cnt-latest', _ownerAppLinksMeta.latest_count.toLocaleString());
-  setTxt('own-al-cnt-checked', _ownerAppLinksMeta.checked_count.toLocaleString());
-  setTxt('own-al-cnt-blocked', _ownerAppLinksMeta.blocked_adult_count.toLocaleString());
-
-  ['all', 'apps', 'websites', 'latest', 'checked', 'blocked_adult'].forEach(t => {
-    const el = document.getElementById(`own-al-tab-${t}`);
-    if (el) el.classList.toggle('active', _ownerAppLinksTab === t);
-  });
-
-  zyRenderOwnerAppLinksBody();
+  if (hasExisting && ui) {
+    await ui.refreshKeepContent(host, doLoad);
+  } else {
+    await doLoad();
+  }
 }
 
 window.zyOwnerAppLinksGoPage = function(p) {
@@ -13753,26 +13823,43 @@ function zyOwnerFilterAppLinks(q) {
 
 window.zyOwnerToggleAppLinkCheck = async function(id, nextChecked, btnEl) {
   const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
-  if (tr && nextChecked) tr.classList.add('is-checked-row');
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ id: Number(id), checked: Boolean(nextChecked) })
   });
+  if (!ui) {
+    if (tr && nextChecked) tr.classList.add('is-checked-row');
+    const res = await doReq();
+    if (res && res.success) {
+      toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
+      setTimeout(() => zyLoadOwnerAppLinksPage(), nextChecked ? 180 : 0);
+    } else if (tr && nextChecked) {
+      tr.classList.remove('is-checked-row');
+    }
+    return;
+  }
+  const { result: res } = await ui.withRowAction(btnEl, doReq, {
+    lockKey: `own-al-chk-${id}`,
+    optimisticPatch: () => { if (tr) tr.classList.toggle('is-checked-row', Boolean(nextChecked)); },
+    rollbackPatch: () => { if (tr) tr.classList.toggle('is-checked-row', !nextChecked); }
+  });
   if (res && res.success) {
     toast(nextChecked ? 'Marked Checked — moved to Checked tab.' : 'Moved back to active list.', nextChecked ? 'warning' : 'success');
-    setTimeout(() => zyLoadOwnerAppLinksPage(), nextChecked ? 180 : 0);
-  } else if (tr && nextChecked) {
-    tr.classList.remove('is-checked-row');
+    if (tr) await ui.patchRowOut(tr, 180);
+    await zyLoadOwnerAppLinksPage();
   }
 };
 
 window.zyOwnerBulkCheckPageAppLinks = async function(nextChecked) {
   const ids = _ownerAppLinksList.map(x => Number(x.id)).filter(n => Number.isFinite(n) && n > 0);
   if (!ids.length) return;
-  const res = await apiFetch('/api/app-links/check-toggle', {
+  const ui = window.ZyInstantUi;
+  const run = async () => apiFetch('/api/app-links/check-toggle', {
     method: 'POST',
     body: JSON.stringify({ ids, checked: Boolean(nextChecked) })
   });
+  const res = ui ? (await ui.withRowAction(null, run, { lockKey: 'own-al-bulk-chk' })).result : await run();
   if (res && res.success) {
     toast(nextChecked ? `Marked ${ids.length} item(s) Checked.` : `Unchecked ${ids.length} item(s).`, 'success');
     await zyLoadOwnerAppLinksPage();
@@ -13799,13 +13886,17 @@ window.zyOwnerRunAppLinksSafetyScan = async function() {
   }
 };
 
-window.zyOwnerSafetyAction = async function(id, action) {
-  const res = await apiFetch(`/api/app-links/${id}/safety-action`, {
+window.zyOwnerSafetyAction = async function(id, action, btnEl) {
+  const tr = btnEl && btnEl.closest ? btnEl.closest('tr') : null;
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch(`/api/app-links/${id}/safety-action`, {
     method: 'POST',
     body: JSON.stringify({ action })
   });
+  const res = ui ? (await ui.withRowAction(btnEl, doReq, { lockKey: `own-al-safety-${id}`, showSpinner: true })).result : await doReq();
   if (res && res.success) {
     toast(action === 'approve' ? 'Approved and restored to active list.' : 'Moved to Blocked Adult.', action === 'approve' ? 'success' : 'warning');
+    if (ui && tr) await ui.patchRowOut(tr, 180);
     await zyLoadOwnerAppLinksPage();
   }
 };
@@ -13933,13 +14024,13 @@ function zyRenderOwnerAppLinksBody() {
                 <td style="text-align:right;white-space:nowrap;">
                   <div class="zy-applink-row-actions" style="justify-content:flex-end;">
                     ${isBlockedTab ? `
-                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerSafetyAction(${Number(item.id)}, 'approve')" title="Approve & Restore for Agents/Clients"><i class="fas fa-check" style="color:#059669;"></i> Approve</button>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerSafetyAction(${Number(item.id)}, 'approve', this)" title="Approve & Restore for Agents/Clients"><i class="fas fa-check" style="color:#059669;"></i> Approve</button>
                       <button type="button" class="btn btn-danger btn-sm" onclick="zyConfirmDeleteAppLink(${Number(item.id)})" title="Delete"><i class="fas fa-trash"></i></button>
                     ` : `
                       <button type="button" class="zy-applink-copy-btn" data-url="${escapeHtml(rawUrl || safeHref)}" onclick="zyCopyAppLinkUrl(this)" title="Copy Link"><i class="far fa-copy"></i> Copy</button>
                       <a class="zy-applink-open-btn" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="Open Link"><i class="fas fa-arrow-up-right-from-square"></i></a>
                       <label class="zy-applink-vis-toggle" title="${vis ? 'Visible to All Agents — click to hide' : 'Hidden — click to show'}">
-                        <input type="checkbox" ${vis ? 'checked' : ''} onchange="zyOwnerToggleAppLinkVisible(${Number(item.id)}, this.checked)">
+                        <input type="checkbox" ${vis ? 'checked' : ''} onchange="zyOwnerToggleAppLinkVisible(${Number(item.id)}, this.checked, this)">
                         <span>${vis ? 'Show' : 'Hide'}</span>
                       </label>
                       <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerReorderAppLink(${Number(item.id)}, 'top')" title="Move to Top">Top</button>
@@ -14055,14 +14146,37 @@ async function zySaveAppLinkForm(event, id) {
   }
 }
 
-async function zyOwnerToggleAppLinkVisible(id, visible) {
-  const res = await apiFetch(`/api/app-links/${id}`, {
+async function zyOwnerToggleAppLinkVisible(id, visible, inputEl) {
+  const tr = inputEl && inputEl.closest ? inputEl.closest('tr') : null;
+  const lbl = inputEl && inputEl.closest ? inputEl.closest('.zy-applink-vis-toggle') : null;
+  const span = lbl ? lbl.querySelector('span') : null;
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch(`/api/app-links/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ visible: Boolean(visible) })
   });
+  if (!ui) {
+    const res = await doReq();
+    if (res && res.success) {
+      toast(visible ? 'Link is now visible to all Agents.' : 'Link hidden from Agents.', 'info');
+      await zyLoadOwnerAppLinksPage();
+    }
+    return;
+  }
+  const { result: res } = await ui.withRowAction(inputEl, doReq, {
+    lockKey: `own-al-vis-${id}`,
+    optimisticPatch: () => {
+      if (tr) tr.classList.toggle('is-hidden-row', !visible);
+      if (span) span.textContent = visible ? 'Show' : 'Hide';
+    },
+    rollbackPatch: () => {
+      if (inputEl) inputEl.checked = !visible;
+      if (tr) tr.classList.toggle('is-hidden-row', Boolean(visible));
+      if (span) span.textContent = !visible ? 'Show' : 'Hide';
+    }
+  });
   if (res && res.success) {
     toast(visible ? 'Link is now visible to all Agents.' : 'Link hidden from Agents.', 'info');
-    await zyLoadOwnerAppLinksPage();
   }
 }
 

@@ -354,12 +354,16 @@ loadPage = function (page) {
     }
     return;
   }
+  const prevPage = String(window._zyLastRenderedPage || document.body?.dataset?.zyPage || '');
+  const isSamePage = Boolean(prevPage && prevPage === String(page || ''));
+  const keepScroll = isSamePage || Boolean(window.__ZY_PRESERVE_SCROLL__);
+  window._zyLastRenderedPage = String(page || '');
   _zyPrevLoad(page);
   const bc = document.getElementById('breadcrumb');
   if (bc) bc.textContent = ZY_LABELS[page] || page;
   if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(AGENT_ROUTE_PARENT[page] || page);
   if (window.zyCloseSidebar) window.zyCloseSidebar();
-  window.scrollTo({ top: 0 });
+  if (!keepScroll) window.scrollTo({ top: 0 });
 };
 
 /* ═══ DASHBOARD (agent layout V4 — Main API Mode) ══════════ */

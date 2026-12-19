@@ -16971,6 +16971,65 @@ body.dark .zy-applinks-tab.is-danger:not(.active) {
   gap: 8px;
 }
 
+/* Instant Zero-Reload UI (Top Sync Bar · Silent Table Refresh · Row Patch · Busy Spinner) */
+#zy-top-sync-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  z-index: 99999;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, #2563eb, #06b6d4, #2563eb);
+  background-size: 200% 100%;
+  transition: width 0.22s ease, opacity 0.2s ease;
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.45);
+}
+#zy-top-sync-bar.is-active {
+  opacity: 1;
+  width: 72%;
+  animation: zySyncSlide 1.1s linear infinite;
+}
+#zy-top-sync-bar.is-done {
+  opacity: 0;
+  width: 100%;
+}
+@keyframes zySyncSlide {
+  0% { background-position: 0% 0%; }
+  100% { background-position: 200% 0%; }
+}
+.is-zy-syncing {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+  pointer-events: auto;
+}
+.zy-row-removing {
+  opacity: 0 !important;
+  transform: translateX(12px);
+  transition: opacity 0.2s ease, transform 0.2s ease !important;
+  pointer-events: none !important;
+}
+.is-zy-busy {
+  opacity: 0.72 !important;
+  cursor: wait !important;
+  pointer-events: none !important;
+}
+.zy-btn-mini-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: zyMiniSpin 0.65s linear infinite;
+}
+@keyframes zyMiniSpin {
+  to { transform: rotate(360deg); }
+}
+
 /* ==========================================================================
    UNIVERSAL DAY & NIGHT FONT COLOR & SURFACE CONTRAST GUARDRAIL
    Prevents unreadable white-on-white or dark-on-dark typography anywhere

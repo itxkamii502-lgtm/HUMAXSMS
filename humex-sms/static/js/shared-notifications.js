@@ -344,6 +344,20 @@
     }
     closeDropdown();
     const route = resolveSafeRoute(notif.action_page || (notif.metadata && notif.metadata.action_page));
+    // Deep-link Number/Payment Request notifications directly into that Client's/Agent's Live Chat thread
+    const notifCat = inferCategory(notif);
+    const meta = (notif && notif.metadata && typeof notif.metadata === 'object') ? notif.metadata : {};
+    const isReqLike = notifCat === 'requests' || String(notif.type || '').toLowerCase().includes('request');
+    if (isReqLike && window.HumexLiveChat && typeof window.HumexLiveChat.openConversationByPeerKey === 'function') {
+      if (ROLE === 'agent' && Number(meta.client_id) > 0) {
+        window.HumexLiveChat.openConversationByPeerKey(`client:${Number(meta.client_id)}`);
+        return;
+      }
+      if (ROLE === 'owner' && Number(meta.agent_id) > 0) {
+        window.HumexLiveChat.openConversationByPeerKey(`agent:${Number(meta.agent_id)}`);
+        return;
+      }
+    }
     if (typeof window.loadPage === 'function' && route) {
       window.loadPage(route);
     }

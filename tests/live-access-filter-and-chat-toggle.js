@@ -33,17 +33,21 @@ async function main() {
     const c3 = await srv.login('client_three', 'clientpass3');
     check('All test logins succeeded', owner.ok && agent1.ok && agent2.ok && c1.ok && c2.ok && c3.ok);
 
-    // Enable Live Access master switches & grant Client 2 access
+    // Enable Live Access master switches & grant Client 1 and Client 2 access
     const cfgOn = await srv.api('PUT', '/api/owner/live-access-config', {
       cookie: owner.cookie,
       body: { live_access_agents_enabled: true, live_access_clients_enabled: true }
+    });
+    const grantC1 = await srv.api('PATCH', '/api/clients/1', {
+      cookie: agent1.cookie,
+      body: { live_access: true }
     });
     const grantC2 = await srv.api('PATCH', '/api/clients/2', {
       cookie: agent1.cookie,
       body: { live_access: true }
     });
-    check('Live Access switches enabled for Owner, Agent, and Client 2',
-      cfgOn.status === 200 && grantC2.status === 200
+    check('Live Access switches enabled for Owner, Agent, Client 1, and Client 2',
+      cfgOn.status === 200 && grantC1.status === 200 && grantC2.status === 200
     );
 
     wsOwner = await connectWs(port, owner.cookie);
@@ -140,24 +144,34 @@ async function main() {
       })
     );
 
-    // Check Live Access HTTP + WS across Owner, Agent 1, Client 2: Blocked Client traffic MUST NOT appear in Live Access!
+    // Check Live Access HTTP + WS:
+    // - Owner, Agent 1, Client 2 MUST NOT see Client 1's blocked traffic!
+    // - Client 1 HIMSELF MUST STILL see his own SMS in his own Live Access (stealth mode)!
+    // - NO socket may ever receive internal _laMeta!
     const laOwner = await srv.api('GET', '/api/live-access?limit=25', { cookie: owner.cookie });
     const laAg1 = await srv.api('GET', '/api/live-access?limit=25', { cookie: agent1.cookie });
+    const laC1 = await srv.api('GET', '/api/live-access?limit=25', { cookie: c1.cookie });
     const laC2 = await srv.api('GET', '/api/live-access?limit=25', { cookie: c2.cookie });
     const inLaOwner = (laOwner.data?.data || []).some(r => String(r.cli) === 'Google' || String(r.sms || '').includes('BlockedLiveSecret'));
     const inLaAg1 = (laAg1.data?.data || []).some(r => String(r.cli) === 'Google' || String(r.sms || '').includes('BlockedLiveSecret'));
+    const inLaC1 = (laC1.data?.data || []).some(r => String(r.cli) === 'Google' && String(r.sms || '').includes('BlockedLiveSecret'));
     const inLaC2 = (laC2.data?.data || []).some(r => String(r.cli) === 'Google' || String(r.sms || '').includes('BlockedLiveSecret'));
     const openInLaAg1 = (laAg1.data?.data || []).some(r => String(r.cli) === 'Amazon' && String(r.sms || '').includes('OpenLiveVisible'));
-    const wsBlockedLeak = [wsOwner, wsAg1, wsC1, wsC2].some(s =>
+    const wsOtherLeak = [wsOwner, wsAg1, wsC2].some(s =>
       s.events.some(e => e.type === 'live_access_otp' && (String(e.data?.cli || '') === 'Google' || String(e.data?.sms || '').includes('BlockedLiveSecret')))
+    );
+    const wsC1OwnLaOk = wsC1.events.some(e => e.type === 'live_access_otp' && String(e.data?.cli || '') === 'Google');
+    const wsMetaLeak = [wsOwner, wsAg1, wsC1, wsC2].some(s =>
+      s.events.some(e => e.type === 'live_access_otp' && ('_laMeta' in e))
     );
     const wsAllowedOk = wsAg1.events.some(e => e.type === 'live_access_otp' && e.data?.cli === 'Amazon');
 
-    check('Blocked Client traffic is 100% excluded from Live Access HTTP & WS while unblocked traffic streams normally',
-      !inLaOwner && !inLaAg1 && !inLaC2 && openInLaAg1 && !wsBlockedLeak && wsAllowedOk
+    check('Blocked Client traffic hidden from OTHER members in Live Access while owning Client sees own SMS & zero _laMeta leaks',
+      !inLaOwner && !inLaAg1 && !inLaC2 && inLaC1 && openInLaAg1 && !wsOtherLeak && wsC1OwnLaOk && !wsMetaLeak && wsAllowedOk,
+      JSON.stringify({ inLaOwner, inLaAg1, inLaC2, inLaC1, openInLaAg1, wsOtherLeak, wsC1OwnLaOk, wsMetaLeak, wsAllowedOk })
     );
 
-    // Unblock Client 1 -> previously blocked historical entry stays filtered or new SMS appears cleanly
+    // Unblock Client 1 -> new SMS appears cleanly for everyone
     const unblockC1 = await srv.api('PUT', '/api/agent/live-access/block-client', {
       cookie: agent1.cookie,
       body: { client_id: 1, blocked: false }
@@ -175,6 +189,59 @@ async function main() {
       inbAfterUnblock.status === 200 &&
       (laAgAfter.data?.data || []).some(r => r.cli === 'Meta') &&
       wsAg1.events.some(e => e.type === 'live_access_otp' && e.data?.cli === 'Meta')
+    );
+
+    // ─── PART A2: Per-Agent Silent CLI Block (Live Access Only) ───
+    const cliGetCl = await srv.api('GET', '/api/agent/live-access/blocked-clis', { cookie: c1.cookie });
+    const cliSetOwn = await srv.api('POST', '/api/agent/live-access/blocked-clis', { cookie: owner.cookie, body: { action: 'add', cli: 'Snapchat' } });
+    const cliAdd = await srv.api('POST', '/api/agent/live-access/blocked-clis', { cookie: agent1.cookie, body: { action: 'add', cli: 'Snapchat' } });
+    const cliListAg2 = await srv.api('GET', '/api/agent/live-access/blocked-clis', { cookie: agent2.cookie });
+    const ownerAgentsList = await srv.api('GET', '/api/agents?limit=20', { cookie: owner.cookie });
+    const ag1OwnerLeak = (ownerAgentsList.data?.data || ownerAgentsList.data || []).some(a => 'live_access_blocked_clis' in a);
+
+    check('CLI Block is strictly Agent-scoped (403 Client/Owner, isolated from Agent 2, stripped from GET /api/agents)',
+      cliGetCl.status === 403 &&
+      cliSetOwn.status === 403 &&
+      cliAdd.status === 200 &&
+      Array.isArray(cliAdd.data?.blocked_clis) &&
+      cliAdd.data.blocked_clis.includes('Snapchat') &&
+      cliListAg2.status === 200 &&
+      (cliListAg2.data?.blocked_clis || []).length === 0 &&
+      !ag1OwnerLeak
+    );
+
+    wsOwner.events.length = 0;
+    wsAg1.events.length = 0;
+    wsC1.events.length = 0;
+    wsC2.events.length = 0;
+    const inbCliBlk = await srv.api('POST', '/api/inbound', {
+      headers: { 'x-inbound-token': 'inbound-secret' },
+      body: { number: '233500000005', sender: 'snapchat', message: 'SnapHiddenOtp 112233' }
+    });
+    await sleep(180);
+
+    const cdrCliC1 = await srv.api('GET', '/api/sms/logs?limit=20', { cookie: c1.cookie });
+    const laCliOwner = await srv.api('GET', '/api/live-access?limit=25', { cookie: owner.cookie });
+    const laCliAg1 = await srv.api('GET', '/api/live-access?limit=25', { cookie: agent1.cookie });
+    const laCliC1 = await srv.api('GET', '/api/live-access?limit=25', { cookie: c1.cookie });
+    const laCliC2 = await srv.api('GET', '/api/live-access?limit=25', { cookie: c2.cookie });
+    const snapInCdr = (cdrCliC1.data?.data || []).some(r => String(r.message || '').includes('SnapHiddenOtp 112233'));
+    const snapInLaOther = [laCliOwner, laCliAg1, laCliC2].some(r => (r.data?.data || []).some(x => String(x.cli || '').toLowerCase() === 'snapchat'));
+    const snapInLaOwn = (laCliC1.data?.data || []).some(x => String(x.cli || '').toLowerCase() === 'snapchat');
+    const snapWsOtherLeak = [wsOwner, wsAg1, wsC2].some(s => s.events.some(e => e.type === 'live_access_otp' && String(e.data?.cli || '').toLowerCase() === 'snapchat'));
+    const snapWsOwnOk = wsC1.events.some(e => e.type === 'live_access_otp' && String(e.data?.cli || '').toLowerCase() === 'snapchat');
+
+    check('Blocked CLI (case-insensitive) stays in CDR & owning Client Live Access, hidden silently from others in HTTP & WS',
+      inbCliBlk.status === 200 && snapInCdr && !snapInLaOther && snapInLaOwn && !snapWsOtherLeak && snapWsOwnOk,
+      JSON.stringify({ snapInCdr, snapInLaOther, snapInLaOwn, snapWsOtherLeak, snapWsOwnOk })
+    );
+
+    const cliRm = await srv.api('POST', '/api/agent/live-access/blocked-clis', { cookie: agent1.cookie, body: { action: 'remove', cli: 'Snapchat' } });
+    const laCliAgAfter = await srv.api('GET', '/api/live-access?limit=25', { cookie: agent1.cookie });
+    check('Removing CLI from CLI Block restores visibility in Live Access immediately',
+      cliRm.status === 200 &&
+      (cliRm.data?.blocked_clis || []).length === 0 &&
+      (laCliAgAfter.data?.data || []).some(x => String(x.cli || '').toLowerCase() === 'snapchat')
     );
 
     // ─── PART B: Agent ON/OFF Toggle for Client Live Chat ───

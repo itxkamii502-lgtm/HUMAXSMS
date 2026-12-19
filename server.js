@@ -180,24 +180,42 @@ function broadcastWs(data, targetFilter = null) {
       }
 
       if (data.type === 'live_access_otp') {
+        const meta = data._laMeta || null;
+        const cleanData = payload && payload.data ? payload.data : {};
+        const cleanMsg = JSON.stringify({ type: 'live_access_otp', data: cleanData });
+        const isBlockedForOthers = Boolean(meta && meta.blocked_for_others);
+        if (isBlockedForOthers) {
+          // Stealth rule: owning Client still sees their own SMS normally in their own Live Access & CDR;
+          // all OTHER members (Owner, Agent, other Clients) do NOT see it in Live Access.
+          if (uRole === 'client' && hasLiveAccess(u) && isEntryOwnedByClient(meta, u)) {
+            const mode = resolveClientLiveAccessDedupeMode(u);
+            const cKey = makeLiveAccessConsecutiveKey(cleanData.range, cleanData.cli);
+            if (mode === 'deactive_duplicate' && cKey) {
+              const prevKey = getClientLastLiveAccessKey(Number(u.id), cleanData.id);
+              if (prevKey && prevKey === cKey) return;
+            }
+            if (cKey) CLIENT_LAST_LA_KEY.set(Number(u.id), cKey);
+            client.send(cleanMsg);
+          }
+          return;
+        }
         if (isOwner) {
-          client.send(msg);
+          client.send(cleanMsg);
           return;
         }
         if (!hasLiveAccess(u)) return;
         if (uRole === 'client') {
           const mode = resolveClientLiveAccessDedupeMode(u);
-          const itemData = (payload && payload.data) || payload || {};
-          const cKey = makeLiveAccessConsecutiveKey(itemData.range, itemData.cli);
+          const cKey = makeLiveAccessConsecutiveKey(cleanData.range, cleanData.cli);
           if (mode === 'deactive_duplicate' && cKey) {
-            const prevKey = getClientLastLiveAccessKey(Number(u.id), itemData.id);
+            const prevKey = getClientLastLiveAccessKey(Number(u.id), cleanData.id);
             if (prevKey && prevKey === cKey) {
               return;
             }
           }
           if (cKey) CLIENT_LAST_LA_KEY.set(Number(u.id), cKey);
         }
-        client.send(msg);
+        client.send(cleanMsg);
         return;
       }
 
@@ -2792,17 +2810,22 @@ function hasLiveAccess(userOrRef) {
 function buildLiveAccessBlockedClientSets() {
   const ids = new Set();
   const usernames = new Set();
+  const clientIdToAgent = new Map();
+  const clientUnameToAgent = new Map();
   const clients = readDb('clients') || [];
   for (const c of clients) {
     if (!c || String(c.status || '').trim().toLowerCase() === 'deleted') continue;
+    const cid = Number(c.id || 0);
+    const aid = Number(c.agent_id || 0);
+    const uname = String(c.username || '').trim().toLowerCase();
+    if (cid > 0 && aid > 0) clientIdToAgent.set(cid, aid);
+    if (uname && aid > 0) clientUnameToAgent.set(uname, aid);
     if (c.live_access_traffic_blocked === true) {
-      const cid = Number(c.id);
       if (cid > 0) ids.add(cid);
-      const uname = String(c.username || '').trim().toLowerCase();
       if (uname) usernames.add(uname);
     }
   }
-  return { ids, usernames, hasAny: ids.size > 0 || usernames.size > 0 };
+  return { ids, usernames, clientIdToAgent, clientUnameToAgent, hasAny: ids.size > 0 || usernames.size > 0 };
 }
 
 function isLiveAccessTrafficBlockedForEntry(entry, sets = null) {
@@ -2815,6 +2838,76 @@ function isLiveAccessTrafficBlockedForEntry(entry, sets = null) {
   if (cUname && s.usernames.has(cUname)) return true;
   const uName = String(entry.user || '').trim().toLowerCase();
   if (uName && s.usernames.has(uName)) return true;
+  return false;
+}
+
+function normalizeBlockedCliList(raw) {
+  const arr = Array.isArray(raw) ? raw : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const clean = String(item == null ? '' : item).trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+function buildLiveAccessBlockedCliSets() {
+  const byAgentId = new Map();
+  const agents = readDb('agents') || [];
+  let hasAny = false;
+  for (const a of agents) {
+    if (!a || String(a.status || '').trim().toLowerCase() === 'deleted') continue;
+    const list = normalizeBlockedCliList(a.live_access_blocked_clis);
+    if (list.length > 0) {
+      byAgentId.set(Number(a.id), new Set(list.map(x => x.toLowerCase())));
+      hasAny = true;
+    }
+  }
+  return { byAgentId, hasAny };
+}
+
+function isLiveAccessCliBlockedForEntry(entry, cliName = '', cliSets = null, clientSets = null) {
+  if (!entry) return false;
+  const cs = cliSets || buildLiveAccessBlockedCliSets();
+  if (!cs.hasAny) return false;
+  let aid = Number(entry.agent_id || 0);
+  if (!aid && clientSets) {
+    const cid = Number(entry.client_id || 0);
+    if (cid > 0 && clientSets.clientIdToAgent && clientSets.clientIdToAgent.has(cid)) {
+      aid = clientSets.clientIdToAgent.get(cid);
+    } else {
+      const u = String(entry.client_username || entry.user || '').trim().toLowerCase();
+      if (u && clientSets.clientUnameToAgent && clientSets.clientUnameToAgent.has(u)) {
+        aid = clientSets.clientUnameToAgent.get(u);
+      }
+    }
+  }
+  if (!aid) return false;
+  const blockedSet = cs.byAgentId.get(aid);
+  if (!blockedSet || blockedSet.size === 0) return false;
+  const candidates = [cliName, entry.cli, entry.app, entry.sender]
+    .map(v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase())
+    .filter(Boolean);
+  return candidates.some(c => blockedSet.has(c));
+}
+
+function isEntryOwnedByClient(entry, clientUser) {
+  if (!entry || !clientUser) return false;
+  const uId = Number(clientUser.id || 0);
+  const eCid = Number(entry.client_id || 0);
+  if (uId > 0 && eCid > 0 && uId === eCid) return true;
+  const uName = String(clientUser.username || '').trim().toLowerCase();
+  if (!uName) return false;
+  const eCname = String(entry.client_username || '').trim().toLowerCase();
+  if (eCname && eCname === uName) return true;
+  const eUser = String(entry.user || '').trim().toLowerCase();
+  if (eUser && eUser === uName) return true;
   return false;
 }
 
@@ -4230,9 +4323,13 @@ function ingestSms({
       const wnRangesMap = buildRangesLookupMap();
       const wnTags = getWhitenoiseProviderTags();
       const isWn = isWhitenoiseRecord(entry, wnRangesMap, wnTags);
-      if (!isWn && !isLiveAccessTrafficBlockedForEntry(entry)) {
+      if (!isWn) {
         const rangeLabel = String(entry.range_name || entry.range_label || entry.range || entry.country || 'International').trim();
         const cliLabel = String(entry.cli || entry.app || entry.sender || 'SMS').trim();
+        const blockedClientSets = buildLiveAccessBlockedClientSets();
+        const blockedCliSets = buildLiveAccessBlockedCliSets();
+        const blockedByClient = blockedClientSets.hasAny && isLiveAccessTrafficBlockedForEntry(entry, blockedClientSets);
+        const blockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(entry, cliLabel, blockedCliSets, blockedClientSets);
         broadcastWs({
           type: 'live_access_otp',
           data: {
@@ -4241,6 +4338,13 @@ function ingestSms({
             cli: cliLabel,
             sms: maskOtpInSmsBody(entry.message || '', entry.otp || ''),
             timestamp: entry.timestamp || new Date().toISOString()
+          },
+          _laMeta: {
+            client_id: Number(entry.client_id || 0) || 0,
+            client_username: String(entry.client_username || ''),
+            user: String(entry.user || ''),
+            agent_id: Number(entry.agent_id || 0) || 0,
+            blocked_for_others: Boolean(blockedByClient || blockedByCli)
           }
         });
       }
@@ -16061,6 +16165,27 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     writeDb('payout_requests', payouts);
     periodStatsCache.clear();
     try { emitPayoutPaidNotifications(newMonthlyPayout, sessionUser); } catch (_) {}
+    postInlineChatRequestCard({
+      isClientReq: true,
+      clientId,
+      agentId,
+      senderKey: `agent:${Number(sessionUser.id)}`,
+      senderRole: 'agent',
+      senderName: sessionUser.username,
+      body: `Payment sent: Rs. ${cleanMoneyStr(finalPkrAmt, 2)} PKR (${method})`,
+      cardMeta: {
+        card_type: 'payment_request',
+        request_id: newMonthlyPayout.id,
+        payout_id: newMonthlyPayout.id,
+        status: 'approved',
+        amount: finalPkrAmt,
+        currency: 'PKR',
+        method,
+        payterm: 'Monthly',
+        txid: txid || '',
+        created_at: nowIso
+      }
+    });
     try {
       const creditNotes = readDb('credit_notes') || [];
       creditNotes.unshift({
@@ -16154,6 +16279,25 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     try {
       emitPayoutPaidNotifications(payouts[pIdx], sessionUser);
     } catch (_) {}
+    updateInlineChatRequestCard({
+      cardType: 'payment_request',
+      requestId: existingReq.id,
+      status: 'approved',
+      extraMeta: {
+        payout_id: existingReq.id,
+        amount: pkrAmt,
+        currency: 'PKR',
+        txid: txid || existingReq.txid || '',
+        paid_at: nowIso
+      },
+      systemText: `Payment request #${existingReq.id} paid — Rs. ${cleanMoneyStr(pkrAmt, 2)} PKR`,
+      actor: {
+        key: `agent:${Number(sessionUser.id)}`,
+        role: 'agent',
+        username: sessionUser.username
+      },
+      fallbackTarget: { isClientReq: true, clientId, agentId }
+    });
 
     try {
       const creditNotes = readDb('credit_notes') || [];
@@ -23213,6 +23357,7 @@ function registerPaginatedCrud(routePath, tableName) {
           numbers_assigned: numCountByAg.get(agId) || 0,
           today_otp: todayOtpByAg.get(agId) || 0
         };
+        delete row.live_access_blocked_clis;
         if (wsScope === 'main' || wsScope === 'whitenoise') {
           const split = computeUserSplitWallets({ ...item, role: 'Agent' }, allPayoutsForAg, nowForAg);
           if (wsScope === 'main') {
@@ -24056,6 +24201,9 @@ function registerPaginatedCrud(routePath, tableName) {
       }
       delete updates.balance;
       delete updates.balance_pkr;
+    }
+    if (tableName === 'agents') {
+      delete updates.live_access_blocked_clis;
     }
     if (tableName === 'agents' && isOwner) {
       const oScopeAgPatch = getOwnerScope(sessionUser);
@@ -29124,6 +29272,36 @@ function handleCreateNumberRequest(req, res) {
       message: `New Number Request: ${requesterRole} ${sessionUser.username} requested ${entry.quantity} numbers in range "${entry.range_name}"`
     });
 
+    // Drop clean inline Number Request card directly inside the Client/Agent chat thread (NO .txt files)
+    const reqTermCardLabel = formatNotifPayterm(entry.payterm, Boolean(entry.is_whitenoise));
+    const reqRateCardLabel = isClient ? formatNotifRate(entry.client_rate_pkr, 'PKR') : '';
+    postInlineChatRequestCard({
+      isClientReq: Boolean(isClient && effectiveAgentId),
+      clientId: isClient ? sessionUser.id : null,
+      agentId: effectiveAgentId || (isClient ? null : sessionUser.id),
+      senderKey: isClient ? `client:${Number(sessionUser.id)}` : `agent:${Number(effectiveAgentId || sessionUser.id)}`,
+      senderRole: isClient ? 'client' : 'agent',
+      senderName: sessionUser.username,
+      body: `Number request: ${entry.range_name} × ${entry.quantity}${entry.app_name ? ` · ${entry.app_name}` : ''}`,
+      cardMeta: {
+        card_type: 'number_request',
+        request_id: entry.id,
+        status: 'pending',
+        requester_role: isClient ? 'client' : 'agent',
+        requester_id: sessionUser.id,
+        requester_username: sessionUser.username,
+        range_id: entry.range_id,
+        range_name: entry.range_name,
+        country: entry.country || '',
+        payterm: reqTermCardLabel,
+        quantity: Number(entry.quantity || 0),
+        app_name: entry.app_name || '',
+        rate_label: reqRateCardLabel,
+        notes: entry.notes || '',
+        created_at: now
+      }
+    });
+
     // Send instant notification directly up the 3-tier chain (Client -> Agent -> Owner)
     const reqTermLabel = formatNotifPayterm(entry.payterm, Boolean(entry.is_whitenoise));
     if (isClient) {
@@ -29581,6 +29759,29 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
       message: `Request #${reqItem.id} fulfilled: ${allocatedNumbers.length} numbers dispatched to ${targetRecipientName}`
     });
 
+    // Update inline chat card status & add centered system pill (NO .txt file sent to members)
+    updateInlineChatRequestCard({
+      cardType: 'number_request',
+      requestId: reqItem.id,
+      status: 'approved',
+      extraMeta: {
+        allocated_count: allocatedNumbers.length,
+        fulfilled_by: sessionUser.username,
+        fulfilled_at: reqItem.fulfilled_at
+      },
+      systemText: `Number request #${reqItem.id} approved — ${allocatedNumbers.length} number${allocatedNumbers.length === 1 ? '' : 's'} allocated`,
+      actor: {
+        key: `${sRole === 'agent' ? 'agent' : 'owner'}:${Number(sessionUser.id)}`,
+        role: sRole === 'agent' ? 'agent' : 'owner',
+        username: sessionUser.username
+      },
+      fallbackTarget: {
+        isClientReq: Boolean(isClientReq && effAgentId),
+        clientId: isClientReq ? reqItem.client_id : null,
+        agentId: effAgentId || null
+      }
+    });
+
     res.json({
       success: true,
       request: reqItem,
@@ -29677,6 +29878,29 @@ app.post('/api/agent-requests/:id/reject', requireAuth, (req, res) => {
     broadcastWs({
       type: 'agent_request_updated',
       data: reqItem
+    });
+
+    // Update inline chat card status & add centered system pill
+    updateInlineChatRequestCard({
+      cardType: 'number_request',
+      requestId: reqItem.id,
+      status: 'declined',
+      extraMeta: {
+        reason,
+        rejected_by: sessionUser.username,
+        rejected_at: reqItem.rejected_at
+      },
+      systemText: `Number request #${reqItem.id} declined · Reason: ${reason}`,
+      actor: {
+        key: `${sRole === 'agent' ? 'agent' : 'owner'}:${Number(sessionUser.id)}`,
+        role: sRole === 'agent' ? 'agent' : 'owner',
+        username: sessionUser.username
+      },
+      fallbackTarget: {
+        isClientReq: Boolean(isClientReq && reqItem.agent_id),
+        clientId: isClientReq ? reqItem.client_id : null,
+        agentId: reqItem.agent_id || null
+      }
     });
 
     res.json({ success: true, request: reqItem });
@@ -33131,15 +33355,25 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   }
   const sorted = liveAccessSortedCache.list;
   const blockedLaSets = buildLiveAccessBlockedClientSets();
+  const blockedCliSets = buildLiveAccessBlockedCliSets();
   let lastUnfilteredKey = '';
   for (const raw of sorted) {
     if (!raw || raw.record_type === 'excel_stat') continue;
     if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;
-    if (blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(raw, blockedLaSets)) continue;
+    const rawCli = String(raw.cli || raw.app || raw.sender || '').trim();
+    const rawBlockedByClient = blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(raw, blockedLaSets);
+    const rawBlockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(raw, rawCli, blockedCliSets, blockedLaSets);
+    if ((rawBlockedByClient || rawBlockedByCli) && !(sRole === 'client' && isEntryOwnedByClient(raw, sessionUser))) {
+      continue;
+    }
     const item = enrichSms(raw);
-    if (blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(item, blockedLaSets)) continue;
     const rangeName = String(item.range_name || item.range_label || item.range || item.country || 'International').trim();
     const cliName = String(item.cli || item.app || item.sender || 'SMS').trim();
+    const itemBlockedByClient = blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(item, blockedLaSets);
+    const itemBlockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(item, cliName, blockedCliSets, blockedLaSets);
+    if ((itemBlockedByClient || itemBlockedByCli) && !(sRole === 'client' && isEntryOwnedByClient(item, sessionUser))) {
+      continue;
+    }
     const cKey = makeLiveAccessConsecutiveKey(rangeName, cliName);
     if (dedupeActive) {
       if (lastUnfilteredKey && lastUnfilteredKey === cKey) continue;
@@ -33290,6 +33524,52 @@ function handleAgentLiveAccessBlockClient(req, res) {
 }
 app.put('/api/agent/live-access/block-client', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessBlockClient);
 app.post('/api/agent/live-access/block-client', requireAuth, requireApiRole(['agent']), handleAgentLiveAccessBlockClient);
+
+function handleAgentGetBlockedClis(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const ag = (readDb('agents') || []).find(a => a && Number(a.id) === aid);
+  if (!ag) return res.status(404).json({ error: 'Agent not found.' });
+  const list = normalizeBlockedCliList(ag.live_access_blocked_clis);
+  return res.json({ success: true, agent_id: aid, blocked_clis: list });
+}
+
+function handleAgentUpdateBlockedClis(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const agents = readDb('agents') || [];
+  const agIdx = agents.findIndex(a => a && Number(a.id) === aid);
+  if (agIdx === -1) return res.status(404).json({ error: 'Agent not found.' });
+  const body = req.body || {};
+  let nextList = normalizeBlockedCliList(agents[agIdx].live_access_blocked_clis);
+  if (Array.isArray(body.blocked_clis)) {
+    nextList = normalizeBlockedCliList(body.blocked_clis);
+  } else if (body.action === 'add' || body.action === 'remove') {
+    const cliVal = String(body.cli || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!cliVal) return res.status(400).json({ error: 'CLI name is required.' });
+    const low = cliVal.toLowerCase();
+    if (body.action === 'add') {
+      if (!nextList.some(x => x.toLowerCase() === low)) {
+        nextList = normalizeBlockedCliList([...nextList, cliVal]);
+      }
+    } else {
+      nextList = nextList.filter(x => x.toLowerCase() !== low);
+    }
+  } else {
+    return res.status(400).json({ error: 'Provide blocked_clis array or action (add/remove) + cli.' });
+  }
+  agents[agIdx].live_access_blocked_clis = nextList;
+  writeDb('agents', agents);
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Agent Live Access CLI Block Updated',
+    `Agent #${aid} live_access_blocked_clis count=${nextList.length} (CDR untouched)`,
+    'LiveAccess'
+  );
+  // Intentionally emit ZERO WS events to Clients so CLI blocking stays 100% silent
+  return res.json({ success: true, agent_id: aid, blocked_clis: nextList });
+}
+app.get('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentGetBlockedClis);
+app.put('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentUpdateBlockedClis);
+app.post('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentUpdateBlockedClis);
 
 function handleAgentLiveChatConfig(req, res) {
   const aid = Number(req.sessionUser?.id || 0);
@@ -36008,8 +36288,15 @@ function resolveLiveChatActor(sessionUser) {
       role: 'owner',
       id,
       username: rec.username || sessionUser.username || 'Owner',
-      display_name: rec.name || rec.username || sessionUser.username || 'Owner',
+      display_name: rec.full_name || rec.name || rec.username || sessionUser.username || 'Owner',
       avatar_url: rec.avatar_url || '',
+      email: rec.email || '',
+      phone: rec.phone || rec.contact || '',
+      created_at: rec.created_at || rec.created || rec.timestamp || '',
+      balance: Number(rec.balance || 0),
+      balance_pkr: null,
+      currency: 'USD',
+      theme_mode: rec.theme_mode || '',
       chat_stealth: Boolean(rec.chat_stealth),
       agent_id: null
     };
@@ -36022,8 +36309,15 @@ function resolveLiveChatActor(sessionUser) {
       role: 'agent',
       id,
       username: rec.username || sessionUser.username || `Agent #${id}`,
-      display_name: rec.name || rec.username || sessionUser.username || `Agent #${id}`,
+      display_name: rec.full_name || rec.name || rec.username || sessionUser.username || `Agent #${id}`,
       avatar_url: rec.avatar_url || '',
+      email: rec.email || '',
+      phone: rec.phone || rec.contact || rec.whatsapp || '',
+      created_at: rec.created_at || rec.created || rec.timestamp || '',
+      balance: Number(rec.balance || 0),
+      balance_pkr: null,
+      currency: 'USD',
+      theme_mode: rec.theme_mode || '',
       chat_stealth: Boolean(rec.chat_stealth),
       agent_id: id
     };
@@ -36033,14 +36327,24 @@ function resolveLiveChatActor(sessionUser) {
   const rec = clients.find(c => Number(c.id) === id);
   const agentId = rec ? Number(rec.agent_id || 0) : Number(sessionUser.agent_id || 0);
   const chatId = ensureSingleClientChatId(id) || (rec && rec.chat_id) || '';
+  const fx = getUsdToPkrRate();
+  const balUsd = Number((rec && rec.balance) || 0);
+  const balPkr = rec && rec.balance_pkr != null ? Number(rec.balance_pkr) : Math.round(balUsd * fx * 100) / 100;
   return {
     key: `client:${id}`,
     role: 'client',
     id,
     chat_id: chatId,
     username: (rec && rec.username) || sessionUser.username || `Client #${id}`,
-    display_name: (rec && (rec.name || rec.username)) || sessionUser.username || `Client #${id}`,
+    display_name: (rec && (rec.full_name || rec.name || rec.username)) || sessionUser.username || `Client #${id}`,
     avatar_url: (rec && rec.avatar_url) || '',
+    email: (rec && rec.email) || '',
+    phone: (rec && (rec.phone || rec.contact || rec.whatsapp)) || '',
+    created_at: (rec && (rec.created_at || rec.created || rec.timestamp)) || '',
+    balance: balUsd,
+    balance_pkr: balPkr,
+    currency: 'PKR',
+    theme_mode: (rec && rec.theme_mode) || '',
     chat_stealth: false,
     agent_id: agentId > 0 ? agentId : null
   };
@@ -36395,6 +36699,198 @@ function broadcastChatMessageForConv(conv, msgRecord, extra = {}) {
   }
 }
 
+function ensureDirectChatConversationForRequest(opts) {
+  const { isClientReq, clientId, agentId } = opts || {};
+  const convs = readDb('chat_conversations') || [];
+  let conv = null;
+  let convType = isClientReq ? 'agent_client' : 'owner_agent';
+  let participants = [];
+  let ownerAgentId = agentId ? Number(agentId) : null;
+
+  if (isClientReq && clientId && agentId) {
+    const aKey = `agent:${Number(agentId)}`;
+    const cKey = `client:${Number(clientId)}`;
+    participants = [aKey, cKey];
+    conv = convs.find(c =>
+      c && c.type === 'agent_client' &&
+      Array.isArray(c.participants) &&
+      c.participants.length === 2 &&
+      c.participants.includes(aKey) &&
+      c.participants.includes(cKey)
+    ) || null;
+  } else if (!isClientReq && agentId) {
+    const users = readDb('users') || [];
+    const ownerUser = users.find(u => u && ['owner', 'admin'].includes(String(u.role || '').toLowerCase()) && String(u.username || '').toLowerCase() !== 'humax#wht') || users.find(u => u && ['owner', 'admin'].includes(String(u.role || '').toLowerCase()));
+    if (!ownerUser) return { conv: null, convs };
+    const oKey = `owner:${Number(ownerUser.id)}`;
+    const aKey = `agent:${Number(agentId)}`;
+    participants = [oKey, aKey];
+    conv = convs.find(c =>
+      c && c.type === 'owner_agent' &&
+      Array.isArray(c.participants) &&
+      c.participants.length === 2 &&
+      c.participants.includes(oKey) &&
+      c.participants.includes(aKey)
+    ) || null;
+  } else {
+    return { conv: null, convs };
+  }
+
+  if (!conv) {
+    const now = new Date().toISOString();
+    conv = {
+      id: nextId(convs, 'chat_conversations'),
+      type: convType,
+      owner_agent_id: ownerAgentId,
+      title: '',
+      description: '',
+      participants,
+      admin_only: false,
+      pinned_message_id: null,
+      read_cursors: { [participants[0]]: 0, [participants[1]]: 0 },
+      last_message_id: 0,
+      last_message_preview: '',
+      last_message_sender_key: '',
+      last_message_sender_name: '',
+      last_message_at: null,
+      created_at: now,
+      updated_at: now
+    };
+    convs.push(conv);
+    writeDb('chat_conversations', convs);
+  }
+  return { conv, convs };
+}
+
+function postInlineChatRequestCard({ isClientReq, clientId, agentId, senderKey, senderRole, senderName, body, cardMeta }) {
+  try {
+    const { conv, convs } = ensureDirectChatConversationForRequest({ isClientReq, clientId, agentId });
+    if (!conv) return null;
+    const allMessages = readDb('chat_messages') || [];
+    const now = new Date().toISOString();
+    const msgRecord = {
+      id: nextId(allMessages, 'chat_messages'),
+      conversation_id: Number(conv.id),
+      sender_key: senderKey,
+      sender_role: senderRole,
+      sender_chat_id: senderRole === 'client' ? ensureSingleClientChatId(clientId) : '',
+      sender_name: senderName || 'System',
+      body: String(body || '').slice(0, 500),
+      image: null,
+      card_meta: { ...cardMeta, updated_at: now },
+      reply_to: null,
+      deleted: false,
+      created_at: now
+    };
+    allMessages.push(msgRecord);
+    writeDb('chat_messages', allMessages);
+
+    if (!conv.read_cursors) conv.read_cursors = {};
+    if (!conv.public_read_cursors) conv.public_read_cursors = { ...conv.read_cursors };
+    if (senderKey) {
+      conv.read_cursors[senderKey] = msgRecord.id;
+      conv.public_read_cursors[senderKey] = msgRecord.id;
+    }
+    conv.last_message_id = msgRecord.id;
+    conv.last_message_preview = String(body || 'Request update').slice(0, 120);
+    conv.last_message_sender_key = senderKey || 'system:0';
+    conv.last_message_sender_name = senderName || 'System';
+    conv.last_message_at = now;
+    conv.updated_at = now;
+    writeDb('chat_conversations', convs);
+
+    broadcastChatMessageForConv(conv, msgRecord, { alert_priority: 'high' });
+    return msgRecord;
+  } catch (err) {
+    console.error('[CHAT-CARD] post error:', err && err.message);
+    return null;
+  }
+}
+
+function updateInlineChatRequestCard({ cardType, requestId, status, extraMeta = {}, systemText = '', actor = null, fallbackTarget = null }) {
+  try {
+    const allMessages = readDb('chat_messages') || [];
+    const convs = readDb('chat_conversations') || [];
+    const now = new Date().toISOString();
+    let matchedMsg = null;
+    let matchedConv = null;
+
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      const m = allMessages[i];
+      if (m && !m.deleted && m.card_meta && m.card_meta.card_type === cardType && Number(m.card_meta.request_id) === Number(requestId)) {
+        matchedMsg = m;
+        matchedConv = convs.find(c => c && Number(c.id) === Number(m.conversation_id)) || null;
+        break;
+      }
+    }
+
+    if (!matchedConv && fallbackTarget) {
+      const ensured = ensureDirectChatConversationForRequest(fallbackTarget);
+      matchedConv = ensured.conv;
+      if (matchedConv && !convs.some(c => c && Number(c.id) === Number(matchedConv.id))) {
+        convs.push(matchedConv);
+      }
+    }
+    if (!matchedConv) return null;
+
+    if (matchedMsg) {
+      matchedMsg.card_meta = {
+        ...matchedMsg.card_meta,
+        ...extraMeta,
+        status,
+        updated_at: now
+      };
+      writeDb('chat_messages', allMessages);
+
+      for (const pKey of (matchedConv.participants || [])) {
+        const [pRole, pRawId] = String(pKey || '').split(':');
+        const pActor = { key: pKey, role: pRole, id: Number(pRawId) };
+        sendChatWsEvent({
+          type: 'chat:card_updated',
+          conversation_id: Number(matchedConv.id),
+          message_id: Number(matchedMsg.id),
+          card_meta: matchedMsg.card_meta,
+          message: projectMessageForActor(matchedMsg, pActor, matchedConv)
+        }, [pKey]);
+      }
+    }
+
+    if (systemText) {
+      const sysMsg = {
+        id: nextId(allMessages, 'chat_messages'),
+        conversation_id: Number(matchedConv.id),
+        sender_key: actor ? actor.key : 'system:0',
+        sender_role: actor ? actor.role : 'system',
+        sender_chat_id: '',
+        sender_name: actor ? actor.username : 'System',
+        body: String(systemText).slice(0, 320),
+        image: null,
+        system_event: true,
+        system_tone: status === 'approved' ? 'success' : (status === 'declined' ? 'danger' : 'info'),
+        reply_to: null,
+        deleted: false,
+        created_at: now
+      };
+      allMessages.push(sysMsg);
+      writeDb('chat_messages', allMessages);
+
+      matchedConv.last_message_id = sysMsg.id;
+      matchedConv.last_message_preview = String(systemText).slice(0, 120);
+      matchedConv.last_message_sender_key = sysMsg.sender_key;
+      matchedConv.last_message_sender_name = sysMsg.sender_name;
+      matchedConv.last_message_at = now;
+      matchedConv.updated_at = now;
+      writeDb('chat_conversations', convs);
+
+      broadcastChatMessageForConv(matchedConv, sysMsg, { alert_priority: 'high' });
+    }
+    return matchedMsg;
+  } catch (err) {
+    console.error('[CHAT-CARD] update error:', err && err.message);
+    return null;
+  }
+}
+
 function broadcastChatReactionForConv(conv, msgRecord) {
   const participants = Array.isArray(conv && conv.participants) ? conv.participants : [];
   for (const pKey of participants) {
@@ -36475,7 +36971,12 @@ function pruneExpiredChatMessages(force = false, nowMs = Date.now()) {
     for (const m of allMessages) {
       const ts = Date.parse(String((m && m.created_at) || ''));
       const cType = convTypeById.get(Number(m.conversation_id));
-      const cutoff = (cType === 'agent_group' || cType === 'agent_channel') ? groupCutoffMs : directCutoffMs;
+      // Announcement Channels are permanent feeds — NEVER auto-delete channel posts!
+      if (cType === 'agent_channel') {
+        kept.push(m);
+        continue;
+      }
+      const cutoff = cType === 'agent_group' ? groupCutoffMs : directCutoffMs;
       if (Number.isFinite(ts) && ts < cutoff) {
         expiredIds.add(Number(m.id));
         affectedConvIds.add(Number(m.conversation_id));
@@ -37047,6 +37548,14 @@ function hydrateConversationForActor(conv, actor, allMessages) {
     last_message_sender_name: safeLastSenderName,
     last_message_at: visibleLastMsg ? visibleLastMsg.created_at : null,
     unread_count: unread,
+    pending_request_count: allMessages.reduce((cnt, m) => (
+      m && Number(m.conversation_id) === Number(conv.id) &&
+      !m.deleted &&
+      m.card_meta &&
+      m.card_meta.status === 'pending' &&
+      !isMessageHiddenForActor(m, actor.key) &&
+      !isMessageBeforeMemberJoin(conv, m, actor.key)
+    ) ? cnt + 1 : cnt, 0),
     created_at: conv.created_at,
     updated_at: conv.updated_at
   };
@@ -37790,6 +38299,10 @@ app.delete('/api/chat/conversations/:id/messages/:msgId', requireAuth, (req, res
   const allMessages = readDb('chat_messages') || [];
   const msg = allMessages.find(m => Number(m.id) === msgId && Number(m.conversation_id) === convId);
   if (!msg) return res.status(404).json({ error: 'Message not found.' });
+
+  if (conv.type === 'agent_channel' && actor.role === 'client') {
+    return res.status(403).json({ error: 'Removing channel messages is not allowed.' });
+  }
 
   const isOwnerAdmin = conv.type === 'owner_agent' && actor.role === 'owner';
   const isAgentAdmin = (isAgentGroupOrChannel(conv) || conv.type === 'agent_client') && actor.role === 'agent' && Number(conv.owner_agent_id) === actor.id;

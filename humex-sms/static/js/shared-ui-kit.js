@@ -5474,7 +5474,8 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
 
   window._zyLiveAccessPage = 1;
   window._zyLiveAccessLimit = 25;
-  window._zyAgentLaTab = window._zyAgentLaTab === 'clients' && isAgent ? 'clients' : 'feed';
+  const allowedAgentTabs = ['feed', 'clients', 'block_clients', 'cli_block'];
+  window._zyAgentLaTab = isAgent && allowedAgentTabs.includes(window._zyAgentLaTab) ? window._zyAgentLaTab : 'feed';
   if (window._zyLiveAccessPollTimer) {
     clearInterval(window._zyLiveAccessPollTimer);
     window._zyLiveAccessPollTimer = null;
@@ -5522,6 +5523,12 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       <button type="button" id="ag-la-tab-clients" class="zy-applinks-tab" onclick="zySwitchAgentLiveAccessTab('clients')">
         <i class="fas fa-users"></i> Client Access (<span id="ag-la-cnt-clients">0/0</span>)
       </button>
+      <button type="button" id="ag-la-tab-block_clients" class="zy-applinks-tab is-danger" onclick="zySwitchAgentLiveAccessTab('block_clients')">
+        <i class="fas fa-user-slash"></i> Block Client CDR (<span id="ag-la-cnt-blocked-cl">0</span>)
+      </button>
+      <button type="button" id="ag-la-tab-cli_block" class="zy-applinks-tab is-danger" onclick="zySwitchAgentLiveAccessTab('cli_block')">
+        <i class="fas fa-ban"></i> CLI Block (<span id="ag-la-cnt-blocked-cli">0</span>)
+      </button>
     </div>` : '';
 
   c.innerHTML = `
@@ -5566,12 +5573,17 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
         <div id="zy-live-access-pager"></div>
       </div>
     </div>
-    ${isAgent ? `<div id="zy-la-clients-panel" style="display:none;"></div>` : ''}`;
+    ${isAgent ? `
+      <div id="zy-la-clients-panel" style="display:none;"></div>
+      <div id="zy-la-block-panel" style="display:none;"></div>
+      <div id="zy-la-cli-panel" style="display:none;"></div>
+    ` : ''}`;
 
   await window.zyFetchLiveAccessFeed(false, 1);
   if (isAgent) {
     window.zySyncAgentDedupeButtons();
     window.zyLoadAgentLiveAccessClients(false);
+    window.zyLoadAgentBlockedClis(false);
   }
 
   window._zyLiveAccessPollTimer = setInterval(() => {
@@ -5580,7 +5592,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
       window._zyLiveAccessPollTimer = null;
       return;
     }
-    if (isAgent && window._zyAgentLaTab === 'clients') return;
+    if (isAgent && window._zyAgentLaTab !== 'feed') return;
     if (Number(window._zyLiveAccessPage || 1) === 1) {
       window.zyFetchLiveAccessFeed(true, 1);
     }
@@ -5591,22 +5603,32 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
 };
 
 window.zySwitchAgentLiveAccessTab = function (tab) {
-  window._zyAgentLaTab = tab === 'clients' ? 'clients' : 'feed';
-  const feedBtn = document.getElementById('ag-la-tab-feed');
-  const clBtn = document.getElementById('ag-la-tab-clients');
+  const valid = ['feed', 'clients', 'block_clients', 'cli_block'];
+  window._zyAgentLaTab = valid.includes(tab) ? tab : 'feed';
+  valid.forEach(t => {
+    const btn = document.getElementById(`ag-la-tab-${t}`);
+    if (btn) btn.classList.toggle('active', window._zyAgentLaTab === t);
+  });
   const feedPanel = document.getElementById('zy-la-feed-panel');
   const clPanel = document.getElementById('zy-la-clients-panel');
-  if (feedBtn) feedBtn.classList.toggle('active', window._zyAgentLaTab === 'feed');
-  if (clBtn) clBtn.classList.toggle('active', window._zyAgentLaTab === 'clients');
+  const blkPanel = document.getElementById('zy-la-block-panel');
+  const cliPanel = document.getElementById('zy-la-cli-panel');
   if (feedPanel) feedPanel.style.display = window._zyAgentLaTab === 'feed' ? '' : 'none';
   if (clPanel) clPanel.style.display = window._zyAgentLaTab === 'clients' ? '' : 'none';
+  if (blkPanel) blkPanel.style.display = window._zyAgentLaTab === 'block_clients' ? '' : 'none';
+  if (cliPanel) cliPanel.style.display = window._zyAgentLaTab === 'cli_block' ? '' : 'none';
   if (window._zyAgentLaTab === 'clients') {
     window.zyLoadAgentLiveAccessClients(true);
+  } else if (window._zyAgentLaTab === 'block_clients') {
+    window.zyLoadAgentLiveAccessClients(true);
+  } else if (window._zyAgentLaTab === 'cli_block') {
+    window.zyLoadAgentBlockedClis(true);
   }
 };
 
 window.zyLoadAgentLiveAccessClients = async function (renderList = true) {
   const host = document.getElementById('zy-la-clients-panel');
+  const blkHost = document.getElementById('zy-la-block-panel');
   const aid = window.AGENT_ID || '';
   if (!aid) return;
   try {
@@ -5614,12 +5636,218 @@ window.zyLoadAgentLiveAccessClients = async function (renderList = true) {
     const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
     window._zyAgentLaClients = list;
     const enabledCount = list.filter(x => Boolean(window.ZY_LIVE_ACCESS_CLIENTS_ENABLED && x.live_access)).length;
+    const blockedCount = list.filter(x => Boolean(x.live_access_traffic_blocked)).length;
     const cntEl = document.getElementById('ag-la-cnt-clients');
     if (cntEl) cntEl.textContent = `${enabledCount}/${list.length}`;
+    const blkCntEl = document.getElementById('ag-la-cnt-blocked-cl');
+    if (blkCntEl) blkCntEl.textContent = String(blockedCount);
     if (renderList && host) {
       window.zyRenderAgentLiveAccessClientsPanel(host, list);
     }
+    if (renderList && blkHost) {
+      window.zyRenderAgentBlockClientsPanel(blkHost, list);
+    }
   } catch (_) {}
+};
+
+window.zyRenderAgentBlockClientsPanel = function (host, list) {
+  if (!host) return;
+  const esc = (s) => (typeof window.zyEsc === 'function' ? window.zyEsc(s) : String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])));
+  const q = String(window._zyAgentLaBlockSearch || '').trim().toLowerCase();
+  const sorted = (Array.isArray(list) ? list : [])
+    .filter(cl => !q || String(cl.username || '').toLowerCase().includes(q) || String(cl.full_name || '').toLowerCase().includes(q))
+    .sort((a, b) => {
+      const ab = a.live_access_traffic_blocked ? 0 : 1;
+      const bb = b.live_access_traffic_blocked ? 0 : 1;
+      if (ab !== bb) return ab - bb;
+      return String(a.username || '').localeCompare(String(b.username || ''), undefined, { sensitivity: 'base' });
+    });
+  host.innerHTML = `
+    <div class="zy-card" style="padding:16px 18px;">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+        <div style="font-size:12.5px;color:var(--text-muted,#64748b);padding:9px 12px;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;flex:1;min-width:240px;">
+          <i class="fas fa-user-secret" style="color:#be123c;margin-right:6px;"></i>
+          <strong style="color:#9f1239;">Silent Block Client CDR (Live Access Only):</strong> Blocked Client’s SMS are <strong>never touched in CDR</strong>, and the Client still sees their own SMS &amp; Live Access normally. Only for <strong>other members</strong>, their traffic is silently hidden from Live Access.
+        </div>
+        <input type="search" class="zy-input" placeholder="Search clients…" value="${esc(window._zyAgentLaBlockSearch || '')}" oninput="window._zyAgentLaBlockSearch=this.value;zyRenderAgentBlockClientsPanel(document.getElementById('zy-la-block-panel'),window._zyAgentLaClients||[])" style="max-width:220px;margin:0;padding:7px 10px;">
+      </div>
+      ${!sorted.length ? `<div class="zy-empty" style="padding:28px;">No clients found.</div>` : `
+      <div class="zy-access-list">
+        ${sorted.map(cl => {
+          const isBlocked = Boolean(cl.live_access_traffic_blocked);
+          return `
+            <div class="zy-access-row" style="${isBlocked ? 'background:rgba(225,29,72,0.06);border-color:rgba(225,29,72,0.28);' : ''}">
+              <div>
+                <div style="font-weight:700;font-size:13px;">
+                  ${esc(cl.username || '—')}
+                  <span style="font-weight:400;color:var(--text-muted,#64748b);font-size:12px;">${cl.full_name ? `· ${esc(cl.full_name)}` : ''}</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-muted,#64748b);">
+                  CDR: <b style="color:#059669;">Safe &amp; Active</b> · Own Live Access: <b style="color:#059669;">Visible</b> · Others’ Live Access: <b style="color:${isBlocked ? '#be123c' : '#059669'};">${isBlocked ? 'Hidden Silently' : 'Visible'}</b>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                <span class="badge ${isBlocked ? '' : 'badge-green'}" style="${isBlocked ? 'background:#ffe4e6;color:#be123c;border:1px solid #fecdd3;' : ''}">${isBlocked ? 'Blocked in Live' : 'Normal'}</span>
+                <button type="button" class="${isBlocked ? 'zy-btn-blue' : 'zy-btn-grey'}" style="${isBlocked ? '' : 'background:#fee2e2;color:#be123c;border:1px solid #fecaca;'}" onclick="zyAgentToggleBlockClientLive(${Number(cl.id)}, ${isBlocked ? 'false' : 'true'}, this)">
+                  <i class="fas fa-${isBlocked ? 'rotate-left' : 'user-slash'}" style="margin-right:4px;"></i>${isBlocked ? 'Unblock' : 'Block in Live'}
+                </button>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`}
+    </div>`;
+};
+
+window.zyAgentToggleBlockClientLive = async function (clientId, blockFlag, btnEl) {
+  const ui = window.ZyInstantUi;
+  const wantBlock = Boolean(blockFlag);
+  const doReq = async () => apiFetch('/api/agent/live-access/block-client', {
+    method: 'PUT',
+    body: JSON.stringify({ client_id: Number(clientId), blocked: wantBlock })
+  });
+  const applyLocal = (val) => {
+    if (Array.isArray(window._zyAgentLaClients)) {
+      const row = window._zyAgentLaClients.find(x => Number(x.id) === Number(clientId));
+      if (row) row.live_access_traffic_blocked = val;
+      const blockedCount = window._zyAgentLaClients.filter(x => Boolean(x.live_access_traffic_blocked)).length;
+      const blkCntEl = document.getElementById('ag-la-cnt-blocked-cl');
+      if (blkCntEl) blkCntEl.textContent = String(blockedCount);
+      const blkHost = document.getElementById('zy-la-block-panel');
+      if (blkHost) window.zyRenderAgentBlockClientsPanel(blkHost, window._zyAgentLaClients);
+    }
+  };
+  if (ui) {
+    const { result: res } = await ui.withRowAction(btnEl, doReq, {
+      lockKey: `ag-la-blk-cl-${clientId}`,
+      optimisticPatch: () => applyLocal(wantBlock),
+      rollbackPatch: () => applyLocal(!wantBlock)
+    });
+    if (res && res.success) {
+      applyLocal(Boolean(res.live_access_traffic_blocked));
+      if (typeof toast === 'function') {
+        toast(wantBlock ? 'Client traffic silently hidden from Live Access for others (CDR & Client view untouched).' : 'Client traffic restored in Live Access.', wantBlock ? 'warning' : 'success');
+      }
+    }
+    return;
+  }
+  const res = await doReq();
+  if (res && res.success) {
+    applyLocal(Boolean(res.live_access_traffic_blocked));
+    if (typeof toast === 'function') {
+      toast(wantBlock ? 'Client traffic silently hidden from Live Access for others.' : 'Client traffic restored in Live Access.', wantBlock ? 'warning' : 'success');
+    }
+  }
+};
+
+window.zyLoadAgentBlockedClis = async function (renderPanel = true) {
+  const host = document.getElementById('zy-la-cli-panel');
+  try {
+    const res = await apiFetch('/api/agent/live-access/blocked-clis', { silent: true }).catch(() => null);
+    const list = Array.isArray(res?.blocked_clis) ? res.blocked_clis : [];
+    window._zyAgentLaBlockedClis = list;
+    const cntEl = document.getElementById('ag-la-cnt-blocked-cli');
+    if (cntEl) cntEl.textContent = String(list.length);
+    if (renderPanel && host) {
+      window.zyRenderAgentCliBlockPanel(host, list);
+    }
+  } catch (_) {}
+};
+
+window.zyRenderAgentCliBlockPanel = function (host, list) {
+  if (!host) return;
+  const esc = (s) => (typeof window.zyEsc === 'function' ? window.zyEsc(s) : String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])));
+  const items = Array.isArray(list) ? list : [];
+  const lowerSet = new Set(items.map(x => String(x || '').toLowerCase()));
+  const recentRows = Array.isArray(window._zyLiveAccessRows) ? window._zyLiveAccessRows : [];
+  const quickSet = new Map();
+  recentRows.forEach(r => {
+    const cli = String(r && r.cli || '').trim();
+    if (cli && !lowerSet.has(cli.toLowerCase()) && !quickSet.has(cli.toLowerCase())) {
+      quickSet.set(cli.toLowerCase(), cli);
+    }
+  });
+  const quickList = Array.from(quickSet.values()).slice(0, 12);
+
+  host.innerHTML = `
+    <div class="zy-card" style="padding:16px 18px;">
+      <div style="font-size:12.5px;color:var(--text-muted,#64748b);padding:9px 12px;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;margin-bottom:14px;">
+        <i class="fas fa-ban" style="color:#be123c;margin-right:6px;"></i>
+        <strong style="color:#9f1239;">CLI Block (Live Access Only):</strong> Add any CLI / Sender name (e.g. <code>Google</code>, <code>WhatsApp</code>, <code>Facebook</code>). Matching SMS stay <strong>100% safe in CDR</strong> and visible to the owning Client, while being silently hidden from Live Access for <strong>all other members</strong>.
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+        <input type="text" id="ag-la-cli-input" class="zy-input" placeholder="Enter CLI name to block (e.g. Google, Meta)…" maxlength="60" style="flex:1;min-width:220px;margin:0;padding:8px 12px;" onkeydown="if(event.key==='Enter'){event.preventDefault();zyAgentAddBlockedCli();}">
+        <button type="button" class="btn btn-primary" onclick="zyAgentAddBlockedCli()" style="background:#be123c;border-color:#be123c;">
+          <i class="fas fa-ban" style="margin-right:5px;"></i> Block CLI
+        </button>
+      </div>
+      ${quickList.length ? `
+      <div style="margin-bottom:14px;">
+        <div style="font-size:11.5px;font-weight:700;color:var(--text-muted,#64748b);margin-bottom:6px;">Quick-block from current Live Feed:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${quickList.map(cli => `
+            <button type="button" class="zy-al-check-btn" data-cli="${esc(cli)}" onclick="zyAgentAddBlockedCli(this.getAttribute('data-cli'))" title="Click to block this CLI in Live Access">
+              <i class="fas fa-plus"></i> ${esc(cli)}
+            </button>
+          `).join('')}
+        </div>
+      </div>` : ''}
+      <div style="border-top:1px solid var(--sp-border,#e2e8f0);padding-top:12px;">
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">Blocked CLIs (${items.length})</div>
+        ${!items.length
+          ? `<div class="zy-empty" style="padding:24px;">No CLIs blocked yet. All CLIs are currently visible in Live Access.</div>`
+          : `<div style="display:flex;flex-wrap:wrap;gap:8px;">
+              ${items.map(cli => `
+                <span style="display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:999px;background:#ffe4e6;color:#9f1239;border:1px solid #fecdd3;font-size:12.5px;font-weight:700;">
+                  <i class="fas fa-ban" style="font-size:11px;"></i>
+                  <span>${esc(cli)}</span>
+                  <button type="button" data-cli="${esc(cli)}" onclick="zyAgentRemoveBlockedCli(this.getAttribute('data-cli'), this)" title="Unblock CLI" style="border:none;background:transparent;color:#be123c;cursor:pointer;padding:0 2px;font-size:13px;line-height:1;">
+                    <i class="fas fa-times-circle"></i>
+                  </button>
+                </span>
+              `).join('')}
+            </div>`}
+      </div>
+    </div>`;
+};
+
+window.zyAgentAddBlockedCli = async function (presetCli) {
+  const input = document.getElementById('ag-la-cli-input');
+  const cli = String(presetCli != null ? presetCli : (input ? input.value : '')).trim();
+  if (!cli) {
+    if (typeof toast === 'function') toast('Enter a CLI name to block.', 'error');
+    return;
+  }
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/agent/live-access/blocked-clis', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'add', cli })
+  });
+  const res = ui ? (await ui.withRowAction(null, doReq, { lockKey: `ag-la-cli-add-${cli.toLowerCase()}` })).result : await doReq();
+  if (res && res.success) {
+    window._zyAgentLaBlockedClis = Array.isArray(res.blocked_clis) ? res.blocked_clis : [];
+    const cntEl = document.getElementById('ag-la-cnt-blocked-cli');
+    if (cntEl) cntEl.textContent = String(window._zyAgentLaBlockedClis.length);
+    const host = document.getElementById('zy-la-cli-panel');
+    if (host) window.zyRenderAgentCliBlockPanel(host, window._zyAgentLaBlockedClis);
+    if (typeof toast === 'function') toast(`CLI "${cli}" silently blocked in Live Access (CDR untouched).`, 'warning');
+  }
+};
+
+window.zyAgentRemoveBlockedCli = async function (cli, btnEl) {
+  const ui = window.ZyInstantUi;
+  const doReq = async () => apiFetch('/api/agent/live-access/blocked-clis', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'remove', cli })
+  });
+  const res = ui ? (await ui.withRowAction(btnEl, doReq, { lockKey: `ag-la-cli-rm-${String(cli).toLowerCase()}` })).result : await doReq();
+  if (res && res.success) {
+    window._zyAgentLaBlockedClis = Array.isArray(res.blocked_clis) ? res.blocked_clis : [];
+    const cntEl = document.getElementById('ag-la-cnt-blocked-cli');
+    if (cntEl) cntEl.textContent = String(window._zyAgentLaBlockedClis.length);
+    const host = document.getElementById('zy-la-cli-panel');
+    if (host) window.zyRenderAgentCliBlockPanel(host, window._zyAgentLaBlockedClis);
+    if (typeof toast === 'function') toast(`CLI "${cli}" restored in Live Access.`, 'success');
+  }
 };
 
 window.zyRenderAgentLiveAccessClientsPanel = function (host, list) {

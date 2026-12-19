@@ -10803,12 +10803,15 @@ async function renderGeneralSettings() {
               <label class="form-label">Admin Notification Email</label>
               <input value="${escapeHtml(data.admin_email || '')}" id="s-admin-email" placeholder="admin@domain.com">
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;background:#fff1f2;border-radius:8px;border:1px solid #fecdd3;margin-top:10px;">
+            <div id="s-maint-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;background:${data.maintenance_mode ? '#ffe4e6' : '#fff1f2'};border-radius:8px;border:1.5px solid ${data.maintenance_mode ? '#e11d48' : '#fecdd3'};margin-top:10px;transition:all 0.18s ease;">
               <div>
-                <div class="fw-600" style="color:#9f1239;">Maintenance Mode</div>
-                <div class="text-muted fs-12">Temporarily lock user panels for maintenance</div>
+                <div class="fw-600" style="color:#9f1239;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span>Maintenance Mode</span>
+                  <span id="s-maint-status-badge" style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px;letter-spacing:0.3px;background:${data.maintenance_mode ? '#be123c' : '#e2e8f0'};color:${data.maintenance_mode ? '#fff' : '#475569'};">${data.maintenance_mode ? 'ACTIVE' : 'OFF'}</span>
+                </div>
+                <div class="text-muted fs-12">Instant live toggle — locks/unlocks Agent &amp; Client panels immediately</div>
               </div>
-              <input type="checkbox" ${data.maintenance_mode ? 'checked' : ''} id="s-maintenance" style="transform:scale(1.2);">
+              <input type="checkbox" ${data.maintenance_mode ? 'checked' : ''} id="s-maintenance" onchange="zyToggleMaintenanceMode(this.checked, this)" style="transform:scale(1.3);cursor:pointer;">
             </div>
           </div>
 
@@ -10833,6 +10836,71 @@ async function renderGeneralSettings() {
     toast('Failed to load general settings', 'error');
   }
 }
+
+window.zySyncMaintUi = function(isOn) {
+  const active = Boolean(isOn);
+  const cb = document.getElementById('s-maintenance');
+  if (cb && cb.checked !== active) cb.checked = active;
+  const badge = document.getElementById('s-maint-status-badge');
+  if (badge) {
+    badge.textContent = active ? 'ACTIVE' : 'OFF';
+    badge.style.background = active ? '#be123c' : '#e2e8f0';
+    badge.style.color = active ? '#fff' : '#475569';
+  }
+  const row = document.getElementById('s-maint-row');
+  if (row) {
+    row.style.background = active ? '#ffe4e6' : '#fff1f2';
+    row.style.borderColor = active ? '#e11d48' : '#fecdd3';
+  }
+};
+
+window.zyToggleMaintenanceMode = async function(nextState, inputEl) {
+  const enabled = Boolean(nextState);
+  const ui = window.ZyInstantUi;
+  const applyLocal = (val) => {
+    window.zySyncMaintUi(val);
+    if (window.BrandTheme && typeof window.BrandTheme.syncMaintenanceNotice === 'function') {
+      window.BrandTheme.syncMaintenanceNotice(val);
+    }
+    window.__BRAND_SETTINGS__ = { ...(window.__BRAND_SETTINGS__ || {}), maintenance_mode: val };
+    try {
+      const bs = JSON.parse(localStorage.getItem('app_brand_settings') || '{}');
+      bs.maintenance_mode = val;
+      localStorage.setItem('app_brand_settings', JSON.stringify(bs));
+    } catch (_) {}
+  };
+  const doReq = async () => apiFetch('/api/settings', {
+    method: 'POST',
+    body: JSON.stringify({ maintenance_mode: enabled })
+  });
+  if (!ui) {
+    try {
+      const res = await doReq();
+      if (res && !res.error) {
+        const finalVal = Boolean(res.maintenance_mode ?? enabled);
+        applyLocal(finalVal);
+        toast(finalVal ? 'Maintenance Mode ACTIVE — Agent & Client panels locked live.' : 'Maintenance Mode OFF — Agent & Client panels restored.', finalVal ? 'warning' : 'success');
+      } else {
+        applyLocal(!enabled);
+        toast((res && res.error) || 'Failed to update Maintenance Mode', 'error');
+      }
+    } catch (err) {
+      applyLocal(!enabled);
+      toast('Failed to update Maintenance Mode', 'error');
+    }
+    return;
+  }
+  const { result: res } = await ui.withRowAction(inputEl, doReq, {
+    lockKey: 'owner-maintenance-toggle',
+    optimisticPatch: () => applyLocal(enabled),
+    rollbackPatch: () => applyLocal(!enabled)
+  });
+  if (res && !res.error) {
+    const finalVal = Boolean(res.maintenance_mode ?? enabled);
+    applyLocal(finalVal);
+    toast(finalVal ? 'Maintenance Mode ACTIVE — Agent & Client panels locked live.' : 'Maintenance Mode OFF — Agent & Client panels restored.', finalVal ? 'warning' : 'success');
+  }
+};
 
 async function renderFxLimitsSettings() {
   try {
@@ -12328,6 +12396,9 @@ async function saveSettings(event) {
         if (typeof window.BrandTheme.syncMaintenanceNotice === 'function') {
           window.BrandTheme.syncMaintenanceNotice(Boolean(savedSettings.maintenance_mode));
         }
+      }
+      if (typeof window.zySyncMaintUi === 'function') {
+        window.zySyncMaintUi(Boolean(savedSettings.maintenance_mode));
       }
       if (window.HumexHeaderTools && typeof window.HumexHeaderTools.syncThemeToggleUi === 'function') {
         window.HumexHeaderTools.syncThemeToggleUi();

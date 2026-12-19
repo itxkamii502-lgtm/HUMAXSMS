@@ -298,7 +298,7 @@ function broadcastWs(data, targetFilter = null) {
       }
 
       // Safe non-sensitive events
-      if (['heartbeat', 'connected', 'brand_theme_updated'].includes(data.type)) {
+      if (['heartbeat', 'connected', 'brand_theme_updated', 'maintenance_mode_updated'].includes(data.type)) {
         client.send(msg);
       }
     });
@@ -11047,6 +11047,21 @@ function renderMaintenanceHtml(settings = {}) {
       <a class="maint-btn maint-btn-sec" href="/ints/login?logout=1">Sign Out</a>
     </div>
   </div>
+  <script>
+    (function () {
+      var timer = setInterval(function () {
+        fetch('/api/health', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && d.maintenance_mode === false) {
+              clearInterval(timer);
+              window.location.reload();
+            }
+          })
+          .catch(function () {});
+      }, 6000);
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -11956,7 +11971,8 @@ app.use('/api', (req, res, next) => {
     return res.status(200).json({
       status: 'ok',
       uptime: Math.round(process.uptime()),
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      maintenance_mode: isMaintenanceModeActive()
     });
   }
 

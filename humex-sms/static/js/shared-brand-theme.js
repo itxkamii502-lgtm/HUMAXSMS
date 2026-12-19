@@ -1356,6 +1356,9 @@
           _currentSettings = { ..._currentSettings, maintenance_mode: isMaint };
           try { localStorage.setItem('app_brand_settings', JSON.stringify(_currentSettings)); } catch (_) {}
           syncMaintenanceNotice(isMaint);
+          if (typeof window.zySyncMaintUi === 'function') {
+            window.zySyncMaintUi(isMaint);
+          }
           const curRole = getPanelRoleNormalized();
           if (isMaint && curRole !== 'owner' && curRole !== 'admin' && !isLoginPage()) {
             try { window.ZyInstantUi?.clearCache?.(); } catch (_) {}

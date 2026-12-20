@@ -14,27 +14,46 @@
   const EMOJI_GROUPS = [
     {
       label: 'Smileys',
-      icon: '😊',
-      items: ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😋','😎','🤩','🤔','😐','🙄','😮','😢','😭','😤','😠','🥳','🤗','😴','🤫','🤝','🙏','🔥','✨','🎉','💯']
+      icon: '😀',
+      items: [
+        '😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩',
+        '😘','😗','☺️','😚','😋','😛','😜','🤪','😝','🤗','🤭','🤫','🤔','🤐','🤨','😐',
+        '😑','😶','😏','😒','🙄','😬','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤧',
+        '🥵','🥶','🥴','😵','🤯','🤠','🥳','😎','🤓','🧐','😕','😟','🙁','😮','😯','😲',
+        '😳','🥺','😦','😧','😨','😰','😥','😢','😭','😱','😖','😣','😞','😓','😩','😫',
+        '😤','😡','😠','🤬','😈','👿','💀','💩','🤡','👻','👽','🤖','😺','😸','😹','😻'
+      ]
     },
     {
       label: 'Hands',
       icon: '👍',
-      items: ['👍','👎','👋','🤚','✋','👌','✌️','🤞','🤟','🤙','👈','👉','👆','👇','☝️','✊','👊','👏','🙌','👐','🤲','🤝','🙏','💪','🫡','🫶','✍️','🫵']
-    },
-    {
-      label: 'Business',
-      icon: '💼',
-      items: ['✅','❌','⚠️','📌','📢','📣','💬','📱','📞','📩','📨','💰','💵','💸','💳','🏦','📊','📈','📉','🕒','⏰','📅','🔒','🔓','⭐','🚀','⚡','🎯','🧾','📝','🔔','🏆']
+      items: [
+        '👍','👎','👋','🤚','🖐️','✋','🖖','👌','🤌','🤏','✌️','🤞','🤟','🤘','🤙','👈',
+        '👉','👆','🖕','👇','☝️','✊','👊','🤛','🤜','👏','🙌','👐','🤲','🤝','🙏','✍️',
+        '💪','🦾','🫶','🫰','🫵','🫱','🫲','🫳','🫴','🫡','🤦','🤷','🙋','🙆','🙅','💁'
+      ]
     },
     {
       label: 'Hearts',
       icon: '❤️',
-      items: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','💖','💗','💓','💕','💞','💘','💝','❣️','💟','🌟','☀️','🌙','🌹','🌸','💎','👑','🥇','✅','☑️','🟢']
+      items: [
+        '❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖',
+        '💘','💝','💟','❤️‍🔥','❤️‍🩹','💌','💋','💯','💢','💥','💫','💦','💨','✨','⭐','🌟',
+        '🔥','🌈','☀️','🌙','🌹','🌸','🌺','🌻','💐','🍀','🎉','🎊','🎁','🎈','🏆','🥇'
+      ]
+    },
+    {
+      label: 'Daily',
+      icon: '🎉',
+      items: [
+        '✅','❌','⚠️','❗','❓','‼️','✔️','☑️','⭕','🚫','🔴','🟠','🟡','🟢','🔵','🟣',
+        '📱','📞','💬','📩','📨','📧','🔔','🔕','🔒','🔓','🕒','⏰','📅','📌','📍','🔗',
+        '💵','💰','💳','💸','🧾','📝','📄','📷','🎥','🎵','🎶','🚀','⚡','🌍','🏠','☕'
+      ]
     }
   ];
 
-  const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅'];
+  const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
   const SENDER_COLORS = ['#0f766e', '#1d4ed8', '#b45309', '#7c3aed', '#be123c', '#047857', '#0369a1', '#9333ea'];
 
@@ -47,7 +66,7 @@
     typingByConv: new Map(),   // convId -> Map(actorKey -> { name, timer })
     activeConvId: null,
     search: '',
-    filterTab: 'active',       // 'active' | 'all' | 'unread' | 'owner' | 'clients' | 'groups' | 'channels'
+    filterTab: 'all',          // 'all' | 'unread' | 'requests'
     replyTo: null,             // { id, sender_name, body }
     emojiOpen: false,
     emojiTab: 0,
@@ -58,6 +77,8 @@
     createModalSearch: '',
     reactionPickerMsgId: null,
     reactionPickerBelow: false,
+    reactEmojiExpanded: false,
+    reactEmojiTab: 0,
     ignoreOutsideClickUntil: 0,
     seenModal: null,           // { loading, convId, msgId, data, error }
     uploadingGroupAvatar: false,
@@ -90,7 +111,7 @@
     draftsByConv: new Map(),
     draftsLoadedKey: '',
     // V2 Floating Pill Dock & Video-Matched Experience State
-    dockTab: 'chat',           // 'groups' | 'chat' | 'channel' | 'profile'
+    dockTab: 'groups',         // 'groups' | 'chat' | 'channel' | 'profile'
     reqBusyIds: new Set(),
     declinePromptReqId: null,
     uploadingMyAvatar: false,
@@ -1321,6 +1342,7 @@
     state.selectedMsgIds.clear();
     state.emojiOpen = false;
     state.reactionPickerMsgId = null;
+    state.reactEmojiExpanded = false;
     state.seenModal = null;
     state.replyTo = null;
     clearPendingImages();
@@ -1329,12 +1351,27 @@
   }
 
   function closeProfileChat() {
-    if (history.state && history.state.page === 'live-chat' && history.state.chatId) {
-      captureActiveComposerState();
-      try {
-        history.back();
+    const roleLower = String((state.me && state.me.role) || '').toLowerCase();
+    // Never call history.back() inside Live Chat — always navigate cleanly within tabs!
+    if (state.dockTab === 'channel') {
+      const chs = state.conversations.filter(c => c.type === 'agent_channel');
+      if (chs.length <= 1) {
+        switchDockTab(roleLower === 'owner' ? 'chat' : 'groups');
         return;
-      } catch (_) {}
+      }
+      closeProfileChatInternal(true);
+      return;
+    }
+    if (state.dockTab === 'chat' && roleLower === 'client') {
+      switchDockTab('groups');
+      return;
+    }
+    if (state.dockTab === 'groups') {
+      const grps = state.conversations.filter(c => c.type === 'agent_group');
+      if (grps.length === 1 && roleLower === 'client') {
+        closeProfileChatInternal(true);
+        return;
+      }
     }
     closeProfileChatInternal(true);
   }
@@ -2606,33 +2643,22 @@
     const activeTab = state.filterTab || 'active';
 
     const filteredConvs = state.conversations.filter(c => {
-      // Scope by Floating Dock tab cleanly
+      // Strictly isolate each Floating Dock tab (no duplicate Groups inside Chats!)
       if (state.dockTab === 'channel') {
         if (c.type !== 'agent_channel') return false;
-      } else if (state.dockTab === 'groups' && !isAdminRole) {
-        if (c.type !== 'agent_group') return false;
-      } else if (isAdminRole && state.dockTab === 'groups') {
-        if (activeTab === 'groups' && c.type !== 'agent_group') return false;
-        if (activeTab === 'channels' && c.type !== 'agent_channel') return false;
-        if (activeTab === 'owner' && c.type !== 'owner_agent') return false;
-        if (activeTab === 'clients' && c.type !== 'agent_client') return false;
-        if (activeTab === 'unread' && Number(c.unread_count || 0) <= 0) return false;
-        if (activeTab === 'requests' && Number(c.pending_request_count || 0) <= 0) return false;
-        if (activeTab === 'all' || activeTab === 'active') {
-          if (isAgent && c.type === 'agent_channel') return false;
-        }
-      } else if (isAdminRole) {
-        const hasRealChat = Boolean(c.has_messages || Number(c.last_message_id || 0) > 0);
-        if (activeTab === 'active' && !q) {
-          if (!hasRealChat && !c.is_pinned && !isGroupOrChannel(c)) return false;
+      } else if (state.dockTab === 'groups') {
+        if (isOwner) {
+          if (c.type !== 'owner_agent') return false;
+        } else {
+          if (c.type !== 'agent_group') return false;
         }
         if (activeTab === 'unread' && Number(c.unread_count || 0) <= 0) return false;
-        if (activeTab === 'requests' && Number(c.pending_request_count || 0) <= 0) return false;
-        if (isAgent) {
-          if (activeTab === 'owner' && c.type !== 'owner_agent') return false;
-          if (activeTab === 'clients' && c.type !== 'agent_client') return false;
-          if (activeTab === 'groups' && c.type !== 'agent_group') return false;
-          if (activeTab === 'channels' && c.type !== 'agent_channel') return false;
+      } else {
+        // 'chat' tab: Support DM for Client; Client/Owner DMs list for Agent; Agents DMs for Owner
+        if (c.type === 'agent_group' || c.type === 'agent_channel') return false;
+        if (isAdminRole) {
+          if (activeTab === 'unread' && Number(c.unread_count || 0) <= 0) return false;
+          if (activeTab === 'requests' && Number(c.pending_request_count || 0) <= 0) return false;
         }
       }
       if (!q) return true;
@@ -2640,7 +2666,7 @@
       return hay.includes(q);
     });
 
-    // Contacts that do not yet have an open 1-to-1 thread
+    // Contacts that do not yet have an open 1-to-1 thread (ONLY on Chat/Support tab, or Owner's Agents tab)
     const existingPeerKeys = new Set(
       state.conversations
         .filter(c => !isGroupOrChannel(c) && c.peer)
@@ -2649,16 +2675,8 @@
     const availableContacts = state.contacts.filter(ct => {
       if (existingPeerKeys.has(ct.key)) return false;
       if (state.dockTab === 'channel') return false;
-      if (state.dockTab === 'groups' && !isAdminRole) return false;
-      if (isAdminRole) {
-        // In Active tab (without search), hide un-chatted contacts so only active chats appear
-        if (activeTab === 'active' && !q && state.dockTab !== 'groups') return false;
-        if (activeTab === 'unread' || activeTab === 'requests' || activeTab === 'groups' || activeTab === 'channels') return false;
-        if (isAgent) {
-          if (activeTab === 'owner' && ct.role !== 'owner') return false;
-          if (activeTab === 'clients' && ct.role !== 'client') return false;
-        }
-      }
+      if (state.dockTab === 'groups' && !isOwner) return false;
+      if (isAdminRole && (activeTab === 'unread' || activeTab === 'requests')) return false;
       if (!q) return true;
       return `${ct.display_name || ''} ${ct.username || ''}`.toLowerCase().includes(q);
     }).sort((a, b) => String(a.display_name || a.username || '').localeCompare(String(b.display_name || b.username || ''), undefined, { sensitivity: 'base' }));
@@ -2758,17 +2776,19 @@
     }
 
     if (!html) {
-      let emptyMsg = 'No assigned agent or groups found for your account.';
-      if (isOwner) {
-        emptyMsg = activeTab === 'active'
-          ? 'No active chats yet. Switch to "All" tab to message any Agent.'
-          : (activeTab === 'unread' ? 'All caught up! No unread messages right now.' : 'No agents available yet.');
+      let emptyMsg = 'No groups assigned to your account yet.';
+      if (state.dockTab === 'channel') {
+        emptyMsg = isAgent ? 'No announcement channels yet. Tap "+ Channel" to create one.' : 'No updates posted yet.';
+      } else if (state.dockTab === 'groups' && isAgent) {
+        emptyMsg = activeTab === 'unread' ? 'All caught up! No unread group messages.' : 'No groups yet. Tap "+ Group" to create one.';
+      } else if (isOwner) {
+        emptyMsg = activeTab === 'unread' ? 'All caught up! No unread messages.' : 'No agents available yet.';
       } else if (isAgent) {
-        if (activeTab === 'active') emptyMsg = 'No active chats yet. Switch to "All" or "Clients" to start chatting.';
-        else if (activeTab === 'unread') emptyMsg = 'All caught up! No unread messages right now.';
-        else if (activeTab === 'channels') emptyMsg = 'No Announcement Channels yet. Tap "+ Channel" to create one.';
-        else if (activeTab === 'groups') emptyMsg = 'No Client Groups yet. Tap "+ Group" to create one.';
-        else emptyMsg = 'No chats match your filter. Add clients or start a chat with Owner.';
+        if (activeTab === 'unread') emptyMsg = 'All caught up! No unread messages.';
+        else if (activeTab === 'requests') emptyMsg = 'No pending number requests right now.';
+        else emptyMsg = 'No client chats yet. Tap "New chat" to message a client.';
+      } else if (state.dockTab === 'chat') {
+        emptyMsg = 'Your assigned agent support chat will appear here.';
       }
       html = `
         <div class="zy-chat-inbox-empty">
@@ -2973,14 +2993,28 @@
         : '';
 
       const canShowPicker = isReactOpen && !m._optimistic && (!m.deleted || hasCopyable);
+      const reactTabGrp = EMOJI_GROUPS[state.reactEmojiTab] || EMOJI_GROUPS[0];
       const reactPickerHtml = canShowPicker
-        ? `<div class="zy-chat-react-picker ${isCh ? 'is-left' : (isMine ? 'is-right' : 'is-left')} ${state.reactionPickerBelow ? 'is-below' : ''}" data-react-picker="${m.id}">
-             ${hasCopyable ? `<button type="button" class="zy-chat-react-copy" data-copy-react="${m.id}" title="Copy message"><i class="far fa-copy"></i><span>Copy</span></button>` : ''}
-             ${hasCopyable && !m.deleted ? `<span class="zy-chat-react-sep" aria-hidden="true"></span>` : ''}
-             ${!m.deleted ? QUICK_REACTIONS.map(em => {
-               const mineActive = Array.isArray(m.reactions_summary) && m.reactions_summary.some(r => r.emoji === em && r.me);
-               return `<button type="button" class="zy-chat-react-opt ${mineActive ? 'is-mine' : ''}" data-pick-react="${m.id}" data-emoji="${em}">${em}</button>`;
-             }).join('') : ''}
+        ? `<div class="zy-chat-react-picker ${state.reactEmojiExpanded ? 'is-expanded' : ''} ${isCh ? 'is-left' : (isMine ? 'is-right' : 'is-left')} ${state.reactionPickerBelow ? 'is-below' : ''}" data-react-picker="${m.id}">
+             <div class="zy-chat-react-quick-row">
+               ${hasCopyable ? `<button type="button" class="zy-chat-react-copy" data-copy-react="${m.id}" title="Copy message"><i class="far fa-copy"></i><span>Copy</span></button>` : ''}
+               ${hasCopyable && !m.deleted ? `<span class="zy-chat-react-sep" aria-hidden="true"></span>` : ''}
+               ${!m.deleted ? QUICK_REACTIONS.map(em => {
+                 const mineActive = Array.isArray(m.reactions_summary) && m.reactions_summary.some(r => r.emoji === em && r.me);
+                 return `<button type="button" class="zy-chat-react-opt ${mineActive ? 'is-mine' : ''}" data-pick-react="${m.id}" data-emoji="${em}">${em}</button>`;
+               }).join('') : ''}
+               ${!m.deleted ? `<button type="button" class="zy-chat-react-more ${state.reactEmojiExpanded ? 'is-active' : ''}" data-open-full-react="${m.id}" title="More emojis"><i class="fas ${state.reactEmojiExpanded ? 'fa-chevron-up' : 'fa-plus'}"></i></button>` : ''}
+             </div>
+             ${(!m.deleted && state.reactEmojiExpanded) ? `
+               <div class="zy-chat-react-full">
+                 <div class="zy-chat-react-tabs">
+                   ${EMOJI_GROUPS.map((g, i) => `<button type="button" class="zy-chat-react-tab ${i === state.reactEmojiTab ? 'is-active' : ''}" data-rtab="${i}" title="${esc(g.label)}">${g.icon}</button>`).join('')}
+                 </div>
+                 <div class="zy-chat-react-grid">
+                   ${reactTabGrp.items.map(em => `<button type="button" class="zy-chat-react-grid-btn" data-pick-react="${m.id}" data-emoji="${em}">${em}</button>`).join('')}
+                 </div>
+               </div>
+             ` : ''}
            </div>`
         : '';
 
@@ -3379,7 +3413,28 @@
     feed.querySelectorAll('[data-pick-react]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        state.reactEmojiExpanded = false;
         toggleMessageReaction(conv.id, Number(btn.dataset.pickReact), btn.dataset.emoji);
+      });
+    });
+    feed.querySelectorAll('[data-open-full-react]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.reactEmojiExpanded = !state.reactEmojiExpanded;
+        state.ignoreOutsideClickUntil = Date.now() + 300;
+        const prevScroll = feed.scrollTop;
+        renderMessagesPane(false);
+        feed.scrollTop = prevScroll;
+      });
+    });
+    feed.querySelectorAll('[data-rtab]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.reactEmojiTab = Number(btn.dataset.rtab) || 0;
+        state.ignoreOutsideClickUntil = Date.now() + 300;
+        const prevScroll = feed.scrollTop;
+        renderMessagesPane(false);
+        feed.scrollTop = prevScroll;
       });
     });
     feed.querySelectorAll('[data-chip-react]').forEach(btn => {
@@ -3609,6 +3664,7 @@
     } catch (_) {}
     state.reactionPickerMsgId = Number(mid);
     state.reactionPickerBelow = placeBelow;
+    state.reactEmojiExpanded = false;
     if (fromLongPress) {
       state.ignoreOutsideClickUntil = Date.now() + 500;
       const extendOnRelease = () => {
@@ -4494,19 +4550,28 @@
       return 'Only your Agent (Group Admin) can send messages in this group. Tap any message to react.';
     })();
 
+    const displayConvTitle = (isCh && !isAdminRole && (!conv.title || /^channel$/i.test(String(conv.title).trim())))
+      ? 'HUMAX Updates'
+      : conv.title;
+    const backBtnLabel = state.dockTab === 'groups' ? 'Groups' : (state.dockTab === 'channel' ? 'Back' : 'Chats');
+    const showChannelHeadAva = !(isCh && !isAdminRole);
+    const showHeaderMoreMenu = Boolean(isAdminRole || showClientMvBtn);
+
     rightEl.innerHTML = `
       <div class="zy-chat-thread-col ${isCh ? 'is-channel-col' : ''}">
         <div class="zy-chat-thread-head ${isCh ? 'is-channel-header' : ''}">
-          <button type="button" class="zy-chat-back-btn zy-chat-back-profile" id="zy-chat-back" title="Back to Chats" aria-label="Back to chats">
+          <button type="button" class="zy-chat-back-btn zy-chat-back-profile" id="zy-chat-back" title="Back" aria-label="Back">
             <i class="fas fa-arrow-left"></i>
-            <span class="zy-chat-back-txt">Chats</span>
+            <span class="zy-chat-back-txt">${esc(backBtnLabel)}</span>
           </button>
-          <div class="zy-chat-ava is-profile-ava ${isCh ? 'is-channel is-channel-head-ava' : (isGrp ? 'is-group' : '')} ${headAvaUrl ? 'has-img is-clickable' : ''}" id="zy-chat-head-ava" style="--ava-bg:${headAvaBg};" ${headAvaUrl ? 'role="button" tabindex="0" title="View Photo"' : ''}>
-            ${renderAvatarInner(headAvaUrl, conv.title, isGrp, isOnline, isCh, peerRole)}
-          </div>
+          ${showChannelHeadAva ? `
+            <div class="zy-chat-ava is-profile-ava ${isCh ? 'is-channel is-channel-head-ava' : (isGrp ? 'is-group' : '')} ${headAvaUrl ? 'has-img is-clickable' : ''}" id="zy-chat-head-ava" style="--ava-bg:${headAvaBg};" ${headAvaUrl ? 'role="button" tabindex="0" title="View Photo"' : ''}>
+              ${renderAvatarInner(headAvaUrl, displayConvTitle, isGrp, isOnline, isCh, peerRole)}
+            </div>
+          ` : ''}
           <div class="zy-chat-thread-meta" id="zy-chat-head-meta" ${(isMulti && !hideGroupDrawer) ? 'role="button" tabindex="0"' : ''}>
             <div class="zy-chat-thread-name-row">
-              <span class="zy-chat-thread-name">${esc(conv.title)}</span>
+              <span class="zy-chat-thread-name">${esc(displayConvTitle)}</span>
               ${isCh ? renderVerifiedCheckSvg('header') : ''}
             </div>
             <div class="zy-chat-thread-sub" id="zy-chat-thread-sub"></div>
@@ -4536,7 +4601,7 @@
                 <span>${conv.is_pinned ? 'Pinned' : 'Pin'}</span>
               </button>
             ` : ''}
-            ${allowClearAndSelect ? `
+            ${(isAdminRole && allowClearAndSelect) ? `
               <button type="button" class="zy-chat-head-btn ${state.selectMode ? 'is-active' : ''}" id="zy-chat-select-btn" title="${state.selectMode ? 'Exit Selection' : 'Select Messages to Delete'}">
                 <i class="fas ${state.selectMode ? 'fa-times' : 'fa-check-double'}"></i>
                 <span>${state.selectMode ? 'Cancel' : 'Select'}</span>
@@ -4546,61 +4611,49 @@
                 <span>Clear</span>
               </button>
             ` : ''}
-            ${(isMulti && !hideGroupDrawer) ? `
+            ${(isAdminRole && isMulti && !hideGroupDrawer) ? `
               <button type="button" class="zy-chat-head-btn" id="zy-chat-group-info-btn" title="${conv.can_manage ? (isCh ? 'Channel Settings' : 'Group Admin Settings') : 'Info'}">
                 <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
                 <span>${conv.can_manage ? 'Manage' : 'Info'}</span>
               </button>
             ` : ''}
-            <button type="button" class="zy-chat-head-btn zy-chat-exit-btn" id="zy-chat-thread-exit-panel" title="Back to Panel Dashboard">
-              <i class="fas fa-arrow-left"></i>
-              <span>Back to Panel</span>
-            </button>
           </div>
-          <div class="zy-chat-more-wrap">
-            ${showClientMvBtn ? `
-              <button type="button" class="zy-chat-more-btn zy-chat-mob-mv-btn" id="zy-chat-mob-quick-method-btn" aria-label="Apps Method" title="Apps Method">
-                <i class="fas fa-film"></i>
-              </button>
-            ` : ''}
-            <button type="button" class="zy-chat-more-btn" id="zy-chat-more-btn" aria-label="Chat options" title="Options">
-              <i class="fas fa-ellipsis-vertical"></i>
-            </button>
-            <div class="zy-chat-more-menu" id="zy-chat-more-menu" style="display:none;">
+          ${showHeaderMoreMenu ? `
+            <div class="zy-chat-more-wrap">
               ${showClientMvBtn ? `
-                <button type="button" class="zy-chat-more-item zy-chat-more-mv-item" id="zy-chat-mob-method-btn">
+                <button type="button" class="zy-chat-more-btn zy-chat-mob-mv-btn" id="zy-chat-mob-quick-method-btn" aria-label="Apps Method" title="Apps Method">
                   <i class="fas fa-film"></i>
-                  <span>Apps Method</span>
                 </button>
               ` : ''}
               ${isAdminRole ? `
-                <button type="button" class="zy-chat-more-item ${conv.is_pinned ? 'is-active' : ''}" id="zy-chat-mob-pin-conv">
-                  <i class="fas fa-thumbtack"></i>
-                  <span>${conv.is_pinned ? 'Unpin Chat' : 'Pin Chat'}</span>
+                <button type="button" class="zy-chat-more-btn" id="zy-chat-more-btn" aria-label="Chat options" title="Options">
+                  <i class="fas fa-bars"></i>
                 </button>
+                <div class="zy-chat-more-menu" id="zy-chat-more-menu" style="display:none;">
+                  <button type="button" class="zy-chat-more-item ${conv.is_pinned ? 'is-active' : ''}" id="zy-chat-mob-pin-conv">
+                    <i class="fas fa-thumbtack"></i>
+                    <span>${conv.is_pinned ? 'Unpin Chat' : 'Pin Chat'}</span>
+                  </button>
+                  ${allowClearAndSelect ? `
+                    <button type="button" class="zy-chat-more-item ${state.selectMode ? 'is-active' : ''}" id="zy-chat-mob-select">
+                      <i class="fas ${state.selectMode ? 'fa-times' : 'fa-check-double'}"></i>
+                      <span>${state.selectMode ? 'Cancel Select' : 'Select Messages'}</span>
+                    </button>
+                    <button type="button" class="zy-chat-more-item is-danger" id="zy-chat-mob-clear">
+                      <i class="fas fa-eraser"></i>
+                      <span>Clear Chat</span>
+                    </button>
+                  ` : ''}
+                  ${(isMulti && !hideGroupDrawer) ? `
+                    <button type="button" class="zy-chat-more-item" id="zy-chat-mob-group-info">
+                      <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
+                      <span>${conv.can_manage ? (isCh ? 'Channel Settings' : 'Group Manage') : 'Info'}</span>
+                    </button>
+                  ` : ''}
+                </div>
               ` : ''}
-              ${allowClearAndSelect ? `
-                <button type="button" class="zy-chat-more-item ${state.selectMode ? 'is-active' : ''}" id="zy-chat-mob-select">
-                  <i class="fas ${state.selectMode ? 'fa-times' : 'fa-check-double'}"></i>
-                  <span>${state.selectMode ? 'Cancel Select' : 'Select Messages'}</span>
-                </button>
-                <button type="button" class="zy-chat-more-item is-danger" id="zy-chat-mob-clear">
-                  <i class="fas fa-eraser"></i>
-                  <span>Clear Chat</span>
-                </button>
-              ` : ''}
-              ${(isMulti && !hideGroupDrawer) ? `
-                <button type="button" class="zy-chat-more-item" id="zy-chat-mob-group-info">
-                  <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
-                  <span>${conv.can_manage ? (isCh ? 'Channel Settings' : 'Group Manage') : 'Info'}</span>
-                </button>
-              ` : ''}
-              <button type="button" class="zy-chat-more-item" id="zy-chat-mob-exit-panel">
-                <i class="fas fa-house"></i>
-                <span>Back to Panel</span>
-              </button>
             </div>
-          </div>
+          ` : ''}
         </div>
 
         ${pinned ? `
@@ -5105,69 +5158,98 @@
     const statusLabel = isApproved ? 'Approved' : (isDeclined ? 'Declined' : 'Pending');
     const statusCls = isApproved ? 'is-ok' : (isDeclined ? 'is-bad' : 'is-pending');
     const roleLower = String((state.me && state.me.role) || '').toLowerCase();
-    const canAct = Boolean(
-      isNum && isPending &&
-      ((roleLower === 'agent' && conv.type === 'agent_client') || (roleLower === 'owner' && conv.type === 'owner_agent'))
-    );
+    const isReviewer = Boolean((roleLower === 'agent' && conv.type === 'agent_client') || (roleLower === 'owner' && conv.type === 'owner_agent'));
+    const canAct = Boolean(isNum && isPending && isReviewer);
     const reqId = Number(cm.request_id || 0);
     const isBusy = state.reqBusyIds && state.reqBusyIds.has(reqId);
     const showDeclineBox = Number(state.declinePromptReqId) === reqId && canAct;
 
-    const metaChips = [];
     if (isNum) {
-      if (cm.range_name) metaChips.push(`<span><i class="fas fa-layer-group"></i> ${esc(cm.range_name)}</span>`);
-      if (cm.quantity) metaChips.push(`<span><i class="fas fa-hashtag"></i> ${Number(cm.quantity).toLocaleString()} nums</span>`);
-      if (cm.payterm) metaChips.push(`<span><i class="fas fa-calendar-week"></i> ${esc(cm.payterm)}</span>`);
-      if (cm.app_name) metaChips.push(`<span><i class="fas fa-mobile-screen"></i> ${esc(cm.app_name)}</span>`);
-      if (cm.rate_label) metaChips.push(`<span><i class="fas fa-tag"></i> ${esc(cm.rate_label)}</span>`);
-    } else {
-      const amtStr = Number(cm.amount || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
-      metaChips.push(`<span><i class="fas fa-wallet"></i> ${esc(cm.currency === 'USD' ? '$' : 'Rs. ')}${esc(amtStr)} ${esc(cm.currency || 'PKR')}</span>`);
-      if (cm.method) metaChips.push(`<span><i class="fas fa-building-columns"></i> ${esc(cm.method)}</span>`);
-      if (cm.payterm) metaChips.push(`<span><i class="fas fa-calendar-week"></i> ${esc(cm.payterm)}</span>`);
-      if (cm.txid) metaChips.push(`<span><i class="fas fa-receipt"></i> ${esc(cm.txid)}</span>`);
+      const rangeTitle = String(cm.range_name || 'Number Range').trim();
+      const existingCnt = Number(cm.existing_count || 0);
+      const qtyCnt = Number(cm.quantity || 0);
+      const availCnt = cm.available_count !== undefined && cm.available_count !== null ? Number(cm.available_count) : null;
+      const appName = String(cm.app_name || '').trim();
+
+      return `
+        <div class="zy-lc-req-card is-v3 ${statusCls}" data-req-card-id="${reqId}">
+          <div class="zy-lc-req-head">
+            <div class="zy-lc-req-range-title">${esc(rangeTitle)}</div>
+            <span class="zy-lc-req-badge ${statusCls}">${statusLabel}</span>
+          </div>
+          <div class="zy-lc-req-stat-grid">
+            <div class="zy-lc-req-stat-box">
+              <span class="zy-lc-req-stat-lbl">Already Has</span>
+              <span class="zy-lc-req-stat-val">${existingCnt.toLocaleString()}</span>
+            </div>
+            <div class="zy-lc-req-stat-box is-accent">
+              <span class="zy-lc-req-stat-lbl">Requested</span>
+              <span class="zy-lc-req-stat-val">${qtyCnt.toLocaleString()}</span>
+            </div>
+          </div>
+          ${appName ? `
+            <div class="zy-lc-req-app-row">
+              <i class="fas fa-mobile-screen"></i>
+              <span class="zy-lc-req-app-lbl">App:</span>
+              <span class="zy-lc-req-app-val">${esc(appName)}</span>
+            </div>
+          ` : ''}
+          ${cm.notes ? `<div class="zy-lc-req-note">${esc(cm.notes)}</div>` : ''}
+          ${(isReviewer && isPending && availCnt !== null) ? `
+            <div class="zy-lc-req-avail-bar ${availCnt > 0 ? 'is-ok' : 'is-empty'}">
+              <i class="fas ${availCnt > 0 ? 'fa-circle-check' : 'fa-circle-exclamation'}"></i>
+              <span>Available Numbers: <strong>${availCnt.toLocaleString()}</strong></span>
+            </div>
+          ` : ''}
+          ${isApproved && cm.allocated_count ? `<div class="zy-lc-req-outcome is-ok"><i class="fas fa-circle-check"></i> ${Number(cm.allocated_count).toLocaleString()} number${Number(cm.allocated_count) === 1 ? '' : 's'} added to account</div>` : ''}
+          ${isDeclined && cm.reason ? `<div class="zy-lc-req-outcome is-bad"><i class="fas fa-circle-xmark"></i> ${esc(cm.reason)}</div>` : ''}
+          ${canAct ? `
+            ${showDeclineBox ? `
+              <div class="zy-lc-req-decline-box">
+                <input type="text" class="zy-lc-req-reason-inp" id="zy-lc-dec-reason-${reqId}" placeholder="Decline reason (optional)" value="Not available right now">
+                <div class="zy-lc-req-actions">
+                  <button type="button" class="zy-lc-req-btn is-muted" data-req-cancel-decline="${reqId}">Cancel</button>
+                  <button type="button" class="zy-lc-req-btn is-decline" data-req-confirm-decline="${reqId}" ${isBusy ? 'disabled' : ''}>
+                    ${isBusy ? '<i class="fas fa-spinner fa-spin"></i>' : '<i class="fas fa-xmark"></i>'} Confirm Decline
+                  </button>
+                </div>
+              </div>
+            ` : `
+              <div class="zy-lc-req-actions">
+                <button type="button" class="zy-lc-req-btn is-accept" data-req-accept="${reqId}" ${(isBusy || availCnt === 0) ? 'disabled' : ''}>
+                  ${isBusy ? '<i class="fas fa-spinner fa-spin"></i> Working...' : '<i class="fas fa-check"></i> Accept'}
+                </button>
+                <button type="button" class="zy-lc-req-btn is-decline" data-req-decline="${reqId}" ${isBusy ? 'disabled' : ''}>
+                  <i class="fas fa-xmark"></i> Decline
+                </button>
+              </div>
+            `}
+          ` : ''}
+          <div class="zy-lc-req-time-foot">${esc(formatTime(m.created_at))}</div>
+        </div>
+      `;
     }
 
+    const amtStr = Number(cm.amount || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    const payCurr = cm.currency === 'USD' ? '$' : 'Rs. ';
+    const metaChips = [];
+    metaChips.push(`<span><i class="fas fa-wallet"></i> ${esc(payCurr)}${esc(amtStr)} ${esc(cm.currency || 'PKR')}</span>`);
+    if (cm.method) metaChips.push(`<span><i class="fas fa-building-columns"></i> ${esc(cm.method)}</span>`);
+    if (cm.txid) metaChips.push(`<span><i class="fas fa-receipt"></i> ${esc(cm.txid)}</span>`);
+
     return `
-      <div class="zy-lc-req-card ${statusCls}" data-req-card-id="${reqId}">
+      <div class="zy-lc-req-card is-v3 ${statusCls}" data-req-card-id="${reqId}">
         <div class="zy-lc-req-head">
           <div class="zy-lc-req-title-wrap">
-            <span class="zy-lc-req-ico ${isNum ? 'is-num' : 'is-pay'}">
-              <i class="fas ${isNum ? 'fa-sim-card' : 'fa-money-bill-wave'}"></i>
-            </span>
-            <div>
-              <div class="zy-lc-req-title">${isNum ? 'Number Request' : 'Payment Request'}${reqId ? ` #${reqId}` : ''}</div>
-              <div class="zy-lc-req-sub">${esc(formatTime(m.created_at))}${cm.requester_username ? ` · ${esc(cm.requester_username)}` : ''}</div>
-            </div>
+            <span class="zy-lc-req-ico is-pay"><i class="fas fa-money-bill-wave"></i></span>
+            <div class="zy-lc-req-range-title">Payment</div>
           </div>
           <span class="zy-lc-req-badge ${statusCls}">${statusLabel}</span>
         </div>
         ${metaChips.length ? `<div class="zy-lc-req-chips">${metaChips.join('')}</div>` : ''}
         ${cm.notes ? `<div class="zy-lc-req-note">${esc(cm.notes)}</div>` : ''}
-        ${isApproved && cm.allocated_count ? `<div class="zy-lc-req-outcome is-ok"><i class="fas fa-circle-check"></i> ${Number(cm.allocated_count).toLocaleString()} number${Number(cm.allocated_count) === 1 ? '' : 's'} allocated automatically to account</div>` : ''}
-        ${isDeclined && cm.reason ? `<div class="zy-lc-req-outcome is-bad"><i class="fas fa-circle-xmark"></i> Reason: ${esc(cm.reason)}</div>` : ''}
-        ${canAct ? `
-          ${showDeclineBox ? `
-            <div class="zy-lc-req-decline-box">
-              <input type="text" class="zy-lc-req-reason-inp" id="zy-lc-dec-reason-${reqId}" placeholder="Decline reason (optional)" value="Not available right now">
-              <div class="zy-lc-req-actions">
-                <button type="button" class="zy-lc-req-btn is-muted" data-req-cancel-decline="${reqId}">Cancel</button>
-                <button type="button" class="zy-lc-req-btn is-decline" data-req-confirm-decline="${reqId}" ${isBusy ? 'disabled' : ''}>
-                  ${isBusy ? '<i class="fas fa-spinner fa-spin"></i>' : '<i class="fas fa-xmark"></i>'} Confirm Decline
-                </button>
-              </div>
-            </div>
-          ` : `
-            <div class="zy-lc-req-actions">
-              <button type="button" class="zy-lc-req-btn is-accept" data-req-accept="${reqId}" ${isBusy ? 'disabled' : ''}>
-                ${isBusy ? '<i class="fas fa-spinner fa-spin"></i> Working...' : '<i class="fas fa-check"></i> Accept &amp; Allocate'}
-              </button>
-              <button type="button" class="zy-lc-req-btn is-decline" data-req-decline="${reqId}" ${isBusy ? 'disabled' : ''}>
-                <i class="fas fa-xmark"></i> Decline
-              </button>
-            </div>
-          `}
-        ` : ''}
+        ${isDeclined && cm.reason ? `<div class="zy-lc-req-outcome is-bad"><i class="fas fa-circle-xmark"></i> ${esc(cm.reason)}</div>` : ''}
+        <div class="zy-lc-req-time-foot">${esc(formatTime(m.created_at))}</div>
       </div>
     `;
   }
@@ -5443,30 +5525,29 @@
     const groupsBadge = document.getElementById('zy-lc-dock-groups-badge');
     const chatBadge = document.getElementById('zy-lc-dock-chat-badge');
     const chBadge = document.getElementById('zy-lc-dock-channel-badge');
-    const isAdmin = Boolean(state.me && (state.me.role === 'agent' || state.me.role === 'owner'));
+    const roleLower = String((state.me && state.me.role) || 'client').toLowerCase();
     const grpUnread = state.conversations.filter(c => c.type === 'agent_group').reduce((s, c) => s + Number(c.unread_count || 0), 0);
-    const reqCount = state.conversations.reduce((s, c) => s + Number(c.pending_request_count || 0), 0);
+    const reqCount = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent').reduce((s, c) => s + Number(c.pending_request_count || 0), 0);
     const chUnread = state.conversations.filter(c => c.type === 'agent_channel').reduce((s, c) => s + Number(c.unread_count || 0), 0);
     const dmUnread = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent').reduce((s, c) => s + Number(c.unread_count || 0), 0);
 
-    const gVal = isAdmin ? (reqCount + state.conversations.filter(c => c.type !== 'agent_channel').reduce((s, c) => s + Number(c.unread_count || 0), 0)) : grpUnread;
     const setB = (el, n) => {
       if (!el) return;
       if (n > 0) { el.textContent = n > 99 ? '99+' : String(n); el.style.display = 'inline-flex'; }
       else { el.style.display = 'none'; }
     };
-    setB(groupsBadge, gVal);
-    setB(chatBadge, dmUnread);
+    setB(groupsBadge, roleLower === 'owner' ? dmUnread : grpUnread);
+    setB(chatBadge, roleLower === 'client' ? dmUnread : (dmUnread + reqCount));
     setB(chBadge, chUnread);
   }
 
   function renderFloatingDockHtml() {
     const roleLower = String((state.me && state.me.role) || 'client').toLowerCase();
-    const groupsLbl = roleLower === 'agent' ? 'Clients' : (roleLower === 'owner' ? 'Agents' : 'Groups');
-    const groupsIco = roleLower === 'client' ? 'fa-users' : 'fa-user-group';
+    const groupsLbl = roleLower === 'owner' ? 'Agents' : 'Groups';
+    const groupsIco = roleLower === 'owner' ? 'fa-user-tie' : 'fa-users';
     const items = [
       { key: 'groups', label: groupsLbl, icon: groupsIco, badgeId: 'zy-lc-dock-groups-badge' },
-      { key: 'chat', label: roleLower === 'client' ? 'Support' : 'Chat', icon: 'fa-comments', badgeId: 'zy-lc-dock-chat-badge' },
+      { key: 'chat', label: roleLower === 'client' ? 'Support' : 'Chats', icon: 'fa-comments', badgeId: 'zy-lc-dock-chat-badge' },
       { key: 'channel', label: 'Channel', icon: 'fa-bullhorn', badgeId: 'zy-lc-dock-channel-badge' },
       { key: 'profile', label: 'Profile', icon: 'fa-user', badgeId: '' }
     ];
@@ -5485,26 +5566,38 @@
 
   async function switchDockTab(tab) {
     state.dockTab = tab;
+    state.filterTab = 'all';
     state.drawerOpen = false;
     state.emojiOpen = false;
+    state.reactionPickerMsgId = null;
+    state.reactEmojiExpanded = false;
     const roleLower = String((state.me && state.me.role) || 'client').toLowerCase();
 
     if (tab === 'groups') {
-      if (roleLower === 'client') {
-        const myGroups = state.conversations.filter(c => c.type === 'agent_group');
-        if (myGroups.length === 1) {
-          state.activeConvId = myGroups[0].id;
-          state.mobileShowThread = true;
-          renderWorkspace();
-          await loadMessages(myGroups[0].id, { silent: true });
-          return;
+      if (roleLower === 'owner') {
+        const dms = state.conversations.filter(c => c.type === 'owner_agent');
+        if (dms.length === 1) {
+          state.activeConvId = dms[0].id;
+          state.mobileShowThread = window.innerWidth > 900;
+        } else {
+          state.mobileShowThread = false;
         }
-        state.mobileShowThread = false;
-      } else {
-        state.filterTab = state.filterTab === 'active' ? 'all' : state.filterTab;
-        state.mobileShowThread = false;
+        renderWorkspace();
+        return;
       }
+      // Agent & Client: if exactly 1 group, keep it directly open! If 2+, show list.
+      const myGroups = state.conversations.filter(c => c.type === 'agent_group');
+      if (myGroups.length === 1) {
+        state.activeConvId = myGroups[0].id;
+        state.mobileShowThread = true;
+        renderWorkspace();
+        await loadMessages(myGroups[0].id, { silent: true });
+        return;
+      }
+      state.activeConvId = myGroups.length && window.innerWidth > 900 ? myGroups[0].id : null;
+      state.mobileShowThread = false;
       renderWorkspace();
+      if (state.activeConvId) await loadMessages(state.activeConvId, { silent: true });
       return;
     }
 
@@ -5520,12 +5613,13 @@
       if (chs.length >= 2) {
         const activeIsCh = chs.some(c => Number(c.id) === Number(state.activeConvId));
         if (!activeIsCh) state.activeConvId = chs[0].id;
-        state.mobileShowThread = chs.length === 1;
+        state.mobileShowThread = false;
       } else {
         state.activeConvId = null;
         state.mobileShowThread = false;
       }
       renderWorkspace();
+      if (state.activeConvId && window.innerWidth > 900) await loadMessages(state.activeConvId, { silent: true });
       return;
     }
 
@@ -5544,20 +5638,19 @@
           await openDirectWithContact(agContact.key);
           return;
         }
-      } else if (state.activeConvId) {
-        const cur = state.conversations.find(c => Number(c.id) === Number(state.activeConvId));
-        if (cur && cur.type !== 'agent_channel') {
-          state.mobileShowThread = true;
+      } else {
+        const dmList = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent');
+        if (window.innerWidth > 900 && dmList.length > 0) {
+          const curIsDm = dmList.some(c => Number(c.id) === Number(state.activeConvId));
+          state.activeConvId = curIsDm ? state.activeConvId : dmList[0].id;
+          state.mobileShowThread = false;
           renderWorkspace();
+          await loadMessages(state.activeConvId, { silent: true });
           return;
         }
-      }
-      const firstDm = state.conversations.find(c => c.type === 'agent_client' || c.type === 'owner_agent');
-      if (firstDm) {
-        state.activeConvId = firstDm.id;
-        state.mobileShowThread = true;
+        state.activeConvId = null;
+        state.mobileShowThread = false;
         renderWorkspace();
-        await loadMessages(firstDm.id, { silent: true });
         return;
       }
       state.mobileShowThread = false;
@@ -5579,68 +5672,73 @@
     const isAdminRole = Boolean(isAgent || isOwner);
     const isProfileTab = state.dockTab === 'profile';
     const isThreadOpen = Boolean(state.mobileShowThread && state.activeConvId && !isProfileTab);
-    const unreadChatsCount = state.conversations.filter(c => Number(c.unread_count || 0) > 0).length;
-    const reqChatsCount = state.conversations.filter(c => Number(c.pending_request_count || 0) > 0).length;
+    const dmConvs = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent');
+    const grpConvs = state.conversations.filter(c => c.type === 'agent_group');
+    const unreadDmCount = dmConvs.filter(c => Number(c.unread_count || 0) > 0).length;
+    const unreadGrpCount = grpConvs.filter(c => Number(c.unread_count || 0) > 0).length;
+    const reqChatsCount = dmConvs.filter(c => Number(c.pending_request_count || 0) > 0).length;
 
-    const tabsList = (state.dockTab === 'groups' && isAdminRole)
+    const tabsList = (state.dockTab === 'chat' && isAdminRole)
       ? [
           ['all', 'All'],
           ['unread', 'Unread'],
-          ['requests', 'Requests'],
-          ...(isAgent ? [['groups', 'Groups']] : [])
+          ['requests', 'Requests']
         ]
-      : [];
+      : ((state.dockTab === 'groups' && isAgent && grpConvs.length > 1)
+          ? [['all', 'All'], ['unread', 'Unread']]
+          : []);
 
-    const headTitle = state.dockTab === 'profile'
-      ? 'Profile'
-      : (state.dockTab === 'channel'
-          ? 'Channel'
-          : (state.dockTab === 'groups'
-              ? (isAgent ? 'Clients' : (isOwner ? 'Agents' : 'Groups'))
-              : (isAgent || isOwner ? 'Live Chat' : 'Support')));
+    // Show Back to Panel ONLY ONCE — inside the first tab (Groups)!
+    const showTopBar = (state.dockTab === 'groups') || (isAgent && state.dockTab === 'channel');
+    const headTitle = state.dockTab === 'groups'
+      ? (isOwner ? 'Agents' : 'Groups')
+      : (state.dockTab === 'channel' ? (isAdminRole ? 'Channel' : 'HUMAX Updates') : '');
 
     root.innerHTML = `
       <div class="zy-chat-shell zy-lc-v2 is-dock-${state.dockTab} ${isThreadOpen ? 'is-mobile-thread is-profile-open' : ''}" id="zy-chat-shell">
-        <div class="zy-lc-topbar" id="zy-lc-topbar">
-          <button type="button" class="zy-chat-exit-btn zy-lc-back-panel" id="zy-chat-exit-panel" title="Back to Panel Dashboard">
-            <i class="fas fa-arrow-left"></i>
-            <span>Back to Panel</span>
-          </button>
-          <div class="zy-lc-topbar-center">
-            <span class="zy-lc-topbar-title">${esc(headTitle)}</span>
-            <span class="zy-chat-conn ${state.wsConnected ? 'is-live' : 'is-warn'}" id="zy-chat-conn-status">${state.wsConnected ? 'Live' : ((window.ZySharedWs && typeof window.ZySharedWs.everConnected === 'function' && window.ZySharedWs.everConnected()) ? 'Reconnecting...' : 'Connecting...')}</span>
+        ${showTopBar ? `
+          <div class="zy-lc-topbar" id="zy-lc-topbar">
+            <div class="zy-lc-topbar-left">
+              ${state.dockTab === 'groups' ? `
+                <button type="button" class="zy-chat-exit-btn zy-lc-back-panel" id="zy-chat-exit-panel" title="Back to Panel Dashboard">
+                  <i class="fas fa-arrow-left"></i>
+                  <span>Back to Panel</span>
+                </button>
+              ` : ''}
+            </div>
+            <div class="zy-lc-topbar-center">
+              ${headTitle ? `<span class="zy-lc-topbar-title">${esc(headTitle)}</span>` : ''}
+            </div>
+            <div class="zy-lc-topbar-right">
+              ${(isAgent && state.dockTab === 'channel') ? `
+                <button type="button" class="zy-chat-new-grp-btn is-ch" id="zy-chat-new-channel" title="Create Announcement Channel"><i class="fas fa-plus"></i> Channel</button>
+              ` : (isAgent && state.dockTab === 'groups') ? `
+                <button type="button" class="zy-chat-new-grp-btn" id="zy-chat-new-group" title="Create Group"><i class="fas fa-plus"></i> Group</button>
+              ` : ''}
+            </div>
           </div>
-          <div class="zy-lc-topbar-right">
-            ${(isAgent && state.dockTab === 'channel') ? `
-              <button type="button" class="zy-chat-new-grp-btn is-ch" id="zy-chat-new-channel" title="Create Announcement Channel"><i class="fas fa-plus"></i> Channel</button>
-            ` : (isAgent && state.dockTab === 'groups') ? `
-              <button type="button" class="zy-chat-new-grp-btn" id="zy-chat-new-group" title="Create Client Group"><i class="fas fa-users"></i> Group</button>
-            ` : (!isAdminRole && state.dockTab !== 'profile') ? `
-              <button type="button" class="zy-lc-pill-cta" id="zy-lc-top-req-btn" title="Request Numbers"><i class="fas fa-plus"></i> Numbers</button>
-            ` : ''}
-          </div>
-        </div>
+        ` : ''}
 
         <div class="zy-lc-body">
           ${isProfileTab ? renderProfileViewHtml() : `
             <aside class="zy-chat-left zy-lc-list-pane">
               <div class="zy-chat-search-wrap zy-lc-search-wrap">
                 <i class="fas fa-magnifying-glass"></i>
-                <input type="text" id="zy-chat-search" class="zy-chat-search" placeholder="Search ${isAgent ? 'clients' : (isOwner ? 'agents' : 'groups or chats')}..." value="${esc(state.search)}">
+                <input type="text" id="zy-chat-search" class="zy-chat-search" placeholder="Search ${state.dockTab === 'groups' ? (isOwner ? 'agents' : 'groups') : (state.dockTab === 'channel' ? 'updates' : (isAgent ? 'clients' : 'chats'))}..." value="${esc(state.search)}">
               </div>
               ${tabsList.length ? `
                 <div class="zy-chat-tabs zy-lc-filter-chips" role="tablist">
                   ${tabsList.map(([k, lbl]) => `
                     <button type="button" class="zy-chat-tab zy-lc-chip ${state.filterTab === k ? 'is-active' : ''}" data-ftab="${k}">
                       <span>${lbl}</span>
-                      ${k === 'unread' ? `<span class="zy-chat-tab-cnt" id="zy-chat-unread-tab-cnt" style="display:${unreadChatsCount > 0 ? 'inline-flex' : 'none'};">${unreadChatsCount > 99 ? '99+' : unreadChatsCount}</span>` : ''}
+                      ${k === 'unread' ? `<span class="zy-chat-tab-cnt" id="zy-chat-unread-tab-cnt" style="display:${(state.dockTab === 'groups' ? unreadGrpCount : unreadDmCount) > 0 ? 'inline-flex' : 'none'};">${(state.dockTab === 'groups' ? unreadGrpCount : unreadDmCount) > 99 ? '99+' : (state.dockTab === 'groups' ? unreadGrpCount : unreadDmCount)}</span>` : ''}
                       ${k === 'requests' && reqChatsCount > 0 ? `<span class="zy-chat-tab-cnt is-req">${reqChatsCount}</span>` : ''}
                     </button>
                   `).join('')}
                 </div>
               ` : ''}
               <div class="zy-chat-inbox-list" id="zy-chat-inbox-list"></div>
-              ${(isAgent && state.dockTab === 'groups') ? `
+              ${(isAgent && state.dockTab === 'chat') ? `
                 <button type="button" class="zy-lc-fab-newchat" id="zy-lc-fab-newchat">
                   <i class="fas fa-pen-to-square"></i>
                   <span>New chat</span>
@@ -6210,29 +6308,36 @@
         syncChatUrlId(state.activeConvId, false);
         renderWorkspace();
         await loadMessages(state.activeConvId, { silent: true });
-      } else if (state.me && state.me.role === 'client') {
-        // Clients land cleanly in Support chat (or 1st group if only group exists)
-        const dm = state.conversations.find(c => c.type === 'agent_client');
+      } else if (state.me && (state.me.role === 'client' || state.me.role === 'agent')) {
+        // Land cleanly on Tab 1 (Groups): if exactly 1 group exists, open it directly! If 2+, show list.
         const grps = state.conversations.filter(c => c.type === 'agent_group');
-        if (dm) {
-          state.dockTab = 'chat';
-          await selectConversation(dm.id, { replaceHistory: true, skipFocus: true });
-        } else if (grps.length === 1) {
-          state.dockTab = 'groups';
+        state.dockTab = 'groups';
+        state.filterTab = 'all';
+        if (grps.length === 1) {
           await selectConversation(grps[0].id, { replaceHistory: true, skipFocus: true });
         } else if (grps.length >= 2) {
-          state.dockTab = 'groups';
+          state.activeConvId = isDesktopVp ? grps[0].id : null;
           state.mobileShowThread = false;
+          renderWorkspace();
+          if (state.activeConvId) await loadMessages(state.activeConvId, { silent: true });
+        } else if (state.me.role === 'client') {
+          const dm = state.conversations.find(c => c.type === 'agent_client');
+          if (dm) {
+            state.dockTab = 'chat';
+            await selectConversation(dm.id, { replaceHistory: true, skipFocus: true });
+          } else {
+            renderWorkspace();
+          }
+        } else {
           renderWorkspace();
         }
       } else if (isDesktopVp && state.conversations.length > 0) {
-        // Desktop split-pane: automatically open the most recent thread
         state.dockTab = 'groups';
         state.filterTab = 'all';
         await selectConversation(state.conversations[0].id, { replaceHistory: true, skipFocus: true });
       } else {
-        state.dockTab = (state.me && (state.me.role === 'agent' || state.me.role === 'owner')) ? 'groups' : 'chat';
-        if (state.dockTab === 'groups') state.filterTab = 'all';
+        state.dockTab = 'groups';
+        state.filterTab = 'all';
         renderWorkspace();
       }
       if (urlChatId && !state.activeConvId) {

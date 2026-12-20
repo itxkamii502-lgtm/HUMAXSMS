@@ -29527,9 +29527,25 @@ function handleCreateNumberRequest(req, res) {
       message: `New Number Request: ${requesterRole} ${sessionUser.username} requested ${entry.quantity} numbers in range "${entry.range_name}"`
     });
 
-    // Drop clean inline Number Request card directly inside the Client/Agent chat thread (NO .txt files)
-    const reqTermCardLabel = formatNotifPayterm(entry.payterm, Boolean(entry.is_whitenoise));
-    const reqRateCardLabel = isClient ? formatNotifRate(entry.client_rate_pkr, 'PKR') : '';
+    // Compute requester's existing held numbers & currently available free pool in this range
+    let reqExistingCount = 0;
+    let reqAvailableCount = 0;
+    try {
+      const allNumsForCard = readDb('numbers') || [];
+      for (const n of allNumsForCard) {
+        if (!n || isBlockedNumberRecord(n)) continue;
+        if (!matchesRangeRef(n, entry.range_id, entry.range_name)) continue;
+        if (isClient) {
+          if (Number(n.client_id) === Number(sessionUser.id)) reqExistingCount++;
+          else if (!n.client_id && (!n.agent_id || (effectiveAgentId && Number(n.agent_id) === Number(effectiveAgentId)))) reqAvailableCount++;
+        } else {
+          if (Number(n.agent_id) === Number(sessionUser.id)) reqExistingCount++;
+          else if (!n.agent_id && !n.client_id) reqAvailableCount++;
+        }
+      }
+    } catch (_) {}
+
+    // Drop clean inline Number Request card directly inside the Client/Agent chat thread (NO #id, NO rate/payterm clutter)
     postInlineChatRequestCard({
       isClientReq: Boolean(isClient && effectiveAgentId),
       clientId: isClient ? sessionUser.id : null,
@@ -29537,21 +29553,20 @@ function handleCreateNumberRequest(req, res) {
       senderKey: isClient ? `client:${Number(sessionUser.id)}` : `agent:${Number(effectiveAgentId || sessionUser.id)}`,
       senderRole: isClient ? 'client' : 'agent',
       senderName: sessionUser.username,
-      body: `Number request: ${entry.range_name} × ${entry.quantity}${entry.app_name ? ` · ${entry.app_name}` : ''}`,
+      body: `${entry.range_name} · ${entry.quantity} numbers${entry.app_name ? ` · ${entry.app_name}` : ''}`,
       cardMeta: {
         card_type: 'number_request',
         request_id: entry.id,
         status: 'pending',
         requester_role: isClient ? 'client' : 'agent',
         requester_id: sessionUser.id,
-        requester_username: sessionUser.username,
+        agent_id: effectiveAgentId || null,
         range_id: entry.range_id,
         range_name: entry.range_name,
-        country: entry.country || '',
-        payterm: reqTermCardLabel,
         quantity: Number(entry.quantity || 0),
+        existing_count: reqExistingCount,
+        available_count: reqAvailableCount,
         app_name: entry.app_name || '',
-        rate_label: reqRateCardLabel,
         notes: entry.notes || '',
         created_at: now
       }
@@ -30043,7 +30058,7 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
         fulfilled_by: sessionUser.username,
         fulfilled_at: reqItem.fulfilled_at
       },
-      systemText: `Number request #${reqItem.id} approved — ${allocatedNumbers.length} number${allocatedNumbers.length === 1 ? '' : 's'} allocated`,
+      systemText: `${reqItem.range_name || 'Range'} — ${allocatedNumbers.length} number${allocatedNumbers.length === 1 ? '' : 's'} allocated`,
       actor: {
         key: `${sRole === 'agent' ? 'agent' : 'owner'}:${Number(sessionUser.id)}`,
         role: sRole === 'agent' ? 'agent' : 'owner',
@@ -30164,7 +30179,7 @@ app.post('/api/agent-requests/:id/reject', requireAuth, (req, res) => {
         rejected_by: sessionUser.username,
         rejected_at: reqItem.rejected_at
       },
-      systemText: `Number request #${reqItem.id} declined · Reason: ${reason}`,
+      systemText: `${reqItem.range_name || 'Range'} request declined · Reason: ${reason}`,
       actor: {
         key: `${sRole === 'agent' ? 'agent' : 'owner'}:${Number(sessionUser.id)}`,
         role: sRole === 'agent' ? 'agent' : 'owner',
@@ -36822,6 +36837,36 @@ function projectMessageForActor(msg, actor, conv) {
     if (actor && actor.role === 'client' && out.method_card && out.method_card.expired) {
       out.body = '';
     }
+  }
+
+  // Enrich inline number_request card with live held count & available free pool (clean structured card without rate/payterm clutter)
+  if (out.card_meta && typeof out.card_meta === 'object' && out.card_meta.card_type === 'number_request' && !out.deleted) {
+    const cm = { ...out.card_meta };
+    delete cm.rate_label;
+    delete cm.payterm;
+    delete cm.country;
+    try {
+      const allNumsCard = readDb('numbers') || [];
+      const reqRole = String(cm.requester_role || 'client').toLowerCase();
+      const reqUid = Number(cm.requester_id || 0);
+      const agScopeId = Number(cm.agent_id || (conv && conv.owner_agent_id) || 0);
+      let existingCnt = 0;
+      let availableCnt = 0;
+      for (const n of allNumsCard) {
+        if (!n || isBlockedNumberRecord(n)) continue;
+        if (!matchesRangeRef(n, cm.range_id, cm.range_name)) continue;
+        if (reqRole === 'client') {
+          if (reqUid && Number(n.client_id) === reqUid) existingCnt++;
+          else if (!n.client_id && (!n.agent_id || (agScopeId && Number(n.agent_id) === agScopeId))) availableCnt++;
+        } else {
+          if (reqUid && Number(n.agent_id) === reqUid) existingCnt++;
+          else if (!n.agent_id && !n.client_id) availableCnt++;
+        }
+      }
+      cm.existing_count = existingCnt;
+      cm.available_count = availableCnt;
+    } catch (_) {}
+    out.card_meta = cm;
   }
 
   if (canActorPreviewDeletedMessage(actor, conv, msg)) {

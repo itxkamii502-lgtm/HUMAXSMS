@@ -6398,12 +6398,10 @@ async function syncLamixExtendedInventory(connId, options = {}) {
     }
 
     // Step 4: Safe Reclaim Check ONLY on complete non-truncated sync
-    // Matches numbers tied to this Lamix connection OR belonging to ranges mapped to this connection.
+    // Strictly matches ONLY numbers tagged with this Lamix connection's lamix_conn_id.
+    // Non-Lamix / manual numbers (even inside shared or combined ranges) are NEVER reclaimed by Lamix sync.
     // Supports reclaim_action: 'block' (move to Owner Blocked Numbers) OR 'remove' (delete from active pool; SMS & payouts always preserved!).
     const reclaimedSummary = [];
-    const mappedHumexRangeIds = new Set(
-      Object.values(updatedConnMappings).map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0)
-    );
     const idsToAutoRemove = new Set();
     const watchPendingList = [];
 
@@ -6419,8 +6417,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       const missThreshold = immediateReclaim ? 1 : 2;
       for (const n of numbers) {
         if (!n) continue;
-        const belongsToConn = Number(n.lamix_conn_id) === Number(conn.id) ||
-          (!n.lamix_conn_id && n.range_id != null && mappedHumexRangeIds.has(Number(n.range_id)));
+        const belongsToConn = n.lamix_conn_id != null && Number(n.lamix_conn_id) === Number(conn.id);
         if (!belongsToConn) continue;
         const dg = normalizePhoneDigits(n.number);
         if (!dg) continue;
@@ -17374,7 +17371,6 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
   const effWnCreateRng = oScopeCreateRng === 'whitenoise' ? true : isWnRng;
   const ptInfo = resolveRangeActivePayterms({ ...req.body, range_name: rangeName }, effWnCreateRng);
   const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
-  const inactivityDays = Math.max(0, Math.min(365, parseInt(req.body.inactivity_days, 10) || 0));
   const rawRangeStatus = String(req.body.range_status || req.body.status || '').trim().toLowerCase();
   const rangeStatus = rawRangeStatus === 'blocked' ? 'blocked' : (req.body.active === false ? 'blocked' : 'active');
   const entry = {
@@ -17388,7 +17384,7 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
     payout_schedule: ptMeta.schedule,
     cycle_days: ptMeta.cycle_days,
     hold_days: ptMeta.hold_days,
-    inactivity_days: inactivityDays,
+    inactivity_days: 0,
     range_status: rangeStatus,
     status: rangeStatus,
     ...(effWnCreateRng ? {
@@ -17403,9 +17399,6 @@ app.post('/api/numbers/sms-ranges', (req, res) => {
   };
   ranges.unshift(entry);
   writeDb('sms_ranges', ranges);
-  if (inactivityDays > 0 && typeof scanInactiveNumbers === 'function') {
-    scanInactiveNumbers();
-  }
   logAudit('Admin', 'Create SMS Range', `Created range "${entry.range_name}" (#${entry.id})`, 'Numbers');
   res.json(entry);
 });
@@ -17500,9 +17493,6 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
   const isWnRng = isWhitenoiseRecord(mergedForPt);
   const ptInfo = resolveRangeActivePayterms(mergedForPt, isWnRng);
   const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
-  const nextInactivityDays = req.body.inactivity_days !== undefined
-    ? Math.max(0, Math.min(365, parseInt(req.body.inactivity_days, 10) || 0))
-    : Math.max(0, parseInt(ranges[idx].inactivity_days, 10) || 0);
   const rawSt = String(req.body.range_status !== undefined ? req.body.range_status : (req.body.status !== undefined ? req.body.status : '')).trim().toLowerCase();
   let nextRangeStatus = ranges[idx].range_status || (ranges[idx].active === false ? 'blocked' : 'active');
   if (rawSt === 'blocked' || rawSt === 'active') {
@@ -17521,7 +17511,7 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
     payout_schedule: ptMeta.schedule,
     cycle_days: ptMeta.cycle_days,
     hold_days: ptMeta.hold_days,
-    inactivity_days: nextInactivityDays,
+    inactivity_days: 0,
     range_status: nextRangeStatus,
     status: nextRangeStatus,
     active: nextRangeStatus !== 'blocked',
@@ -17591,10 +17581,6 @@ app.patch('/api/numbers/sms-ranges/:id', (req, res) => {
       }
     });
     if (changed) writeDb('numbers', numbers);
-  }
-
-  if (typeof scanInactiveNumbers === 'function') {
-    scanInactiveNumbers();
   }
 
   res.json(ranges[idx]);
@@ -25156,7 +25142,6 @@ app.post('/api/numbers/move-range', requireAuth, (req, res) => {
     const targetProvider = String(targetRange.provider || (isWnTargetRng ? 'Whitenoise' : 'Manual')).trim();
     const targetOtpLimit = parseInt(targetRange.otp_limit || 0, 10) || 0;
     const targetCurrency = String(targetRange.currency || 'USD').trim() || 'USD';
-    const targetInactivityDays = Math.max(0, parseInt(targetRange.inactivity_days, 10) || 0);
 
     const reqIdSet = new Set(numberIds.map(v => String(v).trim()).filter(Boolean));
     let numbers = readDb('numbers') || [];
@@ -25200,7 +25185,7 @@ app.post('/api/numbers/move-range', requireAuth, (req, res) => {
         return n;
       }
       const stStr = String(n.status || 'active').trim().toLowerCase();
-      if (stStr === 'blocked' || n.inactivity_flagged) {
+      if (stStr === 'blocked' || n.owner_reclaimed || n.reclaimed_by_lamix || n.lamix_blocked || n.manual_blocked) {
         skippedBlocked++;
         return n;
       }
@@ -25232,7 +25217,7 @@ app.post('/api/numbers/move-range', requireAuth, (req, res) => {
         payterms: targetPtInfo.payterms,
         active_payterms: targetPtInfo.active_payterms,
         otp_limit: targetOtpLimit,
-        inactivity_days_limit: targetInactivityDays,
+        inactivity_days_limit: 0,
         agent_id: null,
         agent_name: '',
         agent_username: '',
@@ -31342,7 +31327,6 @@ app.post('/api/lamix-connections/:id/combine-ranges', (req, res) => {
     const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
     const agentPayout = Math.max(0, Number(nr.payout || 0) || 0);
     const otpLimit = Math.max(0, parseInt(nr.otp_limit, 10) || 0);
-    const inactivityDays = Math.max(0, Math.min(365, parseInt(nr.inactivity_days, 10) || 0));
     const prefixes = selectedLamixObjs.map(x => String(x.prefix || '').trim()).filter(Boolean);
     const firstPrefix = String(nr.prefix || prefixes[0] || '').trim();
 
@@ -31363,7 +31347,7 @@ app.post('/api/lamix-connections/:id/combine-ranges', (req, res) => {
       cycle_days: ptMeta.cycle_days,
       hold_days: ptMeta.hold_days,
       otp_limit: otpLimit,
-      inactivity_days: inactivityDays,
+      inactivity_days: 0,
       active: true,
       range_status: 'active',
       status: 'active',
@@ -31645,7 +31629,6 @@ app.post('/api/lamix-connections/:id/add-individual-ranges', (req, res) => {
   const ptMeta = getPaytermMeta(ptInfo.primary_payterm);
   const agentPayout = Math.max(0, Number(b.payout || 0) || 0);
   const otpLimit = Math.max(0, parseInt(b.otp_limit, 10) || 0);
-  const inactivityDays = Math.max(0, Math.min(365, parseInt(b.inactivity_days, 10) || 0));
   const nextMappings = { ...(conn.range_mappings || {}) };
   const unskipSet = new Set();
   const createdRanges = [];
@@ -31677,7 +31660,7 @@ app.post('/api/lamix-connections/:id/add-individual-ranges', (req, res) => {
         cycle_days: ptMeta.cycle_days,
         hold_days: ptMeta.hold_days,
         otp_limit: otpLimit,
-        inactivity_days: inactivityDays,
+        inactivity_days: 0,
         active: lr.active !== false,
         range_status: lr.active === false ? 'blocked' : 'active',
         status: lr.active === false ? 'blocked' : 'active',
@@ -33919,14 +33902,14 @@ function handleAgentLiveChatConfig(req, res) {
 app.put('/api/agent/live-chat-config', requireAuth, requireApiRole(['agent']), handleAgentLiveChatConfig);
 app.post('/api/agent/live-chat-config', requireAuth, requireApiRole(['agent']), handleAgentLiveChatConfig);
 
-// ── Per-Range Inactivity Auto-Scanner & Blocked Numbers System ───────────────
+// ── Blocked Numbers System (Time-based Auto-Block Permanently Removed) ────────
 function isBlockedNumberRecord(n) {
   if (!n) return false;
   return String(n.status || '').toLowerCase() === 'blocked' ||
-    n.inactivity_flagged === true ||
     n.owner_reclaimed === true ||
     n.reclaimed_by_lamix === true ||
-    n.lamix_blocked === true;
+    n.lamix_blocked === true ||
+    n.manual_blocked === true;
 }
 
 function withdrawNumberOnBlock(n) {
@@ -33955,11 +33938,92 @@ function withdrawNumberOnBlock(n) {
   return mutated;
 }
 
+// One-time-safe idempotent migration for VPS upgrades:
+// 1. Removes inactivity_days from ALL ranges (disables legacy auto-block timers permanently).
+// 2. Restores numbers that were blocked ONLY by the old inactivity/auto-block timer,
+//    while strictly preserving Lamix-reclaimed, Lamix-blocked, Owner-reclaimed, and manually blocked numbers.
+function cleanupLegacyAutoBlockData() {
+  let rangesCleared = 0;
+  let numbersReleased = 0;
+  let numbersTimerCleared = 0;
+  try {
+    const ranges = readDb('sms_ranges') || [];
+    if (Array.isArray(ranges) && ranges.length) {
+      let rChanged = false;
+      for (const r of ranges) {
+        if (!r) continue;
+        if (Number(r.inactivity_days || 0) > 0) {
+          r.inactivity_days = 0;
+          rChanged = true;
+          rangesCleared++;
+        }
+      }
+      if (rChanged) writeDb('sms_ranges', ranges, { actor: 'System', action: 'disable_auto_block' });
+    }
+
+    const numbers = readDb('numbers') || [];
+    if (Array.isArray(numbers) && numbers.length) {
+      let nChanged = false;
+      const nowIso = new Date().toISOString();
+      for (const n of numbers) {
+        if (!n) continue;
+        if (Number(n.inactivity_days_limit || 0) > 0 || Number(n.inactive_days_elapsed || 0) > 0) {
+          n.inactivity_days_limit = 0;
+          n.inactive_days_elapsed = 0;
+          nChanged = true;
+          numbersTimerCleared++;
+        }
+        const reasonLow = String(n.blocked_reason || '').toLowerCase();
+        const isProtectedBlock =
+          n.reclaimed_by_lamix === true ||
+          n.lamix_blocked === true ||
+          n.owner_reclaimed === true ||
+          n.manual_blocked === true ||
+          reasonLow.includes('lamix') ||
+          reasonLow.includes('reclaimed by owner') ||
+          reasonLow.includes('blocked manually') ||
+          reasonLow.includes('blocked by owner');
+        const isLegacyAutoBlocked =
+          !isProtectedBlock && (
+            n.inactivity_flagged === true ||
+            reasonLow.includes('inactivity') ||
+            reasonLow.includes('auto-block') ||
+            reasonLow.includes('auto block') ||
+            reasonLow.includes('unused')
+          );
+        if (isLegacyAutoBlocked) {
+          n.inactivity_flagged = false;
+          n.inactivity_flagged_at = null;
+          n.inactive_days_elapsed = 0;
+          n.inactivity_days_limit = 0;
+          n.blocked_at = null;
+          n.blocked_reason = '';
+          n.status = (n.agent_id || n.client_id) ? 'assigned' : 'active';
+          n.updated_at = nowIso;
+          nChanged = true;
+          numbersReleased++;
+        } else if (n.inactivity_flagged === true) {
+          n.inactivity_flagged = false;
+          n.inactivity_flagged_at = null;
+          nChanged = true;
+        }
+      }
+      if (nChanged) writeDb('numbers', numbers, { actor: 'System', action: 'disable_auto_block' });
+    }
+    if (rangesCleared > 0 || numbersReleased > 0 || numbersTimerCleared > 0) {
+      console.log(`[MIGRATION] Legacy auto-block removed: ${rangesCleared} range timer(s) cleared, ${numbersTimerCleared} number timer(s) cleared, ${numbersReleased} legacy auto-blocked number(s) restored (Lamix & Owner blocks preserved).`);
+    }
+  } catch (err) {
+    console.error('cleanupLegacyAutoBlockData error:', err);
+  }
+  return { ranges_cleared: rangesCleared, numbers_released: numbersReleased, numbers_timers_cleared: numbersTimerCleared };
+}
+
 function scanInactiveNumbers() {
   try {
-    // Time-based auto-block (3d/4d/N-day inactivity timer) is PERMANENTLY DISABLED by Owner policy.
-    // This safety sweep strictly ensures already-blocked / Owner-reclaimed / Lamix-reclaimed / Lamix-blocked numbers
-    // remain withdrawn from Agent & Client pools and never leak back into active free pools.
+    // Time-based auto-block is PERMANENTLY REMOVED.
+    // Only ensures explicitly blocked (Lamix-reclaimed / Lamix-blocked / Owner-reclaimed / manual block)
+    // numbers remain withdrawn from Agent & Client pools.
     const numbers = readDb('numbers') || [];
     if (!Array.isArray(numbers) || !numbers.length) {
       return { scanned: 0, newly_flagged: 0, total_flagged: 0, auto_block_disabled: true };
@@ -41980,9 +42044,8 @@ server.listen(PORT, BIND_HOST, () => {
     safeBootTask('migrateClearedWeeklyPayouts', () => migrateClearedWeeklyPayouts());
     safeBootTask('seedOwnershipLedgerIfEmpty', () => seedOwnershipLedgerIfEmpty());
     safeBootTask('cleanupOrphanedNumbers', () => cleanupOrphanedNumbers());
+    safeBootTask('cleanupLegacyAutoBlockData', () => cleanupLegacyAutoBlockData());
     safeBootTask('scanInactiveNumbers', () => scanInactiveNumbers());
-    const inactivityScanTimer = setInterval(() => safeBootTask('scanInactiveNumbers', () => scanInactiveNumbers()), 5 * 60 * 1000);
-    if (inactivityScanTimer && typeof inactivityScanTimer.unref === 'function') inactivityScanTimer.unref();
     safeBootTask('migrateLegacyAutoScheduleMessages', () => migrateLegacyAutoScheduleMessages());
     safeBootTask('processGroupSchedulesTick', () => processGroupSchedulesTick());
     const groupSchedTimer = setInterval(() => safeBootTask('processGroupSchedulesTick', () => processGroupSchedulesTick()), 15000);

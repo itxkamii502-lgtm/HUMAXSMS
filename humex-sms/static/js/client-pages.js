@@ -607,7 +607,7 @@ function zyRenderClientNumbers(list) {
     const displayNumber = typeof window.zyFormatMyNumberDisplay === 'function'
       ? window.zyFormatMyNumberDisplay(cleanNumber, cleanPrefix)
       : cleanNumber;
-    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.inactivity_flagged);
+    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.owner_reclaimed) || Boolean(n.reclaimed_by_lamix) || Boolean(n.lamix_blocked) || Boolean(n.manual_blocked);
     const isWn = zyClientIsWhitenoiseObj(n);
     const rawNumHtml = typeof zyRenderNumberCopyBox === 'function'
       ? zyRenderNumberCopyBox(displayNumber, { isWn })

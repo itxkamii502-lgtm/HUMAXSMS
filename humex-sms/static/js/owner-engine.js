@@ -3641,7 +3641,7 @@ function zyOwnerRenderNumbersTable() {
     const agentPayout = (rInfo?.payout ?? rateInfo?.sell_rate ?? n.agent_rate ?? n.payout) ?? 0;
     const isAssigned = !!(n.client_id || n.agent_id);
 
-    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.owner_reclaimed) || Boolean(n.reclaimed_by_lamix) || Boolean(n.lamix_blocked) || Boolean(n.inactivity_flagged);
+    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.owner_reclaimed) || Boolean(n.reclaimed_by_lamix) || Boolean(n.lamix_blocked) || Boolean(n.manual_blocked);
     const isWnNum = Boolean(
       n.is_whitenoise ||
       (rInfo && rInfo.is_whitenoise) ||
@@ -4005,7 +4005,7 @@ function _zyIsOwnerFreePoolNum(n) {
   if (!n) return false;
   if (n.agent_id || n.client_id) return false;
   const st = String(n.status || 'active').trim().toLowerCase();
-  if (st === 'blocked' || n.owner_reclaimed || n.reclaimed_by_lamix || n.lamix_blocked || n.inactivity_flagged) return false;
+  if (st === 'blocked' || n.owner_reclaimed || n.reclaimed_by_lamix || n.lamix_blocked || n.manual_blocked) return false;
   const usr = String(n.user || '').trim().toLowerCase();
   if (usr && usr !== 'unassigned' && usr !== 'unallocated') return false;
   return true;

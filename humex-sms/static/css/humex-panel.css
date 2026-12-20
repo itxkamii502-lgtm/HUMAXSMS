@@ -26442,6 +26442,378 @@ body.dark-mode .zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active) {
   }
 }
 
+/* ==========================================================================
+   V4 UNIFIED WHITE + BLUE + GREEN THEME, PC FLOATING LIVE CHAT,
+      COLORFUL ICONS & PREMIUM GRADIENT CHAT BUBBLES
+   ========================================================================== */
+
+/* Brand FAB Ball (Blue + Green Signature Gradient) */
+.zy-live-chat-fab {
+  background: linear-gradient(135deg, #2563eb 0%, #10b981 100%) !important;
+  border: 2px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 10px 26px rgba(37, 99, 235, 0.34), 0 0 18px rgba(16, 185, 129, 0.28) !important;
+}
+.zy-live-chat-fab-ring {
+  border-color: rgba(16, 185, 129, 0.62) !important;
+}
+body.zy-lc-float-open .zy-live-chat-fab {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: scale(0.7) translateY(12px) !important;
+}
+
+/* PC Floating Side Window (half-screen right panel; main Panel stays live on left!) */
+.zy-lc-float-win {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: min(46vw, 520px);
+  min-width: 390px;
+  height: calc(100dvh - 32px);
+  max-height: 860px;
+  border-radius: 22px;
+  overflow: hidden;
+  z-index: 970;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(20px) scale(0.96);
+  transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s ease;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.26), 0 0 0 1px rgba(37, 99, 235, 0.14);
+  background: var(--humex-bg, #f3f7fb);
+}
+.zy-lc-float-win.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+.zy-lc-float-mount {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.zy-lc-float-ctrl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: linear-gradient(135deg, #2563eb 0%, #059669 100%);
+  color: #ffffff;
+  flex-shrink: 0;
+  user-select: none;
+}
+.zy-lc-float-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.zy-lc-float-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.9);
+}
+.zy-lc-float-ctrl-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.zy-lc-float-ctrl-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+.zy-lc-float-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.30);
+  transform: scale(1.06);
+}
+
+/* Single-column app layout inside the PC Floating Window */
+.zy-chat-shell.zy-lc-v2.is-pc-float {
+  height: 100% !important;
+  max-width: none !important;
+  width: 100% !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.zy-lc-v2.is-pc-float .zy-lc-list-pane {
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  border-right: none !important;
+}
+.zy-lc-v2.is-pc-float:not(.is-mobile-thread) .zy-chat-right {
+  display: none !important;
+}
+.zy-lc-v2.is-pc-float.is-mobile-thread .zy-lc-list-pane {
+  display: none !important;
+}
+.zy-lc-v2.is-pc-float.is-mobile-thread .zy-chat-right {
+  width: 100% !important;
+  padding-bottom: 72px;
+}
+.zy-lc-v2.is-pc-float .zy-lc-dock {
+  width: calc(100% - 20px) !important;
+  bottom: 10px !important;
+}
+
+/* Unified White + Blue + Green Theme Tokens inside Live Chat (Light & Dark Contrast Lock) */
+.zy-chat-shell.zy-lc-v2 {
+  --lc-bg: #f3f7fb;
+  --lc-surface: #ffffff;
+  --lc-surface-2: #f8fafc;
+  --lc-border: #dce7f3;
+  --lc-text: #0f172a;
+  --lc-muted: #475569;
+  --lc-accent: #2563eb;
+  --lc-accent-hover: #1d4ed8;
+  --lc-accent-soft: rgba(37, 99, 235, 0.11);
+  --lc-green: #10b981;
+  --lc-green-dark: #059669;
+  --lc-brand-grad: linear-gradient(135deg, #2563eb 0%, #059669 100%);
+  font-family: var(--app-font, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif) !important;
+}
+[data-theme="dark"] .zy-chat-shell.zy-lc-v2,
+body.dark .zy-chat-shell.zy-lc-v2,
+body.dark-mode .zy-chat-shell.zy-lc-v2 {
+  --lc-bg: #0b1220;
+  --lc-surface: #111b2e;
+  --lc-surface-2: #18253c;
+  --lc-border: #24344d;
+  --lc-text: #f8fafc;
+  --lc-muted: #94a3b8;
+  --lc-accent: #3b82f6;
+  --lc-accent-hover: #2563eb;
+  --lc-accent-soft: rgba(59, 130, 246, 0.20);
+  --lc-green: #34d399;
+  --lc-green-dark: #10b981;
+  --lc-brand-grad: linear-gradient(135deg, #2563eb 0%, #10b981 100%);
+}
+[data-theme="dark"] .zy-lc-float-win,
+body.dark .zy-lc-float-win,
+body.dark-mode .zy-lc-float-win {
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(59, 130, 246, 0.28);
+  background: #0b1220;
+}
+
+/* Global Typography Contrast Lock (prevents theme-switch font color mismatches) */
+[data-theme="dark"] .page-title,
+[data-theme="dark"] .card-title,
+[data-theme="dark"] .zy-lc-prof-row-val,
+body.dark .page-title,
+body.dark .card-title,
+body.dark .zy-lc-prof-row-val {
+  color: #f8fafc;
+}
+[data-theme="dark"] .zy-lc-prof-row-lbl,
+body.dark .zy-lc-prof-row-lbl {
+  color: #cbd5e1;
+}
+.zy-lc-prof-hero {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 52%, #059669 100%) !important;
+  box-shadow: 0 10px 28px rgba(37, 99, 235, 0.26) !important;
+}
+.zy-lc-prof-row-lbl i {
+  color: #10b981 !important;
+}
+.zy-lc-pill-cta,
+.zy-lc-fab-newchat {
+  background: linear-gradient(135deg, #2563eb 0%, #059669 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28) !important;
+}
+
+/* Subtle Brand-Tinted Chat Feed Wallpaper */
+.zy-lc-v2 .zy-chat-feed {
+  background-color: #f1f6fb !important;
+  background-image:
+    radial-gradient(rgba(37, 99, 235, 0.055) 1px, transparent 1px),
+    radial-gradient(rgba(16, 185, 129, 0.055) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-feed,
+body.dark .zy-lc-v2 .zy-chat-feed,
+body.dark-mode .zy-lc-v2 .zy-chat-feed {
+  background-color: #0b1220 !important;
+  background-image:
+    radial-gradient(rgba(59, 130, 246, 0.09) 1px, transparent 1px),
+    radial-gradient(rgba(16, 185, 129, 0.08) 1px, transparent 1px);
+}
+
+/* Premium White + Blue + Green Chat Bubbles */
+.zy-lc-v2 .zy-chat-bubble.is-out {
+  background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 18px 18px 5px 18px !important;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.24) !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-text,
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-sender,
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-quote {
+  color: #ffffff !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-ts {
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-tick,
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-ticks {
+  color: rgba(255, 255, 255, 0.90) !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-tick.is-read,
+.zy-lc-v2 .zy-chat-bubble.is-out .zy-chat-ticks.is-read {
+  color: #a7f3d0 !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-in {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(16, 185, 129, 0.16) !important;
+  border-left: 3px solid #10b981 !important;
+  border-radius: 18px 18px 18px 5px !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-text {
+  color: #0f172a !important;
+}
+.zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-ts {
+  color: #64748b !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-bubble.is-in,
+body.dark .zy-lc-v2 .zy-chat-bubble.is-in,
+body.dark-mode .zy-lc-v2 .zy-chat-bubble.is-in {
+  background: #172338 !important;
+  color: #f8fafc !important;
+  border-color: rgba(52, 211, 153, 0.22) !important;
+  border-left-color: #10b981 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32) !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-text,
+body.dark .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-text,
+body.dark-mode .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-text {
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-ts,
+body.dark .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-ts,
+body.dark-mode .zy-lc-v2 .zy-chat-bubble.is-in .zy-chat-ts {
+  color: #94a3b8 !important;
+}
+.zy-lc-v2 .zy-chat-date-pill,
+.zy-lc-v2 .zy-chat-day-sep > span {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #1d4ed8 !important;
+  border: 1px solid rgba(37, 99, 235, 0.16) !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  font-weight: 700 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-date-pill,
+[data-theme="dark"] .zy-lc-v2 .zy-chat-day-sep > span,
+body.dark .zy-lc-v2 .zy-chat-date-pill,
+body.dark .zy-lc-v2 .zy-chat-day-sep > span {
+  background: rgba(23, 35, 56, 0.94) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(52, 211, 153, 0.25) !important;
+}
+
+/* Colorful Composer Icons (NO dull black/gray!) */
+.zy-lc-v2 .zy-chat-composer-pill #zy-chat-emoji-toggle {
+  color: #f59e0b !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill #zy-chat-emoji-toggle:hover {
+  background: rgba(245, 158, 11, 0.12) !important;
+  color: #d97706 !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill #zy-chat-img-btn {
+  color: #10b981 !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill #zy-chat-img-btn:hover {
+  background: rgba(16, 185, 129, 0.12) !important;
+  color: #059669 !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill .zy-chat-mv-btn {
+  color: #2563eb !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill .zy-chat-mv-btn:hover {
+  background: rgba(37, 99, 235, 0.12) !important;
+  color: #1d4ed8 !important;
+}
+.zy-lc-v2 .zy-chat-send-btn {
+  background: linear-gradient(135deg, #2563eb 0%, #10b981 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.30) !important;
+  opacity: 0.90;
+}
+.zy-lc-v2 .zy-chat-send-btn.has-text,
+.zy-lc-v2 .zy-chat-send-btn:hover {
+  opacity: 1 !important;
+  transform: scale(1.04);
+  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.38) !important;
+  background: linear-gradient(135deg, #1d4ed8 0%, #059669 100%) !important;
+  color: #ffffff !important;
+}
+
+/* Colorful Bottom Dock Icons + Blue-Green Gradient Active Pill */
+.zy-lc-v2 .zy-lc-dock-btn.is-col-blue:not(.is-active) {
+  color: #2563eb !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn.is-col-green:not(.is-active) {
+  color: #10b981 !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn.is-col-amber:not(.is-active) {
+  color: #f59e0b !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn.is-col-teal:not(.is-active) {
+  color: #0d9488 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn.is-col-blue:not(.is-active),
+body.dark .zy-lc-v2 .zy-lc-dock-btn.is-col-blue:not(.is-active) {
+  color: #60a5fa !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn.is-col-green:not(.is-active),
+body.dark .zy-lc-v2 .zy-lc-dock-btn.is-col-green:not(.is-active) {
+  color: #34d399 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn.is-col-amber:not(.is-active),
+body.dark .zy-lc-v2 .zy-lc-dock-btn.is-col-amber:not(.is-active) {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn.is-col-teal:not(.is-active),
+body.dark .zy-lc-v2 .zy-lc-dock-btn.is-col-teal:not(.is-active) {
+  color: #2dd4bf !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn.is-active {
+  background: linear-gradient(135deg, #2563eb 0%, #059669 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.30) !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active) {
+  background: rgba(37, 99, 235, 0.08) !important;
+}
+@media (max-width: 900px) {
+  .zy-lc-float-win {
+    display: none !important;
+  }
+}
+
 
 
 

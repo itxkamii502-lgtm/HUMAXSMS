@@ -11162,6 +11162,28 @@ function getThemeCss(settings, userThemeKey = '') {
       --sp-focus-ring: ${hexToRgba(theme.primary_btn, 0.22)};
       --header-gradient: ${theme.structure_bg};
       --header-text-color: ${theme.structure_text};
+      --humex-blue: #2563eb;
+      --humex-blue-dark: #1d4ed8;
+      --humex-green: #10b981;
+      --humex-green-dark: #059669;
+      --humex-brand-grad: linear-gradient(135deg, #2563eb 0%, #10b981 100%);
+      --humex-brand-soft: linear-gradient(135deg, rgba(37, 99, 235, 0.10) 0%, rgba(16, 185, 129, 0.10) 100%);
+      --humex-bg: #f3f7fb;
+      --humex-surface: #ffffff;
+      --humex-surface-2: #f8fafc;
+      --humex-border: #e2e8f0;
+      --humex-text: #0f172a;
+      --humex-muted: #475569;
+    }
+    html[data-theme="dark"],
+    body.dark,
+    body.dark-mode {
+      --humex-bg: #0b1220;
+      --humex-surface: #111b2e;
+      --humex-surface-2: #18253c;
+      --humex-border: #24344d;
+      --humex-text: #f8fafc;
+      --humex-muted: #94a3b8;
     }
     html[data-chrome-tone="light"][data-theme="dark"],
     html[data-chrome-tone="light"] body.dark {
@@ -11179,7 +11201,7 @@ function getThemeCss(settings, userThemeKey = '') {
       --theme-struct-ctrl-bg: #1e293b;
       --theme-struct-ctrl-border: #334155;
     }
-    body, button, input, select, textarea, .card, .dt, .zy-sidenav, .page-title, h1, h2, h3, h4 {
+    body, button, input, select, textarea, .card, .dt, .zy-sidenav, .page-title, h1, h2, h3, h4, .zy-chat-shell, .zy-lc-float-win {
       font-family: var(--app-font) !important;
     }
   `;

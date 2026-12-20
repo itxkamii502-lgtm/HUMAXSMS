@@ -111,7 +111,11 @@
     draftsByConv: new Map(),
     draftsLoadedKey: '',
     // V2 Floating Pill Dock & Video-Matched Experience State
-    dockTab: 'chat',           // 'chat' | 'groups' | 'channel' | 'profile'
+    dockTab: 'groups',         // 'groups' | 'chat' | 'channel' | 'profile'
+    isFloatingWin: false,
+    floatingOpen: false,
+    cacheHydrated: false,
+    bootstrapLoaded: false,
     reqBusyIds: new Set(),
     declinePromptReqId: null,
     uploadingMyAvatar: false,
@@ -122,6 +126,85 @@
     themePref: '',
     autoScrollBtnVisible: false
   };
+
+  // ── Instant Zero-Lag Cache (sessionStorage + memory) ──
+  function getLcCacheKey() {
+    const uid = (state.me && state.me.key) ? String(state.me.key) : (window.ZY_USER_ID || window.CURRENT_USER_ROLE || 'me');
+    return `zy_lc_fastcache_v2_${uid}`;
+  }
+  function hydrateLcCache() {
+    if (state.cacheHydrated) return;
+    state.cacheHydrated = true;
+    try {
+      const raw = sessionStorage.getItem(getLcCacheKey()) || sessionStorage.getItem('zy_lc_fastcache_v2_last');
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return;
+      if (obj.me && !state.me) state.me = obj.me;
+      if (Array.isArray(obj.contacts) && !state.contacts.length) state.contacts = obj.contacts;
+      if (Array.isArray(obj.conversations) && !state.conversations.length) {
+        state.conversations = obj.conversations;
+        recomputeUnread();
+      }
+      if (obj.msgs && typeof obj.msgs === 'object') {
+        Object.keys(obj.msgs).forEach(k => {
+          const cid = Number(k);
+          const list = obj.msgs[k];
+          if (cid > 0 && Array.isArray(list) && list.length && !state.messagesByConv.has(cid)) {
+            state.messagesByConv.set(cid, list);
+          }
+        });
+      }
+    } catch (_) {}
+  }
+  let _cachePersistTimer = null;
+  function schedulePersistLcCache() {
+    if (_cachePersistTimer) return;
+    _cachePersistTimer = setTimeout(() => {
+      _cachePersistTimer = null;
+      try {
+        const msgsOut = {};
+        let cnt = 0;
+        for (const [cid, list] of state.messagesByConv.entries()) {
+          if (cnt >= 10) break;
+          if (!Array.isArray(list) || !list.length) continue;
+          msgsOut[cid] = list.filter(m => m && !m._optimistic).slice(-40);
+          cnt++;
+        }
+        const payload = JSON.stringify({
+          ts: Date.now(),
+          me: state.me || null,
+          contacts: (state.contacts || []).slice(0, 80),
+          conversations: (state.conversations || []).slice(0, 80),
+          msgs: msgsOut
+        });
+        if (payload.length < 1800000) {
+          sessionStorage.setItem(getLcCacheKey(), payload);
+          sessionStorage.setItem('zy_lc_fastcache_v2_last', payload);
+        }
+      } catch (_) {}
+    }, 350);
+  }
+  let _prefetchedOnce = false;
+  function prefetchTopThreads() {
+    if (_prefetchedOnce) return;
+    _prefetchedOnce = true;
+    const roleLower = String((state.me && state.me.role) || '').toLowerCase();
+    const picks = [];
+    const grp = state.conversations.find(c => c.type === 'agent_group');
+    const dm = state.conversations.find(c => c.type === (roleLower === 'owner' ? 'owner_agent' : 'agent_client'));
+    const ch = state.conversations.find(c => c.type === 'agent_channel');
+    [grp, dm, ch].forEach(c => {
+      if (c && !picks.some(p => Number(p.id) === Number(c.id))) picks.push(c);
+    });
+    picks.slice(0, 3).forEach((c, idx) => {
+      setTimeout(() => {
+        if (!state.messagesByConv.has(Number(c.id))) {
+          loadMessages(c.id, { silent: true, backgroundPrefetch: true });
+        }
+      }, 150 + idx * 250);
+    });
+  }
 
   function getDraftStorageKey() {
     const key = (state.me && state.me.key) ? String(state.me.key) : 'anon';
@@ -674,12 +757,117 @@
   function openConversationFromAnywhere(convId) {
     state.activeConvId = Number(convId);
     state.mobileShowThread = true;
-    const isAlreadyOnChat = state.mounted && document.getElementById('zy-chat-shell');
-    if (!isAlreadyOnChat && typeof window.loadPage === 'function') {
-      window.loadPage('live-chat');
-    } else if (isAlreadyOnChat) {
-      selectConversation(convId);
+    const targetConv = state.conversations.find(c => Number(c.id) === Number(convId));
+    if (targetConv) {
+      if (targetConv.type === 'agent_channel') state.dockTab = 'channel';
+      else if (targetConv.type === 'agent_group') state.dockTab = 'groups';
+      else state.dockTab = 'chat';
     }
+    const isAlreadyOnChat = state.mounted && document.getElementById('zy-chat-shell');
+    if (isAlreadyOnChat) {
+      selectConversation(convId);
+    } else if (window.innerWidth > 900) {
+      openFloatingChat({ convId: Number(convId) });
+    } else if (typeof window.loadPage === 'function') {
+      window.loadPage('live-chat');
+    }
+  }
+
+  function ensureFloatingChatWindow() {
+    let win = document.getElementById('zy-lc-float-win');
+    if (win) return win;
+    win = document.createElement('aside');
+    win.id = 'zy-lc-float-win';
+    win.className = 'zy-lc-float-win';
+    win.setAttribute('aria-label', 'Live Chat Floating Window');
+    win.innerHTML = `<div class="zy-lc-float-mount" id="zy-lc-float-mount"></div>`;
+    document.body.appendChild(win);
+    return win;
+  }
+
+  function closeFloatingChat() {
+    captureActiveComposerState();
+    state.floatingOpen = false;
+    state.isFloatingWin = false;
+    state.mounted = false;
+    state.emojiOpen = false;
+    state.reactionPickerMsgId = null;
+    state.seenModal = null;
+    state.moreMenuOpen = false;
+    renderSeenModalOverlay();
+    const win = document.getElementById('zy-lc-float-win');
+    if (win) win.classList.remove('is-open');
+    try { document.body.classList.remove('zy-lc-float-open'); } catch (_) {}
+    stopScheduleCountdownTick();
+    stopMethodCardCountdownTick();
+    syncSidebarBadge();
+  }
+
+  function expandFloatingToFullPage() {
+    const keepConv = state.activeConvId;
+    closeFloatingChat();
+    if (keepConv) state.activeConvId = keepConv;
+    if (typeof window.loadPage === 'function') {
+      window.loadPage('live-chat');
+    } else {
+      window.location.href = '/ints/live-chat';
+    }
+  }
+
+  async function openFloatingChat(opts = {}) {
+    if (isClientLiveChatDisabled()) {
+      window.zySyncClientLiveChatUi(false);
+      return;
+    }
+    hydrateLcCache();
+    const win = ensureFloatingChatWindow();
+    win.classList.add('is-open');
+    try { document.body.classList.add('zy-lc-float-open'); } catch (_) {}
+    state.containerId = 'zy-lc-float-mount';
+    state.isFloatingWin = true;
+    state.floatingOpen = true;
+    state.mounted = true;
+    state.filterTab = 'all';
+
+    // Pick initial tab/conversation synchronously from cache so window opens in 0ms!
+    if (opts.convId && state.conversations.some(c => Number(c.id) === Number(opts.convId))) {
+      const cObj = state.conversations.find(c => Number(c.id) === Number(opts.convId));
+      state.activeConvId = cObj.id;
+      state.dockTab = cObj.type === 'agent_channel' ? 'channel' : (cObj.type === 'agent_group' ? 'groups' : 'chat');
+      state.mobileShowThread = true;
+    } else if (!state.activeConvId || !state.conversations.some(c => Number(c.id) === Number(state.activeConvId))) {
+      const roleLower = String((state.me && state.me.role) || '').toLowerCase();
+      const grps = state.conversations.filter(c => c.type === 'agent_group');
+      const dms = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent');
+      if (roleLower === 'owner') {
+        state.dockTab = 'groups';
+        state.activeConvId = dms.length === 1 ? dms[0].id : null;
+        state.mobileShowThread = Boolean(state.activeConvId);
+      } else if (grps.length === 1) {
+        state.dockTab = 'groups';
+        state.activeConvId = grps[0].id;
+        state.mobileShowThread = true;
+      } else if (grps.length >= 2) {
+        state.dockTab = 'groups';
+        state.activeConvId = null;
+        state.mobileShowThread = false;
+      } else if (dms.length >= 1) {
+        state.dockTab = 'chat';
+        state.activeConvId = dms[0].id;
+        state.mobileShowThread = roleLower === 'client';
+      } else {
+        state.dockTab = 'groups';
+        state.mobileShowThread = false;
+      }
+    }
+
+    renderWorkspace();
+    if (state.activeConvId) {
+      loadMessages(state.activeConvId, { silent: state.messagesByConv.has(Number(state.activeConvId)) });
+    }
+    // Silent background sync — never blocks opening!
+    fetchBootstrap(true);
+    connectWs();
   }
 
   // ── Sidebar Unread Badge Sync ──
@@ -716,6 +904,15 @@
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      // On PC (> 900px), open sleek floating half-screen window so the Panel keeps running live alongside!
+      if (window.innerWidth > 900) {
+        if (state.floatingOpen && state.isFloatingWin) {
+          closeFloatingChat();
+        } else {
+          openFloatingChat();
+        }
+        return;
+      }
       if (typeof window.loadPage === 'function') {
         window.loadPage('live-chat');
       } else {
@@ -807,6 +1004,9 @@
         activeRemoved = true;
       }
       recomputeUnread();
+      state.bootstrapLoaded = true;
+      schedulePersistLcCache();
+      prefetchTopThreads();
       if (state.mounted) {
         const shellMounted = Boolean(document.getElementById('zy-chat-shell'));
         const nextActiveConv = getActiveConv();
@@ -814,6 +1014,24 @@
         const nextNightClosed = nextActiveConv ? Boolean(nextActiveConv.schedule_state && nextActiveConv.schedule_state.is_closed) : null;
         const nextMv = state.me ? Boolean(state.me.method_vault_access) : null;
         const threadNeedsRebuild = activeRemoved || prevCanSend !== nextCanSend || prevNightClosed !== nextNightClosed || prevMv !== nextMv;
+        if (state.isFloatingWin && !state.activeConvId && state.dockTab === 'groups') {
+          const grps = state.conversations.filter(c => c.type === 'agent_group');
+          const dms = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent');
+          if (grps.length === 1) {
+            state.activeConvId = grps[0].id;
+            state.mobileShowThread = true;
+            renderWorkspace();
+            loadMessages(grps[0].id, { silent: state.messagesByConv.has(Number(grps[0].id)) });
+            return;
+          } else if (grps.length === 0 && state.me && state.me.role === 'client' && dms.length >= 1) {
+            state.dockTab = 'chat';
+            state.activeConvId = dms[0].id;
+            state.mobileShowThread = true;
+            renderWorkspace();
+            loadMessages(dms[0].id, { silent: state.messagesByConv.has(Number(dms[0].id)) });
+            return;
+          }
+        }
 
         // Avoid tearing down the whole workspace & wiping the user's typed message on silent WS reconnects / background syncs
         if (silent && shellMounted && !state.createModalOpen) {
@@ -1274,7 +1492,8 @@
   // ── Thread Operations ──
   async function loadMessages(convId, opts = {}) {
     convId = Number(convId);
-    if (!opts.silent) {
+    const hasCached = state.messagesByConv.has(convId);
+    if (!opts.silent && !hasCached) {
       state.loadingThread = true;
       renderThreadArea();
     }
@@ -1288,20 +1507,20 @@
         else state.conversations.unshift(data.conversation);
         recomputeUnread();
       }
+      schedulePersistLcCache();
     } catch (err) {
-      if (!opts.silent && typeof toast === 'function') toast(err.message || 'Could not load messages', 'error');
+      if (!opts.silent && !opts.backgroundPrefetch && typeof toast === 'function') toast(err.message || 'Could not load messages', 'error');
     } finally {
-      state.loadingThread = false;
-      if (state.mounted) {
+      if (!opts.backgroundPrefetch) state.loadingThread = false;
+      if (state.mounted && !opts.backgroundPrefetch) {
         renderInboxList();
         const feedAlreadyMounted = Boolean(document.getElementById('zy-chat-feed') && Number(state.activeConvId) === convId);
-        // On silent background refreshes (e.g. reconnect after slow internet), update messages pane in-place without recreating composer
-        if (opts.silent && feedAlreadyMounted) {
+        if ((opts.silent || hasCached) && feedAlreadyMounted) {
           const feed = document.getElementById('zy-chat-feed');
           const nearBottom = !feed || (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
           renderMessagesPane(nearBottom);
           updateThreadHeaderSubtitle();
-        } else {
+        } else if (Number(state.activeConvId) === convId) {
           renderThreadArea(true);
         }
       }
@@ -1309,6 +1528,7 @@
   }
 
   function syncChatUrlId(convId, pushEntry = false) {
+    if (state.isFloatingWin) return;
     try {
       const u = new URL(window.location.href);
       const prevSearch = u.search;
@@ -1352,18 +1572,17 @@
 
   function closeProfileChat() {
     const roleLower = String((state.me && state.me.role) || '').toLowerCase();
-    const isDesktopVp = window.innerWidth > 900;
-    // Top-left arrow inside every direct/single view (Client Support/Group/Channel, desktop side-by-side, or single-item tab) exits Live Chat straight to Panel!
+    const isFullDesktopSplit = window.innerWidth > 900 && !state.isFloatingWin;
     if (roleLower === 'client') {
       if (state.dockTab === 'groups') {
         const grps = state.conversations.filter(c => c.type === 'agent_group');
-        if (grps.length > 1 && !isDesktopVp) {
+        if (grps.length > 1 && !isFullDesktopSplit) {
           closeProfileChatInternal(true);
           return;
         }
       } else if (state.dockTab === 'channel') {
         const chs = state.conversations.filter(c => c.type === 'agent_channel');
-        if (chs.length > 1 && !isDesktopVp) {
+        if (chs.length > 1 && !isFullDesktopSplit) {
           closeProfileChatInternal(true);
           return;
         }
@@ -1371,7 +1590,7 @@
       exitLiveChatToPanel();
       return;
     }
-    if (isDesktopVp) {
+    if (isFullDesktopSplit) {
       exitLiveChatToPanel();
       return;
     }
@@ -1406,6 +1625,10 @@
   }
 
   function exitLiveChatToPanel() {
+    if (state.isFloatingWin) {
+      closeFloatingChat();
+      return;
+    }
     captureActiveComposerState();
     syncChatUrlId(null, false);
     try { document.body.classList.remove('zy-is-live-chat'); } catch (_) {}
@@ -1437,7 +1660,8 @@
       recomputeUnread();
     }
     renderWorkspace();
-    await loadMessages(convId);
+    const hasCachedMsgs = state.messagesByConv.has(Number(convId));
+    await loadMessages(convId, { silent: hasCachedMsgs });
     const inp = document.getElementById('zy-chat-input');
     if (inp && !opts.skipFocus) inp.focus();
   }
@@ -5597,15 +5821,15 @@
     const groupsLbl = roleLower === 'owner' ? 'Agents' : 'Groups';
     const supportSvg = `<svg class="zy-lc-dock-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8.5L4 21.5V18a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 5.2a.9.9 0 0 0 0 1.8h11a.9.9 0 0 0 0-1.8h-11zm0 4a.9.9 0 0 0 0 1.8h7.5a.9.9 0 0 0 0-1.8H6.5z"/></svg>`;
     const items = [
-      { key: 'chat', label: roleLower === 'client' ? 'Support' : 'Chats', svg: supportSvg, icon: '', badgeId: 'zy-lc-dock-chat-badge' },
-      { key: 'groups', label: groupsLbl, icon: roleLower === 'owner' ? 'fa-user-tie' : 'fa-user-group', svg: '', badgeId: 'zy-lc-dock-groups-badge' },
-      { key: 'channel', label: 'Channel', icon: 'fa-bullhorn', svg: '', badgeId: 'zy-lc-dock-channel-badge' },
-      { key: 'profile', label: 'Profile', icon: 'fa-user', svg: '', badgeId: '' }
+      { key: 'groups', label: groupsLbl, icon: roleLower === 'owner' ? 'fa-user-tie' : 'fa-user-group', svg: '', colCls: 'is-col-blue', title: groupsLbl, badgeId: 'zy-lc-dock-groups-badge' },
+      { key: 'chat', label: roleLower === 'client' ? 'Support' : 'Chats', svg: supportSvg, icon: '', colCls: 'is-col-green', title: roleLower === 'client' ? 'Support Chat' : 'Chats', badgeId: 'zy-lc-dock-chat-badge' },
+      { key: 'channel', label: 'Channel', icon: 'fa-bullhorn', svg: '', colCls: 'is-col-amber', title: 'Channel', badgeId: 'zy-lc-dock-channel-badge' },
+      { key: 'profile', label: 'Profile', icon: 'fa-user', svg: '', colCls: 'is-col-teal', title: 'Profile Settings', badgeId: '' }
     ];
     return `
       <nav class="zy-lc-dock" aria-label="Live Chat Navigation">
         ${items.map(it => `
-          <button type="button" class="zy-lc-dock-btn ${state.dockTab === it.key ? 'is-active' : ''}" data-dock-tab="${it.key}" title="${esc(it.label)}" aria-label="${esc(it.label)}">
+          <button type="button" class="zy-lc-dock-btn ${it.colCls} ${state.dockTab === it.key ? 'is-active' : ''}" data-dock-tab="${it.key}" title="${esc(it.title)}" aria-label="${esc(it.title)}">
             ${it.svg ? it.svg : `<i class="fas ${it.icon}"></i>`}
             <span class="zy-lc-dock-lbl">${it.label}</span>
             ${it.badgeId ? `<span class="zy-lc-dock-badge" id="${it.badgeId}" style="display:none;">0</span>` : ''}
@@ -5743,7 +5967,16 @@
     const showListCreateCh = Boolean(isAgent && state.dockTab === 'channel');
 
     root.innerHTML = `
-      <div class="zy-chat-shell zy-lc-v2 is-dock-${state.dockTab} ${isThreadOpen ? 'is-mobile-thread is-profile-open' : ''}" id="zy-chat-shell">
+      <div class="zy-chat-shell zy-lc-v2 ${state.isFloatingWin ? 'is-pc-float' : ''} is-dock-${state.dockTab} ${isThreadOpen ? 'is-mobile-thread is-profile-open' : ''}" id="zy-chat-shell">
+        ${state.isFloatingWin ? `
+          <div class="zy-lc-float-ctrl-bar">
+            <span class="zy-lc-float-brand"><span class="zy-lc-float-dot"></span>Live Chat</span>
+            <div class="zy-lc-float-ctrl-btns">
+              <button type="button" class="zy-lc-float-ctrl-btn" id="zy-lc-float-expand" title="Open Full Screen" aria-label="Open Full Screen"><i class="fas fa-up-right-and-down-left-from-center"></i></button>
+              <button type="button" class="zy-lc-float-ctrl-btn is-close" id="zy-lc-float-close" title="Minimize" aria-label="Minimize"><i class="fas fa-minus"></i></button>
+            </div>
+          </div>
+        ` : ''}
         <div class="zy-lc-body">
           ${isProfileTab ? renderProfileViewHtml() : `
             <aside class="zy-chat-left zy-lc-list-pane">
@@ -5798,6 +6031,10 @@
 
     const exitPanelBtn = document.getElementById('zy-chat-exit-panel');
     if (exitPanelBtn) exitPanelBtn.addEventListener('click', () => exitLiveChatToPanel());
+    const floatExpandBtn = document.getElementById('zy-lc-float-expand');
+    if (floatExpandBtn) floatExpandBtn.addEventListener('click', () => expandFloatingToFullPage());
+    const floatCloseBtn = document.getElementById('zy-lc-float-close');
+    if (floatCloseBtn) floatCloseBtn.addEventListener('click', () => closeFloatingChat());
     const topReqBtn = document.getElementById('zy-lc-top-req-btn');
     if (topReqBtn) topReqBtn.addEventListener('click', () => openQuickNumbersRequestModal());
 
@@ -6297,6 +6534,9 @@
         window.zySyncClientLiveChatUi(false);
         return;
       }
+      if (state.floatingOpen) closeFloatingChat();
+      hydrateLcCache();
+      state.isFloatingWin = false;
       state.containerId = containerId;
       state.mounted = true;
       try {
@@ -6307,7 +6547,6 @@
       if (typeof window.zyUpdateBreadcrumb === 'function') {
         window.zyUpdateBreadcrumb('live-chat', 'Live Chat');
       }
-      // Check if URL has ?chat=<id> to auto-open that profile chat directly
       let urlChatId = null;
       try {
         const m = String(window.location.search || '').match(/[?&]chat=(\d+)/);
@@ -6320,14 +6559,18 @@
         state.activeConvId = urlChatId;
         state.mobileShowThread = true;
       }
+      // Render instantly from memory/cache first (zero blocking wait!)
+      const hadCache = state.conversations.length > 0;
       renderWorkspace();
-      await fetchBootstrap(false);
+      if (hadCache && state.activeConvId) {
+        loadMessages(state.activeConvId, { silent: state.messagesByConv.has(Number(state.activeConvId)) });
+      }
+      await fetchBootstrap(hadCache);
       if (isClientLiveChatDisabled()) {
         HumexLiveChat.unmount();
         return;
       }
       connectWs();
-      // Check if notification deep-link asked to jump directly to a specific Client/Agent chat
       if (window.__ZY_PENDING_CHAT_PEER__) {
         const targetPeer = String(window.__ZY_PENDING_CHAT_PEER__);
         window.__ZY_PENDING_CHAT_PEER__ = '';
@@ -6335,7 +6578,7 @@
         await openDirectWithContact(targetPeer);
         return;
       }
-      const isDesktopVp = window.innerWidth > 768;
+      const isDesktopVp = window.innerWidth > 900;
       if (state.activeConvId && state.conversations.some(c => Number(c.id) === Number(state.activeConvId))) {
         const activeConvObj = state.conversations.find(c => Number(c.id) === Number(state.activeConvId));
         if (activeConvObj && activeConvObj.type === 'agent_channel') state.dockTab = 'channel';
@@ -6344,37 +6587,32 @@
         state.mobileShowThread = true;
         syncChatUrlId(state.activeConvId, false);
         renderWorkspace();
-        await loadMessages(state.activeConvId, { silent: true });
-      } else if (state.me && state.me.role === 'client') {
-        // Land cleanly on Tab 1 (Support) matching reference layout; fallback to single Group if no DM yet.
-        const dm = state.conversations.find(c => c.type === 'agent_client');
+        await loadMessages(state.activeConvId, { silent: state.messagesByConv.has(Number(state.activeConvId)) });
+      } else if (state.me && (state.me.role === 'client' || state.me.role === 'agent')) {
+        // Default landing: Tab 1 (Groups) — 1 group opens directly, 2+ shows list!
         const grps = state.conversations.filter(c => c.type === 'agent_group');
+        const dm = state.conversations.find(c => c.type === 'agent_client');
+        state.dockTab = 'groups';
         state.filterTab = 'all';
-        if (dm) {
+        if (grps.length === 1) {
+          await selectConversation(grps[0].id, { replaceHistory: true, skipFocus: true });
+        } else if (grps.length >= 2) {
+          state.activeConvId = isDesktopVp ? grps[0].id : null;
+          state.mobileShowThread = false;
+          renderWorkspace();
+          if (state.activeConvId) await loadMessages(state.activeConvId, { silent: state.messagesByConv.has(Number(state.activeConvId)) });
+        } else if (state.me.role === 'client' && dm) {
           state.dockTab = 'chat';
           await selectConversation(dm.id, { replaceHistory: true, skipFocus: true });
-        } else if (grps.length === 1) {
-          state.dockTab = 'groups';
-          await selectConversation(grps[0].id, { replaceHistory: true, skipFocus: true });
-        } else {
-          state.dockTab = 'chat';
-          renderWorkspace();
-        }
-      } else if (state.me && state.me.role === 'agent') {
-        const dms = state.conversations.filter(c => c.type === 'agent_client' || c.type === 'owner_agent');
-        state.dockTab = 'chat';
-        state.filterTab = 'all';
-        if (isDesktopVp && dms.length > 0) {
-          await selectConversation(dms[0].id, { replaceHistory: true, skipFocus: true });
         } else {
           renderWorkspace();
         }
       } else if (isDesktopVp && state.conversations.length > 0) {
-        state.dockTab = 'chat';
+        state.dockTab = 'groups';
         state.filterTab = 'all';
         await selectConversation(state.conversations[0].id, { replaceHistory: true, skipFocus: true });
       } else {
-        state.dockTab = 'chat';
+        state.dockTab = 'groups';
         state.filterTab = 'all';
         renderWorkspace();
       }
@@ -6383,7 +6621,7 @@
       }
     },
     handleHistoryPop(nextChatId) {
-      if (!state.mounted) return;
+      if (!state.mounted || state.isFloatingWin) return;
       const cid = Number(nextChatId || 0);
       if (cid > 0 && state.conversations.some(c => Number(c.id) === cid)) {
         if (Number(state.activeConvId) !== cid || !state.mobileShowThread) {
@@ -6394,6 +6632,7 @@
       }
     },
     unmount() {
+      if (state.isFloatingWin) return;
       captureActiveComposerState();
       state.mounted = false;
       state.emojiOpen = false;
@@ -6412,12 +6651,18 @@
     refreshBadge: () => fetchBootstrap(true),
     getUnreadCount: () => state.totalUnread,
     openConversation: openConversationFromAnywhere,
+    openFloating: openFloatingChat,
+    closeFloating: closeFloatingChat,
     openConversationByPeerKey: async (peerKey) => {
       if (!peerKey) return;
       window.__ZY_PENDING_CHAT_PEER__ = String(peerKey);
-      if (typeof window.loadPage === 'function' && (!state.mounted || !document.getElementById('zy-chat-shell'))) {
-        window.loadPage('live-chat');
-        return;
+      if (!state.mounted || !document.getElementById('zy-chat-shell')) {
+        if (window.innerWidth > 900) {
+          await openFloatingChat();
+        } else if (typeof window.loadPage === 'function') {
+          window.loadPage('live-chat');
+          return;
+        }
       }
       state.dockTab = 'chat';
       await openDirectWithContact(String(peerKey));
@@ -6434,6 +6679,7 @@
       window.zySyncClientLiveChatUi(false);
       return;
     }
+    hydrateLcCache();
     if (canShowFloatingChatBall()) {
       ensureFloatingChatBall();
       syncSidebarBadge();
@@ -6443,8 +6689,8 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(initBackground, 250));
+    document.addEventListener('DOMContentLoaded', () => setTimeout(initBackground, 120));
   } else {
-    setTimeout(initBackground, 250);
+    setTimeout(initBackground, 120);
   }
 })();

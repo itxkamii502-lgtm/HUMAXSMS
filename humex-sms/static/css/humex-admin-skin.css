@@ -309,3 +309,377 @@ aside#sidebar:nth-of-type(1) > div:nth-of-type(1) > div#zy-clock:nth-of-type(4),
   letter-spacing: 0.25px !important;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   EXECUTIVE PRO SHELL THEME — SIDEBAR & TOP BAR (Owner / Agent / Client)
+   Signature White + Royal Blue (#1d4ed8 / #2563eb) + Emerald (#059669 / #10b981)
+   with locked Light & Dark contrast and full custom-theme compatibility.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── Top Bar: Frosted Executive Glass + Razor-Thin Brand Gradient Ribbon ── */
+.adminui .zy-header,
+.zy-header {
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: none !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.055) !important;
+  color: #0f172a !important;
+  position: relative;
+}
+.adminui .zy-header::after,
+.zy-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #2563eb 38%, #10b981 78%, #059669 100%);
+  pointer-events: none;
+  opacity: 0.92;
+}
+.adminui .zy-header-row {
+  border-bottom-color: rgba(226, 232, 240, 0.85) !important;
+}
+.adminui .zy-hamb {
+  border-radius: 10px !important;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.06), rgba(16, 185, 129, 0.06)) !important;
+  border: 1px solid rgba(37, 99, 235, 0.18) !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+.adminui .zy-hamb:hover {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(16, 185, 129, 0.12)) !important;
+  border-color: rgba(37, 99, 235, 0.42) !important;
+  transform: translateY(-1px);
+}
+.adminui .zy-hamb span {
+  background: #1e3a8a !important;
+}
+.adminui .zy-user {
+  color: #0f172a !important;
+  font-weight: 700 !important;
+}
+.adminui .zy-header .zy-topbar-btn:hover,
+.adminui .zy-header .zy-notif-btn:hover,
+.adminui .zy-header button:hover {
+  border-color: rgba(37, 99, 235, 0.30);
+}
+
+/* Dark Mode Top Bar */
+[data-theme="dark"] .adminui .zy-header,
+body.dark .adminui .zy-header,
+[data-theme="dark"] .zy-header,
+body.dark .zy-header {
+  background: rgba(11, 18, 32, 0.92) !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.42) !important;
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .adminui .zy-header::after,
+body.dark .adminui .zy-header::after,
+[data-theme="dark"] .zy-header::after,
+body.dark .zy-header::after {
+  background: linear-gradient(90deg, #3b82f6 0%, #2563eb 40%, #10b981 80%, #34d399 100%);
+  opacity: 0.95;
+}
+[data-theme="dark"] .adminui .zy-header-row,
+body.dark .adminui .zy-header-row {
+  border-bottom-color: rgba(36, 52, 77, 0.85) !important;
+}
+[data-theme="dark"] .adminui .zy-hamb,
+body.dark .adminui .zy-hamb {
+  background: rgba(30, 41, 59, 0.90) !important;
+  border-color: rgba(59, 130, 246, 0.32) !important;
+}
+[data-theme="dark"] .adminui .zy-hamb:hover,
+body.dark .adminui .zy-hamb:hover {
+  background: rgba(37, 99, 235, 0.24) !important;
+  border-color: rgba(52, 211, 153, 0.50) !important;
+}
+[data-theme="dark"] .adminui .zy-hamb span,
+body.dark .adminui .zy-hamb span {
+  background: #e2e8f0 !important;
+}
+[data-theme="dark"] .adminui .zy-user,
+body.dark .adminui .zy-user {
+  color: #f8fafc !important;
+}
+
+/* ── Sidebar Shell: Crisp Surface + Subtle Blue-Emerald Aura ── */
+.adminui .zy-side {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 60%, #f4fbf8 100%) !important;
+  border-right: 1px solid #dde7f2 !important;
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.045) !important;
+}
+.adminui .zy-sidenav {
+  background: transparent !important;
+}
+.adminui .zy-side-head {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(37, 99, 235, 0.09) 0%, transparent 55%),
+    radial-gradient(circle at 90% 85%, rgba(16, 185, 129, 0.09) 0%, transparent 55%),
+    #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  padding: 15px 14px 13px !important;
+}
+.adminui .zy-side-head::after {
+  display: block !important;
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(29, 78, 216, 0.65), rgba(16, 185, 129, 0.65));
+  opacity: 0.72;
+}
+.adminui .zy-side-head .zy-welcome {
+  color: #0f172a !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.015em;
+}
+.adminui .zy-side-head .zy-role,
+.adminui .zy-side-head #brand-role {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  margin: 5px auto 0 !important;
+  padding: 3px 12px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.11), rgba(16, 185, 129, 0.13)) !important;
+  border: 1px solid rgba(37, 99, 235, 0.22) !important;
+  color: #1d4ed8 !important;
+  font-size: 10.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+}
+.adminui .zy-side-head .zy-clock,
+.adminui .zy-side-head #zy-clock {
+  margin-top: 6px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #475569 !important;
+}
+
+/* Dark Mode Sidebar Shell */
+[data-theme="dark"] .adminui .zy-side,
+body.dark .adminui .zy-side {
+  background: linear-gradient(180deg, #0d1626 0%, #0b1220 65%, #0c1722 100%) !important;
+  border-right: 1px solid #1e2e46 !important;
+  box-shadow: 6px 0 28px rgba(0, 0, 0, 0.42) !important;
+}
+[data-theme="dark"] .adminui .zy-side-head,
+body.dark .adminui .zy-side-head {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(59, 130, 246, 0.20) 0%, transparent 58%),
+    radial-gradient(circle at 90% 85%, rgba(16, 185, 129, 0.18) 0%, transparent 58%),
+    #0e1729 !important;
+  border-bottom-color: #1e2e46 !important;
+}
+[data-theme="dark"] .adminui .zy-side-head .zy-welcome,
+body.dark .adminui .zy-side-head .zy-welcome {
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .adminui .zy-side-head .zy-role,
+[data-theme="dark"] .adminui .zy-side-head #brand-role,
+body.dark .adminui .zy-side-head .zy-role,
+body.dark .adminui .zy-side-head #brand-role {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(16, 185, 129, 0.22)) !important;
+  border-color: rgba(52, 211, 153, 0.34) !important;
+  color: #6ee7b7 !important;
+}
+[data-theme="dark"] .adminui .zy-side-head .zy-clock,
+[data-theme="dark"] .adminui .zy-side-head #zy-clock,
+body.dark .adminui .zy-side-head .zy-clock,
+body.dark .adminui .zy-side-head #zy-clock {
+  color: #94a3b8 !important;
+}
+
+/* ── Nav Items: Tinted Icon Badges + Executive Hover + Gradient Active Pill ── */
+.adminui .zy-sidenav .zy-snav {
+  border-radius: 12px !important;
+  padding: 7px 11px !important;
+  min-height: 42px !important;
+  color: #1e293b !important;
+  position: relative;
+}
+.adminui .zy-sidenav .zy-snav .zy-ic {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  border-radius: 9px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: color-mix(in srgb, var(--ic-accent, #2563eb) 13%, transparent) !important;
+  color: var(--ic-accent, #2563eb) !important;
+  font-size: 13px !important;
+  transition: transform 0.16s ease, background 0.16s ease, color 0.16s ease !important;
+}
+.adminui .zy-sidenav .zy-snav:hover {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.08) 0%, rgba(16, 185, 129, 0.06) 100%) !important;
+  color: #0f172a !important;
+}
+.adminui .zy-sidenav .zy-snav:hover .zy-ic {
+  transform: scale(1.06);
+}
+.adminui .zy-sidenav .zy-snav.open {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.10) 0%, rgba(16, 185, 129, 0.06) 100%) !important;
+  color: #1d4ed8 !important;
+}
+.adminui .zy-sidenav .zy-snav.open::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #2563eb 0%, #10b981 100%);
+}
+.adminui .zy-sidenav .zy-snav.active {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 52%, #059669 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 7px 18px rgba(29, 78, 216, 0.28), 0 2px 8px rgba(16, 185, 129, 0.20) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+}
+.adminui .zy-sidenav .zy-snav.active .zy-ic {
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.adminui .zy-sidenav .zy-snav.active::before {
+  display: none !important;
+}
+
+/* Dark Mode Nav Items */
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav,
+body.dark .adminui .zy-sidenav .zy-snav {
+  color: #e2e8f0 !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav .zy-ic,
+body.dark .adminui .zy-sidenav .zy-snav .zy-ic {
+  background: color-mix(in srgb, var(--ic-accent, #60a5fa) 22%, rgba(255, 255, 255, 0.04)) !important;
+  color: var(--ic-accent, #60a5fa) !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav:hover,
+body.dark .adminui .zy-sidenav .zy-snav:hover {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.16) 0%, rgba(16, 185, 129, 0.12) 100%) !important;
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav.open,
+body.dark .adminui .zy-sidenav .zy-snav.open {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.18) 0%, rgba(16, 185, 129, 0.12) 100%) !important;
+  color: #93c5fd !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav.active,
+body.dark .adminui .zy-sidenav .zy-snav.active {
+  background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%) !important;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.36), 0 0 14px rgba(16, 185, 129, 0.22) !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-snav.active .zy-ic,
+body.dark .adminui .zy-sidenav .zy-snav.active .zy-ic {
+  background: rgba(255, 255, 255, 0.20) !important;
+  color: #ffffff !important;
+}
+
+/* ── Sub-Menu Drawer: Vertical Gradient Guide Line & Active Emerald Dot ── */
+.adminui .zy-sidenav .zy-ssub.open::before {
+  content: "";
+  position: absolute;
+  left: 24px;
+  top: 6px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.38) 0%, rgba(16, 185, 129, 0.42) 100%);
+  pointer-events: none;
+}
+.adminui .zy-sidenav .zy-ssub div,
+.adminui .zy-sidenav .zy-ssub a {
+  border-radius: 9px !important;
+  color: #334155 !important;
+  margin: 2px 0 2px 12px !important;
+}
+.adminui .zy-sidenav .zy-ssub div:hover,
+.adminui .zy-sidenav .zy-ssub a:hover {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.08), rgba(16, 185, 129, 0.07)) !important;
+  color: #0f172a !important;
+}
+.adminui .zy-sidenav .zy-ssub div.active,
+.adminui .zy-sidenav .zy-ssub a.active {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.13) 0%, rgba(16, 185, 129, 0.12) 100%) !important;
+  color: #1d4ed8 !important;
+  font-weight: 700 !important;
+}
+.adminui .zy-sidenav .zy-ssub div.active::before,
+.adminui .zy-sidenav .zy-ssub a.active::before {
+  display: block !important;
+  content: "" !important;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.72);
+  position: absolute;
+  left: -13px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub div,
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub a,
+body.dark .adminui .zy-sidenav .zy-ssub div,
+body.dark .adminui .zy-sidenav .zy-ssub a {
+  color: #cbd5e1 !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub div:hover,
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub a:hover,
+body.dark .adminui .zy-sidenav .zy-ssub div:hover,
+body.dark .adminui .zy-sidenav .zy-ssub a:hover {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.16), rgba(16, 185, 129, 0.14)) !important;
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub div.active,
+[data-theme="dark"] .adminui .zy-sidenav .zy-ssub a.active,
+body.dark .adminui .zy-sidenav .zy-ssub div.active,
+body.dark .adminui .zy-sidenav .zy-ssub a.active {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.22) 0%, rgba(16, 185, 129, 0.20) 100%) !important;
+  color: #6ee7b7 !important;
+}
+
+/* ── Sidebar Footer Dock ── */
+.adminui .zy-side-foot {
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.90) 0%, #ffffff 100%) !important;
+  border-top: 1px solid #dde7f2 !important;
+  color: #475569 !important;
+}
+[data-theme="dark"] .adminui .zy-side-foot,
+body.dark .adminui .zy-side-foot {
+  background: linear-gradient(180deg, rgba(13, 22, 38, 0.95) 0%, #0b1220 100%) !important;
+  border-top-color: #1e2e46 !important;
+  color: #94a3b8 !important;
+}
+
+/* Respect non-default Owner-selected dark/custom themes cleanly */
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .adminui .zy-side {
+  background: var(--theme-struct-side-bg) !important;
+  border-right-color: var(--theme-struct-border) !important;
+}
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .adminui .zy-side-head {
+  background: var(--theme-struct-side-bg) !important;
+}
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .adminui .zy-header,
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .zy-header {
+  background: var(--theme-struct-bg) !important;
+  color: var(--theme-struct-text) !important;
+}
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .adminui .zy-sidenav .zy-snav.active {
+  background: var(--theme-btn-primary) !important;
+  color: var(--theme-btn-primary-text) !important;
+}
+html[data-role-theme]:not([data-role-theme="cobalt_emerald"]):not([data-role-theme="daylight_cobalt"]) .adminui .zy-side-foot {
+  background: var(--theme-struct-side-bg) !important;
+}
+
+

@@ -1115,7 +1115,7 @@ function buildLamixTableHtml(connections) {
     ['#', 'Panel & Rules', 'Token', 'Extended API', 'Last SMS Poll', 'Pool Sync & Reclaim', 'Totals', 'Status', 'Actions'],
     connections.map(cn => {
       const smsErr = String(cn.last_sms_status || '').startsWith('Error');
-      const syncErr = String(cn.last_inventory_status || '').startsWith('Error');
+      const syncErr = /error/i.test(String(cn.last_inventory_status || ''));
       const cachedCount = Array.isArray(cn.cached_lamix_ranges) ? cn.cached_lamix_ranges.length : 0;
       const mappedCount = cn.range_mappings ? Object.keys(cn.range_mappings).filter(k => !k.startsWith('name:')).length : 0;
       const extBadge = cn.extended_api_enabled === true
@@ -1125,6 +1125,14 @@ function buildLamixTableHtml(connections) {
           : `<span class="badge badge-gray">Not Tested</span>`);
       const syncIntLbl = Number(cn.sync_interval_min || 0) > 0 ? `Sync ${Number(cn.sync_interval_min)}m` : 'Manual Sync';
       const watchCnt = Number(cn.pending_reclaim_watch_count || 0);
+      const reclaimAction = String(cn.reclaim_action || 'block').toLowerCase() === 'remove' ? 'remove' : 'block';
+      const reclaimBadge = cn.auto_reclaim_numbers !== false
+        ? (reclaimAction === 'remove'
+          ? `<span class="badge badge-red" style="font-size:10px;">2-Pass Auto-Remove</span>`
+          : `<span class="badge badge-purple" style="font-size:10px;">2-Pass Auto-Block</span>`)
+        : `<span class="badge badge-gray" style="font-size:10px;">Reclaim OFF</span>`;
+      const hasReport = Boolean(cn.last_inventory_report);
+      const repUnmapped = hasReport && Array.isArray(cn.last_inventory_report.unmapped_ranges) ? cn.last_inventory_report.unmapped_ranges.length : 0;
       return [
         cn.id,
         `<div>
@@ -1133,7 +1141,7 @@ function buildLamixTableHtml(connections) {
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;">
             <span class="badge badge-blue" style="font-size:10px;"><i class="fas fa-bolt"></i> ${Number(cn.poll_interval_sec) || 10}s SMS</span>
             <span class="badge badge-cyan" style="font-size:10px;">${syncIntLbl}</span>
-            ${cn.auto_reclaim_numbers !== false ? `<span class="badge badge-purple" style="font-size:10px;">2-Pass Safe Reclaim</span>` : `<span class="badge badge-gray" style="font-size:10px;">Reclaim OFF</span>`}
+            ${reclaimBadge}
           </div>
         </div>`,
         `<span class="monospace">${escapeHtml(cn.token_masked || '—')}</span>`,
@@ -1147,19 +1155,20 @@ function buildLamixTableHtml(connections) {
         </div>`,
         `<div>
           <div class="fs-12 ${syncErr ? 'text-danger' : 'text-muted'}">${escapeHtml(cn.last_inventory_status || 'Not synced yet')}</div>
-          <div class="fs-11 text-muted">${cn.last_inventory_sync_at ? fmtShort(cn.last_inventory_sync_at) : '—'}${watchCnt > 0 ? ` · <span style="color:#b45309;font-weight:700;">Watch: ${watchCnt}</span>` : ''}</div>
+          <div class="fs-11 text-muted">${cn.last_inventory_sync_at ? fmtShort(cn.last_inventory_sync_at) : '—'}${watchCnt > 0 ? ` · <span style="color:#b45309;font-weight:700;">Watch: ${watchCnt}</span>` : ''}${repUnmapped > 0 ? ` · <span style="color:#dc2626;font-weight:700;">Unmapped: ${repUnmapped}</span>` : ''}</div>
         </div>`,
         `<div class="fs-12">
           <div>SMS: <b>${Number(cn.total_sms_pulled || 0).toLocaleString()}</b></div>
           <div>Nums: <b>+${Number(cn.total_numbers_imported || 0).toLocaleString()}</b> / <span style="color:#dc2626;">-${Number(cn.total_numbers_reclaimed || 0).toLocaleString()}</span></div>
         </div>`,
         statusBadge(cn.active ? 'active' : 'paused'),
-        `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:340px;">
+        `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:360px;">
           <button class="btn btn-outline btn-sm" onclick="testLamixConnNow(${cn.id})" title="Test Bearer Token & Extended API (/messages + /ranges)"><i class="fas fa-vial"></i> Test</button>
           <button class="btn btn-outline btn-sm" onclick="pullLamixSmsNow(${cn.id}, false)" title="Pull latest SMS now"><i class="fas fa-rotate"></i> Pull SMS</button>
           <button class="btn btn-outline btn-sm" onclick="pullLamixSmsNow(${cn.id}, true)" title="24h SMS Backfill (uses /cdrs if Extended API enabled)"><i class="fas fa-clock-rotate-left"></i> 24h</button>
           <button class="btn btn-primary btn-sm" onclick="openLamixCombineModal(${cn.id})" title="Combine 2-5+ Lamix sub-ranges into 1 HUMAX range & map Owner vs Agent rates"><i class="fas fa-object-group"></i> Combine Ranges</button>
           <button class="btn btn-outline btn-sm" onclick="openLamixSyncModal(${cn.id})" title="Sync Ranges & Numbers from Lamix (/numbers) with Safe Reclaim"><i class="fas fa-cloud-arrow-down"></i> Sync Pool</button>
+          <button class="btn btn-outline btn-sm" onclick="openLamixReportModal(${cn.id})" title="View Lamix vs HUMAX per-range comparison, unmapped ranges & pending reclaim watch list"><i class="fas fa-chart-column"></i> Report</button>
           <button class="btn btn-outline btn-sm" onclick="openLamixClientsAssignModal(${cn.id})" title="Manage Lamix Sub-Clients & Remote Assign / Unassign Numbers"><i class="fas fa-users-gear"></i> Clients &amp; Assign</button>
           <button class="btn btn-outline btn-sm" onclick="openEditLamixModal(${cn.id})" title="Edit connection settings"><i class="fas fa-sliders"></i></button>
           <button class="btn btn-${cn.active ? 'warning' : 'success'} btn-sm" onclick="toggleLamixConn(${cn.id}, ${!cn.active})" title="${cn.active ? 'Pause polling' : 'Resume polling'}"><i class="fas fa-${cn.active ? 'stop' : 'play'}"></i></button>
@@ -1274,6 +1283,13 @@ function openAddLamixModal() {
           <input type="checkbox" id="lamix-add-reclaim" checked>
           <span>Safe Reclaim: withdraw reclaimed numbers from Agent &amp; Client pools after 2 consecutive missing syncs (keeps all SMS history)</span>
         </label>
+        <div class="form-group" style="margin:2px 0 4px 24px;">
+          <label class="form-label" style="font-size:11px;font-weight:700;">When Lamix Reclaims a Number</label>
+          <select id="lamix-add-reclaim-action" style="height:30px;font-size:12px;">
+            <option value="block" selected>Move to Blocked Numbers (Owner reviews &amp; deletes)</option>
+            <option value="remove">Auto-Remove from Pool immediately (keeps SMS &amp; payouts)</option>
+          </select>
+        </div>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="lamix-add-cdrs" checked>
           <span>Use <code>/api/v1/cdrs</code> for 24h backfill when Extended API is active</span>
@@ -1297,6 +1313,7 @@ async function submitAddLamixConn(event) {
     sync_interval_min: Math.max(0, parseInt(document.getElementById('lamix-add-sync')?.value, 10) || 0),
     auto_sync_numbers: Boolean(document.getElementById('lamix-add-autosync')?.checked),
     auto_reclaim_numbers: Boolean(document.getElementById('lamix-add-reclaim')?.checked),
+    reclaim_action: document.getElementById('lamix-add-reclaim-action')?.value === 'remove' ? 'remove' : 'block',
     use_cdrs_fallback: Boolean(document.getElementById('lamix-add-cdrs')?.checked)
   };
   if (!payload.token) { toast('Bearer API Token is required', 'error'); return; }
@@ -1350,6 +1367,13 @@ function openEditLamixModal(id) {
           <input type="checkbox" id="lamix-edit-reclaim" ${cn.auto_reclaim_numbers !== false ? 'checked' : ''}>
           <span>Auto-Reclaim missing Lamix numbers from Agent &amp; Client pools (2-pass check)</span>
         </label>
+        <div class="form-group" style="margin:2px 0 4px 24px;">
+          <label class="form-label" style="font-size:11px;font-weight:700;">When Lamix Reclaims a Number</label>
+          <select id="lamix-edit-reclaim-action" style="height:30px;font-size:12px;">
+            <option value="block" ${String(cn.reclaim_action || 'block').toLowerCase() !== 'remove' ? 'selected' : ''}>Move to Blocked Numbers (Owner reviews &amp; deletes)</option>
+            <option value="remove" ${String(cn.reclaim_action || 'block').toLowerCase() === 'remove' ? 'selected' : ''}>Auto-Remove from Pool immediately (keeps SMS &amp; payouts)</option>
+          </select>
+        </div>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="lamix-edit-cdrs" ${cn.use_cdrs_fallback !== false ? 'checked' : ''}>
           <span>Use <code>/api/v1/cdrs</code> for 24h backfill</span>
@@ -1373,6 +1397,7 @@ async function submitEditLamixConn(event, id) {
     sync_interval_min: Math.max(0, parseInt(document.getElementById('lamix-edit-sync')?.value, 10) || 0),
     auto_sync_numbers: Boolean(document.getElementById('lamix-edit-autosync')?.checked),
     auto_reclaim_numbers: Boolean(document.getElementById('lamix-edit-reclaim')?.checked),
+    reclaim_action: document.getElementById('lamix-edit-reclaim-action')?.value === 'remove' ? 'remove' : 'block',
     use_cdrs_fallback: Boolean(document.getElementById('lamix-edit-cdrs')?.checked),
     ...(tok ? { token: tok } : {})
   };
@@ -1422,9 +1447,10 @@ async function pullLamixSmsNow(id, backfill = false) {
 function openLamixSyncModal(id) {
   const cn = (window._lamixConnsCache || []).find(x => Number(x.id) === Number(id));
   if (!cn) { toast('Lamix connection not found', 'error'); return; }
+  const curAction = String(cn.reclaim_action || 'block').toLowerCase() === 'remove' ? 'remove' : 'block';
   openModal(`Sync Lamix Ranges & Numbers — ${escapeHtml(cn.panel_name || '')}`, `
     <div style="font-size:12.5px;color:#334155;line-height:1.5;margin-bottom:14px;">
-      This pulls your active ranges &amp; assigned numbers from Lamix (<code>/api/v1/ranges</code> + <code>/api/v1/numbers</code>), routes them into your mapped or combined HUMAX ranges, restores any re-added numbers, and checks reclaimed numbers.
+      This pulls your active ranges &amp; assigned numbers from Lamix (<code>/api/v1/ranges</code> + <code>/api/v1/numbers</code>), routes them into your mapped or combined HUMAX ranges, restores any re-added numbers, checks reclaimed numbers, and builds a live Lamix vs HUMAX comparison report.
     </div>
     <div style="display:flex;flex-direction:column;gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px;margin-bottom:14px;font-size:12.5px;">
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
@@ -1433,8 +1459,15 @@ function openLamixSyncModal(id) {
       </label>
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
         <input type="checkbox" id="lamix-sync-immediate-reclaim">
-        <span><b>Immediate 1-Pass Reclaim:</b> Withdraw numbers missing from Lamix right now from Agent &amp; Client pools (otherwise waits for 2 consecutive sync misses). <i>All SMS logs &amp; earnings always stay saved.</i></span>
+        <span><b>Immediate 1-Pass Reclaim:</b> Process numbers missing from Lamix right now (otherwise waits for 2 consecutive sync misses). <i>All SMS logs &amp; earnings always stay saved.</i></span>
       </label>
+      <div class="form-group" style="margin:2px 0 0 0;">
+        <label class="form-label" style="font-size:11.5px;font-weight:700;">Action for Reclaimed Numbers (this sync)</label>
+        <select id="lamix-sync-reclaim-action" style="height:32px;font-size:12px;">
+          <option value="block" ${curAction !== 'remove' ? 'selected' : ''}>Move to Blocked Numbers (Owner reviews &amp; deletes)</option>
+          <option value="remove" ${curAction === 'remove' ? 'selected' : ''}>Auto-Remove from Pool (SMS &amp; payouts stay saved)</option>
+        </select>
+      </div>
     </div>
     <div class="form-actions">
       <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -1443,9 +1476,119 @@ function openLamixSyncModal(id) {
   `);
 }
 
+function openLamixReportModal(id, overrideReport = null) {
+  const cn = (window._lamixConnsCache || []).find(x => Number(x.id) === Number(id));
+  const rep = overrideReport || cn?.last_inventory_report || null;
+  const titleName = escapeHtml(cn?.panel_name || 'Lamix');
+  if (!rep) {
+    openModal(`Lamix Live Report — ${titleName}`, `
+      <div style="text-align:center;padding:28px;color:#64748b;">
+        <i class="fas fa-chart-column" style="font-size:26px;color:#94a3b8;display:block;margin-bottom:8px;"></i>
+        <b>No Sync Report Yet</b>
+        <div style="font-size:12px;margin-top:4px;">Run <b>Sync Pool</b> once to generate a full Lamix vs HUMAX per-range comparison and reclaim report.</div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+        <button type="button" class="btn btn-primary" onclick="openLamixSyncModal(${Number(id)})"><i class="fas fa-cloud-arrow-down"></i> Sync Pool Now</button>
+      </div>
+    `);
+    return;
+  }
+  const modalEl = document.getElementById('modal');
+  if (modalEl) modalEl.classList.add('modal-xl');
+
+  const unmapped = Array.isArray(rep.unmapped_ranges) ? rep.unmapped_ranges : [];
+  const watchList = Array.isArray(rep.watch_pending_sample) ? rep.watch_pending_sample : (Array.isArray(cn?.pending_reclaim_watch_sample) ? cn.pending_reclaim_watch_sample : []);
+  const cmpRows = Array.isArray(rep.range_comparison) ? rep.range_comparison : [];
+  const reclaimedCount = Number(rep.reclaimed || 0);
+  const watchCount = Number(rep.watch_pending_count ?? cn?.pending_reclaim_watch_count ?? watchList.length);
+  const actionLbl = String(rep.reclaim_action || cn?.reclaim_action || 'block').toLowerCase() === 'remove' ? 'Auto-Remove' : 'Move to Blocked';
+
+  const unmappedHtml = unmapped.length
+    ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+        <div style="font-weight:700;color:#92400e;font-size:12px;margin-bottom:6px;"><i class="fas fa-triangle-exclamation"></i> Unmapped Lamix Ranges (${unmapped.length}) — not imported yet</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${unmapped.map(u => `<span class="badge badge-yellow">${escapeHtml(u.name || u.range || 'Unknown')} (${Number(u.count || 0)})</span>`).join('')}
+        </div>
+      </div>`
+    : '';
+
+  const cmpHtml = cmpRows.length
+    ? `<div style="overflow-x:auto;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:12px;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead style="background:#f8fafc;">
+            <tr>
+              <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Lamix Range &rarr; HUMAX Range</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Lamix Live</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">HUMAX Active</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Free Pool</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Held</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Blocked</th>
+              <th style="text-align:right;padding:8px 10px;border-bottom:1px solid #e2e8f0;">Diff</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${cmpRows.map(row => {
+              const isMapped = Boolean(row.mapped_range_id);
+              const diffVal = row.diff === null || row.diff === undefined ? null : Number(row.diff);
+              const diffColor = !isMapped ? '#64748b' : (diffVal === 0 ? '#059669' : (diffVal > 0 ? '#b45309' : '#2563eb'));
+              const diffTxt = !isMapped ? 'Unmapped' : (diffVal === 0 ? '0 (Matched)' : (diffVal > 0 ? `+${diffVal} extra` : `${diffVal} missing`));
+              const lamixLabel = escapeHtml(row.lamix_name || row.range_name || 'Lamix Range');
+              const humexLabel = isMapped ? `<span style="color:#0f766e;">&rarr; ${escapeHtml(row.mapped_range_name || ('Range #' + row.mapped_range_id))}</span>` : `<span style="color:#b45309;font-size:11px;">(Not mapped)</span>`;
+              return `<tr>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;font-weight:700;">${lamixLabel} <div style="font-weight:600;font-size:11px;">${humexLabel}</div></td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;" class="monospace">${Number(row.lamix_numbers || 0).toLocaleString()}</td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;" class="monospace">${isMapped ? Number(row.humex_active || 0).toLocaleString() : '—'}</td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;" class="monospace">${isMapped ? Number(row.humex_free || 0).toLocaleString() : '—'}</td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;" class="monospace">${isMapped ? Number(row.humex_held || 0).toLocaleString() : '—'}</td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;color:#dc2626;" class="monospace">${isMapped ? Number(row.humex_blocked || 0).toLocaleString() : '—'}</td>
+                <td style="padding:7px 10px;border-bottom:1px solid #f1f5f9;text-align:right;font-weight:700;color:${diffColor};" class="monospace">${diffTxt}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>`
+    : `<div style="font-size:12px;color:#64748b;margin-bottom:12px;">No mapped range comparison rows available in last report.</div>`;
+
+  const watchHtml = watchList.length
+    ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+        <div style="font-weight:700;color:#991b1b;font-size:12px;margin-bottom:6px;"><i class="fas fa-eye"></i> Watch List — Missing on 1st Sync (${watchCount})</div>
+        <div style="font-size:11px;color:#7f1d1d;margin-bottom:6px;">These numbers will be ${actionLbl === 'Auto-Remove' ? 'removed from pool' : 'moved to Blocked Numbers'} if missing on the next sync pass:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;max-height:110px;overflow-y:auto;">
+          ${watchList.slice(0, 30).map(w => {
+            const num = typeof w === 'string' ? w : (w.number || w.digits || '');
+            const rnm = typeof w === 'object' && w?.range_name ? ` (${escapeHtml(w.range_name)})` : '';
+            return `<span class="badge badge-red monospace" style="font-size:10.5px;">${escapeHtml(String(num))}${rnm}</span>`;
+          }).join('')}
+        </div>
+      </div>`
+    : '';
+
+  openModal(`Lamix Live Sync Report — ${titleName}`, `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:12px;">
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:#166534;">Added</div><div style="font-size:18px;font-weight:800;color:#15803d;">+${Number(rep.imported || 0).toLocaleString()}</div></div>
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:#1e40af;">Restored</div><div style="font-size:18px;font-weight:800;color:#1d4ed8;">${Number(rep.restored || 0).toLocaleString()}</div></div>
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:#475569;">Duplicates Skipped</div><div style="font-size:18px;font-weight:800;color:#334155;">${Number(rep.duplicates_skipped || 0).toLocaleString()}</div></div>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:#991b1b;">Lamix Blocked</div><div style="font-size:18px;font-weight:800;color:#dc2626;">${Number(rep.lamix_blocked || 0).toLocaleString()}</div></div>
+      <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:#9f1239;">Reclaimed (${escapeHtml(actionLbl)})</div><div style="font-size:18px;font-weight:800;color:#be123c;">${reclaimedCount.toLocaleString()}</div></div>
+    </div>
+    <div style="font-size:11.5px;color:#64748b;margin-bottom:10px;">
+      Synced at: <b>${rep.synced_at ? escapeHtml(fmtShort(rep.synced_at)) : '—'}</b> · Mode: <b>${escapeHtml(actionLbl)}</b> · Lamix Total Live: <b>${Number(rep.numbers_fetched || 0).toLocaleString()}</b>
+    </div>
+    ${unmappedHtml}
+    ${cmpHtml}
+    ${watchHtml}
+    <div class="form-actions">
+      <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+      <button type="button" class="btn btn-primary" onclick="openLamixSyncModal(${Number(id)})"><i class="fas fa-rotate"></i> Sync Again</button>
+    </div>
+  `);
+}
+
 async function runLamixInventorySync(id) {
   const autoCreate = Boolean(document.getElementById('lamix-sync-autocreate')?.checked);
   const immediateReclaim = Boolean(document.getElementById('lamix-sync-immediate-reclaim')?.checked);
+  const reclaimAction = document.getElementById('lamix-sync-reclaim-action')?.value === 'remove' ? 'remove' : 'block';
   const btn = document.getElementById('lamix-run-sync-btn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Syncing with Lamix...'; }
   try {
@@ -1454,13 +1597,28 @@ async function runLamixInventorySync(id) {
       body: JSON.stringify({
         auto_create_unmapped: autoCreate,
         immediate_reclaim: immediateReclaim,
+        reclaim_action: reclaimAction,
         sync_mapping_to_existing: true
       })
     });
     if (res && res.success) {
-      closeModal();
-      toast(`Sync OK: +${res.imported || 0} imported, ${res.restored || 0} restored, ${res.reclaimed || 0} reclaimed from Agent/Client pools`, 'success');
+      toast(`Sync OK: +${res.imported || 0} added, ${res.restored || 0} restored, ${res.lamix_blocked || 0} Lamix-blocked, ${Number(res.reclaimed || 0)} ${reclaimAction === 'remove' ? 'removed' : 'reclaimed'}`, 'success');
       await renderLamixPanels();
+      openLamixReportModal(id, {
+        synced_at: new Date().toISOString(),
+        reclaim_action: reclaimAction,
+        numbers_fetched: res.numbers_fetched ?? 0,
+        imported: res.imported || 0,
+        restored: res.restored || 0,
+        duplicates_skipped: res.duplicates_skipped || 0,
+        lamix_blocked: res.lamix_blocked || 0,
+        reclaimed: res.reclaimed || 0,
+        removed: res.removed || 0,
+        watch_pending_count: res.watch_pending_count || 0,
+        watch_pending_sample: res.watch_pending_sample || [],
+        unmapped_ranges: res.unmapped_ranges || [],
+        range_comparison: res.range_comparison || []
+      });
     } else {
       toast(res?.status || res?.error || 'Extended API not available on this Lamix account', 'warning');
       if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down"></i> Run Pool Sync Now'; }
@@ -1613,8 +1771,8 @@ async function openLamixCombineModal(id) {
                 <input id="lamix-comb-new-otplimit" type="number" min="0" value="0">
               </div>
               <div class="form-group" style="margin-bottom:8px;">
-                <label class="form-label">Inactivity Days</label>
-                <input id="lamix-comb-new-inactivity" type="number" min="0" max="365" value="0">
+                <label class="form-label">Auto-Block</label>
+                <div style="font-size:11px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:7px 8px;">Time-based disabled</div>
               </div>
             </div>
           </div>
@@ -1729,7 +1887,7 @@ async function submitLamixCombineRanges(event, id) {
       payterm: pt,
       payterms: { [pt]: agentRate },
       otp_limit: parseInt(document.getElementById('lamix-comb-new-otplimit')?.value || '0', 10) || 0,
-      inactivity_days: parseInt(document.getElementById('lamix-comb-new-inactivity')?.value || '0', 10) || 0
+      inactivity_days: 0
     };
   }
 
@@ -2340,8 +2498,8 @@ async function renderLamixRanges(preferredConnId = null) {
                   <input id="zy-lmx-st-otplimit" type="number" min="0" value="0" style="height:32px;font-size:12px;">
                 </div>
                 <div class="form-group" style="margin-bottom:8px;">
-                  <label class="form-label">Inactivity Days</label>
-                  <input id="zy-lmx-st-inactivity" type="number" min="0" max="365" value="0" style="height:32px;font-size:12px;">
+                  <label class="form-label">Auto-Block</label>
+                  <div style="font-size:11px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:7px 8px;">Time-based disabled</div>
                 </div>
               </div>
             </div>
@@ -2544,7 +2702,7 @@ async function zyLamixStudioQuickAddSingle(key) {
   const country = document.getElementById('zy-lmx-st-country')?.value.trim() || '';
   const provider = document.getElementById('zy-lmx-st-provider')?.value.trim() || '';
   const otpLimit = parseInt(document.getElementById('zy-lmx-st-otplimit')?.value || '0', 10) || 0;
-  const inactDays = parseInt(document.getElementById('zy-lmx-st-inactivity')?.value || '0', 10) || 0;
+  const inactDays = 0;
   try {
     const res = await apiFetch(`/api/lamix-connections/${connId}/add-individual-ranges`, {
       method: 'POST',
@@ -2607,7 +2765,7 @@ async function zyLamixStudioExecute(event) {
     const country = document.getElementById('zy-lmx-st-country')?.value.trim() || '';
     const provider = document.getElementById('zy-lmx-st-provider')?.value.trim() || '';
     const otpLimit = parseInt(document.getElementById('zy-lmx-st-otplimit')?.value || '0', 10) || 0;
-    const inactivityDays = parseInt(document.getElementById('zy-lmx-st-inactivity')?.value || '0', 10) || 0;
+    const inactivityDays = 0;
 
     if (mode === 'add_individual') {
       const res = await apiFetch(`/api/lamix-connections/${connId}/add-individual-ranges`, {
@@ -3483,7 +3641,7 @@ function zyOwnerRenderNumbersTable() {
     const agentPayout = (rInfo?.payout ?? rateInfo?.sell_rate ?? n.agent_rate ?? n.payout) ?? 0;
     const isAssigned = !!(n.client_id || n.agent_id);
 
-    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.inactivity_flagged);
+    const isBlockedNum = String(n.status || '').toLowerCase() === 'blocked' || Boolean(n.owner_reclaimed) || Boolean(n.reclaimed_by_lamix) || Boolean(n.lamix_blocked) || Boolean(n.inactivity_flagged);
     const isWnNum = Boolean(
       n.is_whitenoise ||
       (rInfo && rInfo.is_whitenoise) ||
@@ -3497,8 +3655,9 @@ function zyOwnerRenderNumbersTable() {
     const numBox = isBlockedNum
       ? `<span style="font-family:monospace;font-weight:800;color:#dc2626;background:#fef2f2;padding:3px 7px;border-radius:6px;border:1px solid #fecaca;display:inline-flex;align-items:center;gap:5px;"><i class="fas fa-ban" style="font-size:11px;"></i>${escapeHtml(displayNumber || '—')}</span>`
       : rawNumBox;
+    const blockedTag = n.owner_reclaimed ? 'Owner Reclaimed' : (n.lamix_blocked ? 'Lamix Blocked' : (n.reclaimed_by_lamix ? 'Lamix Reclaimed' : 'Blocked'));
     const statusCell = isBlockedNum
-      ? `<span class="badge badge-red" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-weight:700;"><i class="fas fa-ban"></i> Blocked${n.inactivity_days_limit ? ` (${n.inactivity_days_limit}d)` : ''}</span>`
+      ? `<span class="badge badge-red" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-weight:700;"><i class="fas fa-ban"></i> ${blockedTag}</span>`
       : statusBadge(n.status || 'active');
     const rangeCellHtml = isBlockedNum
       ? `<span style="color:#dc2626;font-weight:700;">${escapeHtml(rangeDisplayName)}</span>`
@@ -3846,7 +4005,7 @@ function _zyIsOwnerFreePoolNum(n) {
   if (!n) return false;
   if (n.agent_id || n.client_id) return false;
   const st = String(n.status || 'active').trim().toLowerCase();
-  if (st === 'blocked' || n.inactivity_flagged) return false;
+  if (st === 'blocked' || n.owner_reclaimed || n.reclaimed_by_lamix || n.lamix_blocked || n.inactivity_flagged) return false;
   const usr = String(n.user || '').trim().toLowerCase();
   if (usr && usr !== 'unassigned' && usr !== 'unallocated') return false;
   return true;
@@ -5039,7 +5198,6 @@ async function renderSmsRanges(opts = {}) {
       const currSym = escapeHtml(currencyCode === 'EUR' ? '€' : (currencyCode === 'GBP' ? '£' : '$'));
       const paytermDisplay = resolved.activeKeys.map(zyFormatRangePaytermText).join(', ');
       const isBlockedRng = String(r.range_status || r.status || '').toLowerCase() === 'blocked' || r.active === false;
-      const inactDays = Math.max(0, parseInt(r.inactivity_days, 10) || 0);
       const safeDelName = (r.range_name || r.country || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
       const fmtRateCell = (val) => val !== null
@@ -5048,7 +5206,7 @@ async function renderSmsRanges(opts = {}) {
 
       const statusCellHtml = isBlockedRng
         ? `<span class="badge badge-red" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-weight:700;"><i class="fas fa-ban"></i> Blocked</span>`
-        : `<span class="badge badge-green" style="font-weight:700;">Active</span>${inactDays > 0 ? `<div style="font-size:10px;color:#b45309;font-weight:700;margin-top:2px;"><i class="fas fa-clock"></i> ${inactDays}d Auto-Block</div>` : ''}`;
+        : `<span class="badge badge-green" style="font-weight:700;">Active</span>`;
 
       const totalTip = blk > 0 ? `Total: ${qty.toLocaleString()} (${blk.toLocaleString()} blocked)` : `Total Numbers: ${qty.toLocaleString()}`;
       const freeTip = `Free Pool Stock: ${free.toLocaleString()} unassigned`;
@@ -5465,9 +5623,9 @@ function openAddRangeModal() {
             </select>
           </div>
           <div class="form-group" style="margin-bottom:8px;">
-            <label class="form-label" style="font-size:11px;font-weight:700;color:#b45309;"><i class="fas fa-clock"></i> Auto-Block Inactive Numbers (Days, 0 = Off)</label>
-            <input type="number" id="range-inactivity-days" class="form-control" min="0" max="365" value="0" placeholder="e.g. 2, 3, 4, 5" style="width:100%;height:30px;font-size:12px;">
-            <div style="font-size:10px;color:#64748b;margin-top:2px;">Numbers with 0 SMS for N days auto-move to Blocked Numbers (Red). Active numbers stay untouched.</div>
+            <div style="font-size:11px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:7px 9px;line-height:1.45;">
+              <i class="fas fa-shield-halved" style="color:#0f766e;"></i> <b>Time-based auto-block is disabled.</b> Numbers move to Blocked only via <b>Lamix Reclaim</b>, <b>Owner Reclaim</b>, or <b>manual Block</b>.
+            </div>
           </div>
           <div class="form-group" style="margin-bottom:8px;">
             <label class="form-label" style="font-size:11px;font-weight:700;">Memo Text / Instructions</label>
@@ -5581,7 +5739,7 @@ async function submitAddRange(event) {
       payterms,
       active_payterms,
       otp_limit: parseInt(document.getElementById('range-otplimit')?.value) || 0,
-      inactivity_days: Math.max(0, parseInt(document.getElementById('range-inactivity-days')?.value, 10) || 0),
+      inactivity_days: 0,
       range_status: (document.getElementById('range-active')?.value === 'blocked' || document.getElementById('range-active')?.value === '0') ? 'blocked' : 'active',
       active: !(document.getElementById('range-active')?.value === 'blocked' || document.getElementById('range-active')?.value === '0')
     };
@@ -5729,9 +5887,9 @@ function openEditRangeModal(r) {
             </select>
           </div>
           <div class="form-group" style="margin-bottom:8px;">
-            <label class="form-label" style="font-size:11px;font-weight:700;color:#b45309;"><i class="fas fa-clock"></i> Auto-Block Inactive Numbers (Days, 0 = Off)</label>
-            <input type="number" id="er-inactivity-days" class="form-control" min="0" max="365" value="${Math.max(0, parseInt(r.inactivity_days, 10) || 0)}" placeholder="e.g. 2, 3, 4, 5" style="width:100%;height:30px;font-size:12px;">
-            <div style="font-size:10px;color:#64748b;margin-top:2px;">Numbers with 0 SMS after N days auto-flag as Blocked (Red). Active numbers remain untouched.</div>
+            <div style="font-size:11px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:7px 9px;line-height:1.45;">
+              <i class="fas fa-shield-halved" style="color:#0f766e;"></i> <b>Time-based auto-block is disabled.</b> Numbers only move to Blocked via <b>Lamix Reclaim</b>, <b>Owner Reclaim</b>, or <b>manual Block</b> (use <b>Blocked Numbers &rarr; Block Range Numbers</b>).
+            </div>
           </div>
         </div>
 
@@ -5822,7 +5980,7 @@ async function submitEditRange(event, rangeId) {
       payterms,
       active_payterms,
       otp_limit: parseInt(document.getElementById('er-otplimit').value) || 0,
-      inactivity_days: Math.max(0, parseInt(document.getElementById('er-inactivity-days')?.value, 10) || 0),
+      inactivity_days: 0,
       range_status: (document.getElementById('er-active')?.value === 'blocked' || document.getElementById('er-active')?.value === '0') ? 'blocked' : 'active',
       active: !(document.getElementById('er-active')?.value === 'blocked' || document.getElementById('er-active')?.value === '0')
     };
@@ -6369,10 +6527,11 @@ async function renderBlockedNumbers(opts = {}) {
     <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
       <div>
         <div class="page-title" style="color:#dc2626;"><i class="fas fa-ban"></i> Blocked Numbers</div>
-        <div class="page-subtitle">${isWnWs ? 'Blocked or inactive Whitenoise numbers hidden from Agent &amp; Client panels.' : 'All blocked, inactive, and Lamix reclaimed/blocked numbers are automatically removed from Agent &amp; Client panels and shown strictly here for Owner control.'}</div>
+        <div class="page-subtitle">${isWnWs ? 'Blocked Whitenoise numbers (Owner-reclaimed or manually blocked) hidden from Agent &amp; Client panels.' : 'Owner-reclaimed, Lamix-reclaimed/blocked, and manually blocked numbers are permanently stamped here and hidden from Agent &amp; Client pools. Time-based auto-block is disabled.'}</div>
       </div>
       <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerScanInactiveNumbers()"><i class="fas fa-radar"></i> Scan Inactive Now</button>
+        <button type="button" class="btn btn-warning btn-sm" onclick="zyOwnerOpenBlockRangeModal()"><i class="fas fa-ban"></i> Block Range Numbers</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerScanInactiveNumbers()"><i class="fas fa-rotate"></i> Sync Blocked Pool</button>
         <button type="button" class="btn btn-success btn-sm" onclick="zyOwnerUnblockSelectedNumbers()"><i class="fas fa-rotate-left"></i> Unblock Selected</button>
         <button type="button" class="btn btn-danger btn-sm" onclick="zyOwnerDeleteBlockedNumbers()"><i class="fas fa-trash"></i> Delete Selected from System</button>
       </div>
@@ -6380,12 +6539,12 @@ async function renderBlockedNumbers(opts = {}) {
     <div class="apx-card zy-panel">
       <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div class="apx-card-title" style="color:#dc2626;">
-          <i class="fas fa-triangle-exclamation"></i> ${isWnWs ? 'Blocked Numbers' : 'Blocked / Inactive Numbers'} (<span id="owner-blocked-count">0</span>)
+          <i class="fas fa-triangle-exclamation"></i> Blocked Numbers (<span id="owner-blocked-count">0</span>)
         </div>
         <input type="text" id="owner-blocked-search" class="form-control" placeholder="Search number, range, agent…" oninput="zyOwnerRenderBlockedTable()" style="max-width:260px;height:32px;font-size:12.5px;">
       </div>
       <div class="apx-card-body zy-panel-body" id="owner-blocked-body" style="padding:14px;">
-        <div style="text-align:center;padding:30px;color:#64748b;"><i class="fas fa-spinner fa-spin"></i> Scanning &amp; loading blocked numbers…</div>
+        <div style="text-align:center;padding:30px;color:#64748b;"><i class="fas fa-spinner fa-spin"></i> Loading blocked numbers…</div>
       </div>
     </div>`;
 
@@ -6415,19 +6574,32 @@ window.zyOwnerRenderBlockedTable = function () {
   if (!list.length) {
     body.innerHTML = `<div style="text-align:center;padding:36px;color:#64748b;">
       <i class="fas fa-shield-check" style="font-size:26px;color:#10b981;display:block;margin-bottom:8px;"></i>
-      <b>No Blocked or Inactive Numbers</b>
-      <div style="font-size:12px;margin-top:4px;">Configure an Inactivity Limit (Days) on any Range in SMS Ranges to auto-flag inactive numbers here.</div>
+      <b>No Blocked Numbers</b>
+      <div style="font-size:12px;margin-top:4px;">Numbers appear here when reclaimed by Owner, reclaimed/blocked by Lamix, or manually blocked (per number or whole range).</div>
     </div>`;
     return;
   }
 
   const rows = list.map(n => {
     const cleanNum = String(n.number || '').replace(/^\++/, '');
+    const reasonLow = String(n.blocked_reason || '').toLowerCase();
+    let stampHtml = '<span class="badge badge-red">Manual Block</span>';
+    if (n.lamix_blocked || reasonLow.includes('blocked on lamix')) {
+      stampHtml = '<span class="badge badge-red"><i class="fas fa-bolt" style="margin-right:3px;"></i>Lamix Blocked</span>';
+    } else if (n.reclaimed_by_lamix || reasonLow.includes('lamix')) {
+      stampHtml = '<span class="badge badge-red"><i class="fas fa-bolt" style="margin-right:3px;"></i>Lamix Reclaimed</span>';
+    } else if (n.owner_reclaimed || reasonLow.includes('reclaimed by owner')) {
+      stampHtml = '<span class="badge badge-red"><i class="fas fa-hand" style="margin-right:3px;"></i>Owner Reclaimed</span>';
+    } else if (n.manual_blocked) {
+      stampHtml = '<span class="badge badge-red"><i class="fas fa-ban" style="margin-right:3px;"></i>Manual Block</span>';
+    } else if (reasonLow.includes('provider')) {
+      stampHtml = '<span class="badge badge-red">Provider Verify</span>';
+    }
     const r = [
       { v: cleanNum, h: `<span style="font-family:monospace;font-weight:800;color:#dc2626;background:#fef2f2;padding:3px 7px;border-radius:6px;border:1px solid #fecaca;"><i class="fas fa-ban" style="margin-right:4px;font-size:10.5px;"></i>${escapeHtml(cleanNum)}</span>` },
       { v: n.range_name || '—', h: `<span style="font-weight:700;color:#dc2626;">${escapeHtml(n.range_name || '—')}</span>` },
       { v: n.agent_username || 'Unassigned', h: n.agent_username && n.agent_username !== 'Unassigned' ? `<span class="fw-600">${escapeHtml(n.agent_username)}</span>` : '<span style="color:#94a3b8;">Master Pool</span>' },
-      { v: n.inactivity_days_limit || 0, h: (n.lamix_blocked || String(n.blocked_reason || '').toLowerCase().includes('blocked on lamix')) ? '<span class="badge badge-red"><i class="fas fa-bolt" style="margin-right:3px;"></i>Lamix Blocked</span>' : ((n.reclaimed_by_lamix || String(n.blocked_reason || '').toLowerCase().includes('lamix')) ? '<span class="badge badge-red"><i class="fas fa-bolt" style="margin-right:3px;"></i>Lamix Reclaimed</span>' : (n.inactivity_days_limit ? `<span class="badge badge-red">${n.inactivity_days_limit}d Auto-Block</span>` : (String(n.blocked_reason || '').toLowerCase().includes('provider') ? '<span class="badge badge-red">Provider Verify</span>' : '<span class="badge badge-red">Manual</span>'))) },
+      { v: stampHtml.replace(/<[^>]+>/g, ''), h: stampHtml },
       { v: n.last_sms_at || '', h: `<span style="font-size:11.5px;color:#64748b;">${n.last_sms_at ? escapeHtml(String(n.last_sms_at).slice(0, 16).replace('T', ' ')) : 'No SMS received'}</span>` },
       { v: n.blocked_reason || 'Blocked', h: `<span style="color:#dc2626;font-weight:700;font-size:12px;">${escapeHtml(n.blocked_reason || 'Blocked')}</span>` }
     ];
@@ -6436,7 +6608,7 @@ window.zyOwnerRenderBlockedTable = function () {
   });
 
   body.innerHTML = zyDT2('dt-owner-blocked', {
-    cols: ['Number', 'Range', 'Agent', 'Limit Rule', 'Last SMS', 'Reason'],
+    cols: ['Number', 'Range', 'From Agent', 'Source / Stamp', 'Last SMS', 'Reason'],
     rows,
     check: true,
     perPage: 25
@@ -6444,18 +6616,78 @@ window.zyOwnerRenderBlockedTable = function () {
   if (typeof zy2Render === 'function') zy2Render('dt-owner-blocked');
 };
 
+window.zyOwnerOpenBlockRangeModal = async function () {
+  const ws = window._zyOwnerBlockedWorkspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+  try {
+    const raw = await apiFetch(`/api/numbers/sms-ranges?workspace=${encodeURIComponent(ws)}`);
+    const ranges = Array.isArray(raw) ? raw : (raw?.data || []);
+    if (!ranges.length) { toast('No ranges found in this workspace', 'warning'); return; }
+    openModal('Block All Active Numbers in Range', `
+      <form onsubmit="zyOwnerSubmitBlockRange(event)">
+        <p class="fs-12 text-muted" style="margin-bottom:12px;">
+          All active numbers in the selected range will be withdrawn from Agent &amp; Client pools and moved to <b>Blocked Numbers</b> (stamped as Manual Block). SMS history &amp; payouts stay saved.
+        </p>
+        <div class="form-group">
+          <label class="form-label">Select Range *</label>
+          <select id="owner-block-range-id" required style="width:100%;height:34px;font-size:12.5px;">
+            <option value="">— Choose a Range —</option>
+            ${ranges.map(r => `<option value="${Number(r.id)}">${escapeHtml(r.range_name || r.name || r.country || ('Range #' + r.id))} (${Number(r.numbers_count ?? r.qty ?? 0)} total · ${Number(r.free_count ?? 0)} free)</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason (Optional)</label>
+          <input id="owner-block-range-reason" placeholder="e.g. Range paused / manually blocked by Owner" style="width:100%;height:34px;font-size:12.5px;">
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+          <button type="submit" class="btn btn-danger" id="owner-block-range-submit"><i class="fas fa-ban"></i> Block Range Numbers</button>
+        </div>
+      </form>
+    `);
+  } catch (err) {
+    toast(err?.message || 'Failed to load ranges', 'error');
+  }
+};
+
+window.zyOwnerSubmitBlockRange = async function (event) {
+  event.preventDefault();
+  const ws = window._zyOwnerBlockedWorkspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
+  const rangeId = Number(document.getElementById('owner-block-range-id')?.value || 0);
+  const reason = document.getElementById('owner-block-range-reason')?.value.trim() || 'Blocked manually by Owner (range)';
+  if (!rangeId) { toast('Please select a range', 'warning'); return; }
+  const btn = document.getElementById('owner-block-range-submit');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Blocking...'; }
+  try {
+    const res = await apiFetch('/api/numbers/blocked/block', {
+      method: 'POST',
+      body: JSON.stringify({ range_id: rangeId, reason })
+    });
+    if (res && res.success) {
+      closeModal();
+      toast(`Blocked ${res.blocked || 0} number(s) from selected range`, 'success');
+      renderBlockedNumbers({ workspace: ws });
+    } else {
+      toast(res?.error || 'Failed to block range numbers', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to block range numbers', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-ban"></i> Block Range Numbers'; }
+  }
+};
+
 window.zyOwnerScanInactiveNumbers = async function () {
   const ws = window._zyOwnerBlockedWorkspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
   try {
     const res = await apiFetch('/api/numbers/blocked/scan', { method: 'POST', body: JSON.stringify({}) });
     if (res && res.success) {
-      toast(`Scan complete: ${res.newly_flagged || 0} newly flagged, ${res.total_flagged || 0} total blocked.`, 'success');
+      toast(`Blocked pool synced: ${res.total_flagged || 0} total blocked (time-based auto-block is disabled).`, 'success');
       renderBlockedNumbers({ workspace: ws });
     } else {
-      toast(res?.error || 'Scan failed', 'error');
+      toast(res?.error || 'Sync failed', 'error');
     }
   } catch (err) {
-    toast(err?.message || 'Scan failed', 'error');
+    toast(err?.message || 'Sync failed', 'error');
   }
 };
 
@@ -6466,7 +6698,7 @@ window.zyOwnerUnblockSelectedNumbers = async function () {
   try {
     const res = await apiFetch('/api/numbers/blocked/unblock', { method: 'POST', body: JSON.stringify({ number_ids: ids }) });
     if (res && res.success) {
-      toast(`Unblocked ${res.unblocked || ids.length} number(s) and reset inactivity timer`, 'success');
+      toast(`Unblocked ${res.unblocked || ids.length} number(s) back to active pool`, 'success');
       renderBlockedNumbers({ workspace: ws });
     } else {
       toast(res?.error || 'Failed to unblock numbers', 'error');

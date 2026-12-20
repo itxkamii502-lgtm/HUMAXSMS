@@ -3455,7 +3455,7 @@ function makeUniqueRangeName(baseName, rangesList = null) {
 }
 
 function normalizeNumberDigits(raw) {
-  return String(raw || '').replace(/\D/g, '');
+  return String(raw || '').replace(/\D/g, '').replace(/^00+/, '');
 }
 
 function getSystemIntegrityAudit(preloadedNumbers = null, preloadedRanges = null, preloadedAgents = null) {
@@ -6112,13 +6112,18 @@ async function syncLamixExtendedInventory(connId, options = {}) {
   let numbersFetched = 0;
   let numbersImported = 0;
   let numbersUpdated = 0;
+  let numbersDuplicatesSkipped = 0;
+  let numbersLamixBlocked = 0;
   let numbersUnmappedSkipped = 0;
   let numbersRestored = 0;
   let numbersReclaimed = 0;
+  let numbersRemoved = 0;
   let completedFullSync = false;
   let extendedEnabled = conn.extended_api_enabled;
   let cachedRanges = Array.isArray(conn.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
   let updatedMissTracker = { ...(conn.reclaim_miss_tracker || {}) };
+  const unmappedRangeCounts = new Map();
+  const reclaimAction = String(options.reclaimAction || conn.reclaim_action || 'block').trim().toLowerCase() === 'remove' ? 'remove' : 'block';
   let lastStatus = '';
 
   try {
@@ -6212,6 +6217,10 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       const rawNum = String(ln.number).trim();
       const dg = normalizePhoneDigits(rawNum);
       if (!dg) continue;
+      if (liveDigitsSet.has(dg)) {
+        numbersDuplicatesSkipped++;
+        continue;
+      }
       liveDigitsSet.add(dg);
 
       const lrId = String(ln.rangeId || '').trim();
@@ -6276,6 +6285,8 @@ async function syncLamixExtendedInventory(connId, options = {}) {
 
       if (!targetRng) {
         numbersUnmappedSkipped++;
+        const umKey = lrName || lrId || 'Unknown Range';
+        unmappedRangeCounts.set(umKey, (unmappedRangeCounts.get(umKey) || 0) + 1);
         continue;
       }
 
@@ -6284,6 +6295,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       const ownerConfiguredAgentRate = getRangeAgentRate(targetRng, targetPt) || 0;
       const lnStLower = String(ln.status || 'active').trim().toLowerCase();
       const isLamixBlockedStatus = ['blocked', 'inactive', 'disabled', 'suspended', 'revoked'].includes(lnStLower);
+      if (isLamixBlockedStatus) numbersLamixBlocked++;
 
       if (!existingNum) {
         maxNumId++;
@@ -6386,50 +6398,78 @@ async function syncLamixExtendedInventory(connId, options = {}) {
     }
 
     // Step 4: Safe Reclaim Check ONLY on complete non-truncated sync
-    // Strict Rule: Withdraw ONLY from Client & Agent pools, preserve ALL SMS history & payouts!
+    // Matches numbers tied to this Lamix connection OR belonging to ranges mapped to this connection.
+    // Supports reclaim_action: 'block' (move to Owner Blocked Numbers) OR 'remove' (delete from active pool; SMS & payouts always preserved!).
     const reclaimedSummary = [];
+    const mappedHumexRangeIds = new Set(
+      Object.values(updatedConnMappings).map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0)
+    );
+    const idsToAutoRemove = new Set();
+    const watchPendingList = [];
+
+    // Drop stale miss-tracker entries for numbers that no longer exist in numbers.json
+    const currentPanelDigits = new Set(numbers.map(x => x && normalizePhoneDigits(x.number)).filter(Boolean));
+    for (const trackedDg of Object.keys(updatedMissTracker)) {
+      if (!currentPanelDigits.has(trackedDg)) {
+        delete updatedMissTracker[trackedDg];
+      }
+    }
+
     if (completedFullSync && conn.auto_reclaim_numbers !== false) {
       const missThreshold = immediateReclaim ? 1 : 2;
       for (const n of numbers) {
-        if (!n || Number(n.lamix_conn_id) !== Number(conn.id)) continue;
-        if (n.reclaimed_by_lamix || String(n.status || '').toLowerCase() === 'blocked') continue;
+        if (!n) continue;
+        const belongsToConn = Number(n.lamix_conn_id) === Number(conn.id) ||
+          (!n.lamix_conn_id && n.range_id != null && mappedHumexRangeIds.has(Number(n.range_id)));
+        if (!belongsToConn) continue;
         const dg = normalizePhoneDigits(n.number);
         if (!dg) continue;
         if (liveDigitsSet.has(dg)) {
           delete updatedMissTracker[dg];
           continue;
         }
+        // If reclaim_action === 'remove', also allow cleaning up already reclaimed_by_lamix rows missing from Lamix
+        if (reclaimAction !== 'remove' && (n.reclaimed_by_lamix || String(n.status || '').toLowerCase() === 'blocked')) continue;
         const missCount = (Number(updatedMissTracker[dg]) || 0) + 1;
         updatedMissTracker[dg] = missCount;
         if (missCount >= missThreshold) {
-          const prevAgId = n.agent_id || null;
-          const prevAgName = n.agent_username || n.agent_name || '';
-          const prevClId = n.client_id || null;
-          const prevClName = n.client_username || n.client_name || '';
+          const prevAgId = n.agent_id || n.reclaimed_from_agent_id || n.blocked_from_agent_id || null;
+          const prevAgName = n.agent_username || n.agent_name || n.reclaimed_from_agent_username || n.blocked_from_agent_username || '';
+          const prevClId = n.client_id || n.reclaimed_from_client_id || n.blocked_from_client_id || null;
+          const prevClName = n.client_username || n.client_name || n.reclaimed_from_client_username || n.blocked_from_client_username || '';
 
-          n.reclaimed_from_agent_id = prevAgId;
-          n.reclaimed_from_agent_username = prevAgName;
-          n.reclaimed_from_client_id = prevClId;
-          n.reclaimed_from_client_username = prevClName;
+          if (reclaimAction === 'remove') {
+            idsToAutoRemove.add(Number(n.id));
+            numbersRemoved++;
+          } else {
+            n.reclaimed_from_agent_id = prevAgId;
+            n.reclaimed_from_agent_username = prevAgName;
+            n.reclaimed_from_client_id = prevClId;
+            n.reclaimed_from_client_username = prevClName;
+            n.blocked_from_agent_id = prevAgId;
+            n.blocked_from_agent_username = prevAgName;
+            n.blocked_from_client_id = prevClId;
+            n.blocked_from_client_username = prevClName;
 
-          // Withdraw from Agent & Client pools while keeping sms_log history 100% untouched
-          n.agent_id = null;
-          n.agent_name = '';
-          n.agent_username = '';
-          n.client_id = null;
-          n.client_name = '';
-          n.client_username = '';
-          n.user = '';
-          n.return_pending = false;
-          n.return_request_id = null;
+            // Withdraw from Agent & Client pools while keeping sms_log history 100% untouched
+            n.agent_id = null;
+            n.agent_name = '';
+            n.agent_username = '';
+            n.client_id = null;
+            n.client_name = '';
+            n.client_username = '';
+            n.user = '';
+            n.return_pending = false;
+            n.return_request_id = null;
 
-          n.status = 'blocked';
-          n.inactivity_flagged = true;
-          n.reclaimed_by_lamix = true;
-          n.reclaimed_at = nowIso;
-          n.blocked_at = nowIso;
-          n.blocked_reason = 'Reclaimed by Lamix Provider';
-          n.updated_at = nowIso;
+            n.status = 'blocked';
+            n.inactivity_flagged = false;
+            n.reclaimed_by_lamix = true;
+            n.reclaimed_at = nowIso;
+            n.blocked_at = nowIso;
+            n.blocked_reason = 'Reclaimed by Lamix Provider';
+            n.updated_at = nowIso;
+          }
 
           delete updatedMissTracker[dg];
           numbersReclaimed++;
@@ -6441,14 +6481,34 @@ async function syncLamixExtendedInventory(connId, options = {}) {
             prevAgId: prevAgId ? Number(prevAgId) : null,
             prevAgent: prevAgName,
             prevClId: prevClId ? Number(prevClId) : null,
-            prevClient: prevClName
+            prevClient: prevClName,
+            action: reclaimAction
+          });
+        } else {
+          watchPendingList.push({
+            number: n.number,
+            range_name: n.range_name || n.country || 'Lamix',
+            misses: missCount,
+            threshold: missThreshold
           });
         }
       }
     }
 
+    const finalNumbers = idsToAutoRemove.size > 0
+      ? numbers.filter(n => n && !idsToAutoRemove.has(Number(n.id)))
+      : numbers;
+
     if (numbersMutated) {
-      writeDb('numbers', numbers, { actor: 'Lamix Sync', action: 'lamix_sync' });
+      writeDb('numbers', finalNumbers, { actor: 'Lamix Sync', action: 'lamix_sync' });
+      if (idsToAutoRemove.size > 0) {
+        const removedObjs = numbers.filter(n => n && idsToAutoRemove.has(Number(n.id)));
+        resetQuotasForOwnerRemovedNumbers(removedObjs, {
+          mode: 'delete',
+          reason: 'Numbers auto-removed (missing on Lamix API)',
+          remainingNumbers: finalNumbers
+        });
+      }
     }
 
     if (numbersReclaimed > 0) {
@@ -6536,7 +6596,74 @@ async function syncLamixExtendedInventory(connId, options = {}) {
     }
     if (rangesMutated) writeDb('sms_ranges', humexRanges);
 
-    lastStatus = `Synced (${rangesFetched} ranges, ${numbersFetched} held · +${numbersImported} added, ${numbersReclaimed} reclaimed${numbersUnmappedSkipped ? `, ${numbersUnmappedSkipped} unmapped` : ''})`;
+    // Build accurate per-range Lamix vs HUMAX comparison report
+    const humexRangesById = new Map(humexRanges.map(r => [Number(r.id), r]));
+    const rangeComparison = [];
+    for (const lr of cachedRanges) {
+      const mappedHumexId = (lr.id && updatedConnMappings[lr.id] != null)
+        ? Number(updatedConnMappings[lr.id])
+        : (lr.name && updatedConnMappings[`name:${lr.name.toLowerCase()}`] != null
+          ? Number(updatedConnMappings[`name:${lr.name.toLowerCase()}`])
+          : null);
+      const hr = mappedHumexId ? humexRangesById.get(mappedHumexId) : null;
+      let humexActive = 0, humexFree = 0, humexHeld = 0, humexBlocked = 0;
+      if (hr) {
+        for (const n of finalNumbers) {
+          if (!n || !matchesRangeRef(n, hr.id, hr.range_name || hr.name)) continue;
+          if (isBlockedNumberRecord(n)) humexBlocked++;
+          else {
+            humexActive++;
+            if (!n.agent_id && !n.client_id) humexFree++;
+            else humexHeld++;
+          }
+        }
+      }
+      rangeComparison.push({
+        lamix_id: lr.id,
+        lamix_name: lr.name,
+        lamix_numbers: Number(lr.numbers || 0),
+        mapped_range_id: hr ? Number(hr.id) : null,
+        mapped_range_name: hr ? (hr.range_name || hr.name) : null,
+        humex_active: humexActive,
+        humex_free: humexFree,
+        humex_held: humexHeld,
+        humex_blocked: humexBlocked,
+        diff: hr ? (humexActive - Number(lr.numbers || 0)) : null
+      });
+    }
+
+    const unmappedRangeNames = Array.from(unmappedRangeCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+    const inventoryReport = {
+      synced_at: nowIso,
+      reclaim_action: reclaimAction,
+      ranges_fetched: rangesFetched,
+      numbers_fetched: numbersFetched,
+      imported: numbersImported,
+      updated: numbersUpdated,
+      restored: numbersRestored,
+      duplicates_skipped: numbersDuplicatesSkipped,
+      lamix_blocked: numbersLamixBlocked,
+      reclaimed: numbersReclaimed,
+      removed: numbersRemoved,
+      unmapped_skipped: numbersUnmappedSkipped,
+      unmapped_ranges: unmappedRangeNames.slice(0, 30),
+      watch_pending_count: watchPendingList.length,
+      watch_pending_sample: watchPendingList.slice(0, 30),
+      range_comparison: rangeComparison.slice(0, 50)
+    };
+
+    const actionWord = reclaimAction === 'remove' ? 'removed' : 'blocked';
+    const parts = [
+      `+${numbersImported} added`,
+      numbersRestored ? `${numbersRestored} restored` : '',
+      numbersLamixBlocked ? `${numbersLamixBlocked} provider-blocked` : '',
+      `${numbersReclaimed} ${actionWord}`,
+      numbersUnmappedSkipped ? `${numbersUnmappedSkipped} unmapped (${unmappedRangeNames.length} rng)` : '',
+      watchPendingList.length ? `${watchPendingList.length} watch(1/2)` : ''
+    ].filter(Boolean);
+    lastStatus = `Synced (${rangesFetched} rng, ${numbersFetched} live · ${parts.join(', ')})`;
 
     const freshConns = readDb('lamix_connections') || [];
     const idx = freshConns.findIndex(c => Number(c.id) === Number(connId));
@@ -6549,6 +6676,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
         reclaim_miss_tracker: updatedMissTracker,
         last_inventory_sync_at: nowIso,
         last_inventory_status: lastStatus,
+        last_inventory_report: inventoryReport,
         total_numbers_imported: Number(freshConns[idx].total_numbers_imported || 0) + numbersImported,
         total_numbers_reclaimed: Number(freshConns[idx].total_numbers_reclaimed || 0) + numbersReclaimed
       };
@@ -6563,8 +6691,16 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       imported: numbersImported,
       updated: numbersUpdated,
       restored: numbersRestored,
+      duplicates_skipped: numbersDuplicatesSkipped,
+      lamix_blocked: numbersLamixBlocked,
       reclaimed: numbersReclaimed,
+      removed: numbersRemoved,
+      reclaim_action: reclaimAction,
       unmapped_skipped: numbersUnmappedSkipped,
+      unmapped_ranges: unmappedRangeNames,
+      watch_pending_count: watchPendingList.length,
+      watch_pending_sample: watchPendingList.slice(0, 30),
+      range_comparison: rangeComparison,
       completed_full_sync: completedFullSync,
       status: lastStatus,
       reclaimed_details: reclaimedSummary.slice(0, 50)
@@ -7498,16 +7634,16 @@ const WHITENOISE_PREVIEW_TTL_MS = 20 * 60 * 1000;
 function normalizePhoneDigits(val) {
   if (val === null || val === undefined) return '';
   if (typeof val === 'number' && Number.isFinite(val)) {
-    return String(Math.trunc(val)).replace(/\D/g, '');
+    return String(Math.trunc(val)).replace(/\D/g, '').replace(/^00+/, '');
   }
   const s = String(val).trim();
   if (!s) return '';
   // Handle Excel scientific notation strings like "5.25644310154E+11"
   if (/^\+?\d+(?:\.\d+)?e[+-]?\d+$/i.test(s)) {
     const n = Number(s);
-    if (Number.isFinite(n)) return String(Math.trunc(n)).replace(/\D/g, '');
+    if (Number.isFinite(n)) return String(Math.trunc(n)).replace(/\D/g, '').replace(/^00+/, '');
   }
-  return s.replace(/\D/g, '');
+  return s.replace(/\D/g, '').replace(/^00+/, '');
 }
 
 function normalizeServiceKey(val) {
@@ -14475,7 +14611,7 @@ app.get('/api/numbers/sms-ranges', (req, res) => {
       const effAllowedQty = lim.allowed_quantities;
       const rangeNums = numbers.filter(n => n && matchesRangeRef(n, r.id, rangeName));
       const poolAvailable = rangeNums.filter(n =>
-        !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked'
+        !n.agent_id && !n.client_id && !isBlockedNumberRecord(n)
       ).length;
 
       const visRangeName = scrubWhitenoiseName(rangeName, isOwner);
@@ -14682,10 +14818,10 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     const marginPkr = (clientRatePkr !== null && agentRatePkr > 0) ? round2(agentRatePkr - clientRatePkr) : null;
     const rangeNums = numbers.filter(n => n && matchesRangeRef(n, r.id, rangeName));
     const ownerPoolAvailable = rangeNums.filter(n =>
-      !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked'
+      !n.agent_id && !n.client_id && !isBlockedNumberRecord(n)
     ).length;
     const agentFreeCount = rangeNums.filter(n =>
-      Number(n.agent_id) === agentId && !n.client_id
+      Number(n.agent_id) === agentId && !n.client_id && !isBlockedNumberRecord(n)
     ).length;
     const agentHeldCount = rangeNums.filter(n =>
       Number(n.agent_id) === agentId
@@ -17065,7 +17201,7 @@ app.get('/api/client/rate-card', requireAuth, (req, res) => {
     let agentPoolAvailable = 0;
     let ownerPoolAvailable = 0;
     for (const n of numbers) {
-      if (!n || n.client_id || String(n.status || '').toLowerCase() === 'blocked') continue;
+      if (!n || n.client_id || isBlockedNumberRecord(n)) continue;
       if (!matchesRangeRef(n, r.id, rangeName)) continue;
       if (targetAgentId && Number(n.agent_id) === targetAgentId) agentPoolAvailable++;
       else if (!n.agent_id) ownerPoolAvailable++;
@@ -17523,22 +17659,43 @@ app.delete('/api/numbers/sms-ranges/:id', requireAuth, (req, res) => {
   );
 
   // Cascade delete all numbers belonging to this deleted range across the entire system
+  const targetScrubName = targetName ? scrubWhitenoiseName(targetName, false).trim().toLowerCase() : '';
+  const deletedDigits = new Set();
   numbers = numbers.filter(n => {
     if (!n) return false;
-    // 1. Direct range_id match
-    if (n.range_id && Number(n.range_id) === id) return false;
-    // 2. Direct range_name match
-    if (targetName && String(n.range_name || n.range || '').trim().toLowerCase() === targetName) return false;
-    // 3. If range_id is not set, match country and provider only if no other active range uses them
-    if (!n.range_id && targetCountry && targetProvider && !otherUsesCountryProvider) {
-      const c = (n.country || '').trim().toLowerCase();
-      const p = (n.provider || '').trim().toLowerCase();
-      if (c === targetCountry && p === targetProvider) return false;
+    const nName = String(n.range_name || n.range || '').trim().toLowerCase();
+    const shouldDrop =
+      (n.range_id && Number(n.range_id) === id) ||
+      (targetName && nName === targetName) ||
+      (!n.range_id && targetScrubName && nName === targetScrubName) ||
+      (!n.range_id && targetCountry && targetProvider && !otherUsesCountryProvider &&
+        (n.country || '').trim().toLowerCase() === targetCountry &&
+        (n.provider || '').trim().toLowerCase() === targetProvider);
+    if (shouldDrop) {
+      const dg = normalizeNumberDigits(n.number);
+      if (dg) deletedDigits.add(dg);
+      return false;
     }
     return true;
   });
   deletedNumbers = initLen - numbers.length;
   writeDb('numbers', numbers);
+  if (deletedDigits.size > 0) {
+    try {
+      const conns = readDb('lamix_connections') || [];
+      let connsDirty = false;
+      for (const c of conns) {
+        if (!c || !c.reclaim_miss_tracker || typeof c.reclaim_miss_tracker !== 'object') continue;
+        for (const dg of deletedDigits) {
+          if (Object.prototype.hasOwnProperty.call(c.reclaim_miss_tracker, dg)) {
+            delete c.reclaim_miss_tracker[dg];
+            connsDirty = true;
+          }
+        }
+      }
+      if (connsDirty) writeDb('lamix_connections', conns);
+    } catch (_) {}
+  }
 
   // Clean up Agent Client Rate Card entries referencing this deleted range so no ghost rows linger
   let deletedRates = 0;
@@ -17869,23 +18026,44 @@ app.delete('/api/numbers/sms-ranges/:id/numbers', requireAuth, (req, res) => {
 
   let numbers = readDb('numbers') || [];
   const initLen = numbers.length;
+  const targetScrubNameNums = targetName ? scrubWhitenoiseName(targetName, false).trim().toLowerCase() : '';
+  const deletedNumDigits = new Set();
   numbers = numbers.filter(n => {
     if (!n) return false;
-    // 1. Direct range_id match
-    if (n.range_id && Number(n.range_id) === id) return false;
-    // 2. Direct range_name match
-    if (targetName && String(n.range_name || n.range || '').trim().toLowerCase() === targetName) return false;
-    // 3. If range_id is not set, match country and provider only if no other active range uses them
-    if (!n.range_id && targetCountry && targetProvider && !otherUsesCountryProvider) {
-      const c = (n.country || '').trim().toLowerCase();
-      const p = (n.provider || '').trim().toLowerCase();
-      if (c === targetCountry && p === targetProvider) return false;
+    const nName = String(n.range_name || n.range || '').trim().toLowerCase();
+    const shouldDrop =
+      (n.range_id && Number(n.range_id) === id) ||
+      (targetName && nName === targetName) ||
+      (!n.range_id && targetScrubNameNums && nName === targetScrubNameNums) ||
+      (!n.range_id && targetCountry && targetProvider && !otherUsesCountryProvider &&
+        (n.country || '').trim().toLowerCase() === targetCountry &&
+        (n.provider || '').trim().toLowerCase() === targetProvider);
+    if (shouldDrop) {
+      const dg = normalizeNumberDigits(n.number);
+      if (dg) deletedNumDigits.add(dg);
+      return false;
     }
     return true;
   });
   const deletedNumbers = initLen - numbers.length;
   if (deletedNumbers > 0) {
     writeDb('numbers', numbers);
+    if (deletedNumDigits.size > 0) {
+      try {
+        const conns = readDb('lamix_connections') || [];
+        let connsDirty = false;
+        for (const c of conns) {
+          if (!c || !c.reclaim_miss_tracker || typeof c.reclaim_miss_tracker !== 'object') continue;
+          for (const dg of deletedNumDigits) {
+            if (Object.prototype.hasOwnProperty.call(c.reclaim_miss_tracker, dg)) {
+              delete c.reclaim_miss_tracker[dg];
+              connsDirty = true;
+            }
+          }
+        }
+        if (connsDirty) writeDb('lamix_connections', conns);
+      } catch (_) {}
+    }
   }
 
   // Automatically reset all client/agent hold counts, daily/weekly request limits & stale pending requests for this range
@@ -18050,7 +18228,7 @@ app.post('/api/numbers/import-to-range', (req, res) => {
 
     const existingMap = new Map();
     for (const item of numbers) {
-      const d = String(item.number || '').replace(/\D/g, '');
+      const d = normalizeNumberDigits(item.number);
       if (d) existingMap.set(d, item);
     }
 
@@ -18089,7 +18267,7 @@ app.post('/api/numbers/import-to-range', (req, res) => {
     const pendingItems = [];
     for (let i = 0; i < validLines.length; i++) {
       const num = validLines[i];
-      const digits = String(num).replace(/\D/g, '');
+      const digits = normalizeNumberDigits(num);
       if (!digits || digits.length < 5 || digits.length > 24) {
         invalidSkipped++;
         continue;
@@ -18269,8 +18447,11 @@ app.post('/api/numbers/import-to-range', (req, res) => {
 });
 
 // Bulk range import from CSV / TXT
-app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => {
+app.post('/api/numbers/bulk-range-import', requireAuth, upload.single('file'), (req, res) => {
   try {
+    if (normRole(req.sessionUser?.role) !== 'owner') {
+      return res.status(403).json({ detail: 'Forbidden. Only Owner can bulk-import ranges.' });
+    }
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ detail: 'No file uploaded' });
     }
@@ -18329,46 +18510,53 @@ app.post('/api/numbers/bulk-range-import', upload.single('file'), (req, res) => 
     for (const key of Object.keys(groups)) {
       const grp = groups[key];
       const provPart = (grp.provider && grp.provider !== 'Manual' && grp.provider !== grp.country) ? ` ${grp.provider}` : '';
-      const rangeName = makeUniqueRangeName(`${grp.country}${provPart} SSP ${monthDay}`, ranges);
-      const isWnGrp = isWhitenoiseRecord({ provider: grp.provider, range_name: rangeName });
-      const grpPt = isWnGrp ? 'Monthly' : normalizePaytermKey(payoutSchedule || 'Weekly');
-      const grpMeta = getPaytermMeta(grpPt);
-      const grpCost = isWnGrp ? WHITENOISE_FIXED_OWNER_COST_USD : overrideCost;
-      const grpPayout = isWnGrp ? WHITENOISE_FIXED_AGENT_RATE_USD : overridePayout;
-      const rngEntry = {
-        id: nextId(ranges, 'sms_ranges'),
-        country: grp.country,
-        provider: grp.provider || 'Manual',
-        prefix: '',
-        range_name: rangeName,
-        name: rangeName,
-        cost: grpCost,
-        company_cost: grpCost,
-        payterm: grpMeta.key,
-        active_payterms: [grpMeta.key],
-        payterms: { [grpMeta.key]: grpPayout },
-        payout_schedule: grpMeta.schedule,
-        cycle_days: grpMeta.cycle_days,
-        hold_days: grpMeta.hold_days,
-        ...(isWnGrp ? { is_whitenoise: true, rate: WHITENOISE_FIXED_AGENT_RATE_USD } : {}),
-        payout: grpPayout,
-        otp_limit: otpLimit,
-        active: true,
-        created: new Date().toISOString()
-      };
-      ranges.unshift(rngEntry);
-      createdRanges.push(rngEntry);
+      const baseRangeName = `${grp.country}${provPart} SSP ${monthDay}`.trim().replace(/\s+/g, ' ');
+      const existingSameRange = findDuplicateSmsRange(baseRangeName, null, ranges);
+      const isWnGrp = existingSameRange
+        ? isWhitenoiseRecord(existingSameRange)
+        : isWhitenoiseRecord({ provider: grp.provider, range_name: baseRangeName });
+      let rngEntry = existingSameRange;
+      if (!rngEntry) {
+        const rangeName = baseRangeName;
+        const grpPt = isWnGrp ? 'Monthly' : normalizePaytermKey(payoutSchedule || 'Weekly');
+        const grpMeta = getPaytermMeta(grpPt);
+        const grpCost = isWnGrp ? WHITENOISE_FIXED_OWNER_COST_USD : overrideCost;
+        const grpPayout = isWnGrp ? WHITENOISE_FIXED_AGENT_RATE_USD : overridePayout;
+        rngEntry = {
+          id: nextId(ranges, 'sms_ranges'),
+          country: grp.country,
+          provider: grp.provider || 'Manual',
+          prefix: '',
+          range_name: rangeName,
+          name: rangeName,
+          cost: grpCost,
+          company_cost: grpCost,
+          payterm: grpMeta.key,
+          active_payterms: [grpMeta.key],
+          payterms: { [grpMeta.key]: grpPayout },
+          payout_schedule: grpMeta.schedule,
+          cycle_days: grpMeta.cycle_days,
+          hold_days: grpMeta.hold_days,
+          ...(isWnGrp ? { is_whitenoise: true, rate: WHITENOISE_FIXED_AGENT_RATE_USD } : {}),
+          payout: grpPayout,
+          otp_limit: otpLimit,
+          active: true,
+          created: new Date().toISOString()
+        };
+        ranges.unshift(rngEntry);
+        createdRanges.push(rngEntry);
 
-      rateCard.unshift({
-        id: nextId(rateCard, 'rate_card'),
-        country: grp.country,
-        provider: grp.provider,
-        buy_rate: grpCost,
-        sell_rate: grpPayout,
-        margin: `${grpCost ? Math.round((1 - grpPayout / grpCost) * 100) : 0}%`,
-        active: true,
-        created: new Date().toISOString()
-      });
+        rateCard.unshift({
+          id: nextId(rateCard, 'rate_card'),
+          country: grp.country,
+          provider: grp.provider,
+          buy_rate: grpCost,
+          sell_rate: grpPayout,
+          margin: `${grpCost ? Math.round((1 - grpPayout / grpCost) * 100) : 0}%`,
+          active: true,
+          created: new Date().toISOString()
+        });
+      }
 
       for (let i = 0; i < grp.numbers.length; i++) {
         const num = grp.numbers[i];
@@ -18974,7 +19162,7 @@ app.post('/api/numbers/smart-sheet-commit', requireAuth, (req, res) => {
     const ranges = readDb('sms_ranges') || [];
     const numbersDb = readDb('numbers') || [];
     const existingDigits = new Set(
-      numbersDb.map(n => String(n.number || '').replace(/\D/g, '')).filter(Boolean)
+      numbersDb.map(n => normalizeNumberDigits(n && n.number)).filter(Boolean)
     );
 
     let totalInserted = 0;
@@ -19016,7 +19204,7 @@ app.post('/api/numbers/smart-sheet-commit', requireAuth, (req, res) => {
       let skippedHere = 0;
 
       for (const rawNum of (grp._new_numbers || [])) {
-        const digits = String(rawNum || '').replace(/\D/g, '');
+        const digits = normalizeNumberDigits(rawNum);
         if (!digits) continue;
         if (existingDigits.has(digits)) {
           skippedHere++;
@@ -20446,8 +20634,11 @@ app.delete('/api/app-links/:id', requireAuth, (req, res) => {
 });
 
 // Simple number list upload
-app.post('/api/numbers/upload', upload.single('file'), (req, res) => {
+app.post('/api/numbers/upload', requireAuth, upload.single('file'), (req, res) => {
   try {
+    if (normRole(req.sessionUser?.role) !== 'owner') {
+      return res.status(403).json({ error: 'Forbidden. Only Owner can upload numbers.' });
+    }
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -20457,13 +20648,13 @@ app.post('/api/numbers/upload', upload.single('file'), (req, res) => {
     const numbers = readDb('numbers') || [];
     const added = [];
     const baseId = nextId(numbers, 'numbers');
-    const existingDigits = new Set(numbers.map(n => String(n.number || '').replace(/\D/g, '')).filter(Boolean));
+    const existingDigits = new Set(numbers.map(n => normalizeNumberDigits(n && n.number)).filter(Boolean));
     const seenBatch = new Set();
     let skippedDuplicates = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const num = lines[i];
-      const digits = String(num).replace(/\D/g, '');
+      const digits = normalizeNumberDigits(num);
       if (!digits) continue;
       if (existingDigits.has(digits) || seenBatch.has(digits)) {
         skippedDuplicates++;
@@ -24679,8 +24870,11 @@ app.post('/api/numbers/test', (req, res) => {
 });
 
 // Bulk number delete & unassign endpoints
-app.post('/api/numbers/bulk-delete-many', (req, res) => {
+app.post('/api/numbers/bulk-delete-many', requireAuth, (req, res) => {
   try {
+    if (normRole(req.sessionUser?.role) !== 'owner') {
+      return res.status(403).json({ error: 'Forbidden. Only Owner can bulk-delete numbers.' });
+    }
     const numberIds = req.body.number_ids || req.body.ids || [];
     if (!Array.isArray(numberIds) || !numberIds.length) {
       return res.status(400).json({ error: 'No number IDs provided' });
@@ -24781,8 +24975,26 @@ app.post('/api/numbers/bulk-unassign-many', requireAuth, (req, res) => {
             cur.ranges.add(rName);
             unassignAgents.set(k, cur);
           }
-          // Owner recalls downward into Owner pool
-          return { ...n, agent_id: null, agent_name: '', agent_username: '', client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, assigned_at: null, assigned_date: null, user: '', return_pending: false, return_request_id: null, status: 'active' };
+          // Owner recalls & stamps as Blocked so Clients/Agents can NEVER re-add reclaimed numbers
+          const recNowIso = new Date().toISOString();
+          return {
+            ...n,
+            blocked_from_agent_id: n.agent_id || n.blocked_from_agent_id || null,
+            blocked_from_agent_username: n.agent_username || n.agent_name || n.blocked_from_agent_username || '',
+            blocked_from_client_id: n.client_id || n.blocked_from_client_id || null,
+            blocked_from_client_username: n.client_username || n.client_name || n.blocked_from_client_username || '',
+            agent_id: null, agent_name: '', agent_username: '',
+            client_id: null, client_name: '', client_username: '',
+            client_assigned_at: null, client_assign_source: null,
+            assigned_at: null, assigned_date: null,
+            user: '', return_pending: false, return_request_id: null,
+            status: 'blocked',
+            owner_reclaimed: true,
+            inactivity_flagged: false,
+            blocked_at: recNowIso,
+            blocked_reason: 'Reclaimed by Owner',
+            updated_at: recNowIso
+          };
         }
       }
       return n;
@@ -25162,7 +25374,25 @@ app.post('/api/numbers/revoke', requireAuth, (req, res) => {
         return { ...n, client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', return_pending: false, return_request_id: null, status: 'assigned' };
       } else {
         ownerRecalled.push(n);
-        return { ...n, agent_id: null, agent_name: '', agent_username: '', client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', assigned_at: null, assigned_date: null, return_pending: false, return_request_id: null, status: 'active' };
+        const recNowIso = new Date().toISOString();
+        return {
+          ...n,
+          blocked_from_agent_id: n.agent_id || n.blocked_from_agent_id || null,
+          blocked_from_agent_username: n.agent_username || n.agent_name || n.blocked_from_agent_username || '',
+          blocked_from_client_id: n.client_id || n.blocked_from_client_id || null,
+          blocked_from_client_username: n.client_username || n.client_name || n.blocked_from_client_username || '',
+          agent_id: null, agent_name: '', agent_username: '',
+          client_id: null, client_name: '', client_username: '',
+          client_assigned_at: null, client_assign_source: null,
+          user: '', assigned_at: null, assigned_date: null,
+          return_pending: false, return_request_id: null,
+          status: 'blocked',
+          owner_reclaimed: true,
+          inactivity_flagged: false,
+          blocked_at: recNowIso,
+          blocked_reason: 'Reclaimed by Owner',
+          updated_at: recNowIso
+        };
       }
     });
 
@@ -25252,7 +25482,25 @@ app.post('/api/numbers/:id/unassign', requireAuth, (req, res) => {
         const prevAgentId = n.agent_id ? Number(n.agent_id) : null;
         const prevClientId = n.client_id ? Number(n.client_id) : null;
         const prevClientUser = n.client_username || n.user || '';
-        numbers[idx] = { ...n, agent_id: null, agent_name: '', agent_username: '', client_id: null, client_name: '', client_username: '', client_assigned_at: null, client_assign_source: null, user: '', assigned_at: null, assigned_date: null, return_pending: false, return_request_id: null, status: 'active' };
+        const recNowIso = new Date().toISOString();
+        numbers[idx] = {
+          ...n,
+          blocked_from_agent_id: prevAgentId || n.blocked_from_agent_id || null,
+          blocked_from_agent_username: n.agent_username || n.agent_name || n.blocked_from_agent_username || '',
+          blocked_from_client_id: prevClientId || n.blocked_from_client_id || null,
+          blocked_from_client_username: prevClientUser || n.blocked_from_client_username || '',
+          agent_id: null, agent_name: '', agent_username: '',
+          client_id: null, client_name: '', client_username: '',
+          client_assigned_at: null, client_assign_source: null,
+          user: '', assigned_at: null, assigned_date: null,
+          return_pending: false, return_request_id: null,
+          status: 'blocked',
+          owner_reclaimed: true,
+          inactivity_flagged: false,
+          blocked_at: recNowIso,
+          blocked_reason: 'Reclaimed by Owner',
+          updated_at: recNowIso
+        };
         writeDb('numbers', numbers);
         resetQuotasForOwnerRemovedNumbers([n], {
           mode: 'recall',
@@ -26724,7 +26972,7 @@ app.post('/api/numbers/bulk-assign-many', requireAuth, (req, res) => {
 
     const hasBlockedSelected = assignableIds.some(id => {
       const num = numbers.find(n => Number(n.id) === id);
-      return num && String(num.status || '').toLowerCase() === 'blocked';
+      return num && isBlockedNumberRecord(num);
     });
     if (hasBlockedSelected) {
       return res.status(400).json({ error: 'Blocked numbers cannot be allocated. Unblock them first from Blocked Numbers.' });
@@ -27244,7 +27492,7 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
     const ownerPoolAvailable = [];
     for (const n of numbers) {
       if (!n || n.client_id) continue;
-      if (String(n.status || '').toLowerCase() === 'blocked') continue;
+      if (isBlockedNumberRecord(n)) continue;
       if (!isOwner && !wnAllowed && isWhitenoiseRecord(n, wnRangesMap, wnTags)) continue;
       if (!matchesRangeRef(n, effMatchRid, effMatchRname)) continue;
       if (isClient && effClientAgentId && Number(n.agent_id) === Number(effClientAgentId)) {
@@ -27588,8 +27836,8 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
     const oScopeBulkAlloc = isOwner ? getOwnerScope(sessionUser) : '';
     let numbers = readDb('numbers') || [];
     let pool = (isAgent && !isAgentSelfPoolPull)
-      ? numbers.filter(n => Number(n.agent_id) === Number(sessionUser.id) && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked')
-      : numbers.filter(n => !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked');
+      ? numbers.filter(n => Number(n.agent_id) === Number(sessionUser.id) && !n.client_id && !isBlockedNumberRecord(n))
+      : numbers.filter(n => !n.agent_id && !n.client_id && !isBlockedNumberRecord(n));
 
     let rng = null;
     if (rangeId) {
@@ -27606,12 +27854,19 @@ app.post('/api/numbers/bulk-allocate', (req, res) => {
         if (isAgentSelfPoolPull && (rng.active === false || String(rng.range_status || rng.status || '').toLowerCase() === 'blocked')) {
           return res.status(403).json({ error: 'Selected range is blocked or inactive.' });
         }
-        pool = pool.filter(n => (n.range_id && Number(n.range_id) === rangeId) || (n.country === rng.country && n.provider === rng.provider));
+        pool = pool.filter(n => matchesRangeRef(n, rangeId, rng.range_name || rng.name || ''));
       }
     } else if (rangeStart && rangeEnd) {
+      const startDig = normalizeNumberDigits(rangeStart);
+      const endDig = normalizeNumberDigits(rangeEnd);
       pool = pool.filter(n => {
-        const num = String(n.number || '');
-        return num >= rangeStart && num <= rangeEnd;
+        const nd = normalizeNumberDigits(n.number);
+        if (!nd) return false;
+        if (startDig && endDig && startDig.length === endDig.length && nd.length === startDig.length) {
+          return nd >= startDig && nd <= endDig;
+        }
+        const nVal = Number(nd), sVal = Number(startDig), eVal = Number(endDig);
+        return Number.isFinite(nVal) && Number.isFinite(sVal) && Number.isFinite(eVal) && nVal >= sVal && nVal <= eVal;
       });
     }
 
@@ -29006,7 +29261,7 @@ function getRangeFreePool(numbers, { isAgent, agentId, includeOwnerFallback = fa
     const agentFirst = [];
     const ownerFallback = [];
     for (const n of list) {
-      if (!n || n.client_id || String(n.status || '').toLowerCase() === 'blocked') continue;
+      if (!n || n.client_id || isBlockedNumberRecord(n)) continue;
       if (!matchesTarget(n)) continue;
       if (Number(n.agent_id) === aidNum) agentFirst.push(n);
       else if (!n.agent_id) ownerFallback.push(n);
@@ -29015,8 +29270,8 @@ function getRangeFreePool(numbers, { isAgent, agentId, includeOwnerFallback = fa
   }
 
   const basePool = isAgent
-    ? list.filter(n => n && Number(n.agent_id) === Number(agentId) && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked')
-    : list.filter(n => n && !n.agent_id && !n.client_id && String(n.status || '').toLowerCase() !== 'blocked');
+    ? list.filter(n => n && Number(n.agent_id) === Number(agentId) && !n.client_id && !isBlockedNumberRecord(n))
+    : list.filter(n => n && !n.agent_id && !n.client_id && !isBlockedNumberRecord(n));
 
   return hasRangeFilter ? basePool.filter(matchesTarget) : basePool;
 }
@@ -29566,12 +29821,24 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
         return n;
       });
     } else if (payload.numbers_text && String(payload.numbers_text).trim()) {
-      const rawLines = String(payload.numbers_text).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const validLines = rawLines.filter(l => !/^(number|phone|msisdn|mobile)$/i.test(l));
+      const rawLines = String(payload.numbers_text).split(/[\r\n,;]+/).map(l => l.trim()).filter(Boolean);
+      const validLines = rawLines.filter(l => !/^(number|phone|msisdn|mobile|phone\s*number)$/i.test(l));
+      const existingDigits = new Set(numbers.map(x => x && normalizeNumberDigits(x.number)).filter(Boolean));
+      const seenPaste = new Set();
+      let dupSkipped = 0;
       const baseNumId = nextId(numbers, 'numbers');
-      validLines.forEach((num, idx) => {
+      let addedIdx = 0;
+      for (const num of validLines) {
+        const dg = normalizeNumberDigits(num);
+        if (!dg || dg.length < 5 || dg.length > 24) continue;
+        if (existingDigits.has(dg) || seenPaste.has(dg)) {
+          dupSkipped++;
+          continue;
+        }
+        seenPaste.add(dg);
+        existingDigits.add(dg);
         const item = applyAssignment({
-          id: baseNumId + idx,
+          id: baseNumId + addedIdx++,
           number: num,
           range_id: rangeId || null,
           range_name: rangeLabel,
@@ -29585,7 +29852,14 @@ app.post('/api/agent-requests/:id/fulfill', requireAuth, (req, res) => {
         });
         numbers.push(item);
         allocatedNumbers.push(item);
-      });
+      }
+      if (!allocatedNumbers.length) {
+        return res.status(409).json({
+          error: dupSkipped > 0
+            ? `All ${dupSkipped} pasted number(s) already exist in the system (duplicate check blocked re-import). Select them from free pool instead.`
+            : 'No valid unique phone numbers found to fulfill.'
+        });
+      }
     } else {
       // Smart Priority Pool for Client Requests: Agent's Master Pool free numbers first, then Owner Pool fallback
       const pool = getRangeFreePool(numbers, {
@@ -30606,14 +30880,16 @@ function sanitizeLamixConn(c) {
   if (!c || typeof c !== 'object') return c;
   const { token, reclaim_miss_tracker, ...rest } = c;
   const tokStr = String(token || '').trim();
-  const pendingMissCount = reclaim_miss_tracker
-    ? Object.values(reclaim_miss_tracker).filter(v => Number(v) > 0).length
-    : 0;
+  const pendingMissEntries = reclaim_miss_tracker && typeof reclaim_miss_tracker === 'object'
+    ? Object.entries(reclaim_miss_tracker).filter(([, v]) => Number(v) > 0)
+    : [];
   return {
     ...rest,
+    reclaim_action: String(c.reclaim_action || 'block').trim().toLowerCase() === 'remove' ? 'remove' : 'block',
     has_token: Boolean(tokStr),
     token_masked: tokStr.length > 8 ? `${tokStr.slice(0, 4)}…${tokStr.slice(-4)}` : (tokStr ? '••••••••' : '—'),
-    pending_reclaim_watch_count: pendingMissCount
+    pending_reclaim_watch_count: pendingMissEntries.length,
+    pending_reclaim_watch_sample: pendingMissEntries.slice(0, 30).map(([dg, misses]) => ({ number: dg, misses: Number(misses) }))
   };
 }
 
@@ -30652,6 +30928,7 @@ app.post('/api/lamix-connections', (req, res) => {
     sync_interval_min: b.sync_interval_min === 0 || b.sync_interval_min === '0' ? 0 : Math.max(5, Math.min(1440, parseInt(b.sync_interval_min, 10) || 15)),
     auto_sync_numbers: b.auto_sync_numbers !== false,
     auto_reclaim_numbers: b.auto_reclaim_numbers !== false,
+    reclaim_action: String(b.reclaim_action || 'block').trim().toLowerCase() === 'remove' ? 'remove' : 'block',
     use_cdrs_fallback: b.use_cdrs_fallback !== false,
     active: b.active !== undefined ? Boolean(b.active) : true,
     extended_api_enabled: null,
@@ -30704,6 +30981,7 @@ app.patch('/api/lamix-connections/:id', (req, res) => {
   }
   if (b.auto_sync_numbers !== undefined) updates.auto_sync_numbers = Boolean(b.auto_sync_numbers);
   if (b.auto_reclaim_numbers !== undefined) updates.auto_reclaim_numbers = Boolean(b.auto_reclaim_numbers);
+  if (b.reclaim_action !== undefined) updates.reclaim_action = String(b.reclaim_action || 'block').trim().toLowerCase() === 'remove' ? 'remove' : 'block';
   if (b.use_cdrs_fallback !== undefined) updates.use_cdrs_fallback = Boolean(b.use_cdrs_fallback);
   if (b.active !== undefined) {
     updates.active = Boolean(b.active);
@@ -30845,7 +31123,8 @@ app.post('/api/lamix-connections/:id/sync-inventory', async (req, res) => {
       manual: true,
       immediateReclaim: Boolean(req.body?.immediate_reclaim),
       autoCreateUnmapped: Boolean(req.body?.auto_create_unmapped),
-      syncMappingToExisting: req.body?.sync_mapping_to_existing !== false
+      syncMappingToExisting: req.body?.sync_mapping_to_existing !== false,
+      ...(req.body?.reclaim_action ? { reclaimAction: req.body.reclaim_action } : {})
     });
     res.json(result);
   } catch (err) {
@@ -33608,6 +33887,7 @@ function isBlockedNumberRecord(n) {
   if (!n) return false;
   return String(n.status || '').toLowerCase() === 'blocked' ||
     n.inactivity_flagged === true ||
+    n.owner_reclaimed === true ||
     n.reclaimed_by_lamix === true ||
     n.lamix_blocked === true;
 }
@@ -33640,14 +33920,16 @@ function withdrawNumberOnBlock(n) {
 
 function scanInactiveNumbers() {
   try {
-    const ranges = readDb('sms_ranges') || [];
+    // Time-based auto-block (3d/4d/N-day inactivity timer) is PERMANENTLY DISABLED by Owner policy.
+    // This safety sweep strictly ensures already-blocked / Owner-reclaimed / Lamix-reclaimed / Lamix-blocked numbers
+    // remain withdrawn from Agent & Client pools and never leak back into active free pools.
     const numbers = readDb('numbers') || [];
-    if (!Array.isArray(ranges) || !Array.isArray(numbers) || !numbers.length) {
-      return { scanned: 0, newly_flagged: 0, total_flagged: 0 };
+    if (!Array.isArray(numbers) || !numbers.length) {
+      return { scanned: 0, newly_flagged: 0, total_flagged: 0, auto_block_disabled: true };
     }
 
     let changed = false;
-    // Always ensure any already-blocked / Lamix-reclaimed / Lamix-blocked numbers are withdrawn from Agent & Client pools
+    let totalBlocked = 0;
     for (const n of numbers) {
       if (!n) continue;
       if (isBlockedNumberRecord(n)) {
@@ -33656,150 +33938,17 @@ function scanInactiveNumbers() {
           changed = true;
         }
         if (withdrawNumberOnBlock(n)) changed = true;
-      }
-    }
-
-    const activeRules = new Map();
-    const activeRulesByName = new Map();
-    for (const r of ranges) {
-      if (!r) continue;
-      const days = Math.max(0, parseInt(r.inactivity_days, 10) || 0);
-      if (days > 0) {
-        activeRules.set(Number(r.id), { id: Number(r.id), days, name: String(r.range_name || r.name || '').trim() });
-        const rn = String(r.range_name || r.name || '').trim().toLowerCase();
-        if (rn) activeRulesByName.set(rn, { id: Number(r.id), days, name: String(r.range_name || r.name || '').trim() });
-      }
-    }
-
-    if (activeRules.size === 0) {
-      for (const n of numbers) {
-        if (n && n.inactivity_flagged && String(n.status || '').toLowerCase() !== 'blocked') {
-          n.inactivity_flagged = false;
-          n.inactivity_flagged_at = null;
-          changed = true;
-        }
-      }
-      if (changed) writeDb('numbers', numbers);
-      const totalBlocked = numbers.filter(n => isBlockedNumberRecord(n)).length;
-      return { scanned: numbers.length, newly_flagged: 0, total_flagged: totalBlocked };
-    }
-
-    // Build latest SMS timestamp map across sms_log and whitenoise_daily_stats
-    const smsLog = readDb('sms_log') || [];
-    const lastSmsMsByDigits = new Map();
-    for (const s of smsLog) {
-      if (!s || !s.number) continue;
-      const dg = String(s.number).replace(/\D/g, '');
-      if (!dg) continue;
-      const t = Date.parse(s.timestamp || s.created || s.date || '');
-      if (!Number.isFinite(t)) continue;
-      const prev = lastSmsMsByDigits.get(dg) || 0;
-      if (t > prev) lastSmsMsByDigits.set(dg, t);
-    }
-    const wnStats = readDb('whitenoise_daily_stats') || [];
-    for (const st of wnStats) {
-      if (!st || !st.number || !(Number(st.sms_count || 0) > 0)) continue;
-      const dg = String(st.number).replace(/\D/g, '');
-      if (!dg) continue;
-      const t = Date.parse((st.stat_date || '') + 'T23:59:59Z');
-      if (!Number.isFinite(t)) continue;
-      const prev = lastSmsMsByDigits.get(dg) || 0;
-      if (t > prev) lastSmsMsByDigits.set(dg, t);
-    }
-
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    let newlyFlagged = 0;
-    let totalFlagged = 0;
-
-    for (const n of numbers) {
-      if (!n) continue;
-      if (n.reclaimed_by_lamix || n.lamix_blocked) {
-        if (withdrawNumberOnBlock(n)) changed = true;
-        if (String(n.status || '').toLowerCase() === 'blocked') totalFlagged++;
-        continue;
-      }
-      const rule = (n.range_id != null && activeRules.get(Number(n.range_id)))
-        || activeRulesByName.get(String(n.range_name || n.range_label || '').trim().toLowerCase())
-        || null;
-
-      if (!rule) {
-        if (n.inactivity_flagged && String(n.status || '').toLowerCase() !== 'blocked') {
-          n.inactivity_flagged = false;
-          n.inactivity_flagged_at = null;
-          changed = true;
-        }
-        if (String(n.status || '').toLowerCase() === 'blocked') {
-          if (withdrawNumberOnBlock(n)) changed = true;
-          totalFlagged++;
-        }
-        continue;
-      }
-
-      const dg = String(n.number || '').replace(/\D/g, '');
-      const logLastMs = dg ? (lastSmsMsByDigits.get(dg) || 0) : 0;
-      const storedLastMs = Date.parse(n.last_sms_at || '') || 0;
-      const resetMs = Date.parse(n.last_activity_reset_at || '') || 0;
-      const lastSmsMs = Math.max(logLastMs, storedLastMs);
-      if (logLastMs > storedLastMs) {
-        n.last_sms_at = new Date(logLastMs).toISOString();
-        changed = true;
-      }
-
-      const baselineMs = Math.max(
-        lastSmsMs,
-        resetMs,
-        Date.parse(n.client_assigned_at || n.assigned_at || n.assigned_date || n.created_at || n.created || '') || 0
-      );
-
-      const limitMs = rule.days * 86400000;
-      const elapsedMs = baselineMs > 0 ? (nowMs - baselineMs) : limitMs;
-      const isInactive = elapsedMs >= limitMs;
-
-      if (isInactive) {
-        const elapsedDays = Math.max(rule.days, Math.floor(elapsedMs / 86400000));
-        if (!n.inactivity_flagged || String(n.status || '').toLowerCase() !== 'blocked') {
-          if (!n.inactivity_flagged) newlyFlagged++;
-          withdrawNumberOnBlock(n);
-          n.inactivity_flagged = true;
-          n.inactivity_flagged_at = n.inactivity_flagged_at || nowIso;
-          n.inactivity_days_limit = rule.days;
-          n.inactive_days_elapsed = elapsedDays;
-          n.status = 'blocked';
-          n.blocked_at = n.blocked_at || nowIso;
-          n.blocked_reason = `Inactive for ${elapsedDays}d (limit: ${rule.days}d)`;
-          changed = true;
-        } else {
-          if (withdrawNumberOnBlock(n)) changed = true;
-          if (n.inactive_days_elapsed !== elapsedDays || n.inactivity_days_limit !== rule.days) {
-            n.inactivity_days_limit = rule.days;
-            n.inactive_days_elapsed = elapsedDays;
-            changed = true;
-          }
-        }
-        totalFlagged++;
-      } else {
-        // Active number (received SMS or newly assigned within limit) stays untouched
-        if (n.inactivity_flagged && String(n.status || '').toLowerCase() !== 'blocked') {
-          n.inactivity_flagged = false;
-          n.inactivity_flagged_at = null;
-          n.inactive_days_elapsed = 0;
-          changed = true;
-        }
-        if (String(n.status || '').toLowerCase() === 'blocked') {
-          if (withdrawNumberOnBlock(n)) changed = true;
-          totalFlagged++;
-        }
+        totalBlocked++;
       }
     }
 
     if (changed) {
       writeDb('numbers', numbers);
     }
-    return { scanned: numbers.length, newly_flagged: newlyFlagged, total_flagged: totalFlagged };
+    return { scanned: numbers.length, newly_flagged: 0, total_flagged: totalBlocked, auto_block_disabled: true };
   } catch (err) {
     console.error('scanInactiveNumbers error:', err);
-    return { scanned: 0, newly_flagged: 0, total_flagged: 0, error: err.message };
+    return { scanned: 0, newly_flagged: 0, total_flagged: 0, auto_block_disabled: true, error: err.message };
   }
 }
 
@@ -33854,7 +34003,8 @@ app.get('/api/numbers/blocked', requireAuth, (req, res) => {
       inactivity_days_limit: Number(n.inactivity_days_limit || (rng && rng.inactivity_days) || 0),
       inactive_days_elapsed: Number(n.inactive_days_elapsed || 0),
       blocked_at: n.blocked_at || n.inactivity_flagged_at || n.updated_at || '',
-      blocked_reason: n.blocked_reason || (n.lamix_blocked ? 'Blocked on Lamix Provider' : (n.reclaimed_by_lamix ? 'Reclaimed by Lamix Provider' : (n.inactivity_flagged ? `Inactive (${n.inactivity_days_limit || 0}d limit)` : 'Blocked'))),
+      blocked_reason: n.blocked_reason || (n.lamix_blocked ? 'Blocked on Lamix Provider' : (n.reclaimed_by_lamix ? 'Reclaimed by Lamix Provider' : (n.owner_reclaimed ? 'Reclaimed by Owner' : (n.inactivity_flagged ? `Blocked` : 'Blocked')))),
+      owner_reclaimed: Boolean(n.owner_reclaimed),
       reclaimed_by_lamix: Boolean(n.reclaimed_by_lamix),
       lamix_blocked: Boolean(n.lamix_blocked),
       reclaimed_at: n.reclaimed_at || null,
@@ -33897,26 +34047,40 @@ app.post('/api/numbers/blocked/block', requireAuth, (req, res) => {
     return res.status(403).json({ error: 'Forbidden. Only Owner can block numbers.' });
   }
   const ids = Array.isArray(req.body?.number_ids) ? req.body.number_ids.map(Number).filter(Number.isFinite) : [];
-  if (!ids.length) return res.status(400).json({ error: 'Select at least one number to block.' });
+  const blockRangeId = req.body?.range_id ? Number(req.body.range_id) : null;
+  if (!ids.length && !blockRangeId) {
+    return res.status(400).json({ error: 'Select at least one number or a range to block.' });
+  }
   const idSet = new Set(ids);
-  const reason = String(req.body?.reason || 'Blocked manually').trim();
+  let targetRange = null;
+  if (blockRangeId) {
+    const ranges = readDb('sms_ranges') || [];
+    targetRange = ranges.find(r => r && Number(r.id) === blockRangeId);
+    if (!targetRange) return res.status(404).json({ error: 'Selected range not found.' });
+  }
+  const reason = String(req.body?.reason || (targetRange ? `Range "${targetRange.range_name || targetRange.name}" blocked by Owner` : 'Blocked manually by Owner')).trim();
   const nowIso = new Date().toISOString();
 
   const numbers = readDb('numbers') || [];
   let updated = 0;
   for (const n of numbers) {
-    if (!n || !idSet.has(Number(n.id))) continue;
+    if (!n) continue;
+    const matchId = idSet.size > 0 && idSet.has(Number(n.id));
+    const matchRng = Boolean(targetRange) && matchesRangeRef(n, targetRange.id, targetRange.range_name || targetRange.name || '');
+    if (!matchId && !matchRng) continue;
+    if (matchRng && !matchId && isBlockedNumberRecord(n)) continue;
     withdrawNumberOnBlock(n);
     n.status = 'blocked';
-    n.inactivity_flagged = true;
+    n.inactivity_flagged = false;
+    n.manual_blocked = true;
     n.blocked_at = nowIso;
     n.blocked_reason = reason;
     n.updated_at = nowIso;
     updated++;
   }
   if (updated > 0) writeDb('numbers', numbers);
-  logAudit(sessionUser.username, 'Block Numbers', `Blocked ${updated} number(s) and moved to Owner Blocked Pool`, 'Numbers');
-  res.json({ success: true, blocked: updated });
+  logAudit(sessionUser.username, 'Block Numbers', targetRange ? `Blocked ${updated} number(s) in range "${targetRange.range_name || targetRange.name}"` : `Blocked ${updated} number(s) and moved to Owner Blocked Pool`, 'Numbers');
+  res.json({ success: true, blocked: updated, range_id: targetRange ? Number(targetRange.id) : null });
 });
 
 app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
@@ -33937,6 +34101,8 @@ app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
     n.status = (n.agent_id || n.client_id) ? 'assigned' : 'active';
     n.inactivity_flagged = false;
     n.inactivity_flagged_at = null;
+    n.owner_reclaimed = false;
+    n.manual_blocked = false;
     n.reclaimed_by_lamix = false;
     n.lamix_blocked = false;
     n.blocked_at = null;

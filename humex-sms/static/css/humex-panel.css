@@ -26101,6 +26101,347 @@ body.dark-mode .zy-chat-react-grid-btn:hover {
   }
 }
 
+/* ==========================================================================
+   V3 CLEAN FLUSH HEADERS + SCREENSHOT-MATCHED PILL COMPOSER & BOTTOM DOCK
+   ========================================================================== */
+
+/* Flush thread header with always-visible single back arrow */
+.zy-lc-v2 .zy-chat-thread-head {
+  background: var(--lc-surface);
+  border-bottom: 1px solid var(--lc-border);
+  padding: 10px 14px !important;
+  min-height: 58px;
+}
+.zy-lc-v2 .zy-chat-thread-head .zy-chat-back-btn,
+.zy-lc-v2 .zy-lc-list-exit-btn,
+.zy-lc-v2 .zy-lc-prof-exit-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--lc-border) !important;
+  background: var(--lc-surface-2) !important;
+  color: var(--lc-text) !important;
+  font-size: 15px !important;
+  box-shadow: none !important;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.zy-lc-v2 .zy-chat-thread-head .zy-chat-back-btn:hover,
+.zy-lc-v2 .zy-lc-list-exit-btn:hover,
+.zy-lc-v2 .zy-lc-prof-exit-btn:hover {
+  background: var(--lc-accent-soft) !important;
+  border-color: rgba(37, 99, 235, 0.35) !important;
+  color: var(--lc-accent) !important;
+}
+.zy-lc-v2 .zy-chat-thread-head .zy-chat-back-btn .zy-chat-back-txt {
+  display: none !important;
+}
+
+/* Compact List Pane Head ([<-] [Search...] [+]) */
+.zy-lc-list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  flex-shrink: 0;
+}
+.zy-lc-list-head .zy-lc-search-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 !important;
+  height: 40px;
+}
+.zy-lc-list-add-btn {
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Profile Section Top Header ([<-] Profile) */
+.zy-lc-prof-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin: 0 -16px;
+  background: var(--lc-surface);
+  border-bottom: 1px solid var(--lc-border);
+}
+.zy-lc-prof-topbar-title {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--lc-text);
+  letter-spacing: -0.015em;
+}
+.zy-lc-v2 .zy-lc-profile-view {
+  padding-top: 0 !important;
+}
+.zy-lc-v2 .zy-lc-prof-hero {
+  border-radius: 0 0 30px 30px;
+}
+
+/* Floating Pill Composer + Separate Circular Send Button (matches reference screenshot) */
+body.zy-is-live-chat .zy-lc-v2 .zy-chat-composer-wrap,
+.zy-lc-v2 .zy-chat-composer-wrap {
+  background: transparent !important;
+  border-top: none !important;
+  padding: 6px 12px 10px !important;
+  box-shadow: none !important;
+}
+.zy-lc-v2 .zy-chat-composer {
+  display: flex !important;
+  align-items: flex-end !important;
+  gap: 10px !important;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+.zy-lc-v2 .zy-chat-composer-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-height: 48px;
+  padding: 6px 10px 6px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn {
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  border-radius: 50% !important;
+  border: none !important;
+  background: transparent !important;
+  color: #525d6d !important;
+  font-size: 20px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0 !important;
+  margin-bottom: 1px;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+.zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn:hover {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #1e293b !important;
+}
+body.zy-is-live-chat .zy-lc-v2 #zy-chat-input.zy-chat-input,
+.zy-lc-v2 #zy-chat-input.zy-chat-input,
+.zy-lc-v2 .zy-chat-input {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 34px !important;
+  max-height: 112px !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  padding: 7px 6px !important;
+  margin: 0 !important;
+  font-size: 16px !important;
+  line-height: 1.35 !important;
+  color: var(--lc-text) !important;
+  resize: none !important;
+}
+.zy-lc-v2 #zy-chat-input.zy-chat-input::placeholder,
+.zy-lc-v2 .zy-chat-input::placeholder {
+  color: #64748b !important;
+  opacity: 1;
+}
+.zy-lc-v2 .zy-chat-send-btn {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(15, 23, 42, 0.05) !important;
+  background: #ffffff !important;
+  color: #525d6d !important;
+  font-size: 17px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.09) !important;
+  flex-shrink: 0;
+  padding: 0 !important;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+.zy-lc-v2 .zy-chat-send-btn:hover {
+  background: #f8fafc !important;
+  color: #2563eb !important;
+}
+.zy-lc-v2 .zy-chat-send-btn.has-text {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.34) !important;
+}
+.zy-lc-v2 .zy-chat-send-btn.has-text:hover {
+  background: #1d4ed8 !important;
+}
+
+/* Floating Bottom Pill Dock (exact reference screenshot match) */
+.zy-lc-v2 .zy-lc-dock {
+  bottom: 12px;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.11);
+  width: min(460px, calc(100% - 24px));
+  justify-content: space-between;
+}
+.zy-lc-v2 .zy-lc-dock-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 46px;
+  padding: 0 12px;
+  gap: 8px;
+  border-radius: 999px;
+  color: #525d6d;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.zy-lc-v2 .zy-lc-dock-btn i,
+.zy-lc-v2 .zy-lc-dock-svg {
+  font-size: 18px;
+  width: 19px;
+  height: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.zy-lc-v2 .zy-lc-dock-btn:not(.is-active) .zy-lc-dock-lbl {
+  display: none !important;
+}
+.zy-lc-v2 .zy-lc-dock-btn.is-active {
+  flex: 1.85 1 0;
+  background: #2563eb;
+  color: #ffffff;
+  padding: 0 20px;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.30);
+}
+.zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active) {
+  background: rgba(15, 23, 42, 0.05);
+  color: #0f172a;
+}
+
+/* Dark mode overrides for Pill Composer & Bottom Dock */
+[data-theme="dark"] .zy-lc-v2 .zy-chat-composer-pill,
+body.dark .zy-lc-v2 .zy-chat-composer-pill,
+body.dark-mode .zy-lc-v2 .zy-chat-composer-pill {
+  background: var(--lc-surface, #1e293b);
+  border-color: var(--lc-border, #334155);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn,
+body.dark .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn,
+body.dark-mode .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn {
+  color: #94a3b8 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn:hover,
+body.dark .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn:hover,
+body.dark-mode .zy-lc-v2 .zy-chat-composer-pill .zy-chat-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f1f5f9 !important;
+}
+[data-theme="dark"] .zy-lc-v2 #zy-chat-input.zy-chat-input::placeholder,
+body.dark .zy-lc-v2 #zy-chat-input.zy-chat-input::placeholder,
+body.dark-mode .zy-lc-v2 #zy-chat-input.zy-chat-input::placeholder {
+  color: #94a3b8 !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-send-btn,
+body.dark .zy-lc-v2 .zy-chat-send-btn,
+body.dark-mode .zy-lc-v2 .zy-chat-send-btn {
+  background: var(--lc-surface, #1e293b) !important;
+  border-color: var(--lc-border, #334155) !important;
+  color: #cbd5e1 !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35) !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-chat-send-btn.has-text,
+body.dark .zy-lc-v2 .zy-chat-send-btn.has-text,
+body.dark-mode .zy-lc-v2 .zy-chat-send-btn.has-text {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock,
+body.dark .zy-lc-v2 .zy-lc-dock,
+body.dark-mode .zy-lc-v2 .zy-lc-dock {
+  background: var(--lc-surface, #1e293b);
+  border-color: var(--lc-border, #334155);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn,
+body.dark .zy-lc-v2 .zy-lc-dock-btn,
+body.dark-mode .zy-lc-v2 .zy-lc-dock-btn {
+  color: #94a3b8;
+}
+[data-theme="dark"] .zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active),
+body.dark .zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active),
+body.dark-mode .zy-lc-v2 .zy-lc-dock-btn:hover:not(.is-active) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+}
+
+@media (max-width: 900px) {
+  .zy-lc-v2.is-mobile-thread .zy-chat-right {
+    padding-bottom: 72px;
+  }
+  .zy-lc-v2 .zy-chat-right {
+    padding-bottom: 72px;
+  }
+  .zy-lc-v2 .zy-lc-dock {
+    width: calc(100% - 20px);
+    bottom: 10px;
+    padding: 6px;
+  }
+  .zy-lc-v2 .zy-lc-dock-btn {
+    height: 46px;
+    font-size: 14.5px;
+  }
+  .zy-lc-v2 .zy-lc-dock-btn.is-active {
+    padding: 0 18px;
+  }
+  body.zy-is-live-chat .zy-lc-v2 .zy-chat-composer-wrap,
+  .zy-lc-v2 .zy-chat-composer-wrap {
+    padding: 6px 10px 8px !important;
+  }
+  .zy-lc-v2 .zy-chat-composer-pill {
+    min-height: 46px;
+    padding: 5px 8px;
+  }
+  .zy-lc-v2 .zy-chat-send-btn {
+    width: 46px !important;
+    height: 46px !important;
+    min-width: 46px !important;
+  }
+}
+
 
 
 

@@ -6532,7 +6532,8 @@ async function renderBlockedNumbers(opts = {}) {
       <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" class="btn btn-warning btn-sm" onclick="zyOwnerOpenBlockRangeModal()"><i class="fas fa-ban"></i> Block Range Numbers</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnerScanInactiveNumbers()"><i class="fas fa-rotate"></i> Sync Blocked Pool</button>
-        <button type="button" class="btn btn-success btn-sm" onclick="zyOwnerUnblockSelectedNumbers()"><i class="fas fa-rotate-left"></i> Unblock Selected</button>
+        <button type="button" class="btn btn-success btn-sm" onclick="zyOwnerUnblockSelectedNumbers(false)"><i class="fas fa-rotate-left"></i> Unblock to Free Pool</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="zyOwnerUnblockSelectedNumbers(true)" title="Unblock and return numbers to their previous Agent/Client"><i class="fas fa-user-check"></i> Restore to Agent/Client</button>
         <button type="button" class="btn btn-danger btn-sm" onclick="zyOwnerDeleteBlockedNumbers()"><i class="fas fa-trash"></i> Delete Selected from System</button>
       </div>
     </div>
@@ -6691,14 +6692,20 @@ window.zyOwnerScanInactiveNumbers = async function () {
   }
 };
 
-window.zyOwnerUnblockSelectedNumbers = async function () {
+window.zyOwnerUnblockSelectedNumbers = async function (restoreAssignments = false) {
   const ws = window._zyOwnerBlockedWorkspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
   const ids = (typeof zy2Checked === 'function' ? zy2Checked('dt-owner-blocked') : []).map(Number).filter(Number.isFinite);
   if (!ids.length) { toast('Select at least one blocked number to unblock', 'warning'); return; }
   try {
-    const res = await apiFetch('/api/numbers/blocked/unblock', { method: 'POST', body: JSON.stringify({ number_ids: ids }) });
+    const res = await apiFetch('/api/numbers/blocked/unblock', {
+      method: 'POST',
+      body: JSON.stringify({ number_ids: ids, restore_assignments: Boolean(restoreAssignments) })
+    });
     if (res && res.success) {
-      toast(`Unblocked ${res.unblocked || ids.length} number(s) back to active pool`, 'success');
+      const msg = restoreAssignments
+        ? `Unblocked ${res.unblocked || ids.length} number(s) (restored ${res.restored_assignments || 0} previous Agent/Client assignment(s))`
+        : `Unblocked ${res.unblocked || ids.length} number(s) back to active free pool`;
+      toast(msg, 'success');
       renderBlockedNumbers({ workspace: ws });
     } else {
       toast(res?.error || 'Failed to unblock numbers', 'error');
@@ -6873,7 +6880,7 @@ async function zyVerifyRefreshAudit(showToast = false) {
   const host = document.getElementById('zy-verify-audit-banner');
   if (!host) return;
   try {
-    const res = await apiFetch('/api/numbers/verify/audit', { silent: !showToast });
+    const res = await apiFetch('/api/numbers/verify/audit?workspace=main', { silent: !showToast });
     if (!res || !res.success) return;
     window._zyVerifyState.audit = res;
     zyVerifyRenderAuditBanner();
@@ -7115,9 +7122,10 @@ async function zyVerifyRun() {
   }
 
   try {
-    const res = await apiFetch('/api/numbers/verify', {
+    const res = await apiFetch('/api/numbers/verify?workspace=main', {
       method: 'POST',
       body: JSON.stringify({
+        workspace: 'main',
         scope,
         range_id: scope === 'range' ? Number(rangeId) : null,
         numbers_text: numbersText

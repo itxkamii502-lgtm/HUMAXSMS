@@ -3458,10 +3458,19 @@ function normalizeNumberDigits(raw) {
   return String(raw || '').replace(/\D/g, '').replace(/^00+/, '');
 }
 
-function getSystemIntegrityAudit(preloadedNumbers = null, preloadedRanges = null, preloadedAgents = null) {
-  const ranges = Array.isArray(preloadedRanges) ? preloadedRanges : (readDb('sms_ranges') || []);
-  const numbers = Array.isArray(preloadedNumbers) ? preloadedNumbers : (readDb('numbers') || []);
+function getSystemIntegrityAudit(preloadedNumbers = null, preloadedRanges = null, preloadedAgents = null, wsScope = '') {
+  const rawRanges = Array.isArray(preloadedRanges) ? preloadedRanges : (readDb('sms_ranges') || []);
+  const rawNumbers = Array.isArray(preloadedNumbers) ? preloadedNumbers : (readDb('numbers') || []);
   const agents = Array.isArray(preloadedAgents) ? preloadedAgents : (readDb('agents') || []);
+  const normWs = String(wsScope || '').trim().toLowerCase();
+  const wnTags = normWs ? getWhitenoiseProviderTags() : null;
+  const wnRangesMap = normWs ? new Map(rawRanges.filter(Boolean).map(r => [Number(r.id), r])) : null;
+  const ranges = normWs === 'main'
+    ? rawRanges.filter(r => r && !isWhitenoiseRecord(r, wnRangesMap, wnTags))
+    : (normWs === 'whitenoise' ? rawRanges.filter(r => r && isWhitenoiseRecord(r, wnRangesMap, wnTags)) : rawRanges);
+  const numbers = normWs === 'main'
+    ? rawNumbers.filter(n => n && !isWhitenoiseRecord(n, wnRangesMap, wnTags))
+    : (normWs === 'whitenoise' ? rawNumbers.filter(n => n && isWhitenoiseRecord(n, wnRangesMap, wnTags)) : rawNumbers);
   const agMap = new Map(agents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
   const rngById = new Map(ranges.map(r => [Number(r.id), r]));
 
@@ -5877,6 +5886,24 @@ function getLamixRangePrimaryOwnerRate(lamixRng) {
 function resolveLamixTargetRange(conn, { lamixRangeId = '', lamixRangeName = '', digits = '' } = {}, rangesList = null) {
   const ranges = Array.isArray(rangesList) ? rangesList : (readDb('sms_ranges') || []);
   const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+  const wnTags = getWhitenoiseProviderTags();
+  const connId = conn && conn.id != null ? Number(conn.id) : null;
+  const connPanelLow = String((conn && conn.panel_name) || '').trim().toLowerCase();
+
+  // Never allow Lamix to target Whitenoise ranges or ranges owned by another Lamix connection
+  const isAllowedForConn = r => {
+    if (!r) return false;
+    if (isWhitenoiseRecord(r, null, wnTags)) return false;
+    if (r.lamix_conn_id != null && connId != null && Number(r.lamix_conn_id) !== connId) return false;
+    return true;
+  };
+  const isLamixOwnedOrNamed = r => {
+    if (!isAllowedForConn(r)) return false;
+    if (connId != null && Number(r.lamix_conn_id) === connId) return true;
+    const provLow = String(r.provider || '').trim().toLowerCase();
+    if (!provLow) return false;
+    return provLow.includes('lamix') || (connPanelLow && provLow === connPanelLow);
+  };
 
   // 1. Explicit Many-to-1 Combine / Range Mapping by Lamix range UUID or name
   const idKey = lamixRangeId ? String(lamixRangeId).trim() : '';
@@ -5886,24 +5913,24 @@ function resolveLamixTargetRange(conn, { lamixRangeId = '', lamixRangeName = '',
     ? Number(mappings[idKey])
     : ((nameMapKey && mappings[nameMapKey] != null) ? Number(mappings[nameMapKey]) : null);
   if (mappedId && Number.isFinite(mappedId)) {
-    const byMap = ranges.find(r => r && Number(r.id) === mappedId);
+    const byMap = ranges.find(r => r && Number(r.id) === mappedId && isAllowedForConn(r));
     if (byMap) return byMap;
   }
 
-  // 2. Exact normalized HUMAX range name match
+  // 2. Exact normalized HUMAX range name match (strictly excluding Whitenoise & other Lamix connections)
   if (nameRaw) {
     const nk = normalizeRangeNameKey(nameRaw);
-    const byName = ranges.find(r => r && (normalizeRangeNameKey(r.range_name) === nk || normalizeRangeNameKey(r.name) === nk));
+    const byName = ranges.find(r => isAllowedForConn(r) && (normalizeRangeNameKey(r.range_name) === nk || normalizeRangeNameKey(r.name) === nk));
     if (byName) return byName;
   }
 
-  // 3. Unique longest-prefix match ONLY if unambiguously 1 active range owns that prefix
+  // 3. Unique longest-prefix match ONLY against ranges owned by this Lamix connection (never hijack other providers by prefix!)
   const cleanDigits = String(digits || '').replace(/\D/g, '');
   if (cleanDigits) {
     let bestLen = 0;
     let matches = [];
     for (const r of ranges) {
-      if (!r || r.active === false) continue;
+      if (!r || r.active === false || !isLamixOwnedOrNamed(r)) continue;
       const pfx = String(r.prefix || r.dial_code || '').replace(/\D/g, '');
       if (pfx && cleanDigits.startsWith(pfx)) {
         if (pfx.length > bestLen) {
@@ -6113,6 +6140,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
   let numbersImported = 0;
   let numbersUpdated = 0;
   let numbersDuplicatesSkipped = 0;
+  let numbersOtherProviderSkipped = 0;
   let numbersLamixBlocked = 0;
   let numbersUnmappedSkipped = 0;
   let numbersRestored = 0;
@@ -6198,6 +6226,9 @@ async function syncLamixExtendedInventory(connId, options = {}) {
 
     // Step 3: Import & Update numbers in HUMAX SMS respecting Many-to-1 mappings & Owner-only API rates
     const humexRanges = readDb('sms_ranges') || [];
+    const humexRangeById = new Map(humexRanges.filter(Boolean).map(r => [Number(r.id), r]));
+    const wnTags = getWhitenoiseProviderTags();
+    const connPanelLow = String(conn.panel_name || '').trim().toLowerCase();
     const numbers = readDb('numbers') || [];
     const numByDigits = new Map();
     for (const n of numbers) {
@@ -6207,6 +6238,9 @@ async function syncLamixExtendedInventory(connId, options = {}) {
     }
 
     const updatedConnMappings = { ...(conn.range_mappings || {}) };
+    const mappedHumexRangeIdsEarly = new Set(
+      Object.values(updatedConnMappings).map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0)
+    );
     const skippedSet = new Set(Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
     const liveDigitsSet = new Set();
     let maxNumId = numbers.reduce((mx, x) => Math.max(mx, Number(x?.id) || 0), 0);
@@ -6335,6 +6369,31 @@ async function syncLamixExtendedInventory(connId, options = {}) {
         numbersImported++;
         numbersMutated = true;
       } else {
+        // Strict provider isolation: NEVER hijack, re-tag, move, block, or reclaim Whitenoise or other providers' numbers!
+        if (isWhitenoiseRecord(existingNum, humexRangeById, wnTags)) {
+          numbersOtherProviderSkipped++;
+          continue;
+        }
+        if (existingNum.lamix_conn_id != null && Number(existingNum.lamix_conn_id) !== Number(conn.id)) {
+          numbersOtherProviderSkipped++;
+          continue;
+        }
+        if (existingNum.lamix_conn_id == null) {
+          const exRng = existingNum.range_id != null ? humexRangeById.get(Number(existingNum.range_id)) : null;
+          const exProvLow = String(existingNum.provider || (exRng && exRng.provider) || '').trim().toLowerCase();
+          const isExplicitOtherProvider = exProvLow &&
+            exProvLow !== 'manual' &&
+            !exProvLow.includes('lamix') &&
+            (!connPanelLow || exProvLow !== connPanelLow);
+          const inDifferentUnmappedRange = existingNum.range_id != null &&
+            Number(existingNum.range_id) !== Number(targetRng.id) &&
+            !mappedHumexRangeIdsEarly.has(Number(existingNum.range_id)) &&
+            !(exRng && Number(exRng.lamix_conn_id) === Number(conn.id));
+          if (isExplicitOtherProvider || inDifferentUnmappedRange) {
+            numbersOtherProviderSkipped++;
+            continue;
+          }
+        }
         let touched = false;
         if (Number(existingNum.lamix_conn_id) !== Number(conn.id)) {
           existingNum.lamix_conn_id = Number(conn.id);
@@ -6641,6 +6700,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       updated: numbersUpdated,
       restored: numbersRestored,
       duplicates_skipped: numbersDuplicatesSkipped,
+      other_provider_skipped: numbersOtherProviderSkipped,
       lamix_blocked: numbersLamixBlocked,
       reclaimed: numbersReclaimed,
       removed: numbersRemoved,
@@ -34147,6 +34207,15 @@ app.post('/api/numbers/blocked/block', requireAuth, (req, res) => {
   if (sRole !== 'owner') {
     return res.status(403).json({ error: 'Forbidden. Only Owner can block numbers.' });
   }
+  const wsScope = resolveReqWorkspaceScope(req);
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
+  const allRanges = readDb('sms_ranges') || [];
+  const wnRangesMap = wsScope ? new Map(allRanges.filter(Boolean).map(r => [Number(r.id), r])) : null;
+  const inScope = obj => {
+    if (!wsScope) return true;
+    return wsScope === 'whitenoise' ? isWhitenoiseRecord(obj, wnRangesMap, wnTags) : !isWhitenoiseRecord(obj, wnRangesMap, wnTags);
+  };
+
   const ids = Array.isArray(req.body?.number_ids) ? req.body.number_ids.map(Number).filter(Number.isFinite) : [];
   const blockRangeId = req.body?.range_id ? Number(req.body.range_id) : null;
   if (!ids.length && !blockRangeId) {
@@ -34155,20 +34224,27 @@ app.post('/api/numbers/blocked/block', requireAuth, (req, res) => {
   const idSet = new Set(ids);
   let targetRange = null;
   if (blockRangeId) {
-    const ranges = readDb('sms_ranges') || [];
-    targetRange = ranges.find(r => r && Number(r.id) === blockRangeId);
+    targetRange = allRanges.find(r => r && Number(r.id) === blockRangeId);
     if (!targetRange) return res.status(404).json({ error: 'Selected range not found.' });
+    if (!inScope(targetRange)) {
+      return res.status(403).json({ error: 'Forbidden. Selected range belongs to the other Owner workspace.' });
+    }
   }
   const reason = String(req.body?.reason || (targetRange ? `Range "${targetRange.range_name || targetRange.name}" blocked by Owner` : 'Blocked manually by Owner')).trim();
   const nowIso = new Date().toISOString();
 
   const numbers = readDb('numbers') || [];
   let updated = 0;
+  let skippedOtherWorkspace = 0;
   for (const n of numbers) {
     if (!n) continue;
     const matchId = idSet.size > 0 && idSet.has(Number(n.id));
     const matchRng = Boolean(targetRange) && matchesRangeRef(n, targetRange.id, targetRange.range_name || targetRange.name || '');
     if (!matchId && !matchRng) continue;
+    if (!inScope(n)) {
+      skippedOtherWorkspace++;
+      continue;
+    }
     if (matchRng && !matchId && isBlockedNumberRecord(n)) continue;
     withdrawNumberOnBlock(n);
     n.status = 'blocked';
@@ -34181,7 +34257,7 @@ app.post('/api/numbers/blocked/block', requireAuth, (req, res) => {
   }
   if (updated > 0) writeDb('numbers', numbers);
   logAudit(sessionUser.username, 'Block Numbers', targetRange ? `Blocked ${updated} number(s) in range "${targetRange.range_name || targetRange.name}"` : `Blocked ${updated} number(s) and moved to Owner Blocked Pool`, 'Numbers');
-  res.json({ success: true, blocked: updated, range_id: targetRange ? Number(targetRange.id) : null });
+  res.json({ success: true, blocked: updated, skipped_other_workspace: skippedOtherWorkspace, range_id: targetRange ? Number(targetRange.id) : null });
 });
 
 app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
@@ -34190,6 +34266,19 @@ app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
   if (sRole !== 'owner') {
     return res.status(403).json({ error: 'Forbidden. Only Owner can unblock numbers.' });
   }
+  const wsScope = resolveReqWorkspaceScope(req);
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
+  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
+  const inScope = obj => {
+    if (!wsScope) return true;
+    return wsScope === 'whitenoise' ? isWhitenoiseRecord(obj, wnRangesMap, wnTags) : !isWhitenoiseRecord(obj, wnRangesMap, wnTags);
+  };
+  const restoreAssignments = Boolean(req.body?.restore_assignments);
+  const agents = restoreAssignments ? (readDb('agents') || []) : [];
+  const clients = restoreAssignments ? (readDb('clients') || []) : [];
+  const agById = restoreAssignments ? new Map(agents.filter(Boolean).map(a => [Number(a.id), a])) : null;
+  const clById = restoreAssignments ? new Map(clients.filter(Boolean).map(c => [Number(c.id), c])) : null;
+
   const ids = Array.isArray(req.body?.number_ids) ? req.body.number_ids.map(Number).filter(Number.isFinite) : [];
   if (!ids.length) return res.status(400).json({ error: 'Select at least one number to unblock.' });
   const idSet = new Set(ids);
@@ -34197,8 +34286,36 @@ app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
 
   const numbers = readDb('numbers') || [];
   let updated = 0;
+  let restoredCount = 0;
   for (const n of numbers) {
     if (!n || !idSet.has(Number(n.id))) continue;
+    if (!inScope(n)) continue;
+    if (restoreAssignments) {
+      const prevAgId = Number(n.blocked_from_agent_id || n.reclaimed_from_agent_id || 0) || null;
+      const prevClId = Number(n.blocked_from_client_id || n.reclaimed_from_client_id || 0) || null;
+      const agObj = prevAgId ? agById.get(prevAgId) : null;
+      const clObj = prevClId ? clById.get(prevClId) : null;
+      if (!n.agent_id && agObj) {
+        n.agent_id = Number(agObj.id);
+        n.agent_username = agObj.username || agObj.name || '';
+        n.agent_name = agObj.name || agObj.username || '';
+        n.user = n.agent_username;
+        restoredCount++;
+      }
+      if (!n.client_id && clObj) {
+        n.client_id = Number(clObj.id);
+        n.client_username = clObj.username || clObj.name || '';
+        n.client_name = clObj.name || clObj.username || '';
+        if (!n.agent_id && clObj.agent_id && agById.has(Number(clObj.agent_id))) {
+          const parentAg = agById.get(Number(clObj.agent_id));
+          n.agent_id = Number(parentAg.id);
+          n.agent_username = parentAg.username || parentAg.name || '';
+          n.agent_name = parentAg.name || parentAg.username || '';
+        }
+        n.user = n.client_username || n.agent_username || '';
+        if (!agObj) restoredCount++;
+      }
+    }
     n.status = (n.agent_id || n.client_id) ? 'assigned' : 'active';
     n.inactivity_flagged = false;
     n.inactivity_flagged_at = null;
@@ -34214,8 +34331,8 @@ app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
     updated++;
   }
   if (updated > 0) writeDb('numbers', numbers);
-  logAudit(sessionUser.username, 'Unblock Numbers', `Unblocked ${updated} number(s)`, 'Numbers');
-  res.json({ success: true, unblocked: updated });
+  logAudit(sessionUser.username, 'Unblock Numbers', `Unblocked ${updated} number(s)${restoredCount > 0 ? ` (restored ${restoredCount} previous assignment(s))` : ''}`, 'Numbers');
+  res.json({ success: true, unblocked: updated, restored_assignments: restoredCount });
 });
 
 app.post('/api/numbers/blocked/delete', requireAuth, (req, res) => {
@@ -34224,6 +34341,13 @@ app.post('/api/numbers/blocked/delete', requireAuth, (req, res) => {
   if (sRole !== 'owner') {
     return res.status(403).json({ error: 'Forbidden. Only Owner can permanently delete blocked numbers.' });
   }
+  const wsScope = resolveReqWorkspaceScope(req);
+  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
+  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
+  const inScope = obj => {
+    if (!wsScope) return true;
+    return wsScope === 'whitenoise' ? isWhitenoiseRecord(obj, wnRangesMap, wnTags) : !isWhitenoiseRecord(obj, wnRangesMap, wnTags);
+  };
   const ids = Array.isArray(req.body?.number_ids) ? req.body.number_ids.map(Number).filter(Number.isFinite) : [];
   if (!ids.length) return res.status(400).json({ error: 'Select at least one blocked number to delete.' });
   const idSet = new Set(ids);
@@ -34233,6 +34357,7 @@ app.post('/api/numbers/blocked/delete', requireAuth, (req, res) => {
   const removedBlocked = [];
   const remaining = numbers.filter(n => {
     if (!n || !idSet.has(Number(n.id))) return true;
+    if (!inScope(n)) return true;
     deleted++;
     removedBlocked.push(n);
     return false;
@@ -34386,8 +34511,9 @@ app.get('/api/numbers/verify/audit', requireAuth, (req, res) => {
   if (normRole(req.sessionUser?.role) !== 'owner') {
     return res.status(403).json({ error: 'Forbidden. Owner access required.' });
   }
-  const audit = getSystemIntegrityAudit();
-  res.json({ success: true, ...audit });
+  const wsScope = resolveReqWorkspaceScope(req);
+  const audit = getSystemIntegrityAudit(null, null, null, wsScope);
+  res.json({ success: true, workspace: wsScope || 'all', ...audit });
 });
 
 app.post('/api/numbers/verify', requireAuth, (req, res) => {
@@ -34396,6 +34522,7 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
       return res.status(403).json({ error: 'Forbidden. Owner access required.' });
     }
     const body = req.body || {};
+    const wsScope = resolveReqWorkspaceScope(req) || (String(body.workspace || '').trim().toLowerCase() === 'whitenoise' ? 'whitenoise' : 'main');
     const scope = String(body.scope || (body.range_id ? 'range' : 'all')).trim().toLowerCase() === 'range' ? 'range' : 'all';
     const rawNumbers = body.numbers_text !== undefined ? body.numbers_text : body.numbers;
 
@@ -34404,24 +34531,36 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Please paste or upload at least one valid phone number (6–16 digits).' });
     }
 
-    const ranges = readDb('sms_ranges') || [];
-    const numbersDb = readDb('numbers') || [];
+    const allRanges = readDb('sms_ranges') || [];
+    const allNumbersDb = readDb('numbers') || [];
     const agents = readDb('agents') || [];
+    const wnTags = getWhitenoiseProviderTags();
+    const allRangesMap = new Map(allRanges.filter(Boolean).map(r => [Number(r.id), r]));
+    const inScope = obj => wsScope === 'whitenoise'
+      ? isWhitenoiseRecord(obj, allRangesMap, wnTags)
+      : !isWhitenoiseRecord(obj, allRangesMap, wnTags);
+
+    const ranges = allRanges.filter(r => r && inScope(r));
+    const numbersDb = allNumbersDb.filter(n => n && inScope(n));
     const rngById = new Map(ranges.map(r => [Number(r.id), r]));
     const agById = new Map(agents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
 
     let targetRange = null;
-    let targetRangeName = 'All Ranges (System-Wide)';
+    let targetRangeName = wsScope === 'whitenoise' ? 'All Whitenoise Ranges' : 'All Ranges (HUMAX Main Only)';
     if (scope === 'range') {
       const rid = Number(body.range_id);
-      targetRange = ranges.find(r => r && Number(r.id) === rid);
-      if (!targetRange) {
+      const anyMatch = allRanges.find(r => r && Number(r.id) === rid);
+      if (!anyMatch) {
         return res.status(404).json({ error: 'Selected range not found.' });
       }
+      if (!inScope(anyMatch)) {
+        return res.status(403).json({ error: 'Forbidden. Selected range belongs to the other Owner workspace (Whitenoise vs HUMAX#SMS).' });
+      }
+      targetRange = anyMatch;
       targetRangeName = targetRange.range_name || targetRange.name || targetRange.country || `Range #${targetRange.id}`;
     }
 
-    // Build global digits index across all panel numbers
+    // Build digits index strictly within the current workspace (Whitenoise never leaks into HUMAX#SMS verify & vice versa!)
     const allByDigits = new Map();
     const scopeRows = [];
     const scopeIdSet = new Set();
@@ -34490,11 +34629,12 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
 
     pruneVerifyRunCache();
     const verifyId = crypto.randomBytes(14).toString('hex');
-    const audit = getSystemIntegrityAudit(numbersDb, ranges, agents);
+    const audit = getSystemIntegrityAudit(numbersDb, ranges, agents, wsScope);
 
     const run = {
       verify_id: verifyId,
       owner_id: Number(req.sessionUser.id),
+      ws_scope: wsScope,
       scope,
       range_id: targetRange ? Number(targetRange.id) : null,
       range_name: targetRangeName,
@@ -34607,15 +34747,22 @@ app.post('/api/numbers/verify/:verifyId/block-missing', requireAuth, (req, res) 
   }
 
   const nowIso = new Date().toISOString();
+  const effScope = run.ws_scope || resolveReqWorkspaceScope(req) || 'main';
+  const wnTags = getWhitenoiseProviderTags();
+  const wnRangesMap = buildRangesLookupMap();
   const numbers = readDb('numbers') || [];
   let blockedCount = 0;
 
   for (const n of numbers) {
     if (!n || !targetIdSet.has(Number(n.id))) continue;
+    const isWnNum = isWhitenoiseRecord(n, wnRangesMap, wnTags);
+    if (effScope === 'main' && isWnNum) continue;
+    if (effScope === 'whitenoise' && !isWnNum) continue;
     if (String(n.status || '').toLowerCase() === 'blocked') continue;
     withdrawNumberOnBlock(n);
     n.status = 'blocked';
     n.inactivity_flagged = false;
+    n.manual_blocked = true;
     n.blocked_at = nowIso;
     n.blocked_reason = reason;
     n.updated_at = nowIso;
@@ -34677,6 +34824,14 @@ app.post('/api/numbers/verify/:verifyId/add-new', requireAuth, (req, res) => {
   const rng = ranges.find(r => r && Number(r.id) === targetRangeId);
   if (!rng) {
     return res.status(404).json({ error: 'Target range not found.' });
+  }
+  const effAddScope = run.ws_scope || resolveReqWorkspaceScope(req) || 'main';
+  const isWnAddRng = isWhitenoiseRecord(rng);
+  if (effAddScope === 'main' && isWnAddRng) {
+    return res.status(403).json({ error: 'Forbidden. Cannot add numbers to a Whitenoise range from HUMAX#SMS verify.' });
+  }
+  if (effAddScope === 'whitenoise' && !isWnAddRng) {
+    return res.status(403).json({ error: 'Forbidden. Cannot add numbers to a main HUMAX range from Humax#WHT verify.' });
   }
 
   const toAdd = run.new_unadded || [];

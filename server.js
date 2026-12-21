@@ -8041,6 +8041,57 @@ function resolveNumberOwnershipForDate(numberDigits, dateYmd, ctx) {
       return (Number(b.event_seq) || 0) - (Number(a.event_seq) || 0);
     });
     const top = eligible[0];
+
+    // Guard against accidental block withdrawals (e.g. Verify Sync mistakenly blocking Whitenoise numbers):
+    // If top event has no owner AND either top.action is a block action OR numRec carries blocked_from_* metadata,
+    // recover the true owner from the immediately preceding assigned ledger event or blocked_from_* / restored assignment.
+    if (!top.agent_id && !top.client_id) {
+      const topActLow = String(top.action || '').trim().toLowerCase();
+      const isBlockEvt = topActLow === 'verify_block' || topActLow === 'owner_block' || topActLow === 'block';
+      const hasBlockedFromMeta = Boolean(numRec && (
+        numRec.blocked_from_agent_id || numRec.blocked_from_client_id ||
+        numRec.reclaimed_from_agent_id || numRec.reclaimed_from_client_id
+      ));
+      if (isBlockEvt || hasBlockedFromMeta) {
+        const prevAssigned = eligible.find(e => e && (e.agent_id || e.client_id)) || null;
+        const recAgId = (prevAssigned && prevAssigned.agent_id)
+          ? Number(prevAssigned.agent_id)
+          : (numRec && Number(numRec.blocked_from_agent_id || numRec.reclaimed_from_agent_id || numRec.agent_id || 0) || null);
+        const recClId = (prevAssigned && prevAssigned.client_id)
+          ? Number(prevAssigned.client_id)
+          : (numRec && Number(numRec.blocked_from_client_id || numRec.reclaimed_from_client_id || numRec.client_id || 0) || null);
+        const recAgObj = recAgId ? ctx.agentsById.get(recAgId) : null;
+        const recClObj = recClId ? ctx.clientsById.get(recClId) : null;
+        const effAgId = recAgId && (recAgObj || (prevAssigned && prevAssigned.agent_name)) ? recAgId : (recClObj?.agent_id ? Number(recClObj.agent_id) : null);
+        const effClId = recClId && (recClObj || (prevAssigned && prevAssigned.client_name)) ? recClId : null;
+        if (effAgId || effClId) {
+          const effAgObj = effAgId ? ctx.agentsById.get(effAgId) : null;
+          const rng = (prevAssigned?.range_id && ctx.rangesById.get(Number(prevAssigned.range_id))) ||
+            (top.range_id && ctx.rangesById.get(Number(top.range_id))) || fallbackRng;
+          const isWnEvt = isWhitenoiseRecord(rng) || isWhitenoiseRecord(numRec) || isWhitenoiseRecord(prevAssigned || top);
+          return {
+            number_digits: lookupDigits,
+            number: (prevAssigned && prevAssigned.number) || top.number || (numRec && numRec.number) || lookupDigits,
+            match_status: effClId ? 'matched_client' : 'agent_pool',
+            resolved_via: 'recovered_from_block',
+            event_date: prevAssigned ? prevAssigned.event_date : top.event_date,
+            event_seq: prevAssigned ? prevAssigned.event_seq : top.event_seq,
+            agent_id: effAgId,
+            agent_name: effAgObj?.username || prevAssigned?.agent_name || numRec?.blocked_from_agent_username || numRec?.agent_username || '',
+            client_id: effClId,
+            client_name: recClObj?.username || prevAssigned?.client_name || numRec?.blocked_from_client_username || numRec?.client_username || '',
+            range_id: (prevAssigned?.range_id && Number(prevAssigned.range_id)) || (top.range_id ? Number(top.range_id) : (rng ? Number(rng.id) : null)),
+            range_name: prevAssigned?.range_name || top.range_name || rng?.range_name || rng?.name || (numRec && numRec.range_name) || 'Whitenoise',
+            country: rng?.country || (numRec && numRec.country) || detectCountry(lookupDigits),
+            owner_cost_usd: isWnEvt ? WHITENOISE_FIXED_OWNER_COST_USD : (Number(prevAssigned?.owner_cost_usd || top.owner_cost_usd) > 0 ? Number(prevAssigned?.owner_cost_usd || top.owner_cost_usd) : (Number(rng?.cost ?? rng?.company_cost ?? 0) || 0)),
+            agent_rate_usd: effAgId ? (isWnEvt ? WHITENOISE_FIXED_AGENT_RATE_USD : (Number(prevAssigned?.agent_rate_usd) > 0 ? Number(prevAssigned.agent_rate_usd) : (getRangeAgentRate(rng, 'Monthly') || Number(rng?.payout || 0) || 0))) : 0,
+            client_rate_pkr: effClId ? (isWnEvt ? WHITENOISE_FIXED_CLIENT_RATE_PKR : (Number(prevAssigned?.client_rate_pkr) || 0)) : 0,
+            fx_usd_to_pkr: Number(prevAssigned?.fx_usd_to_pkr || top.fx_usd_to_pkr) || ctx.fxRate
+          };
+        }
+      }
+    }
+
     const rng = (top.range_id && ctx.rangesById.get(Number(top.range_id))) || fallbackRng;
     const agObj = top.agent_id ? ctx.agentsById.get(Number(top.agent_id)) : null;
     const clObj = top.client_id ? ctx.clientsById.get(Number(top.client_id)) : null;
@@ -8708,7 +8759,22 @@ function evaluateWhitenoiseExcelUpload(buffer, filename, opts = {}) {
     totalSmsInFile += row.sms_count;
 
     const existing = existingByKey.get(row.stat_key) || null;
-    const resolved = resolveNumberOwnershipForDate(row.number_digits, row.date_ymd, resolverCtx);
+    const useCurrentOwnership = Boolean(opts.useCurrentOwnership);
+    let resolved = resolveNumberOwnershipForDate(row.number_digits, row.date_ymd, resolverCtx);
+    if (useCurrentOwnership && !resolved.agent_id && !resolved.client_id) {
+      const dKey = normalizePhoneDigits(row.number_digits);
+      const altKey = dKey.startsWith('00') ? dKey.slice(2) : dKey;
+      const curNum = resolverCtx.numbersByDigits.get(dKey) || resolverCtx.numbersByDigits.get(altKey) || null;
+      if (curNum && (curNum.agent_id || curNum.client_id)) {
+        const snap = buildOwnershipRateSnapshotForNumber(curNum, resolverCtx);
+        resolved = {
+          ...resolved,
+          ...snap,
+          match_status: snap.client_id ? 'matched_client' : 'agent_pool',
+          resolved_via: 'current_assignment_override'
+        };
+      }
+    }
 
     // If existing record exists and was already matched to an agent/client, keep its locked historical owner & rates.
     // If existing was unassigned/unknown and Owner later added/assigned the number for that date, upgrade ownership cleanly!
@@ -34255,7 +34321,7 @@ app.post('/api/numbers/blocked/block', requireAuth, (req, res) => {
     n.updated_at = nowIso;
     updated++;
   }
-  if (updated > 0) writeDb('numbers', numbers);
+  if (updated > 0) writeDb('numbers', numbers, { actor: sessionUser.username, action: 'owner_block' });
   logAudit(sessionUser.username, 'Block Numbers', targetRange ? `Blocked ${updated} number(s) in range "${targetRange.range_name || targetRange.name}"` : `Blocked ${updated} number(s) and moved to Owner Blocked Pool`, 'Numbers');
   res.json({ success: true, blocked: updated, skipped_other_workspace: skippedOtherWorkspace, range_id: targetRange ? Number(targetRange.id) : null });
 });
@@ -34330,7 +34396,7 @@ app.post('/api/numbers/blocked/unblock', requireAuth, (req, res) => {
     n.updated_at = nowIso;
     updated++;
   }
-  if (updated > 0) writeDb('numbers', numbers);
+  if (updated > 0) writeDb('numbers', numbers, { actor: sessionUser.username, action: restoreAssignments ? 'restore_from_block' : 'unblock_to_pool' });
   logAudit(sessionUser.username, 'Unblock Numbers', `Unblocked ${updated} number(s)${restoredCount > 0 ? ` (restored ${restoredCount} previous assignment(s))` : ''}`, 'Numbers');
   res.json({ success: true, unblocked: updated, restored_assignments: restoredCount });
 });
@@ -34770,7 +34836,7 @@ app.post('/api/numbers/verify/:verifyId/block-missing', requireAuth, (req, res) 
   }
 
   if (blockedCount > 0) {
-    writeDb('numbers', numbers);
+    writeDb('numbers', numbers, { actor: req.sessionUser.username, action: 'verify_block' });
     logAudit(
       req.sessionUser.username,
       'Verify Sync Block Numbers',
@@ -34984,7 +35050,8 @@ app.post('/api/whitenoise-excel/preview', requireAuth, upload.single('file'), (r
       colMap = typeof req.body.col_map === 'string' ? JSON.parse(req.body.col_map) : req.body.col_map;
     }
 
-    const evalRes = evaluateWhitenoiseExcelUpload(buffer, filename, { sheetName, colMap });
+    const useCurrentOwnership = req.body?.use_current_ownership === true || req.body?.use_current_ownership === 'true' || req.body?.use_current_ownership === '1';
+    const evalRes = evaluateWhitenoiseExcelUpload(buffer, filename, { sheetName, colMap, useCurrentOwnership });
     const previewLimit = 500;
     const rowsPreview = evalRes.evaluated_rows.slice(0, previewLimit).map(r => {
       const { existing_snapshot, ...clean } = r;
@@ -35072,7 +35139,8 @@ app.post('/api/whitenoise-excel/commit', requireAuth, upload.single('file'), (re
       colMap = typeof req.body.col_map === 'string' ? JSON.parse(req.body.col_map) : req.body.col_map;
     }
 
-    const evalRes = evaluateWhitenoiseExcelUpload(buffer, filename, { sheetName, colMap });
+    const useCurrentOwnership = req.body?.use_current_ownership === true || req.body?.use_current_ownership === 'true' || req.body?.use_current_ownership === '1';
+    const evalRes = evaluateWhitenoiseExcelUpload(buffer, filename, { sheetName, colMap, useCurrentOwnership });
     if (evalRes.evaluated_rows.length === 0) {
       return res.status(400).json({ error: 'No valid stats rows found in the selected sheet/columns.' });
     }

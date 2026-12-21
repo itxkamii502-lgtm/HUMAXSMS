@@ -2215,7 +2215,8 @@ window.zyWnReevaluatePreview = async function (sheetChanged = false) {
   const st = window._wnPreviewState;
   if (!st || !st.preview_token) return;
   const sheetName = document.getElementById('wn-map-sheet')?.value || st.selected_sheet;
-  const payload = { preview_token: st.preview_token, sheet_name: sheetName };
+  const useCur = Boolean(document.getElementById('wn-use-current-owner')?.checked);
+  const payload = { preview_token: st.preview_token, sheet_name: sheetName, use_current_ownership: useCur };
   if (!sheetChanged) {
     payload.col_map = {
       date: Number(document.getElementById('wn-map-date')?.value ?? -1),
@@ -2229,7 +2230,7 @@ window.zyWnReevaluatePreview = async function (sheetChanged = false) {
   if (statusEl) statusEl.innerHTML = `<div class="zy-wn-status-box is-loading"><i class="fas fa-spinner fa-spin"></i> <span>Re-evaluating sheet mapping…</span></div>`;
   try {
     const res = await apiFetch('/api/whitenoise-excel/preview', { method: 'POST', body: JSON.stringify(payload) });
-    window._wnPreviewState = { ...res, filterTab: st.filterTab || 'all' };
+    window._wnPreviewState = { ...res, filterTab: st.filterTab || 'all', useCurrentOwnership: useCur };
     if (statusEl) statusEl.innerHTML = '';
     zyRenderWhitenoisePreview();
   } catch (err) {
@@ -2275,9 +2276,16 @@ function zyRenderWhitenoisePreview() {
     return '<span style="color:#94a3b8;font-weight:600;">SAME</span>';
   };
   const ownerCell = (r) => {
-    if (r.agent_name) {
-      const sub = r.client_name ? 'Allocated' : 'Agent Pool';
-      return `<span style="color:#2563eb;font-weight:600;">${zyEsc(r.agent_name)}</span> <span style="color:#64748b;font-size:11px;">(${sub})</span>`;
+    if (r.agent_name || r.client_name) {
+      const tag = r.resolved_via === 'recovered_from_block'
+        ? '<span style="color:#059669;font-size:10px;font-weight:700;margin-left:4px;">(Recovered)</span>'
+        : (r.resolved_via === 'current_assignment_override'
+            ? '<span style="color:#d97706;font-size:10px;font-weight:700;margin-left:4px;">(Current)</span>'
+            : '');
+      const sub = r.client_name
+        ? `<span style="color:#0f766e;font-weight:600;font-size:11px;">→ ${zyEsc(r.client_name)}</span>`
+        : `<span style="color:#64748b;font-size:11px;">(Agent Pool)</span>`;
+      return `<span style="color:#2563eb;font-weight:600;">${zyEsc(r.agent_name || 'Agent')}</span> ${sub}${tag}`;
     }
     return `<span style="color:#dc2626;font-weight:600;">${r.match_status === 'unknown_number' ? 'Unknown #' : 'Unassigned'}</span>`;
   };
@@ -2390,6 +2398,11 @@ function zyRenderWhitenoisePreview() {
       </div>
     </div>
 
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:8px 0 10px 0;padding:8px 10px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px;color:#1e3a8a;cursor:pointer;">
+      <input type="checkbox" id="wn-use-current-owner" ${st.useCurrentOwnership ? 'checked' : ''} onchange="zyWnReevaluatePreview(false)">
+      <span><b>Match unassigned rows using current active Agent/Client</b> — use this if numbers were accidentally blocked &amp; returned after yesterday's report date.</span>
+    </label>
+
     <div class="zy-wn-kpi-grid">
       <div class="zy-wn-kpi-card">
         <div class="zy-wn-kpi-lbl">New / Updated / Same</div>
@@ -2490,7 +2503,8 @@ window.zyWnCommitExcelUpload = async function () {
       body: JSON.stringify({
         preview_token: st.preview_token,
         sheet_name: st.selected_sheet,
-        col_map: st.col_map
+        col_map: st.col_map,
+        use_current_ownership: Boolean(st.useCurrentOwnership)
       })
     });
     if (!res || !res.success) throw new Error(res?.error || 'Commit failed');

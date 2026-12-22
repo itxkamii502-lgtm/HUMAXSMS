@@ -7355,6 +7355,7 @@ async function pollWhitenoiseWebFeed(conn, opts = {}) {
     }
 
     let parsedRows = parseWhitenoiseWebSmsHtml(resObj.html);
+    let usedFallbackUrl = false;
     // Fallback: if time-filtered view returned 0 rows, try simpler query (sms_to+dup=2 for targeted, or bare /sms for global)
     if (parsedRows.length === 0) {
       const fallbackUrl = targetPhone
@@ -7364,6 +7365,7 @@ async function pollWhitenoiseWebFeed(conn, opts = {}) {
         const bareRes = await fetchSmsHtml(fallbackUrl);
         if (bareRes.status >= 200 && bareRes.status < 300 && !isWhitenoiseLoginHtml(bareRes.html)) {
           parsedRows = parseWhitenoiseWebSmsHtml(bareRes.html);
+          usedFallbackUrl = true;
         }
       }
     }
@@ -7380,6 +7382,10 @@ async function pollWhitenoiseWebFeed(conn, opts = {}) {
     if (shouldIngest) {
       for (const row of ordered) {
         if (targetPhone && !phoneDigitsVariantsMatch(row.dst, targetPhone)) continue;
+        const rawRowTs = String(row.time_received || row.time_sent || '').trim();
+        const parsedRowIso = parseWhitenoiseTimestamp(rawRowTs) || (rawRowTs && !isRelativeTimestampStr(rawRowTs) && !Number.isNaN(Date.parse(rawRowTs)) ? normalizeIsoTimestamp(rawRowTs) : null);
+        // Never stamp undated rows from the date-less fallback URL with today's date
+        if (usedFallbackUrl && !parsedRowIso) continue;
         const hashKey = md5(`${row.dst}|${row.src}|${row.time_received}|${row.text}`).slice(0, 16);
         const wnRowId = /^\d{4,}$/.test(String(row.rowNum || '').trim()) ? String(row.rowNum).trim() : '';
         const extKey = `wn-web-${conn.id}-${wnRowId || hashKey}`;
@@ -7394,7 +7400,7 @@ async function pollWhitenoiseWebFeed(conn, opts = {}) {
           panel_id: conn.id,
           panel_name: conn.name || 'Whitenoise',
           ext_key: extKey,
-          timestamp: row.time_received || row.time_sent
+          timestamp: parsedRowIso || rawRowTs
         });
         if (ingestRes && ingestRes.logged) {
           newCount++;
@@ -7475,6 +7481,8 @@ function getNumbersForWhitenoiseConnection(conn, scopeFilter = {}) {
 }
 
 async function pollSingleWhitenoiseConnection(connId, force = false) {
+  // Whitenoise (CDR 2) is permanently Excel-Only. Live SMS polling is disabled.
+  return 0;
   const conns = readDb('whitenoise_connections') || [];
   const conn = conns.find(c => Number(c.id) === Number(connId));
   if (!conn || (!force && !conn.active)) return 0;
@@ -13410,9 +13418,9 @@ app.get('/api/dashboard/stats', (req, res) => {
   const numbers = wsScope === 'main'
     ? rawNumbers.filter(n => !isWhitenoiseRecord(n, wnRangesMap, wnTags))
     : (wsScope === 'whitenoise' ? rawNumbers.filter(n => isWhitenoiseRecord(n, wnRangesMap, wnTags)) : rawNumbers);
-  const sms = wsScope === 'main'
-    ? rawSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags))
-    : (wsScope === 'whitenoise' ? rawSms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags)) : rawSms);
+  const sms = wsScope === 'whitenoise'
+    ? []
+    : rawSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap || buildRangesLookupMap(), wnTags || getWhitenoiseProviderTags()));
   const wnStats = wsScope === 'main' ? [] : rawWnStats;
 
   const users = readDb('users') || [];
@@ -13617,13 +13625,14 @@ app.get('/api/sms/daily-stats', (req, res) => {
     return res.json(cached.data);
   }
 
-  let sms = getScopedSmsList(req);
+  let sms = [];
   if (wsScope === 'whitenoise') {
-    const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sUser, {
+    sms = getScopedWhitenoiseStatsAsVirtualSms(sUser, {
       agent_id: (sRole === 'owner' || sRole === 'admin') ? req.query.agent_id : undefined,
       client_id: sRole === 'agent' ? req.query.client_id : undefined
     });
-    if (wnVirt.length) sms = [...sms, ...wnVirt];
+  } else {
+    sms = getScopedSmsList(req);
   }
   const { todaySet, yesterdaySet, weekStartStr, monthStartStr, yearStartStr } = getDateRangeBuckets();
 
@@ -13739,7 +13748,9 @@ app.get('/api/sms/period-stats', (req, res) => {
   const yearStartMs = yearStartUtc.getTime();
   const yearStartStr = `${now.getUTCFullYear()}-01-01`;
 
-  const smsList = getScopedSmsList(req, yearStartStr);
+  const wnRangesMapSum = buildRangesLookupMap();
+  const wnTagsSum = getWhitenoiseProviderTags();
+  const smsList = getScopedSmsList(req, yearStartStr).filter(s => !isWhitenoiseRecord(s, wnRangesMapSum, wnTagsSum));
   const wnVirtualList = includeWn
     ? getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
         agent_id: qAgt || undefined,
@@ -14177,12 +14188,8 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
     agent_id: qAgentId,
     client_id: qClientId
   });
-  const wnLogRows = getScopedSmsList({
-    sessionUser,
-    query: { ...req.query, workspace: 'whitenoise', date_from: yearStartYmd }
-  }, yearStartYmd).filter(s => s && s.record_type !== 'excel_stat');
-
-  const combined = [...wnVirtualList, ...wnLogRows];
+  // Whitenoise (CDR 2) is strictly Excel-Only — exclude legacy sms_log.json rows
+  const combined = wnVirtualList;
 
   let yesterdaySms = 0;
   let last7Sms = 0;
@@ -20920,8 +20927,11 @@ app.get('/api/finance/reconciliation', requireAuth, (req, res) => {
   if (!isOwner) return res.status(403).json({ error: 'Forbidden. Owner only.' });
 
   const fxRate = getUsdToPkrRate();
+  const wnRangesMapRec = buildRangesLookupMap();
+  const wnTagsRec = getWhitenoiseProviderTags();
   const wnVirtual = (readDb('whitenoise_daily_stats') || []).map(st => statRowToVirtualSms(st, fxRate));
-  const allSms = [...readSmsWithArchive(), ...wnVirtual];
+  const nonWnSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapRec, wnTagsRec));
+  const allSms = [...nonWnSms, ...wnVirtual];
   let totalCompany = 0;
   let totalOwner = 0;
   let totalAgent = 0;
@@ -21025,7 +21035,9 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   const sRole = (sessionUser?.role || '').toLowerCase();
   const userId = Number(sessionUser?.id);
   const myUsername = String(sessionUser?.username || '').trim().toLowerCase();
-  const allSms = readSmsWithArchive();
+  const wnRangesMapSw = buildRangesLookupMap();
+  const wnTagsSw = getWhitenoiseProviderTags();
+  const allSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
   const wnStatsVirtual = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
   const allPayouts = Array.isArray(allPayoutsOverride) ? allPayoutsOverride : (readDb('payout_requests') || []);
   const fxRate = getUsdToPkrRate();
@@ -21763,14 +21775,12 @@ app.get('/api/statements', requireAuth, (req, res) => {
 
   const fxRate = getUsdToPkrRate();
   const wnStatsAll = (readDb('whitenoise_daily_stats') || []).map(st => statRowToVirtualSms(st, fxRate));
-  const wnRangesMap = wsScope ? buildRangesLookupMap() : null;
-  const wnTags = wsScope ? getWhitenoiseProviderTags() : null;
-  const baseSms = readSmsWithArchive();
+  const wnRangesMapStmt = buildRangesLookupMap();
+  const wnTagsStmt = getWhitenoiseProviderTags();
+  const baseSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapStmt, wnTagsStmt));
   const allSms = wsScope === 'main'
-    ? baseSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags))
-    : (wsScope === 'whitenoise'
-      ? [...baseSms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags)), ...wnStatsAll]
-      : [...baseSms, ...wnStatsAll]);
+    ? baseSms
+    : (wsScope === 'whitenoise' ? wnStatsAll : [...baseSms, ...wnStatsAll]);
   let allPayouts = readDb('payout_requests') || [];
   if (wsScope === 'main') allPayouts = allPayouts.filter(p => !isPayoutMonthlyRecord(p));
   else if (wsScope === 'whitenoise') allPayouts = allPayouts.filter(isPayoutMonthlyRecord);
@@ -30953,7 +30963,7 @@ app.post('/api/whitenoise-connections/:id/test-number', async (req, res) => {
         bypassCooldown: true,
         onDemand: true,
         includeCount: true,
-        ingest: shouldIngest,
+        ingest: false,
         since: parseInt(req.body?.since, 10) || conn.since || 600,
         service_name: req.body?.service_name || conn.service_name || ''
       });
@@ -30976,7 +30986,7 @@ app.post('/api/whitenoise-connections/:id/test-number', async (req, res) => {
   // Fallback or primary Web Panel Feed test for web_login / hybrid (uses live ?sms_to=%2B...&dup=2)
   try {
     const webRes = await pollWhitenoiseWebFeed(conn, {
-      ingest: shouldIngest,
+      ingest: false,
       filterPhone: phone,
       windowMinutes: 1440,
       bypassCooldown: true,
@@ -31000,6 +31010,14 @@ app.post('/api/whitenoise-connections/:id/test-number', async (req, res) => {
 });
 
 app.post('/api/whitenoise-connections/:id/pull', async (req, res) => {
+  return res.status(410).json({
+    success: false,
+    excel_only: true,
+    pulled: 0,
+    checked: 0,
+    conversions: 0,
+    error: 'Whitenoise (CDR 2) is in Excel-Only mode. Live SMS pulling is disabled — upload the daily Excel sheet instead.'
+  });
   const id = Number(req.params.id);
   const conns = readDb('whitenoise_connections') || [];
   const conn = conns.find(c => Number(c.id) === id);
@@ -32093,9 +32111,9 @@ app.get('/api/agent/:agent_id/earnings', requireAuth, (req, res) => {
   if (!effectiveWn) {
     mySms = mySms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
   } else if (wsScope === 'whitenoise') {
-    mySms = mySms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
-    const wnStats = getScopedWhitenoiseStatsAsVirtualSms({ role: 'Agent', id: Number(aid) });
-    if (wnStats.length > 0) mySms = [...wnStats, ...mySms];
+    mySms = getScopedWhitenoiseStatsAsVirtualSms({ role: 'Agent', id: Number(aid) });
+  } else {
+    mySms = mySms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
   }
 
   const now = new Date();
@@ -32275,9 +32293,9 @@ app.get('/api/client/:client_id/earnings', requireAuth, (req, res) => {
   if (!effectiveWn) {
     clientSms = clientSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
   } else if (wsScope === 'whitenoise') {
-    clientSms = clientSms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
-    const wnStats = getScopedWhitenoiseStatsAsVirtualSms({ role: 'Client', id: Number(cid), username: client.username, agent_id: client.agent_id });
-    if (wnStats.length > 0) clientSms = [...wnStats, ...clientSms];
+    clientSms = getScopedWhitenoiseStatsAsVirtualSms({ role: 'Client', id: Number(cid), username: client.username, agent_id: client.agent_id });
+  } else {
+    clientSms = clientSms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
   }
 
   const fxRate = getUsdToPkrRate();
@@ -32621,21 +32639,17 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
   const isClient = sRole === 'client';
   const isAgent = sRole === 'agent';
 
-  // Fix 2 & F3: Scoped strictly from session user, seamlessly loading archives
+  // Fix 2 & F3: Scoped strictly from session user; CDR 2 (whitenoiseOnly) is 100% Excel-Only Daily Stats
   const dateFrom = req.query.date_from || '';
   const enrichSms = buildSmsEnricher();
-  let list = getScopedSmsList(req, dateFrom).map(enrichSms);
+  let list = [];
   if (whitenoiseOnly) {
-    const wnRangesMap = buildRangesLookupMap();
-    const wnTags = getWhitenoiseProviderTags();
-    list = list.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
-    const wnExcelRows = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
+    list = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
       agent_id: isOwner ? req.query.agent_id : null,
       client_id: isAgent ? req.query.client_id : null
     });
-    if (wnExcelRows.length > 0) {
-      list = [...wnExcelRows, ...list];
-    }
+  } else {
+    list = getScopedSmsList(req, dateFrom).map(enrichSms);
   }
 
   const {
@@ -35226,6 +35240,18 @@ app.post('/api/cdr2/sync', requireAuth, async (req, res) => {
     if (!hasWhitenoiseAccess(sessionUser)) {
       return res.status(403).json({ error: 'Forbidden. CDR 2 access is not enabled for your account.' });
     }
+    return res.json({
+      success: true,
+      excel_only: true,
+      checked: 0,
+      skipped_cooldown: 0,
+      total_scoped_numbers: 0,
+      batch_size: 0,
+      new_sms: 0,
+      conversions: 0,
+      matched_numbers: [],
+      message: 'Whitenoise (CDR 2) is in Excel-Only mode. Live SMS sync is disabled — upload the daily Excel sheet instead.'
+    });
 
     const sRole = normRole(sessionUser.role);
     const isOwner = sRole === 'owner' || sRole === 'admin';
@@ -35393,6 +35419,11 @@ app.post('/api/numbers/:id/whitenoise-fetch', requireAuth, async (req, res) => {
     if (!hasWhitenoiseAccess(sessionUser)) {
       return res.status(403).json({ error: 'Forbidden. CDR 2 access is not enabled for your account.' });
     }
+    return res.status(410).json({
+      success: false,
+      excel_only: true,
+      error: 'Whitenoise is in Excel-Only mode. Live SMS fetch is disabled — daily stats update from the uploaded Excel sheet.'
+    });
 
     const sRole = normRole(sessionUser.role);
     const isOwner = sRole === 'owner' || sRole === 'admin';
@@ -35469,13 +35500,14 @@ app.get('/api/sms/stats', (req, res) => {
   const wsScope = resolveReqWorkspaceScope(req);
   const sessionUser = getSessionUser(req);
   const sRole = (sessionUser?.role || '').toLowerCase();
-  let sms = getScopedSmsList(req);
+  let sms = [];
   if (wsScope === 'whitenoise' && hasWhitenoiseAccess(sessionUser)) {
-    const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
+    sms = getScopedWhitenoiseStatsAsVirtualSms(sessionUser, {
       agent_id: req.query?.agent_id,
       client_id: req.query?.client_id
     });
-    if (wnVirt.length) sms = [...sms, ...wnVirt];
+  } else {
+    sms = getScopedSmsList(req);
   }
 
   let total_sms = 0;
@@ -36391,10 +36423,10 @@ app.get('/api/reports/business', (req, res) => {
   if (wsScope === 'main') {
     sms = sms.filter(s => !isWhitenoiseRecord(s, wnRangesMap, wnTags));
   } else if (wsScope === 'whitenoise') {
-    sms = sms.filter(s => isWhitenoiseRecord(s, wnRangesMap, wnTags));
     const sessionUser = getSessionUser(req) || { role: 'Owner' };
-    const wnVirt = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
-    if (wnVirt.length) sms = [...sms, ...wnVirt];
+    sms = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
+  } else {
+    sms = sms.filter(s => !isWhitenoiseRecord(s, buildRangesLookupMap(), getWhitenoiseProviderTags()));
   }
   const { date_from, date_to } = req.query;
 

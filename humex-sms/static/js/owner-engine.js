@@ -3257,16 +3257,12 @@ async function verifyWhitenoiseConn(id) {
 function openTestWhitenoiseModal(id, panelName) {
   openModal(`Test Single Number — ${escapeHtml(panelName)}`, `
     <form onsubmit="submitTestWhitenoise(event, ${Number(id)})">
-      <p class="fs-12 text-muted" style="margin-bottom:12px;">Fetch SMS directly from Whitenoise for a single number and optionally ingest new OTPs into CDR 2.</p>
+      <p class="fs-12 text-muted" style="margin-bottom:12px;">Preview SMS directly from Whitenoise for a single number (read-only — CDR 2 is strictly Excel-Only and never ingests live SMS).</p>
       <div class="form-group">
         <label class="form-label">Phone Number *</label>
         <input id="wn-test-number" placeholder="e.g. 923001234567" required>
       </div>
-      <div class="form-group">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
-          <input type="checkbox" id="wn-test-ingest" checked> Ingest new OTPs into CDR 2 (Monthly 30/5 {W})
-        </label>
-      </div>
+      <input type="hidden" id="wn-test-ingest" value="">
       <div id="wn-test-result" style="margin-bottom:12px;"></div>
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>

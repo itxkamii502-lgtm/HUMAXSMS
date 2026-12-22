@@ -1744,7 +1744,7 @@ function zyRenderNumbersTable(numsList) {
       ? `<span style="display:inline-flex;align-items:center;gap:4px;color:#dc2626;font-weight:700;background:#fef2f2;border:1px solid #fecaca;padding:2px 8px;border-radius:6px;"><i class="fas fa-ban" style="color:#dc2626;"></i> Blocked</span>`
       : `<span style="display:inline-flex;align-items:center;gap:4px;color:#10b981;font-weight:600;"><i class="fas fa-check-circle" style="color:#10b981;"></i> Active</span>`;
     const actionDisplay = isWn
-      ? `<button type="button" class="apx-btn apx-btn-small" style="color:#4338ca;border-color:#c7d2fe;background:#eef2ff;font-weight:700;" onclick="zyAgentFetchWhitenoiseOtp(${Number(n.id)}, this)" title="Fetch live OTP"><i class="fas fa-bolt"></i> Fetch OTP</button>`
+      ? `<span class="badge" style="color:#4338ca;background:#eef2ff;border:1px solid #c7d2fe;font-weight:600;font-size:10.5px;"><i class="fas fa-file-excel"></i> Excel Report</span>`
       : `<span style="color:#94a3b8;font-size:11px;">—</span>`;
 
     const displayNumber = typeof window.zyFormatMyNumberDisplay === 'function'

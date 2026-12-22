@@ -648,7 +648,7 @@ function zyRenderClientNumbers(list) {
     const actionHtml = isBlockedNum
       ? `<span style="color:#dc2626;font-weight:700;font-size:11.5px;background:#fef2f2;border:1px solid #fecaca;padding:2px 8px;border-radius:6px;"><i class="fas fa-ban"></i> Blocked</span>`
       : (isWn
-          ? `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;"><button type="button" class="apx-btn apx-btn-small" style="color:#4338ca;border-color:#c7d2fe;background:#eef2ff;font-weight:700;" onclick="zyClientFetchWhitenoiseOtp(${Number(n.id)}, this)" title="Fetch Live OTP"><i class="fas fa-bolt"></i> Fetch OTP</button>${pendingTagHtml}</div>`
+          ? `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="badge" style="color:#4338ca;background:#eef2ff;border:1px solid #c7d2fe;font-weight:600;font-size:10.5px;"><i class="fas fa-file-excel"></i> Excel Report</span>${pendingTagHtml}</div>`
           : (pendingTagHtml || `<span style="color:#94a3b8;font-size:11px;">—</span>`));
 
     const rangeCellHtml = isWn

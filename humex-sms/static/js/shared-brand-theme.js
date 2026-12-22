@@ -1964,7 +1964,7 @@
       }
     }
 
-    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (isGet ? 18000 : 35000);
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (isGet ? 12000 : 25000);
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       if (!isNoNavAbort && ZyNavCtrl.isStale(reqNavSeq)) {
@@ -2044,7 +2044,7 @@
 
         if (!response.ok) {
           if (isGet && [502, 503, 504].includes(response.status) && attempt < retries && (isNoNavAbort || !ZyNavCtrl.isStale(reqNavSeq))) {
-            await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+            await new Promise(r => setTimeout(r, 350 * (attempt + 1)));
             continue;
           }
           const errorText = await response.text();
@@ -2083,8 +2083,9 @@
           msgLow.includes('networkerror') ||
           msgLow.includes('load failed');
 
-        if (isGet && isTransient && attempt < retries) {
-          await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+        const canRetryAttempt = isGet && isTransient && attempt < retries && (!timedOut || attempt === 0);
+        if (canRetryAttempt) {
+          await new Promise(r => setTimeout(r, 350 * (attempt + 1)));
           continue;
         }
         if (canCache) {

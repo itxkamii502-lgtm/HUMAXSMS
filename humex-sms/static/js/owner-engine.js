@@ -727,13 +727,15 @@ function loadPage(page) {
 
 // ── Live MPS ticker ───────────────────────────────────────────────
 (function liveTicker() {
+  if (!document.getElementById('live-mps')) return;
   const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
   try {
     const ws = new WebSocket(`${wsProto}://${location.host}/ws/live-traffic`);
     ws.onmessage = e => {
-      const d = JSON.parse(e.data);
       const el = document.getElementById('live-mps');
-      if (el) el.textContent = d.mps + ' MPS';
+      if (!el) { try { ws.close(); } catch (_) {} return; }
+      const d = JSON.parse(e.data);
+      el.textContent = d.mps + ' MPS';
     };
   } catch (err) {}
 })();

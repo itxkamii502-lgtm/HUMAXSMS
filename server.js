@@ -492,6 +492,9 @@ function writeDb(name, data) {
       try { fs.writeFileSync(SMS_JOURNAL, ''); } catch (e) { /* ignore */ }
       const t = debounceTimers.get('sms_log'); if (t) { clearTimeout(t); debounceTimers.delete('sms_log'); }
     }
+    if (name === 'blocked_ips') {
+      if (typeof invalidateBlockedIpsCache === 'function') invalidateBlockedIpsCache();
+    }
     if (name === 'sms_log' || name === 'numbers' || name === 'users' || name === 'whitenoise_daily_stats' || name === 'registration_requests' || name === 'payout_requests' || name === 'blocked_ips') {
       dashboardStatsCache.clear();
     }
@@ -10680,16 +10683,34 @@ if (process.env.TRUST_PROXY === 'false') {
 }
 
 // ── Global Firewall Helpers & Middleware ─────────────────────
+let _blockedIpsCacheSet = null;
+function invalidateBlockedIpsCache() {
+  _blockedIpsCacheSet = null;
+}
+function getBlockedIpsCacheSet() {
+  if (_blockedIpsCacheSet !== null) return _blockedIpsCacheSet;
+  const set = new Set();
+  const blocked = readDb('blocked_ips');
+  if (Array.isArray(blocked)) {
+    for (let i = 0; i < blocked.length; i++) {
+      const b = blocked[i];
+      if (!b || !b.ip) continue;
+      const rawIp = String(b.ip).trim();
+      const normIp = rawIp.replace(/^::ffff:/, '');
+      if (rawIp) set.add(rawIp);
+      if (normIp) set.add(normIp);
+    }
+  }
+  _blockedIpsCacheSet = set;
+  return set;
+}
 function isIpBlocked(ip) {
   if (!ip) return false;
-  const cleanIp = String(ip).trim().replace(/^::ffff:/, '');
-  const blocked = readDb('blocked_ips');
-  if (!Array.isArray(blocked) || blocked.length === 0) return false;
-  return blocked.some(b => {
-    if (!b || !b.ip) return false;
-    const bIp = String(b.ip).trim().replace(/^::ffff:/, '');
-    return bIp === cleanIp || bIp === String(ip).trim();
-  });
+  const set = getBlockedIpsCacheSet();
+  if (set.size === 0) return false;
+  const rawIp = String(ip).trim();
+  const cleanIp = rawIp.replace(/^::ffff:/, '');
+  return set.has(cleanIp) || set.has(rawIp);
 }
 
 function logFirewallEvent(ip, reason = 'Blocked IP attempted access', targetPath = '') {
@@ -10819,21 +10840,64 @@ app.use((req, res, next) => {
   next();
 });
 
-// Boot-unique asset version so browsers cache JS/CSS aggressively in production and auto-refresh on restart
-const ASSET_BUILD_VER = Date.now().toString(36);
+// Content-hash asset versioning so server restarts never bust browser caches
+// and editing one JS/CSS/IMG file only invalidates that specific file.
+const STATIC_ASSET_VER_CACHE = new Map();
+function computeStaticAssetHash(filePath) {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash('sha1').update(buf).digest('hex').slice(0, 10);
+}
+function getStaticAssetVersion(relUrlPath) {
+  try {
+    const cleanRel = String(relUrlPath || '').replace(/^\/static\//, '').replace(/^\/+/, '');
+    if (!cleanRel || cleanRel.includes('..') || cleanRel.includes('\0')) return ASSET_BUILD_VER;
+    const fullPath = path.resolve(STATIC_DIR, cleanRel);
+    const staticRoot = path.resolve(STATIC_DIR);
+    if (!fullPath.startsWith(staticRoot + path.sep)) return ASSET_BUILD_VER;
+    const stat = fs.statSync(fullPath);
+    if (!stat.isFile()) return ASSET_BUILD_VER;
+    const cached = STATIC_ASSET_VER_CACHE.get(fullPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.hash;
+    }
+    const hash = computeStaticAssetHash(fullPath);
+    STATIC_ASSET_VER_CACHE.set(fullPath, { mtimeMs: stat.mtimeMs, size: stat.size, hash });
+    return hash;
+  } catch (_) {
+    return ASSET_BUILD_VER;
+  }
+}
+const ASSET_BUILD_VER = (() => {
+  try {
+    const h = crypto.createHash('sha1');
+    for (const sub of ['js', 'css']) {
+      const dir = path.join(STATIC_DIR, sub);
+      if (!fs.existsSync(dir)) continue;
+      const files = fs.readdirSync(dir).sort();
+      for (const f of files) {
+        if (!/\.(js|css)$/i.test(f)) continue;
+        const st = fs.statSync(path.join(dir, f));
+        h.update(`${sub}/${f}:${st.size}:${Math.floor(st.mtimeMs)}|`);
+      }
+    }
+    return h.digest('hex').slice(0, 10);
+  } catch (_) {
+    return 'v1';
+  }
+})();
 
-// Serve static assets from humex-sms/static with fast ETag & versioned browser caching
+// Serve static assets from humex-sms/static with fast ETag & content-hashed immutable caching
 const staticOpts = {
   etag: true,
   lastModified: true,
-  maxAge: '7d',
+  maxAge: '30d',
   setHeaders: (res, filePath) => {
     const ext = path.extname(filePath || '').toLowerCase();
     const reqUrl = String((res.req && (res.req.originalUrl || res.req.url)) || '');
     const isVersioned = /[?&]v=/.test(reqUrl);
     if ((isVersioned || process.env.NODE_ENV === 'production') && /\.(js|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot)$/.test(ext)) {
       res.setHeader('Cache-Control', isVersioned
-        ? 'public, max-age=604800, immutable'
+        ? 'public, max-age=2592000, immutable'
         : 'public, max-age=86400, stale-while-revalidate=86400');
     } else if (/\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot)$/.test(ext)) {
       res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -11833,8 +11897,8 @@ function sendInjectedHtml(res, filePath, req = null) {
     }
 
     content = content.replace(
-      /((?:src|href)=["']\/static\/(?:js|css|img)\/[^"'?]+\.(?:js|css|png|jpe?g|webp|svg))(?:\?[^"']*)?(["'])/g,
-      `$1?v=${ASSET_BUILD_VER}$2`
+      /((?:src|href)=["'])(\/static\/(?:js|css|img)\/[^"'?]+\.(?:js|css|png|jpe?g|webp|svg))(?:\?[^"']*)?(["'])/g,
+      (_match, pre, assetUrl, post) => `${pre}${assetUrl}?v=${getStaticAssetVersion(assetUrl)}${post}`
     );
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

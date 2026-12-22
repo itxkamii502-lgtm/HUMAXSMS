@@ -103,8 +103,9 @@ async function pgSmsRanges(opts = {}) {
         const nr = n.range_name || n.name || n.country || '';
         return nr.toLowerCase() === rName.toLowerCase();
       });
-      const heldCount = myRangeNums.length;
+      const heldCount = Number(r.agent_held_count ?? myRangeNums.length);
       const agentFreePool = Number(r.agent_free_count ?? myRangeNums.filter(n => !n.client_id).length);
+      const agentClientHeld = Number(r.agent_client_held_count ?? myRangeNums.filter(n => Boolean(n.client_id)).length);
       const roomCount = Math.max(0, Number(r.owner_free_count ?? r.free_count ?? r.available ?? 0));
       const hasPendingReq = Boolean(r.has_pending_request || Number(r.pending_request_count || 0) > 0);
       const agPolicy = window._zyAgtPolicy || {};
@@ -155,25 +156,29 @@ async function pgSmsRanges(opts = {}) {
         : naHtml;
       const rateSortVal = Number(weeklyRate ?? monthlyRate ?? 0);
 
-      const qtyVal = heldCount;
-      const holdVal = Number(agPolicy.total_limit || 0) > 0 ? Number(agPolicy.total_limit) : agentFreePool;
-      const freeVal = roomCount;
-      const qtyTip = `Qty: ${heldCount} total number(s) held (${agentFreePool} unassigned in your pool)`;
-      const holdTip = Number(agPolicy.total_limit || 0) > 0
-        ? `Hold Limit: ${Number(agPolicy.total_limit)} (${agentFreePool} free in your pool)`
-        : `Hold Pool: ${agentFreePool} unassigned number(s) in your pool`;
-      const freeTip = `Free Pool Stock: ${freeVal.toLocaleString()} numbers available in Owner pool`;
+      const totalVal = heldCount;
+      const holdVal = agentClientHeld;
+      const myFreeVal = agentFreePool;
+      const ownerFreeVal = roomCount;
+      const totalTip = `Total: ${totalVal.toLocaleString()} number(s) in your account (${holdVal.toLocaleString()} held by Clients + ${myFreeVal.toLocaleString()} in your Free Pool)`;
+      const holdTip = `Hold (Clients): ${holdVal.toLocaleString()} active number(s) currently assigned to your Clients`;
+      const myFreeTip = `My Free Pool: ${myFreeVal.toLocaleString()} unassigned number(s) ready in your own Agent pool`;
+      const ownerFreeTip = ownerFreeVal > 0
+        ? `Owner Free Pool: ${ownerFreeVal.toLocaleString()} number(s) available to Self-Allocate / Request`
+        : 'Owner Free Pool: 0 — Not currently available from Owner';
 
-      const qtyCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span></div>`;
-      const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
-      const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
+      const totalCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${zyEsc(totalTip)}">${totalVal.toLocaleString()}</span></div>`;
+      const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal.toLocaleString()}</span></div>`;
+      const myFreeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill ${myFreeVal > 0 ? 'is-agent-free' : 'is-agent-free-empty'}" title="${zyEsc(myFreeTip)}">${myFreeVal.toLocaleString()}</span></div>`;
+      const ownerFreeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${ownerFreeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(ownerFreeTip)}">${ownerFreeVal.toLocaleString()}</span></div>`;
 
       return [
         { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>${isBlockedRange ? '<span class="zy-cl-rate-sub" style="color:#dc2626;display:block;margin-top:2px;">Blocked</span>' : ''}` },
         { v: rateSortVal, h: paytermCellHtml },
-        { v: qtyVal, h: qtyCellHtml },
+        { v: totalVal, h: totalCellHtml },
         { v: holdVal, h: holdCellHtml },
-        { v: freeVal, h: freeCellHtml },
+        { v: myFreeVal, h: myFreeCellHtml },
+        { v: ownerFreeVal, h: ownerFreeCellHtml },
         { v: '', h: `<div class="zy-cl-act-row">
           ${allocBtnHtml}
           ${returnBtnHtml}
@@ -183,8 +188,8 @@ async function pgSmsRanges(opts = {}) {
 
     const payColHeader = isWnWs || (hasAnyMonthly && !hasAnyWeekly) ? '30/5' : '7/3';
     host.innerHTML = zyDT2('dt-ranges', {
-      cols: ['Range', payColHeader, 'Qty', 'Hold', 'Free', 'Action'],
-      sortKeys: ['range', 'rate', 'qty', 'hold', 'free', null],
+      cols: ['Range', payColHeader, 'Total', 'Hold', 'My Free', 'Owner Free', 'Action'],
+      sortKeys: ['range', 'rate', 'total', 'hold', 'my_free', 'owner_free', null],
       showSearch: true,
       searchPlaceholder: 'Search range name...',
       rows
@@ -247,7 +252,9 @@ function zyViewAgentRange(i) {
         <div style="font-size:12px;line-height:22px;">
           <div><span style="color:#64748b;">Status:</span> ${r.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-red">Inactive</span>'}</div>
           <div><span style="color:#64748b;">Max SMS / Day:</span> <b>${r.max_sms_day != null ? r.max_sms_day : (r.otp_limit || 'Unlimited')}</b></div>
-          <div><span style="color:#64748b;">Room in Pool:</span> <b style="color:#10b981;">${roomCount.toLocaleString()} numbers</b></div>
+          <div><span style="color:#64748b;">My Free Pool:</span> <b style="color:#0891b2;">${Number(r.agent_free_count || 0).toLocaleString()} numbers</b></div>
+          <div><span style="color:#64748b;">Owner Free Pool:</span> <b style="color:${roomCount > 0 ? '#10b981' : '#dc2626'};">${roomCount.toLocaleString()} numbers</b></div>
+          <div><span style="color:#64748b;">Held by Clients:</span> <b>${Number(r.agent_client_held_count || 0).toLocaleString()} numbers</b></div>
           <div><span style="color:#64748b;">Memo:</span> <span style="font-style:italic;">${zyEsc(r.memo || 'None')}</span></div>
           <div><span style="color:#64748b;">Allowed CLIs:</span> <small style="display:block;color:#64748b;line-height:1.3;margin-top:2px;">${zyEsc(clis)}</small></div>
         </div>

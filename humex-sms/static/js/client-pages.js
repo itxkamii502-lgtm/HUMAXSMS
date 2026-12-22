@@ -173,24 +173,20 @@ async function pgSmsRanges(opts) {
         : naHtml;
       const rateSortVal = Number(weeklyRatePkr ?? monthlyRatePkr ?? 0);
 
-      // 3 Uniform Separate Columns: Qty · Hold · Free
+      // 2 Clean Separate Columns: Qty · Free (Hold hidden for Clients)
       const qtyVal = isAdminReturnOnly ? totalHeldCount : heldCount;
-      const holdVal = isAdminReturnOnly ? 0 : maxHoldNums;
       const freeVal = isAdminReturnOnly ? 0 : roomCount;
       const qtyTip = isAdminReturnOnly
         ? `Qty: ${totalHeldCount} Admin-assigned number(s) held (Return Only)`
         : `Qty: ${heldCount} active number(s)${adminAssignedCount > 0 ? ` (+${adminAssignedCount} Admin-assigned)` : ''}`;
-      const holdTip = isAdminReturnOnly ? 'Hold Limit: Return Only' : `Max Hold Limit: ${maxHoldNums} numbers`;
       const freeTip = `Free Pool Stock: ${freeVal.toLocaleString()} numbers available`;
       const qtyCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-qty" title="${zyEsc(qtyTip)}">${qtyVal}</span></div>`;
-      const holdCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-hold" title="${zyEsc(holdTip)}">${holdVal}</span></div>`;
       const freeCellHtml = `<div class="zy-cl-stat-cell"><span class="zy-cl-stat-pill is-free-col ${freeVal > 0 ? 'is-free' : 'is-empty'}" title="${zyEsc(freeTip)}">${freeVal.toLocaleString()}</span></div>`;
 
       return [
         { v: rName, h: `<span class="zy-cl-rc-rname">${zyEsc(rName)}</span>` },
         { v: rateSortVal, h: paytermCellHtml },
         { v: qtyVal, h: qtyCellHtml },
-        { v: holdVal, h: holdCellHtml },
         { v: freeVal, h: freeCellHtml },
         { v: '', h: `<div class="zy-cl-act-row">
           ${actionBtnHtml}
@@ -201,8 +197,8 @@ async function pgSmsRanges(opts) {
 
     const payColHeader = (hasAnyMonthly && !hasAnyWeekly) ? '30/5' : '7/3';
     host.innerHTML = zyDT2('dt-cl-ranges', {
-      cols: ['Range', payColHeader, 'Qty', 'Hold', 'Free', 'Action'],
-      sortKeys: ['range', 'rate', 'qty', 'hold', 'free', null],
+      cols: ['Range', payColHeader, 'Qty', 'Free', 'Action'],
+      sortKeys: ['range', 'rate', 'qty', 'free', null],
       showSearch: true,
       searchPlaceholder: 'Search range name...',
       rows

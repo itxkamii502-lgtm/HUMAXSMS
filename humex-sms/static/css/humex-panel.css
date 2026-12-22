@@ -19248,6 +19248,12 @@ body.dark .zy-cl-pt-unit {
   background: #dc2626;
   opacity: 0.85;
 }
+.zy-cl-stat-pill.is-agent-free {
+  background: #0891b2;
+}
+.zy-cl-stat-pill.is-agent-free-empty {
+  background: #94a3b8;
+}
 .zy-cl-act-row {
   display: grid;
   grid-template-columns: 108px 86px;

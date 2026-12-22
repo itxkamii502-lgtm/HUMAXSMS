@@ -1513,6 +1513,13 @@
             }
           }
         }
+        if (payload.type === 'live_access_columns_updated') {
+          window._zyLiveAccessHideDatetime = Boolean(payload.hide_datetime);
+          if (typeof window.zySyncLiveAccessDatetimeColumn === 'function') window.zySyncLiveAccessDatetimeColumn();
+          if (document.getElementById('zy-live-access-tbody') && typeof window.zyRenderLiveAccessTableBody === 'function') {
+            window.zyRenderLiveAccessTableBody();
+          }
+        }
         if (payload.type === 'method_vault_access_updated') {
           const p = String(window.location.pathname || '').toLowerCase();
           const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);

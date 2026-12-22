@@ -219,7 +219,7 @@ function broadcastWs(data, targetFilter = null) {
         return;
       }
 
-      if (data.type === 'live_access_dedupe_updated') {
+      if (data.type === 'live_access_dedupe_updated' || data.type === 'live_access_columns_updated') {
         const targetAgentId = Number(data.agent_id || 0);
         const targetClientId = data.client_id != null && data.client_id !== '' ? Number(data.client_id) : null;
         if (isOwner) return;
@@ -2872,10 +2872,23 @@ function buildLiveAccessBlockedCliSets() {
   return { byAgentId, hasAny };
 }
 
-function isLiveAccessCliBlockedForEntry(entry, cliName = '', cliSets = null, clientSets = null) {
-  if (!entry) return false;
+const LIVE_ACCESS_CLI_SAMPLE_EVERY = 5;
+const LIVE_ACCESS_CLI_SAMPLE_MAP = new Map();
+
+function shouldAllowBlockedCliInLiveAccess(matchKey, counterMap = LIVE_ACCESS_CLI_SAMPLE_MAP) {
+  if (!matchKey) return true;
+  if (counterMap === LIVE_ACCESS_CLI_SAMPLE_MAP && counterMap.size > 5000) {
+    counterMap.clear();
+  }
+  const next = (counterMap.get(matchKey) || 0) + 1;
+  counterMap.set(matchKey, next);
+  return (next % LIVE_ACCESS_CLI_SAMPLE_EVERY) === 1;
+}
+
+function getLiveAccessBlockedCliMatchKey(entry, cliName = '', cliSets = null, clientSets = null) {
+  if (!entry) return '';
   const cs = cliSets || buildLiveAccessBlockedCliSets();
-  if (!cs.hasAny) return false;
+  if (!cs.hasAny) return '';
   let aid = Number(entry.agent_id || 0);
   if (!aid && clientSets) {
     const cid = Number(entry.client_id || 0);
@@ -2888,13 +2901,37 @@ function isLiveAccessCliBlockedForEntry(entry, cliName = '', cliSets = null, cli
       }
     }
   }
-  if (!aid) return false;
+  if (!aid) return '';
   const blockedSet = cs.byAgentId.get(aid);
-  if (!blockedSet || blockedSet.size === 0) return false;
+  if (!blockedSet || blockedSet.size === 0) return '';
   const candidates = [cliName, entry.cli, entry.app, entry.sender]
     .map(v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase())
     .filter(Boolean);
-  return candidates.some(c => blockedSet.has(c));
+  const matchedCli = candidates.find(c => blockedSet.has(c));
+  return matchedCli ? `${aid}|${matchedCli}` : '';
+}
+
+function isLiveAccessCliBlockedForEntry(entry, cliName = '', cliSets = null, clientSets = null) {
+  return Boolean(getLiveAccessBlockedCliMatchKey(entry, cliName, cliSets, clientSets));
+}
+
+function resolveLiveAccessHideDatetime(sessionUser, agentRowOverride = null) {
+  const sRole = normRole(sessionUser && sessionUser.role);
+  if (sRole === 'agent') {
+    const ag = agentRowOverride || (readDb('agents') || []).find(a => a && Number(a.id) === Number(sessionUser.id));
+    return Boolean(ag && ag.live_access_hide_datetime);
+  }
+  if (sRole === 'client') {
+    let agId = Number(sessionUser && sessionUser.agent_id || 0);
+    if (!agId) {
+      const cl = (readDb('clients') || []).find(c => c && Number(c.id) === Number(sessionUser.id));
+      if (cl && cl.agent_id != null) agId = Number(cl.agent_id);
+    }
+    if (!agId) return false;
+    const ag = (readDb('agents') || []).find(a => a && Number(a.id) === agId);
+    return Boolean(ag && ag.live_access_hide_datetime);
+  }
+  return false;
 }
 
 function isEntryOwnedByClient(entry, clientUser) {
@@ -4338,7 +4375,11 @@ function ingestSms({
         const blockedClientSets = buildLiveAccessBlockedClientSets();
         const blockedCliSets = buildLiveAccessBlockedCliSets();
         const blockedByClient = blockedClientSets.hasAny && isLiveAccessTrafficBlockedForEntry(entry, blockedClientSets);
-        const blockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(entry, cliLabel, blockedCliSets, blockedClientSets);
+        const blockedCliKey = blockedCliSets.hasAny
+          ? getLiveAccessBlockedCliMatchKey(entry, cliLabel, blockedCliSets, blockedClientSets)
+          : '';
+        // Live Access CLI block sampling: allow 1 out of every 5 SMS through (Client block stays 100%, CDR untouched)
+        const blockedByCli = blockedCliKey ? !shouldAllowBlockedCliInLiveAccess(blockedCliKey, LIVE_ACCESS_CLI_SAMPLE_MAP) : false;
         broadcastWs({
           type: 'live_access_otp',
           data: {
@@ -33768,6 +33809,7 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   const agentRow = sRole === 'agent'
     ? (readDb('agents') || []).find(a => a && Number(a.id) === Number(sessionUser.id))
     : null;
+  const hideDatetime = resolveLiveAccessHideDatetime(sessionUser, agentRow);
 
   const smsAll = readDb('sms_log') || [];
   const wnRangesMap = buildRangesLookupMap();
@@ -33795,23 +33837,31 @@ app.get('/api/live-access', requireAuth, (req, res) => {
   const sorted = liveAccessSortedCache.list;
   const blockedLaSets = buildLiveAccessBlockedClientSets();
   const blockedCliSets = buildLiveAccessBlockedCliSets();
+  const cliSampleCounts = new Map();
   let lastUnfilteredKey = '';
   for (const raw of sorted) {
     if (!raw || raw.record_type === 'excel_stat') continue;
     if (isWhitenoiseRecord(raw, wnRangesMap, wnTags)) continue;
     const rawCli = String(raw.cli || raw.app || raw.sender || '').trim();
     const rawBlockedByClient = blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(raw, blockedLaSets);
-    const rawBlockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(raw, rawCli, blockedCliSets, blockedLaSets);
-    if ((rawBlockedByClient || rawBlockedByCli) && !(sRole === 'client' && isEntryOwnedByClient(raw, sessionUser))) {
+    if (rawBlockedByClient && !(sRole === 'client' && isEntryOwnedByClient(raw, sessionUser))) {
       continue;
     }
     const item = enrichSms(raw);
     const rangeName = String(item.range_name || item.range_label || item.range || item.country || 'International').trim();
     const cliName = String(item.cli || item.app || item.sender || 'SMS').trim();
     const itemBlockedByClient = blockedLaSets.hasAny && isLiveAccessTrafficBlockedForEntry(item, blockedLaSets);
-    const itemBlockedByCli = blockedCliSets.hasAny && isLiveAccessCliBlockedForEntry(item, cliName, blockedCliSets, blockedLaSets);
-    if ((itemBlockedByClient || itemBlockedByCli) && !(sRole === 'client' && isEntryOwnedByClient(item, sessionUser))) {
+    if (itemBlockedByClient && !(sRole === 'client' && isEntryOwnedByClient(item, sessionUser))) {
       continue;
+    }
+    // Live Access CLI block sampling: allow 1 out of every 5 SMS through (Client block stays 100%, CDR untouched)
+    if (blockedCliSets.hasAny && !(sRole === 'client' && isEntryOwnedByClient(item, sessionUser))) {
+      const blockedCliKey =
+        getLiveAccessBlockedCliMatchKey(item, cliName, blockedCliSets, blockedLaSets) ||
+        getLiveAccessBlockedCliMatchKey(raw, rawCli, blockedCliSets, blockedLaSets);
+      if (blockedCliKey && !shouldAllowBlockedCliInLiveAccess(blockedCliKey, cliSampleCounts)) {
+        continue;
+      }
     }
     const cKey = makeLiveAccessConsecutiveKey(rangeName, cliName);
     if (dedupeActive) {
@@ -33848,6 +33898,7 @@ app.get('/api/live-access', requireAuth, (req, res) => {
     limit,
     has_next: hasNext,
     has_prev: page > 1,
+    live_access_hide_datetime: hideDatetime,
     ...(sRole === 'client' ? { live_access_dedupe_mode: clientDedupeMode } : {}),
     ...(sRole === 'agent' ? { client_live_access_dedupe: normalizeLiveAccessDedupeMode(agentRow && agentRow.client_live_access_dedupe) } : {}),
     ...(sRole === 'owner' ? {
@@ -34009,6 +34060,47 @@ function handleAgentUpdateBlockedClis(req, res) {
 app.get('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentGetBlockedClis);
 app.put('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentUpdateBlockedClis);
 app.post('/api/agent/live-access/blocked-clis', requireAuth, requireApiRole(['agent']), handleAgentUpdateBlockedClis);
+
+function handleAgentGetLiveAccessHideDatetime(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const ag = (readDb('agents') || []).find(a => a && Number(a.id) === aid);
+  if (!ag) return res.status(404).json({ error: 'Agent not found.' });
+  return res.json({
+    success: true,
+    agent_id: aid,
+    hide_datetime: Boolean(ag.live_access_hide_datetime)
+  });
+}
+
+function handleAgentUpdateLiveAccessHideDatetime(req, res) {
+  const aid = Number(req.sessionUser?.id || 0);
+  const agents = readDb('agents') || [];
+  const agIdx = agents.findIndex(a => a && Number(a.id) === aid);
+  if (agIdx === -1) return res.status(404).json({ error: 'Agent not found.' });
+  const body = req.body || {};
+  const hideDatetime = Boolean(body.hide_datetime);
+  agents[agIdx].live_access_hide_datetime = hideDatetime;
+  writeDb('agents', agents);
+  logAudit(
+    req.sessionUser.username || 'Agent',
+    'Agent Live Access Date & Time Column Updated',
+    `Agent #${aid} live_access_hide_datetime=${hideDatetime} (CDR untouched)`,
+    'LiveAccess'
+  );
+  broadcastWs({
+    type: 'live_access_columns_updated',
+    agent_id: aid,
+    hide_datetime: hideDatetime
+  });
+  return res.json({
+    success: true,
+    agent_id: aid,
+    hide_datetime: hideDatetime
+  });
+}
+app.get('/api/agent/live-access/hide-datetime', requireAuth, requireApiRole(['agent']), handleAgentGetLiveAccessHideDatetime);
+app.put('/api/agent/live-access/hide-datetime', requireAuth, requireApiRole(['agent']), handleAgentUpdateLiveAccessHideDatetime);
+app.post('/api/agent/live-access/hide-datetime', requireAuth, requireApiRole(['agent']), handleAgentUpdateLiveAccessHideDatetime);
 
 function handleAgentLiveChatConfig(req, res) {
   const aid = Number(req.sessionUser?.id || 0);

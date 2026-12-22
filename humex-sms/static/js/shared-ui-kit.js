@@ -5181,6 +5181,58 @@ window._zyLiveAccessPage = 1;
 window._zyLiveAccessLimit = 25;
 window._zyLiveAccessHasNext = false;
 window._zyLiveAccessHasPrev = false;
+window._zyLiveAccessHideDatetime = false;
+
+window.zySyncLiveAccessDatetimeColumn = function () {
+  const hideDt = Boolean(window._zyLiveAccessHideDatetime);
+  const thead = document.getElementById('zy-live-access-thead');
+  if (thead) {
+    thead.innerHTML = `<tr>${hideDt ? '' : '<th class="zy-la-th-time">Date &amp; Time</th>'}<th class="zy-la-th-range">Range</th><th class="zy-la-th-cli">CLI</th><th class="zy-la-th-sms">SMS</th></tr>`;
+  }
+  const btn = document.getElementById('ag-la-btn-toggle-datetime');
+  if (btn) {
+    btn.innerHTML = hideDt
+      ? '<i class="fas fa-eye"></i> Show Date &amp; Time'
+      : '<i class="fas fa-eye-slash"></i> Hide Date &amp; Time';
+    btn.title = hideDt
+      ? 'Show Date & Time column in Live Access (CDR untouched)'
+      : 'Hide Date & Time column in Live Access (CDR untouched)';
+    btn.className = hideDt ? 'btn btn-sm btn-warning' : 'btn btn-sm btn-outline';
+  }
+};
+
+window.zyAgentToggleLiveAccessDatetime = async function () {
+  const nextHide = !Boolean(window._zyLiveAccessHideDatetime);
+  const prevHide = Boolean(window._zyLiveAccessHideDatetime);
+  window._zyLiveAccessHideDatetime = nextHide;
+  window.zySyncLiveAccessDatetimeColumn();
+  window.zyRenderLiveAccessTableBody();
+  try {
+    const res = await apiFetch('/api/agent/live-access/hide-datetime', {
+      method: 'PUT',
+      body: JSON.stringify({ hide_datetime: nextHide })
+    });
+    if (!res || !res.success) {
+      throw new Error((res && res.error) || 'Could not update Date & Time column setting');
+    }
+    window._zyLiveAccessHideDatetime = Boolean(res.hide_datetime);
+    window.zySyncLiveAccessDatetimeColumn();
+    window.zyRenderLiveAccessTableBody();
+    if (typeof toast === 'function') {
+      toast(
+        window._zyLiveAccessHideDatetime
+          ? 'Date & Time column hidden in Live Access (showing 3 columns: Range, CLI, SMS).'
+          : 'Date & Time column restored in Live Access (showing all 4 columns).',
+        'success'
+      );
+    }
+  } catch (err) {
+    window._zyLiveAccessHideDatetime = prevHide;
+    window.zySyncLiveAccessDatetimeColumn();
+    window.zyRenderLiveAccessTableBody();
+    if (typeof toast === 'function') toast(err?.message || 'Could not update Date & Time column setting', 'error');
+  }
+};
 
 window.zyRenderLiveAccessPager = function () {
   const pager = document.getElementById('zy-live-access-pager');
@@ -5236,8 +5288,10 @@ window.zyRenderLiveAccessTableBody = function () {
     countBadge.textContent = Number(window._zyLiveAccessPage || 1) === 1 ? 'LIVE · 25/Page' : `Page ${window._zyLiveAccessPage}`;
   }
 
+  const hideDt = Boolean(window._zyLiveAccessHideDatetime);
+  const colCount = hideDt ? 3 : 4;
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
+    tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:34px;color:#64748b;font-size:13px;">
       <i class="fas fa-satellite-dish" style="font-size:20px;color:#94a3b8;display:block;margin-bottom:8px;"></i>
       No API OTP messages available on this page.
     </td></tr>`;
@@ -5260,7 +5314,7 @@ window.zyRenderLiveAccessTableBody = function () {
       : `<div class="zy-sms-cell">${esc(smsText)}</div>`;
     return `
     <tr>
-      <td class="zy-la-time" title="${esc(dtCell.v || rawTs || '')}">${dtCell.h || '—'}</td>
+      ${hideDt ? '' : `<td class="zy-la-time" title="${esc(dtCell.v || rawTs || '')}">${dtCell.h || '—'}</td>`}
       <td class="zy-la-range" title="${esc(r.range || 'International')}">${esc(r.range || 'International')}</td>
       <td class="zy-la-cli-td">
         <span class="zy-la-cli">${esc(r.cli || 'SMS')}</span>
@@ -5396,7 +5450,8 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     const res = await apiFetch(`/api/live-access?${qs.toString()}`);
     if (res && res.error) {
       if (!silent) {
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
+        const colCount = window._zyLiveAccessHideDatetime ? 3 : 4;
+        tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:28px;color:#dc2626;font-weight:600;">${typeof escapeHtml === 'function' ? escapeHtml(res.error) : res.error}</td></tr>`;
       }
       return;
     }
@@ -5405,6 +5460,11 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
     window._zyLiveAccessHasNext = Boolean(res?.has_next);
     window._zyLiveAccessHasPrev = Boolean(res?.has_prev);
     window._zyLiveAccessIds = new Set(list.map(r => (r.id != null ? String(r.id) : `${r.range}|${r.cli}|${r.sms}|${r.timestamp}`)));
+
+    if (typeof res?.live_access_hide_datetime === 'boolean') {
+      window._zyLiveAccessHideDatetime = res.live_access_hide_datetime;
+    }
+    window.zySyncLiveAccessDatetimeColumn();
 
     if (typeof res?.live_access_dedupe_mode === 'string') {
       window._zyLiveAccessDedupeMode = res.live_access_dedupe_mode;
@@ -5431,7 +5491,8 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
   } catch (err) {
     if (!silent) {
       const msg = (err && err.message) || 'Could not load Live Access feed';
-      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
+      const colCount = window._zyLiveAccessHideDatetime ? 3 : 4;
+      tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:28px;color:#dc2626;">${typeof escapeHtml === 'function' ? escapeHtml(msg) : msg}</td></tr>`;
     }
   }
 };
@@ -5540,6 +5601,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
         <div class="page-subtitle">Real-time API OTP stream with protected masked codes (XXX) — 25 per page</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        ${isAgent ? `<button type="button" id="ag-la-btn-toggle-datetime" class="btn btn-sm btn-outline" onclick="zyAgentToggleLiveAccessDatetime()"><i class="fas fa-eye-slash"></i> Hide Date &amp; Time</button>` : ''}
         <span id="zy-live-access-count" class="badge badge-green" style="font-size:11.5px;padding:5px 10px;">LIVE · 25/Page</span>
         <button type="button" class="btn btn-sm btn-primary" onclick="zyGoLiveAccessLive()"><i class="fas fa-bolt"></i> Live</button>
       </div>
@@ -5557,16 +5619,16 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
         </div>
         <div class="zy-dt-wrap zy-la-tbl-wrap">
           <table class="zy-dt zy-dt2-table data-table zy-la-table">
-            <thead>
+            <thead id="zy-live-access-thead">
               <tr>
-                <th class="zy-la-th-time">Date &amp; Time</th>
+                ${window._zyLiveAccessHideDatetime ? '' : '<th class="zy-la-th-time">Date &amp; Time</th>'}
                 <th class="zy-la-th-range">Range</th>
                 <th class="zy-la-th-cli">CLI</th>
                 <th class="zy-la-th-sms">SMS</th>
               </tr>
             </thead>
             <tbody id="zy-live-access-tbody">
-              <tr><td colspan="4" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
+              <tr><td colspan="${window._zyLiveAccessHideDatetime ? 3 : 4}" style="text-align:center;padding:30px;color:var(--sp-text-muted,#64748b);">Loading Live Access stream…</td></tr>
             </tbody>
           </table>
         </div>
@@ -5772,7 +5834,7 @@ window.zyRenderAgentCliBlockPanel = function (host, list) {
     <div class="zy-card" style="padding:16px 18px;">
       <div style="font-size:12.5px;color:var(--text-muted,#64748b);padding:9px 12px;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;margin-bottom:14px;">
         <i class="fas fa-ban" style="color:#be123c;margin-right:6px;"></i>
-        <strong style="color:#9f1239;">CLI Block (Live Access Only):</strong> Add any CLI / Sender name (e.g. <code>Google</code>, <code>WhatsApp</code>, <code>Facebook</code>). Matching SMS stay <strong>100% safe in CDR</strong> and visible to the owning Client, while being silently hidden from Live Access for <strong>all other members</strong>.
+        <strong style="color:#9f1239;">CLI Block (Live Access Only · 1 in 5 SMS):</strong> Add any CLI / Sender name (e.g. <code>Google</code>, <code>WhatsApp</code>, <code>Facebook</code>). It is <strong>not 100% blocked</strong> — <strong>1 out of every 5 SMS</strong> still appears in Live Access for other members. Matching SMS stay <strong>100% safe in CDR</strong> and fully visible to the owning Client.
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
         <input type="text" id="ag-la-cli-input" class="zy-input" placeholder="Enter CLI name to block (e.g. Google, Meta)…" maxlength="60" style="flex:1;min-width:220px;margin:0;padding:8px 12px;" onkeydown="if(event.key==='Enter'){event.preventDefault();zyAgentAddBlockedCli();}">
@@ -5829,7 +5891,7 @@ window.zyAgentAddBlockedCli = async function (presetCli) {
     if (cntEl) cntEl.textContent = String(window._zyAgentLaBlockedClis.length);
     const host = document.getElementById('zy-la-cli-panel');
     if (host) window.zyRenderAgentCliBlockPanel(host, window._zyAgentLaBlockedClis);
-    if (typeof toast === 'function') toast(`CLI "${cli}" silently blocked in Live Access (CDR untouched).`, 'warning');
+    if (typeof toast === 'function') toast(`CLI "${cli}" limited in Live Access (1 in 5 SMS shown, CDR untouched).`, 'warning');
   }
 };
 

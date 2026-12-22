@@ -12,25 +12,16 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#2563eb', items: [
       ['Dashboard', 'dashboard', 'fa-gauge-high'],
   ] },
-  { t: null, c: '#f59e0b', items: [
-      ['Notifications', 'notifications', 'fa-bell'],
-  ] },
-  { t: null, c: '#0284c7', items: [
-      ['Apps Links', 'app-links', 'fa-link'],
-  ] },
   { t: null, c: '#7c3aed', items: [
       ['Apps Method', 'method-vault', 'fa-film'],
   ] },
-  { t: null, c: '#10b981', items: [
-      ['Live Access', 'live-access', 'fa-tower-broadcast'],
+  { t: null, c: '#059669', items: [
+      ['CDR SMS', 'detailed-sms', 'fa-comment-sms'],
   ] },
   { t: "RANGES", i: 'fa-sim-card', c: '#2563eb', items: [
       ['My Numbers', 'my-sms-numbers', 'fa-mobile-screen'],
       ['Ranges Add', 'sms-ranges', 'fa-table-list'],
       ['Bulk Allocation', 'bulk-add', 'fa-cloud-arrow-up'],
-  ] },
-  { t: "CDR SMS", i: 'fa-chart-line', c: '#059669', items: [
-      ['Show Report', 'detailed-sms', 'fa-comment-sms'],
   ] },
   { t: "CLIENT USERS", i: 'fa-users', c: '#0284c7', items: [
       ['Clients', 'my-clients', 'fa-users'],
@@ -46,7 +37,15 @@ const ZY_AGENT_MENU = [
       ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
       ['Statements', 'usd-statements', 'fa-file-invoice-dollar'],
+  ] },
+  { t: null, c: '#f59e0b', items: [
       ['Notifications', 'notifications', 'fa-bell'],
+  ] },
+  { t: null, c: '#0284c7', items: [
+      ['Apps Links', 'app-links', 'fa-link'],
+  ] },
+  { t: null, c: '#10b981', items: [
+      ['Live Access', 'live-access', 'fa-tower-broadcast'],
   ] },
   { t: null, c: '#0d9488', items: [
       ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],

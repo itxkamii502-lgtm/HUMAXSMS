@@ -5315,7 +5315,7 @@ window.zyRenderLiveAccessTableBody = function () {
     return `
     <tr>
       ${hideDt ? '' : `<td class="zy-la-time" title="${esc(dtCell.v || rawTs || '')}">${dtCell.h || '—'}</td>`}
-      <td class="zy-la-range" title="${esc(r.range || 'International')}">${esc(r.range || 'International')}</td>
+      <td class="zy-la-range" title="${esc(r.range || 'International')}">${esc(r.range || 'International')}${r.own_api_traffic ? ' <span class="zy-own-api-badge" title="Agent Own API Traffic">Own API</span>' : ''}</td>
       <td class="zy-la-cli-td">
         <span class="zy-la-cli">${esc(r.cli || 'SMS')}</span>
       </td>

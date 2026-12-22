@@ -1351,10 +1351,15 @@ async function renderMySmsLoad(pageOrSummary = 1) {
 
         const agentVal = cleanOrg(s.agent || s.agent_username || s.agent_name);
 
+        const rangeText = s.range_name || s.range_label || s.range || s.country || '—';
+        const rangeCell = s.own_api_traffic
+          ? { v: rangeText, h: `${zyEsc(rangeText)} <span class="zy-own-api-badge" title="Agent Own API Traffic (excluded from Owner/Agent USD payouts)">Own API</span>` }
+          : zyEsc(rangeText);
+
         return [
           dtCell,
           zyEsc(s.provider || '—'),
-          zyEsc(s.range_name || s.range_label || s.range || s.country || '—'),
+          rangeCell,
           { v: numStr, h: numberHtml },
           { v: cliStr, h: cliHtml },
           { v: msgRaw, h: msgCellHtml },

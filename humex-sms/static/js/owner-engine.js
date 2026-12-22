@@ -8962,6 +8962,14 @@ async function openAdminAddAgentModal() {
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#5b21b6;margin:0;">
           <input type="checkbox" id="aa-vault-access"> Apps Method Video Vault Access (25 GB Shared Pool · Timed Watermarked Videos)
         </label>
+      </div>
+      <div class="form-group" style="background:#ecfeff;border:1px solid #a5f3fc;border-radius:8px;padding:10px 12px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#155e75;margin:0;">
+          <input type="checkbox" id="aa-own-api-access"> Own API &amp; Private Numbers Mode (Independent Sub-Owner · Private APIs &amp; Hidden Numbers)
+        </label>
+        <div style="font-size:11px;color:#0e7490;margin-top:4px;padding-left:22px;">
+          Confirmed with the password entered above. Later changes will require this Agent&apos;s live 2FA OTP (if enabled) or live password.
+        </div>
       </div>`}
       <div class="form-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -9035,6 +9043,7 @@ async function submitAdminAddAgent(event) {
     } else {
       payload.app_links_access = Boolean(document.getElementById('aa-applinks-access')?.checked);
       payload.method_vault_access = Boolean(document.getElementById('aa-vault-access')?.checked);
+      payload.own_api_access = Boolean(document.getElementById('aa-own-api-access')?.checked);
     }
 
     const result = await apiFetch('/api/agents', { method: 'POST', body: JSON.stringify(payload) });
@@ -9062,14 +9071,20 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
     const ws = lockedScope === 'whitenoise' ? 'whitenoise' : 'main';
     const isWnWs = ws === 'whitenoise';
     const data = await apiFetch(`/api/agents?page=${page}&limit=25&workspace=${encodeURIComponent(ws)}`);
-    const allAgents = data?.data || [];
+    const allAgents = [...(data?.data || [])].sort((a, b) => Number(a?.id || 0) - Number(b?.id || 0));
     window._zyAdminAgentsCache = allAgents;
     const totalAgents = Number(data?.total || 0);
     window._zyAdminAgentTotal = totalAgents;
     const limitReached = totalAgents >= 3;
-    const q = String(search || '').trim().toLowerCase();
+    const slotById = new Map(allAgents.map((ag, i) => [Number(ag?.id), (page - 1) * 25 + i + 1]));
+    const q = String(search || '').trim().toLowerCase().replace(/^#/, '');
     const visibleAgents = q
-      ? allAgents.filter(a => String(a.username || '').toLowerCase().includes(q) || String(a.full_name || '').toLowerCase().includes(q))
+      ? allAgents.filter(a =>
+          String(a.username || '').toLowerCase().includes(q) ||
+          String(a.full_name || '').toLowerCase().includes(q) ||
+          String(a.id || '').includes(q) ||
+          String(slotById.get(Number(a.id)) || '') === q
+        )
       : allAgents;
 
     const wnAllowedCount = allAgents.filter(a => Boolean(a.whitenoise_access)).length;
@@ -9091,26 +9106,37 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
       </div>
       <div class="card">
         <div class="filters-bar" style="margin-bottom:12px;">
-          <input id="ag-dir-search" placeholder="Search agent username or full name…" value="${escapeHtml(search || '')}"
+          <input id="ag-dir-search" placeholder="Search agent ID, username or full name…" value="${escapeHtml(search || '')}"
             oninput="if(window._agSearchT)clearTimeout(window._agSearchT);window._agSearchT=setTimeout(()=>renderAdminAgents(1,this.value),180)">
           ${search ? `<button class="btn btn-outline btn-sm" onclick="renderAdminAgents(1,'')"><i class="fas fa-times"></i> Clear</button>` : ''}
         </div>
         ${(() => {
           const hideReq = window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false;
           const cols = isWnWs
-            ? ['Username', 'Full Name', 'Whitenoise Access', 'Balance', 'Numbers', 'Today OTP', 'Status', 'Actions']
+            ? ['ID', 'Username', 'Full Name', 'Whitenoise Access', 'Balance', 'Numbers', 'Today OTP', 'Status', 'Actions']
             : (hideReq
-                ? ['Username', 'Full Name', 'Balance', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']
-                : ['Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']);
+                ? ['ID', 'Username', 'Full Name', 'Balance', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']
+                : ['ID', 'Username', 'Full Name', 'Balance', 'Clients', 'Numbers', 'Today OTP', 'Commission', 'Status', 'Actions']);
+          const fmtAgentIdCell = (a, idx) => {
+            const realId = Number(a?.id || 0);
+            const slotNum = slotById.get(realId) || ((page - 1) * 25 + idx + 1);
+            const diffId = realId > 0 && realId !== slotNum;
+            return `<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;" title="Agent #${slotNum}${realId ? ` (Database ID: #${realId})` : ''}">
+              <span class="badge monospace" style="background:rgba(37,99,235,0.1);color:#1d4ed8;border:1px solid rgba(37,99,235,0.28);font-weight:800;font-size:11.5px;min-width:30px;justify-content:center;">#${slotNum}</span>
+              ${diffId ? `<span class="monospace" style="font-size:10.5px;color:#64748b;font-weight:600;">ID ${realId}</span>` : ''}
+            </span>`;
+          };
           return buildTable(
             cols,
-            visibleAgents.map(a => {
+            visibleAgents.map((a, idx) => {
+              const idCell = fmtAgentIdCell(a, idx);
               if (isWnWs) {
                 const isWnOn = Boolean(a.whitenoise_access);
                 const wnBadge = isWnOn
                   ? `<span class="badge" style="background:#dcfce7;color:#166534;border:1px solid #86efac;font-weight:700;"><i class="fas fa-check-circle" style="margin-right:4px;"></i>Allowed</span>`
                   : `<span class="badge" style="background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;font-weight:600;"><i class="fas fa-ban" style="margin-right:4px;"></i>Blocked</span>`;
                 return [
+                  idCell,
                   `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${isWnOn ? ' <span class="badge" style="background:#ccfbf1;color:#0f766e;border:1px solid #99f6e4;font-size:10px;">WN</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
                   escapeHtml(a.full_name || '—'),
                   wnBadge,
@@ -9127,7 +9153,8 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
                 ];
               }
               const row = [
-                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
+                idCell,
+                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.own_api_access ? ' <span class="badge" style="background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc;font-size:10px;" title="Own API &amp; Private Numbers Enabled (Sub-Owner Mode)">OWN API</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
                 escapeHtml(a.full_name || '—'),
                 `<span class="text-success fw-600" title="Auto-earned from SMS traffic">$${zyFmtMoney((a.balance || 0), 4)}</span>`
               ];
@@ -9324,11 +9351,39 @@ async function openEditAgentModal(id) {
             Apps Links Access (Show Apps Links Directory &amp; Allow Sharing with Clients)
           </label>
         </div>
-        <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
+        <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px 14px;margin-bottom:10px;">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#5b21b6;margin:0;">
             <input type="checkbox" id="edit-ag-vault-access" ${agent.method_vault_access ? 'checked' : ''}>
             Apps Method Video Vault Access (Upload Methods, Approve Client Requests &amp; Send Timed Videos)
           </label>
+        </div>
+        <div style="background:#ecfeff;border:1px solid #a5f3fc;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#155e75;margin:0;">
+            <input type="checkbox" id="edit-ag-own-api-access"
+              data-orig-own-api="${agent.own_api_access ? '1' : '0'}"
+              data-has-2fa="${agent.two_fa ? '1' : '0'}"
+              onchange="window.zyToggleEditAgentOwnApiConfirm && window.zyToggleEditAgentOwnApiConfirm()"
+              ${agent.own_api_access ? 'checked' : ''}>
+            Own API &amp; Private Numbers Mode (Private CR/Lamix APIs &amp; Hidden Numbers · Owner sees CDR &amp; Live Access only)
+          </label>
+          <div style="font-size:11px;color:#0e7490;margin-top:4px;padding-left:22px;">
+            ${agent.two_fa
+              ? '<i class="fas fa-shield-halved"></i> Changing this setting requires this Agent&apos;s live 6-digit 2FA Authenticator OTP.'
+              : '<i class="fas fa-lock"></i> Changing this setting requires this Agent&apos;s current live password.'}
+          </div>
+          <div id="edit-ag-own-api-confirm-box" style="display:none;margin-top:8px;padding:9px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;">
+            ${agent.two_fa ? `
+              <div style="font-size:11.5px;font-weight:700;color:#92400e;margin-bottom:5px;">
+                <i class="fas fa-shield-halved"></i> Enter Agent&apos;s Live 6-Digit 2FA OTP to Confirm Change
+              </div>
+              <input type="text" id="edit-ag-own-api-otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit Authenticator OTP" style="font-family:monospace;letter-spacing:2px;font-weight:700;width:100%;">
+            ` : `
+              <div style="font-size:11.5px;font-weight:700;color:#92400e;margin-bottom:5px;">
+                <i class="fas fa-key"></i> Enter Agent&apos;s Current Live Password to Confirm Change
+              </div>
+              <input type="password" id="edit-ag-own-api-pass" autocomplete="current-password" placeholder="Agent&apos;s current password" style="width:100%;">
+            `}
+          </div>
         </div>`}
         <div class="form-actions">
           <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -9341,6 +9396,20 @@ async function openEditAgentModal(id) {
     toast('Failed to load agent', 'error');
   }
 }
+
+window.zyToggleEditAgentOwnApiConfirm = function () {
+  const chk = document.getElementById('edit-ag-own-api-access');
+  const box = document.getElementById('edit-ag-own-api-confirm-box');
+  if (!chk || !box) return;
+  const changed = Boolean(chk.checked) !== (chk.dataset.origOwnApi === '1');
+  box.style.display = changed ? 'block' : 'none';
+  if (!changed) {
+    const o = document.getElementById('edit-ag-own-api-otp');
+    const p = document.getElementById('edit-ag-own-api-pass');
+    if (o) o.value = '';
+    if (p) p.value = '';
+  }
+};
 
 async function submitEditAgent(event, id) {
   event.preventDefault();
@@ -9364,6 +9433,34 @@ async function submitEditAgent(event, id) {
   } else {
     payload.app_links_access = Boolean(document.getElementById('edit-ag-applinks-access')?.checked);
     payload.method_vault_access = Boolean(document.getElementById('edit-ag-vault-access')?.checked);
+    const ownApiEl = document.getElementById('edit-ag-own-api-access');
+    if (ownApiEl) {
+      const nextOwnApi = Boolean(ownApiEl.checked);
+      const origOwnApi = ownApiEl.dataset.origOwnApi === '1';
+      const agHas2fa = ownApiEl.dataset.has2fa === '1';
+      if (nextOwnApi !== origOwnApi) {
+        payload.own_api_access = nextOwnApi;
+        if (agHas2fa) {
+          const ownOtpEl = document.getElementById('edit-ag-own-api-otp');
+          const ownOtp = (ownOtpEl?.value || '').trim().replace(/\s+/g, '');
+          if (!/^\d{6}$/.test(ownOtp)) {
+            toast("Enter the live 6-digit code from this Agent's Authenticator app to change Own API Mode", 'error');
+            ownOtpEl?.focus();
+            return;
+          }
+          payload.own_api_two_fa_code = ownOtp;
+        } else {
+          const ownPassEl = document.getElementById('edit-ag-own-api-pass');
+          const ownPass = ownPassEl?.value || '';
+          if (!ownPass) {
+            toast("Enter this Agent's current live password to change Own API Mode", 'error');
+            ownPassEl?.focus();
+            return;
+          }
+          payload.own_api_agent_password = ownPass;
+        }
+      }
+    }
   }
   const pass = document.getElementById('edit-ag-pass').value;
   if (pass) {

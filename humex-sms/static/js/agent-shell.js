@@ -15,6 +15,9 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#7c3aed', items: [
       ['Apps Method', 'method-vault', 'fa-film'],
   ] },
+  { t: null, c: '#0891b2', items: [
+      ['Own API & Numbers', 'own-api', 'fa-plug-circle-bolt'],
+  ] },
   { t: null, c: '#059669', items: [
       ['CDR SMS', 'detailed-sms', 'fa-comment-sms'],
   ] },
@@ -29,6 +32,7 @@ const ZY_AGENT_MENU = [
       ['Client Number Requests', 'client-requests', 'fa-sim-card'],
       ['Client Payment Requests', 'client-payment-requests', 'fa-money-bill-transfer'],
       ['Client Payment Tracker', 'client-payment-tracker', 'fa-bullseye'],
+      ['Subscriptions', 'subscriptions', 'fa-id-card'],
       ['Top 5 Leaderboard', 'top-leaderboard', 'fa-trophy'],
       ['Allocation History', 'allocation-history', 'fa-clock-rotate-left'],
   ] },
@@ -86,6 +90,7 @@ const ZY_LABELS = {
   'live-chat': 'Live Chat',
   'app-links': 'Apps Links',
   'method-vault': 'Apps Method',
+  'own-api': 'Own API & Numbers',
   'live-access': 'Live Access',
   'sms-ranges': 'Ranges Add',
   'sms-overview': 'Ranges Add',
@@ -96,6 +101,7 @@ const ZY_LABELS = {
   'client-requests': 'Client Number Requests',
   'client-payment-requests': 'Client Payment Requests',
   'client-payment-tracker': 'Client Payment Tracker',
+  'subscriptions': 'Subscriptions',
   'top-leaderboard': 'Top 5 Leaderboard',
   'my-clients': 'Clients',
   'notifications': 'Notifications',
@@ -174,7 +180,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
             : (page === 'wn-workspace-enter'
               ? '/ints/agent/WhitenoiseDashboard'
               : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`));
-          const hideDef = (page === 'live-access' || page === 'method-vault' || page === 'app-links' || page === 'wn-workspace-enter');
+          const hideDef = (page === 'live-access' || page === 'method-vault' || page === 'app-links' || page === 'own-api' || page === 'wn-workspace-enter');
           const extraCls = isSwitchBtn ? ' zy-ws-switch-nav' : '';
           return `<a class="zy-snav nav-item${extraCls}${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
                 ${hideDef ? 'hidden style="display:none !important;"' : ''}
@@ -209,6 +215,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
     _zySetNavVisible(document.getElementById('nav-wn-workspace-enter'), Boolean(window.ZY_WHITENOISE_ACCESS));
     _zySetNavVisible(document.getElementById('nav-app-links'), Boolean(window.ZY_APP_LINKS_ACCESS));
     _zySetNavVisible(document.getElementById('nav-method-vault'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
+    _zySetNavVisible(document.getElementById('nav-own-api'), Boolean(window.ZY_OWN_API_ACCESS));
     _zySetNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
 
     const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
@@ -259,6 +266,7 @@ window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = false;
 window.ZY_METHOD_VAULT_ACCESS = false;
+window.ZY_OWN_API_ACCESS = false;
 window._zyAuthMeLoaded = false;
 window.zyOnWorkspaceChange = function () {
   if (typeof window.zyRebuildSidebarMenu === 'function') window.zyRebuildSidebarMenu();
@@ -290,6 +298,9 @@ window.zyRefreshWhitenoiseNav = function(me) {
   const mvAllowed = Boolean(me && me.method_vault_access);
   window.ZY_METHOD_VAULT_ACCESS = mvAllowed;
   _zySetNavVisible(document.getElementById('nav-method-vault'), mvAllowed);
+  const ownApiAllowed = Boolean(me && me.own_api_access);
+  window.ZY_OWN_API_ACCESS = ownApiAllowed;
+  _zySetNavVisible(document.getElementById('nav-own-api'), ownApiAllowed);
   if (me && typeof me.live_access_clients_enabled === 'boolean') {
     window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = me.live_access_clients_enabled;
   }
@@ -309,6 +320,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
   if (
     (curPage === 'app-links' && !appAllowed) ||
     (curPage === 'method-vault' && !mvAllowed) ||
+    (curPage === 'own-api' && !ownApiAllowed) ||
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
   ) {
     try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}

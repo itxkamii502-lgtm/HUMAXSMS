@@ -4604,7 +4604,7 @@ window.zyAgtRenderClientPayoutTable = function() {
       { v: rawAmt, h: `<span class="zy-crs-num" style="font-weight:700;color:#059669;">${fmtPkr(rawAmt)}</span>` },
       { v: isPaid ? 'Paid' : 'Pending', h: `<span class="badge ${statusClass}">${statusLabel}</span>` },
       { v: `${ownerRaw} ${walletRaw}`.trim(), h: walletCellHtml },
-      isPaid ? `<span class="zy-crs-num">${fmtPkr(rawPaidAmt)}</span>` : '—',
+      isPaid ? `<div class="zy-crs-num"><strong>${fmtPkr(rawPaidAmt)}</strong>${Number(r.subscription_deduction_total_pkr || 0) > 0 ? `<div><span class="zy-sub-ded-badge">Sub: -Rs. ${Number(r.subscription_deduction_total_pkr).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>` : ''}</div>` : '—',
       {
         v: String(r.txid || r.transaction_id || ''),
         h: `${zyEsc(r.txid || r.transaction_id || '—')}${r.proof_url ? ` <button type="button" class="btn btn-outline btn-xs" style="margin-left:5px;padding:2px 7px;font-size:11px;" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}`
@@ -4638,9 +4638,18 @@ window.zyAgtPrintClientPayoutReceipt = function(id) {
   const r = (window._zyAgtClientPayoutsCache || []).find(x => Number(x.id) === Number(id));
   if (!r) return;
   const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
-  const amt = Number(r.amount_pkr != null ? r.amount_pkr : (r.amount || 0));
+  const grossAmt = Number(r.gross_amount_pkr != null ? r.gross_amount_pkr : (r.amount_pkr != null ? r.amount_pkr : (r.amount || 0)));
+  const dedTotal = Number(r.subscription_deduction_total_pkr || 0);
+  const netAmt = Number(r.paid_amount_pkr != null ? r.paid_amount_pkr : (grossAmt - dedTotal));
+  const deds = Array.isArray(r.subscription_deductions) ? r.subscription_deductions : [];
   const accOwner = String(r.account_owner || r.account_title || '').trim();
-  const html = `<html><head><title>PKR Receipt #${Number(r.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client PKR Payout Receipt</h2><p>Receipt #PKR-${Number(r.id)} · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account Owner &amp; Number</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username || r.user || '—')}</td><td>${zyEsc(r.method || '—')}</td><td>${accOwner ? `<strong>${zyEsc(accOwner)}</strong><br>` : ''}<span style="font-family:monospace;">${zyEsc(r.wallet || '—')}</span></td><td>${zyEsc(r.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(amt, 2)} PKR</h3></body></html>`;
+  const dedHtml = dedTotal > 0 ? `
+    <div style="margin-top:14px;padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;font-size:12.5px;">
+      <div style="font-weight:700;color:#92400e;margin-bottom:6px;">One-Time Subscription Deduction(s)</div>
+      ${deds.map(d => `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>${zyEsc(d.title || 'Subscription')} (${zyEsc(d.duration_label || '')}${d.expires_at ? ` · Valid till ${zyEsc(String(d.expires_at).slice(0, 10))}` : ''})</span><strong>- Rs. ${zyFmtMoney(Number(d.amount_pkr || 0), 2)}</strong></div>`).join('')}
+      <div style="border-top:1px solid #fcd34d;margin-top:6px;padding-top:5px;display:flex;justify-content:space-between;font-weight:700;"><span>Gross Payout: Rs. ${zyFmtMoney(grossAmt, 2)} PKR</span><span>Total Deducted: - Rs. ${zyFmtMoney(dedTotal, 2)} PKR</span></div>
+    </div>` : '';
+  const html = `<html><head><title>PKR Receipt #${Number(r.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client PKR Payout Receipt</h2><p>Receipt #PKR-${Number(r.id)} · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account Owner &amp; Number</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username || r.user || '—')}</td><td>${zyEsc(r.method || '—')}</td><td>${accOwner ? `<strong>${zyEsc(accOwner)}</strong><br>` : ''}<span style="font-family:monospace;">${zyEsc(r.wallet || '—')}</span></td><td>${zyEsc(r.txid || 'Paid')}</td></tr></table>${dedHtml}<h3 style="text-align:right;color:#059669;margin-top:18px;">Net Paid: Rs. ${zyFmtMoney(netAmt, 2)} PKR</h3></body></html>`;
   if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
 };
 
@@ -4682,6 +4691,7 @@ window.zyAgtManageClientPayout = function(id) {
         <strong style="color:#059669;font-size:14.5px;">${amtTxt}</strong>
       </div>
     </div>
+    <div id="agt-pay-sub-box"></div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="zy-lbl" style="font-weight:600;">Transaction Reference / Slip ID (Optional)</label>
       <input type="text" id="agt-pay-txid" class="zy-input" style="width:100%;height:36px;" placeholder="JazzCash / SadaPay / Bank Trx ID">
@@ -4699,6 +4709,15 @@ window.zyAgtManageClientPayout = function(id) {
   _zyAgtProofPicker = typeof window.zyInitPayoutProofPicker === 'function'
     ? window.zyInitPayoutProofPicker('agt-pay-proof-picker')
     : null;
+  const subClientId = Number(rec.client_id || rec.user_id || 0);
+  if (subClientId > 0 && typeof window.zyPayModalMountSubscriptions === 'function') {
+    window.zyPayModalMountSubscriptions({
+      clientId: subClientId,
+      containerId: 'agt-pay-sub-box',
+      confirmBtnId: 'btn-confirm-cli-pay',
+      getGrossAmount: () => rawAmt
+    });
+  }
 };
 
 window.zyAgtMarkClientPayoutPending = async function(id) {
@@ -4720,6 +4739,9 @@ window.zyAgtMarkClientPayoutPending = async function(id) {
 
 window.zyAgtSubmitClientPayoutAction = async function(id, status) {
   const refVal = (document.getElementById('agt-pay-txid')?.value || '').trim();
+  const subIds = typeof window.zyPayModalGetSelectedSubIds === 'function'
+    ? window.zyPayModalGetSelectedSubIds('agt-pay-sub-box')
+    : [];
   const btn = document.getElementById('btn-confirm-cli-pay');
   if (btn) { btn.disabled = true; btn.textContent = 'Processing…'; }
   try {
@@ -4733,7 +4755,8 @@ window.zyAgtSubmitClientPayoutAction = async function(id, status) {
     const payload = {
       status: 'paid',
       ...(refVal ? { txid: refVal } : {}),
-      ...(proof_url ? { proof_url } : {})
+      ...(proof_url ? { proof_url } : {}),
+      ...(subIds.length > 0 ? { subscription_card_ids: subIds } : {})
     };
     const res = await apiFetch(`/api/payout-requests/${id}`, {
       method: 'PATCH',
@@ -4742,7 +4765,8 @@ window.zyAgtSubmitClientPayoutAction = async function(id, status) {
     if (res && !res.error) {
       _zyAgtProofPicker = null;
       closeModal();
-      toast('Client payout marked Paid & receipt sent!', 'success');
+      const ded = Number(res.subscription_deduction_total_pkr || 0);
+      toast(ded > 0 ? `Paid & subscription deducted (-Rs. ${zyFmtMoney(ded, 2)} PKR)!` : 'Client payout marked Paid & receipt sent!', 'success');
       pgClientPaymentRequests(window._zyAgtCprTab || 'pending', { workspace: window._zyAgtCprWorkspace || 'main' });
     } else {
       toast(res?.error || 'Failed to update payout request', 'error');
@@ -5563,9 +5587,9 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
     <div id="cpt-direct-fields" style="${hideDirectInitially ? 'display:none;' : ''}">
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
-        <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;">
+        <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;" oninput="window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">
         <div class="zy-cpt-quick-fills">
-          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}'">Settle Full Unpaid (${zyCptFmtPkr(maxDirect)})</button>` : ''}
+          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">Settle Full Unpaid (${zyCptFmtPkr(maxDirect)})</button>` : ''}
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">
@@ -5590,6 +5614,7 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
         </div>
       </div>
     </div>
+    <div id="cpt-pay-sub-box"></div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="zy-lbl" style="font-weight:600;">Transaction Reference / Slip ID (Optional)</label>
       <input type="text" id="cpt-pay-txid" class="zy-input" style="width:100%;height:38px;" placeholder="TRX ID / Bank Reference">
@@ -5607,12 +5632,26 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
       <i class="fas fa-check"></i> Confirm &amp; Mark Paid
     </button>
   `);
+  const firstPendingAmt = firstPending ? Number(firstPending.amount_pkr || 0) : 0;
+  if (typeof window.zyPayModalMountSubscriptions === 'function') {
+    window.zyPayModalMountSubscriptions({
+      clientId: Number(r.client_id),
+      containerId: 'cpt-pay-sub-box',
+      confirmBtnId: 'btn-cpt-confirm-pay',
+      getGrossAmount: () => {
+        const mode = document.querySelector('input[name="cpt-pay-mode"]:checked')?.value || 'direct';
+        if (mode === 'settle_request' && firstPending) return firstPendingAmt;
+        return Math.max(0, parseFloat(document.getElementById('cpt-pay-amount')?.value || '0') || 0);
+      }
+    });
+  }
 };
 
 window.zyCptTogglePayMode = function() {
   const mode = document.querySelector('input[name="cpt-pay-mode"]:checked')?.value || 'direct';
   const box = document.getElementById('cpt-direct-fields');
   if (box) box.style.display = mode === 'settle_request' ? 'none' : '';
+  if (typeof window.zyPayModalRecalcSubs === 'function') window.zyPayModalRecalcSubs('cpt-pay-sub-box');
 };
 
 window.zyCptSubmitPay = async function(clientId) {
@@ -5624,6 +5663,9 @@ window.zyCptSubmitPay = async function(clientId) {
   const rangeEnd = String(document.getElementById('cpt-pay-range-end')?.value || '').trim();
   const txid = String(document.getElementById('cpt-pay-txid')?.value || '').trim();
   const notes = String(document.getElementById('cpt-pay-notes')?.value || '').trim();
+  const subIds = typeof window.zyPayModalGetSelectedSubIds === 'function'
+    ? window.zyPayModalGetSelectedSubIds('cpt-pay-sub-box')
+    : [];
   const payload = {
     client_id: Number(clientId),
     week_start: weekStart,
@@ -5631,7 +5673,8 @@ window.zyCptSubmitPay = async function(clientId) {
     range_start: rangeStart,
     range_end: rangeEnd,
     txid,
-    notes
+    notes,
+    ...(subIds.length > 0 ? { subscription_card_ids: subIds } : {})
   };
 
   if (mode === 'settle_request') {
@@ -5656,8 +5699,9 @@ window.zyCptSubmitPay = async function(clientId) {
     });
     if (res && res.success) {
       closeModal();
-      const paidAmt = Number(res.payout?.amount_pkr || res.payout?.amount || payload.amount_pkr || 0);
-      toast(`Client paid ${zyCptFmtPkr(paidAmt)} successfully`, 'success');
+      const paidAmt = Number(res.payout?.paid_amount_pkr ?? res.payout?.amount_pkr ?? res.payout?.amount ?? payload.amount_pkr ?? 0);
+      const ded = Number(res.payout?.subscription_deduction_total_pkr || 0);
+      toast(ded > 0 ? `Net paid ${zyCptFmtPkr(paidAmt)} (Sub -${zyCptFmtPkr(ded)})` : `Client paid ${zyCptFmtPkr(paidAmt)} successfully`, 'success');
       await zyCptFetchAndRender(window._zyCptState.mode, false);
     } else {
       toast(res?.error || 'Failed to settle client payout', 'error');
@@ -5674,7 +5718,12 @@ window.zyCptPrintReceipt = function(clientId, weekStart = null) {
   if (!r || !r.latest_paid_receipt) return;
   const rec = r.latest_paid_receipt;
   const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
-  const html = `<html><head><title>Weekly API Payout Receipt #${Number(rec.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client Weekly (API) Payout Receipt</h2><p>Receipt #PKR-${Number(rec.id)} · Week: <strong>${zyEsc(r.week_start || '')} to ${zyEsc(r.week_end || '')}</strong> · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account / Wallet</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username)}</td><td>${zyEsc(rec.method || '—')}</td><td>${zyEsc(rec.wallet || '—')}</td><td>${zyEsc(rec.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Total Paid: Rs. ${zyFmtMoney(rec.amount_pkr, 2)} PKR</h3></body></html>`;
+  const grossAmt = Number(rec.gross_amount_pkr ?? rec.amount_pkr ?? 0);
+  const dedTotal = Number(rec.subscription_deduction_total_pkr || 0);
+  const netAmt = Number(rec.paid_amount_pkr ?? (grossAmt - dedTotal));
+  const deds = Array.isArray(rec.subscription_deductions) ? rec.subscription_deductions : [];
+  const dedHtml = dedTotal > 0 ? `<div style="margin-top:14px;padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;font-size:12.5px;"><div style="font-weight:700;color:#92400e;margin-bottom:6px;">One-Time Subscription Deduction(s)</div>${deds.map(d => `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>${zyEsc(d.title || 'Subscription')} (${zyEsc(d.duration_label || '')}${d.expires_at ? ` · Valid till ${zyEsc(String(d.expires_at).slice(0, 10))}` : ''})</span><strong>- Rs. ${zyFmtMoney(Number(d.amount_pkr || 0), 2)}</strong></div>`).join('')}<div style="border-top:1px solid #fcd34d;margin-top:6px;padding-top:5px;display:flex;justify-content:space-between;font-weight:700;"><span>Gross Payout: Rs. ${zyFmtMoney(grossAmt, 2)} PKR</span><span>Total Deducted: - Rs. ${zyFmtMoney(dedTotal, 2)} PKR</span></div></div>` : '';
+  const html = `<html><head><title>Weekly API Payout Receipt #${Number(rec.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:640px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client Weekly (API) Payout Receipt</h2><p>Receipt #PKR-${Number(rec.id)} · Week: <strong>${zyEsc(r.week_start || '')} to ${zyEsc(r.week_end || '')}</strong> · Status: <strong>PAID</strong></p><table><tr><th>Client</th><th>Method</th><th>Account / Wallet</th><th>Tx Reference</th></tr><tr><td>${zyEsc(r.username)}</td><td>${zyEsc(rec.method || '—')}</td><td>${zyEsc(rec.wallet || '—')}</td><td>${zyEsc(rec.txid || 'Paid')}</td></tr></table>${dedHtml}<h3 style="text-align:right;color:#059669;margin-top:18px;">Net Paid: Rs. ${zyFmtMoney(netAmt, 2)} PKR</h3></body></html>`;
   if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
 };
 
@@ -9589,16 +9638,16 @@ window.zyAgtWnOpenPayModal = function(clientId) {
       <input type="hidden" id="wn-cpt-settle-req-id" value="${Number(firstPending.id)}">
       <div style="margin-bottom:10px;">
         <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;margin-bottom:6px;">
-          <input type="radio" name="wn-cpt-mode" value="settle_request" checked onchange="document.getElementById('wn-cpt-direct-wrap').style.display='none'"> Settle Pending Request #${Number(firstPending.id)} (Rs. ${zyFmtMoney(Number(firstPending.amount_pkr || 0), 2)})
+          <input type="radio" name="wn-cpt-mode" value="settle_request" checked onchange="document.getElementById('wn-cpt-direct-wrap').style.display='none';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('wn-cpt-sub-box')"> Settle Pending Request #${Number(firstPending.id)} (Rs. ${zyFmtMoney(Number(firstPending.amount_pkr || 0), 2)})
         </label>
         ${maxAvail > 0.01 ? `<label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;">
-          <input type="radio" name="wn-cpt-mode" value="direct" onchange="document.getElementById('wn-cpt-direct-wrap').style.display=''"> Direct Matured Payout (Max Rs. ${zyFmtMoney(maxAvail, 2)})
+          <input type="radio" name="wn-cpt-mode" value="direct" onchange="document.getElementById('wn-cpt-direct-wrap').style.display='';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('wn-cpt-sub-box')"> Direct Matured Payout (Max Rs. ${zyFmtMoney(maxAvail, 2)})
         </label>` : ''}
       </div>` : ''}
     <div id="wn-cpt-direct-wrap" style="${firstPending ? 'display:none;' : ''}">
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl">Payout Amount (PKR) *</label>
-        <input type="number" id="wn-cpt-amt" class="zy-input" min="1" max="${maxAvail}" step="0.01" value="${maxAvail > 0 ? maxAvail : ''}">
+        <input type="number" id="wn-cpt-amt" class="zy-input" min="1" max="${maxAvail}" step="0.01" value="${maxAvail > 0 ? maxAvail : ''}" oninput="window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('wn-cpt-sub-box')">
       </div>
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl">Method</label>
@@ -9609,6 +9658,7 @@ window.zyAgtWnOpenPayModal = function(clientId) {
         <input type="text" id="wn-cpt-wallet" class="zy-input" value="${zyEsc(r.saved_wallet || '')}" placeholder="Account / IBAN / Wallet">
       </div>
     </div>
+    <div id="wn-cpt-sub-box"></div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="zy-lbl">Transaction ID (Optional)</label>
       <input type="text" id="wn-cpt-txid" class="zy-input" placeholder="TRX ID / Bank Reference">
@@ -9621,16 +9671,33 @@ window.zyAgtWnOpenPayModal = function(clientId) {
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
     <button type="button" class="btn btn-success btn-sm" id="btn-wn-cpt-pay" onclick="zyAgtWnSubmitPay(${Number(r.client_id)})"><i class="fas fa-check"></i> Confirm &amp; Mark Paid</button>
   `);
+  const wnFirstPendingAmt = firstPending ? Number(firstPending.amount_pkr || 0) : 0;
+  if (typeof window.zyPayModalMountSubscriptions === 'function') {
+    window.zyPayModalMountSubscriptions({
+      clientId: Number(r.client_id),
+      containerId: 'wn-cpt-sub-box',
+      confirmBtnId: 'btn-wn-cpt-pay',
+      getGrossAmount: () => {
+        const mode = document.querySelector('input[name="wn-cpt-mode"]:checked')?.value || 'direct';
+        if (mode === 'settle_request' && firstPending) return wnFirstPendingAmt;
+        return Math.max(0, parseFloat(document.getElementById('wn-cpt-amt')?.value || '0') || 0);
+      }
+    });
+  }
 };
 
 window.zyAgtWnSubmitPay = async function(clientId) {
   const mode = document.querySelector('input[name="wn-cpt-mode"]:checked')?.value || 'direct';
+  const subIds = typeof window.zyPayModalGetSelectedSubIds === 'function'
+    ? window.zyPayModalGetSelectedSubIds('wn-cpt-sub-box')
+    : [];
   const payload = {
     client_id: Number(clientId),
     payout_type: 'monthly',
     workspace: 'whitenoise',
     txid: String(document.getElementById('wn-cpt-txid')?.value || '').trim(),
-    notes: String(document.getElementById('wn-cpt-notes')?.value || '').trim()
+    notes: String(document.getElementById('wn-cpt-notes')?.value || '').trim(),
+    ...(subIds.length > 0 ? { subscription_card_ids: subIds } : {})
   };
   if (mode === 'settle_request') {
     payload.settle_request_id = Number(document.getElementById('wn-cpt-settle-req-id')?.value || 0);
@@ -9650,7 +9717,8 @@ window.zyAgtWnSubmitPay = async function(clientId) {
     });
     if (res && res.success) {
       closeModal();
-      toast('Client Monthly {W} payout settled successfully!', 'success');
+      const ded = Number(res.payout?.subscription_deduction_total_pkr || 0);
+      toast(ded > 0 ? `Settled & subscription deducted (-Rs. ${zyFmtMoney(ded, 2)} PKR)!` : 'Client Monthly {W} payout settled successfully!', 'success');
       await zyAgtWnTrackerLoad();
     } else {
       toast(res?.error || 'Failed to settle Monthly payout', 'error');
@@ -9659,6 +9727,1131 @@ window.zyAgtWnSubmitPay = async function(clientId) {
   } catch (err) {
     toast(err.message || 'Failed to settle Monthly payout', 'error');
     if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Mark Paid'; }
+  }
+};
+
+/* ═══ AGENT SUBSCRIPTION CARDS & AUTO-DEDUCTION WIDGET ═══ */
+window._zyPayModalSubCtx = {};
+
+window.zyPayModalMountSubscriptions = async function(opts = {}) {
+  const { clientId, containerId, confirmBtnId, getGrossAmount } = opts;
+  const el = document.getElementById(containerId);
+  if (!el || !clientId) return;
+  const ctx = {
+    clientId: Number(clientId),
+    containerId,
+    confirmBtnId,
+    getGrossAmount: typeof getGrossAmount === 'function' ? getGrossAmount : () => 0,
+    available: [],
+    alreadyActiveCount: 0,
+    totalActiveCards: 0
+  };
+  window._zyPayModalSubCtx[containerId] = ctx;
+  el.innerHTML = '';
+  try {
+    const res = await apiFetch(`/api/agent/subscriptions/available?client_id=${encodeURIComponent(clientId)}`, { silent: true });
+    if (!res || !res.success) return;
+    // Modal may have closed or changed client while loading
+    if (!document.getElementById(containerId)) return;
+    ctx.available = Array.isArray(res.available) ? res.available : [];
+    ctx.alreadyActiveCount = Number(res.already_active_count || 0);
+    ctx.totalActiveCards = Number(res.total_active_cards || 0);
+
+    if (ctx.totalActiveCards === 0) {
+      el.innerHTML = '';
+      return;
+    }
+    if (ctx.available.length === 0) {
+      el.innerHTML = `<div class="zy-sub-note-empty"><i class="fas fa-circle-check"></i> All your subscription cards are already active &amp; paid for this client — nothing pending to charge.</div>`;
+      return;
+    }
+
+    el.innerHTML = `
+      <div class="zy-sub-pay-box">
+        <div class="zy-sub-pay-head">
+          <span><i class="fas fa-id-card"></i> Deduct One-Time Subscription (Optional)</span>
+          <span style="font-size:10.5px;font-weight:700;opacity:0.8;">Auto-hides after payment</span>
+        </div>
+        <div class="zy-sub-pay-list">
+          ${ctx.available.map(card => `
+            <label class="zy-sub-pay-opt" data-sub-card-label="${Number(card.id)}">
+              <input type="checkbox" class="zy-sub-pay-chk" value="${Number(card.id)}" data-amt="${Number(card.amount_pkr || 0)}" onchange="window.zyPayModalRecalcSubs('${zyEsc(containerId)}')">
+              <div class="zy-sub-pay-meta">
+                <div class="zy-sub-pay-title">${zyEsc(card.title)}</div>
+                <div class="zy-sub-pay-sub">Valid for ${zyEsc(card.duration_label || '')} · One-time payment${card.description ? ` · ${zyEsc(card.description)}` : ''}</div>
+              </div>
+              <div class="zy-sub-pay-amt">- Rs. ${zyFmtMoney(Number(card.amount_pkr || 0), 2)}</div>
+            </label>
+          `).join('')}
+        </div>
+        <div id="${zyEsc(containerId)}-summary"></div>
+      </div>`;
+    window.zyPayModalRecalcSubs(containerId);
+  } catch (_) {}
+};
+
+window.zyPayModalGetSelectedSubIds = function(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return [];
+  return Array.from(el.querySelectorAll('.zy-sub-pay-chk:checked'))
+    .map(chk => Number(chk.value))
+    .filter(n => Number.isInteger(n) && n > 0);
+};
+
+window.zyPayModalRecalcSubs = function(containerId) {
+  const ctx = window._zyPayModalSubCtx && window._zyPayModalSubCtx[containerId];
+  const el = document.getElementById(containerId);
+  const sumEl = document.getElementById(`${containerId}-summary`);
+  if (!ctx || !el || !sumEl) return;
+
+  const chks = Array.from(el.querySelectorAll('.zy-sub-pay-chk'));
+  let ded = 0;
+  chks.forEach(chk => {
+    const lbl = chk.closest('.zy-sub-pay-opt');
+    if (lbl) lbl.classList.toggle('is-checked', chk.checked);
+    if (chk.checked) ded += Number(chk.getAttribute('data-amt') || 0);
+  });
+  ded = Math.round(ded * 100) / 100;
+
+  const btn = ctx.confirmBtnId ? document.getElementById(ctx.confirmBtnId) : null;
+  if (ded <= 0) {
+    sumEl.innerHTML = '';
+    if (btn && btn.dataset.subBlocked === '1') {
+      btn.disabled = false;
+      delete btn.dataset.subBlocked;
+    }
+    return;
+  }
+
+  const gross = Math.max(0, Math.round((Number(ctx.getGrossAmount()) || 0) * 100) / 100);
+  const net = Math.round((gross - ded) * 100) / 100;
+  const exceeds = ded > gross + 0.001;
+
+  sumEl.innerHTML = `
+    <div class="zy-sub-pay-summary">
+      <div class="zy-sub-pay-sum-row"><span>Gross Payout</span><strong>Rs. ${zyFmtMoney(gross, 2)} PKR</strong></div>
+      <div class="zy-sub-pay-sum-row" style="color:#dc2626;"><span>Subscription Deduction</span><strong>- Rs. ${zyFmtMoney(ded, 2)} PKR</strong></div>
+      <div class="zy-sub-pay-sum-row is-net" style="color:${exceeds ? '#dc2626' : '#059669'};"><span>Net Cash to Send</span><span>Rs. ${zyFmtMoney(Math.max(0, net), 2)} PKR</span></div>
+      ${exceeds ? `<div class="zy-sub-pay-err"><i class="fas fa-triangle-exclamation"></i> Deduction exceeds payout amount. Uncheck a card or increase payout amount.</div>` : ''}
+    </div>`;
+
+  if (btn) {
+    if (exceeds) {
+      btn.disabled = true;
+      btn.dataset.subBlocked = '1';
+    } else if (btn.dataset.subBlocked === '1') {
+      btn.disabled = false;
+      delete btn.dataset.subBlocked;
+    }
+  }
+};
+
+window._zySubState = {
+  tab: 'cards',
+  cards: [],
+  summary: {},
+  purchases: [],
+  purchaseStatus: 'all',
+  purchaseSearch: ''
+};
+
+async function pgSubscriptions(tabOverride) {
+  if (tabOverride === 'cards' || tabOverride === 'purchases') {
+    window._zySubState.tab = tabOverride;
+  }
+  const c = document.getElementById('page-content');
+  if (typeof zyCrumb === 'function') zyCrumb(['CLIENT USERS', 'Subscriptions']);
+  c.innerHTML = `<div class="zy-loading">Loading Subscriptions…</div>`;
+  try {
+    const [cardsRes, purchasesRes] = await Promise.all([
+      apiFetch('/api/agent/subscriptions/cards'),
+      apiFetch('/api/agent/subscriptions/purchases')
+    ]);
+    const st = window._zySubState;
+    st.cards = Array.isArray(cardsRes?.cards) ? cardsRes.cards : [];
+    st.summary = cardsRes?.summary || {};
+    st.purchases = Array.isArray(purchasesRes?.data) ? purchasesRes.data : [];
+
+    const activeTab = st.tab === 'purchases' ? 'purchases' : 'cards';
+    const activeSubsCount = Number(st.summary.active_subscribers || 0);
+    const totalRev = Number(st.summary.total_revenue_pkr || 0);
+
+    c.innerHTML = `
+      <div class="zy-page-head">
+        <div>
+          <h1 class="zy-page-h1">Subscriptions</h1>
+          <div style="font-size:12.5px;color:var(--sp-text-muted,#64748b);margin-top:2px;">
+            Create one-time subscription cards to sell to your clients. Deduct automatically during client payout — paid cards stay hidden until their timer expires.
+          </div>
+        </div>
+        <div class="zy-page-actions">
+          <button type="button" class="btn btn-primary btn-sm" onclick="zySubOpenCardModal(null)">
+            <i class="fas fa-plus"></i> Create Card
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="pgSubscriptions(window._zySubState.tab)">
+            <i class="fas fa-rotate"></i> Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="zy-sub-kpi-grid">
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Active Cards</div>
+          <div class="zy-sub-kpi-value" style="color:#2563eb;">${Number(st.summary.active_cards || 0)} <span style="font-size:13px;font-weight:600;color:#64748b;">/ ${Number(st.summary.total_cards || 0)}</span></div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Active Subscribers</div>
+          <div class="zy-sub-kpi-value" style="color:#059669;">${activeSubsCount}</div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Total Sold</div>
+          <div class="zy-sub-kpi-value" style="color:#7c3aed;">${Number(st.summary.total_sales || 0)}</div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Total Revenue (PKR)</div>
+          <div class="zy-sub-kpi-value" style="color:#0f172a;">Rs. ${zyFmtMoney(totalRev, 2)}</div>
+        </div>
+      </div>
+
+      <div class="zy-panel">
+        <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:inline-flex;background:var(--sp-bg-surface,#f1f5f9);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;">
+            <button type="button" class="zy-crs-tab ${activeTab === 'cards' ? 'active' : ''}" onclick="zySubSwitchTab('cards')">Subscription Cards (${st.cards.length})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'purchases' ? 'active' : ''}" onclick="zySubSwitchTab('purchases')">Sold History (${st.purchases.length})</button>
+          </div>
+          <div id="zy-sub-toolbar"></div>
+        </div>
+        <div class="zy-panel-body" id="zy-sub-body"></div>
+      </div>`;
+
+    if (activeTab === 'purchases') zySubRenderPurchases();
+    else zySubRenderCards();
+  } catch (err) {
+    c.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:#dc2626;">Failed to load Subscriptions: ${zyEsc(err.message || '')}</div></div>`;
+  }
+}
+
+window.zySubSwitchTab = function(tab) {
+  window._zySubState.tab = tab === 'purchases' ? 'purchases' : 'cards';
+  pgSubscriptions(window._zySubState.tab);
+};
+
+window.zySubRenderCards = function() {
+  const body = document.getElementById('zy-sub-body');
+  const tb = document.getElementById('zy-sub-toolbar');
+  if (tb) tb.innerHTML = '';
+  if (!body) return;
+  const cards = window._zySubState.cards || [];
+  if (cards.length === 0) {
+    body.innerHTML = `
+      <div style="text-align:center;padding:38px 18px;color:var(--sp-text-muted,#64748b);">
+        <i class="fas fa-id-card" style="font-size:34px;opacity:0.35;margin-bottom:10px;display:block;"></i>
+        <div style="font-size:15px;font-weight:700;color:var(--sp-text,#0f172a);margin-bottom:4px;">No subscription cards yet</div>
+        <div style="font-size:12.5px;margin-bottom:14px;">Create a one-time card (e.g., 10 Days, 1 Month, 6 Months, 1 Year) and deduct it during client payouts.</div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="zySubOpenCardModal(null)"><i class="fas fa-plus"></i> Create First Card</button>
+      </div>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="zy-sub-cards-grid">
+      ${cards.map(card => {
+        const isActive = card.active !== false;
+        return `
+          <div class="zy-sub-card ${isActive ? '' : 'is-disabled'}">
+            <div class="zy-sub-card-top">
+              <div class="zy-sub-card-title">${zyEsc(card.title)}</div>
+              <span class="badge ${isActive ? 'status-active' : 'status-inactive'}">${isActive ? 'Active' : 'Disabled'}</span>
+            </div>
+            <div class="zy-sub-card-desc">${card.description ? zyEsc(card.description) : '<span style="opacity:0.65;">One-time client subscription</span>'}</div>
+            <div class="zy-sub-price-row">
+              <div class="zy-sub-price">Rs. ${zyFmtMoney(Number(card.amount_pkr || 0), 2)}</div>
+              <div class="zy-sub-duration"><i class="far fa-clock"></i> ${zyEsc(card.duration_label || '')}</div>
+            </div>
+            <div class="zy-sub-stats-row">
+              <div class="zy-sub-stat-box"><span>Active</span><strong>${Number(card.active_subscribers || 0)}</strong></div>
+              <div class="zy-sub-stat-box"><span>Sold</span><strong>${Number(card.total_sales || 0)}</strong></div>
+              <div class="zy-sub-stat-box"><span>Earned</span><strong>${zyFmtMoney(Number(card.total_revenue_pkr || 0), 0)}</strong></div>
+            </div>
+            <div class="zy-sub-card-actions">
+              <button type="button" class="btn btn-outline btn-xs" style="flex:1;" onclick="zySubOpenCardModal(${Number(card.id)})"><i class="fas fa-pen"></i> Edit</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zySubToggleCardActive(${Number(card.id)}, ${isActive ? 'false' : 'true'})" title="${isActive ? 'Disable Card' : 'Enable Card'}"><i class="fas fa-${isActive ? 'pause' : 'play'}"></i> ${isActive ? 'Pause' : 'Enable'}</button>
+              <button type="button" class="btn btn-danger btn-xs" onclick="zySubDeleteCard(${Number(card.id)})" title="Delete Card"><i class="fas fa-trash"></i></button>
+            </div>
+          </div>`;
+      }).join('')}
+    </div>`;
+};
+
+window.zySubRenderPurchases = function() {
+  const body = document.getElementById('zy-sub-body');
+  const tb = document.getElementById('zy-sub-toolbar');
+  if (!body) return;
+  const st = window._zySubState;
+  if (tb && !document.getElementById('zy-sub-pur-status')) {
+    tb.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <select id="zy-sub-pur-status" class="zy-input" style="height:32px;width:130px;" onchange="window._zySubState.purchaseStatus=this.value;zySubRenderPurchases()">
+          <option value="all" ${st.purchaseStatus === 'all' ? 'selected' : ''}>All Status</option>
+          <option value="active" ${st.purchaseStatus === 'active' ? 'selected' : ''}>Active</option>
+          <option value="expired" ${st.purchaseStatus === 'expired' ? 'selected' : ''}>Expired</option>
+          <option value="revoked" ${st.purchaseStatus === 'revoked' ? 'selected' : ''}>Revoked</option>
+        </select>
+        <input id="zy-sub-pur-search" class="zy-input" style="height:32px;width:170px;" value="${zyEsc(st.purchaseSearch || '')}" placeholder="Search client or card…" oninput="window._zySubState.purchaseSearch=this.value;zySubRenderPurchases()">
+      </div>`;
+  }
+  const q = String(st.purchaseSearch || '').trim().toLowerCase();
+  const list = (st.purchases || []).filter(p => {
+    if (st.purchaseStatus !== 'all' && p.effective_status !== st.purchaseStatus) return false;
+    if (q) {
+      const hay = `${p.client_username || ''} ${p.card_title || ''} #${p.payout_request_id || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (list.length === 0) {
+    body.innerHTML = `<div style="text-align:center;padding:34px;color:var(--sp-text-muted,#64748b);font-size:13px;">No subscription sales match the current filter.</div>`;
+    return;
+  }
+
+  const rows = list.map(p => {
+    const eff = String(p.effective_status || 'expired');
+    const badgeCls = eff === 'active' ? 'status-active' : (eff === 'revoked' ? 'status-inactive' : 'status-pending');
+    const remTxt = eff === 'active'
+      ? (Number(p.remaining_days || 0) > 0 ? `${Number(p.remaining_days)}d ${Number(p.remaining_hours || 0)}h left` : `${Number(p.remaining_hours || 0)}h left`)
+      : '—';
+    return [
+      `<strong>${zyEsc(p.client_username || 'Client')}</strong>`,
+      `<div><strong>${zyEsc(p.card_title || 'Subscription')}</strong><div style="font-size:11px;color:#64748b;">${zyEsc(p.duration_label || '')}</div></div>`,
+      `<span class="zy-crs-num" style="font-weight:700;color:#059669;">Rs. ${zyFmtMoney(Number(p.amount_pkr || 0), 2)}</span>`,
+      zyEsc(String(p.started_at || '').replace('T', ' ').slice(0, 16) || '—'),
+      zyEsc(String(p.expires_at || '').replace('T', ' ').slice(0, 16) || '—'),
+      eff === 'active' ? `<span style="color:#0284c7;font-weight:700;font-size:12px;">${zyEsc(remTxt)}</span>` : '—',
+      p.payout_request_id ? `<span class="monospace">#${Number(p.payout_request_id)}</span>` : '—',
+      `<span class="badge ${badgeCls}">${eff.toUpperCase()}</span>`,
+      eff === 'active'
+        ? `<button type="button" class="btn btn-danger btn-xs" onclick="zySubRevokePurchase(${Number(p.id)})">End Plan</button>`
+        : '—'
+    ];
+  });
+
+  body.innerHTML = zyDT2('dt-agent-subs-history', {
+    cols: ['Client', 'Subscription Card', 'Amount (PKR)', 'Started', 'Expires', 'Remaining', 'Payout Ref', 'Status', 'Action'],
+    rows,
+    sort: 3,
+    dir: -1
+  });
+  zy2Render('dt-agent-subs-history');
+};
+
+window.zySubApplyPreset = function(val, unit) {
+  const vEl = document.getElementById('sub-card-dur-val');
+  const uEl = document.getElementById('sub-card-dur-unit');
+  if (vEl) vEl.value = String(val);
+  if (uEl) uEl.value = String(unit);
+};
+
+window.zySubOpenCardModal = function(cardId) {
+  const isEdit = cardId != null;
+  const card = isEdit ? (window._zySubState.cards || []).find(x => Number(x.id) === Number(cardId)) : null;
+  if (isEdit && !card) return;
+  const durUnit = card ? String(card.duration_unit || 'months') : 'months';
+  zyModal(isEdit ? `Edit Subscription Card` : 'Create Subscription Card', `
+    <div class="form-group" style="margin-bottom:10px;">
+      <label class="zy-lbl" style="font-weight:700;">Card Name / Title *</label>
+      <input type="text" id="sub-card-title" class="zy-input" maxlength="100" value="${zyEsc(card?.title || '')}" placeholder="e.g., VIP Live Access / Setup Fee / Premium Plan" style="width:100%;height:38px;">
+    </div>
+    <div class="form-group" style="margin-bottom:10px;">
+      <label class="zy-lbl" style="font-weight:700;">One-Time Price (PKR) *</label>
+      <input type="number" id="sub-card-price" class="zy-input zy-crs-num" min="1" step="0.01" value="${card ? Number(card.amount_pkr || 0) : ''}" placeholder="e.g., 1500" style="width:100%;height:38px;">
+    </div>
+    <div class="form-group" style="margin-bottom:10px;">
+      <label class="zy-lbl" style="font-weight:700;">Validity Duration *</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <input type="number" id="sub-card-dur-val" class="zy-input zy-crs-num" min="1" max="3650" step="1" value="${card ? Number(card.duration_value || 1) : 1}" style="width:100%;height:38px;">
+        <select id="sub-card-dur-unit" class="zy-input" style="width:100%;height:38px;">
+          <option value="days" ${durUnit === 'days' ? 'selected' : ''}>Days</option>
+          <option value="months" ${durUnit === 'months' ? 'selected' : ''}>Months</option>
+          <option value="years" ${durUnit === 'years' ? 'selected' : ''}>Years</option>
+        </select>
+      </div>
+      <div class="zy-sub-presets">
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(10, 'days')">10 Days</button>
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(1, 'months')">1 Month</button>
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(3, 'months')">3 Months</button>
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(5, 'months')">5 Months</button>
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(6, 'months')">6 Months</button>
+        <button type="button" class="zy-sub-preset-btn" onclick="zySubApplyPreset(1, 'years')">1 Year</button>
+      </div>
+    </div>
+    <div class="form-group" style="margin-bottom:10px;">
+      <label class="zy-lbl" style="font-weight:700;">Description (Optional)</label>
+      <input type="text" id="sub-card-desc" class="zy-input" maxlength="260" value="${zyEsc(card?.description || '')}" placeholder="Short note about what is included" style="width:100%;height:36px;">
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;">
+      <input type="checkbox" id="sub-card-active" ${!card || card.active !== false ? 'checked' : ''} style="width:16px;height:16px;accent-color:#2563eb;">
+      Active (available to select during client payouts)
+    </label>
+    <div style="font-size:11.5px;color:#64748b;margin-top:8px;">
+      <i class="fas fa-shield-halved" style="color:#059669;"></i> Once a client pays for this card, it automatically hides from their payment popup until the validity period expires.
+    </div>
+  `, `
+    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-primary btn-sm" id="btn-save-sub-card" onclick="zySubSaveCard(${isEdit ? Number(card.id) : 'null'})">
+      <i class="fas fa-check"></i> ${isEdit ? 'Save Changes' : 'Create Card'}
+    </button>
+  `);
+};
+
+window.zySubSaveCard = async function(cardId) {
+  const title = String(document.getElementById('sub-card-title')?.value || '').trim();
+  const amount_pkr = parseFloat(document.getElementById('sub-card-price')?.value || '0');
+  const duration_value = Math.floor(Number(document.getElementById('sub-card-dur-val')?.value || 0));
+  const duration_unit = String(document.getElementById('sub-card-dur-unit')?.value || 'months');
+  const description = String(document.getElementById('sub-card-desc')?.value || '').trim();
+  const active = Boolean(document.getElementById('sub-card-active')?.checked);
+
+  if (!title || title.length < 2) { toast('Enter a card name (at least 2 characters)', 'error'); return; }
+  if (!Number.isFinite(amount_pkr) || amount_pkr <= 0) { toast('Enter a valid positive PKR price', 'error'); return; }
+  if (!Number.isInteger(duration_value) || duration_value < 1) { toast('Enter a valid duration (minimum 1)', 'error'); return; }
+
+  const btn = document.getElementById('btn-save-sub-card');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const isEdit = cardId != null;
+    const res = await apiFetch(isEdit ? `/api/agent/subscriptions/cards/${Number(cardId)}` : '/api/agent/subscriptions/cards', {
+      method: isEdit ? 'PUT' : 'POST',
+      body: JSON.stringify({ title, amount_pkr, duration_value, duration_unit, description, active })
+    });
+    if (res && res.success) {
+      closeModal();
+      toast(isEdit ? 'Subscription card updated' : 'Subscription card created', 'success');
+      pgSubscriptions('cards');
+    } else {
+      toast(res?.error || 'Failed to save card', 'error');
+      if (btn) { btn.disabled = false; btn.textContent = isEdit ? 'Save Changes' : 'Create Card'; }
+    }
+  } catch (err) {
+    toast(err.message || 'Failed to save card', 'error');
+    if (btn) { btn.disabled = false; btn.textContent = cardId != null ? 'Save Changes' : 'Create Card'; }
+  }
+};
+
+window.zySubToggleCardActive = async function(cardId, nextActive) {
+  try {
+    const res = await apiFetch(`/api/agent/subscriptions/cards/${Number(cardId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ active: Boolean(nextActive) })
+    });
+    if (res && res.success) {
+      toast(nextActive ? 'Subscription card enabled' : 'Subscription card paused', 'info');
+      pgSubscriptions('cards');
+    } else {
+      toast(res?.error || 'Failed to update card', 'error');
+    }
+  } catch (err) {
+    toast(err.message || 'Failed to update card', 'error');
+  }
+};
+
+window.zySubDeleteCard = async function(cardId) {
+  const card = (window._zySubState.cards || []).find(x => Number(x.id) === Number(cardId));
+  const ok = typeof zyConfirm === 'function'
+    ? await zyConfirm(`Delete subscription card "${card?.title || '#' + cardId}"? Already purchased client subscriptions will remain active until they expire.`)
+    : true;
+  if (!ok) return;
+  try {
+    const res = await apiFetch(`/api/agent/subscriptions/cards/${Number(cardId)}`, { method: 'DELETE' });
+    if (res && res.success) {
+      toast('Subscription card deleted', 'success');
+      pgSubscriptions('cards');
+    } else {
+      toast(res?.error || 'Failed to delete card', 'error');
+    }
+  } catch (err) {
+    toast(err.message || 'Failed to delete card', 'error');
+  }
+};
+
+window.zySubRevokePurchase = async function(subId) {
+  const ok = typeof zyConfirm === 'function'
+    ? await zyConfirm('End this client subscription early? Once ended, the card can be sold to this client again on future payouts.')
+    : true;
+  if (!ok) return;
+  try {
+    const res = await apiFetch(`/api/agent/subscriptions/purchases/${Number(subId)}/revoke`, { method: 'POST' });
+    if (res && res.success) {
+      toast('Client subscription ended', 'info');
+      pgSubscriptions('purchases');
+    } else {
+      toast(res?.error || 'Failed to end subscription', 'error');
+    }
+  } catch (err) {
+    toast(err.message || 'Failed to end subscription', 'error');
+  }
+};
+
+// ── Per-Agent Independent Mode (Own API & Private Numbers) ───────────────────
+window._zyOwnApiState = {
+  tab: 'numbers',
+  ranges: [],
+  numbers: [],
+  numbersTotal: 0,
+  numbersPage: 1,
+  numbersSearch: '',
+  numbersRangeId: '',
+  selectedIds: new Set(),
+  crConns: [],
+  lmxConns: []
+};
+
+async function pgOwnApi(tabOverride) {
+  if (tabOverride === 'numbers' || tabOverride === 'cr' || tabOverride === 'lamix') {
+    window._zyOwnApiState.tab = tabOverride;
+  }
+  const c = document.getElementById('page-content');
+  if (typeof zyCrumb === 'function') zyCrumb(['Own API & Numbers']);
+  if (!window.ZY_OWN_API_ACCESS) {
+    c.innerHTML = `<div class="zy-panel" style="padding:28px;text-align:center;">
+      <i class="fas fa-lock" style="font-size:26px;color:#94a3b8;margin-bottom:8px;"></i>
+      <h3 style="margin:0 0 6px;">Own API &amp; Private Numbers Not Enabled</h3>
+      <div style="font-size:12.5px;color:#64748b;">Ask the Owner to enable <b>Own API &amp; Private Numbers Mode</b> for your account.</div>
+    </div>`;
+    return;
+  }
+  c.innerHTML = `<div class="zy-loading">Loading Own API &amp; Private Numbers…</div>`;
+  try {
+    const st = window._zyOwnApiState;
+    const params = new URLSearchParams({ page: String(st.numbersPage || 1), limit: '100' });
+    if (st.numbersSearch) params.set('search', st.numbersSearch);
+    if (st.numbersRangeId) params.set('range_id', st.numbersRangeId);
+
+    const [rangesRes, numsRes, crRes, lmxRes] = await Promise.all([
+      apiFetch('/api/agent/own-api/ranges'),
+      apiFetch(`/api/agent/own-api/numbers?${params.toString()}`),
+      apiFetch('/api/agent/own-api/cr-connections'),
+      apiFetch('/api/agent/own-api/lamix-connections')
+    ]);
+    st.ranges = Array.isArray(rangesRes?.ranges) ? rangesRes.ranges : [];
+    st.numbers = Array.isArray(numsRes?.data) ? numsRes.data : [];
+    st.numbersTotal = Number(numsRes?.total || 0);
+    st.crConns = Array.isArray(crRes?.data) ? crRes.data : [];
+    st.lmxConns = Array.isArray(lmxRes?.data) ? lmxRes.data : [];
+    st.selectedIds = new Set([...st.selectedIds].filter(id => st.numbers.some(n => Number(n.id) === id)));
+
+    const totalPrivate = st.ranges.reduce((s, r) => s + Number(r.own_total || 0), 0);
+    const totalFree = st.ranges.reduce((s, r) => s + Number(r.own_free || 0), 0);
+    const totalAssigned = st.ranges.reduce((s, r) => s + Number(r.own_assigned || 0), 0);
+    const activeApis = st.crConns.filter(x => x.active !== false).length + st.lmxConns.filter(x => x.active !== false).length;
+    const activeTab = st.tab || 'numbers';
+
+    c.innerHTML = `
+      <div class="zy-page-head">
+        <div>
+          <h1 class="zy-page-h1">Own API &amp; Numbers <span class="zy-own-api-badge">Private Mode</span></h1>
+          <div style="font-size:12.5px;color:var(--sp-text-muted,#64748b);margin-top:2px;">
+            Manage your private CR API / Lamix connections and attach private numbers to Owner main ranges. Your numbers stay hidden from the Owner panel and other agents.
+          </div>
+        </div>
+        <div class="zy-page-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="pgOwnApi(window._zyOwnApiState.tab)">
+            <i class="fas fa-rotate"></i> Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="zy-own-api-note">
+        <i class="fas fa-shield-halved" style="margin-right:6px;"></i>
+        <b>Isolation Active:</b> Ranges are created in the Owner panel only. Numbers you import or sync here are strictly private to you and your clients (Owner sees CDR &amp; Live Access with an <b>Own API</b> tag only, with $0 Owner/Agent USD payout).
+      </div>
+
+      <div class="zy-sub-kpi-grid">
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">My Private Numbers</div>
+          <div class="zy-sub-kpi-value" style="color:#0891b2;">${totalPrivate.toLocaleString()}</div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Private Free Pool</div>
+          <div class="zy-sub-kpi-value" style="color:#059669;">${totalFree.toLocaleString()}</div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Assigned to My Clients</div>
+          <div class="zy-sub-kpi-value" style="color:#2563eb;">${totalAssigned.toLocaleString()}</div>
+        </div>
+        <div class="zy-sub-kpi-card">
+          <div class="zy-sub-kpi-label">Active API Connections</div>
+          <div class="zy-sub-kpi-value" style="color:#7c3aed;">${activeApis} <span style="font-size:12px;color:#64748b;font-weight:600;">/ ${st.crConns.length + st.lmxConns.length}</span></div>
+        </div>
+      </div>
+
+      <div class="zy-panel">
+        <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:inline-flex;background:var(--sp-bg-surface,#f1f5f9);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;flex-wrap:wrap;gap:2px;">
+            <button type="button" class="zy-crs-tab ${activeTab === 'numbers' ? 'active' : ''}" onclick="pgOwnApi('numbers')">Private Numbers (${st.numbersTotal})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'cr' ? 'active' : ''}" onclick="pgOwnApi('cr')">CR API Connections (${st.crConns.length})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'lamix' ? 'active' : ''}" onclick="pgOwnApi('lamix')">Lamix Connections (${st.lmxConns.length})</button>
+          </div>
+          ${activeTab === 'cr' ? `<button type="button" class="btn btn-primary btn-sm" onclick="zyOwnApiOpenCrModal(null)"><i class="fas fa-plus"></i> Add CR API</button>` : ''}
+          ${activeTab === 'lamix' ? `<button type="button" class="btn btn-primary btn-sm" onclick="zyOwnApiOpenLamixModal(null)"><i class="fas fa-plus"></i> Add Lamix Panel</button>` : ''}
+        </div>
+        <div style="padding:14px;">
+          ${activeTab === 'numbers' ? zyOwnApiRenderNumbersTab() : (activeTab === 'cr' ? zyOwnApiRenderCrTab() : zyOwnApiRenderLamixTab())}
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    c.innerHTML = `<div class="zy-panel" style="padding:24px;color:#b91c1c;">Failed to load Own API panel: ${escapeHtml(err.message || 'Unknown error')}</div>`;
+  }
+}
+
+function zyOwnApiRangeOptions(selectedId = '') {
+  const ranges = window._zyOwnApiState.ranges || [];
+  return ranges.map(r => `<option value="${Number(r.id)}" ${String(selectedId) === String(r.id) ? 'selected' : ''}>${escapeHtml(r.range_name)}${r.own_total ? ` (${Number(r.own_total)} own)` : ''}</option>`).join('');
+}
+
+function zyOwnApiRenderNumbersTab() {
+  const st = window._zyOwnApiState;
+  const rows = st.numbers || [];
+  const totalPages = Math.max(1, Math.ceil(Number(st.numbersTotal || 0) / 100));
+  const curPage = Math.max(1, Number(st.numbersPage || 1));
+  const allChecked = rows.length > 0 && rows.every(n => st.selectedIds.has(Number(n.id)));
+
+  return `
+    <div class="zy-panel" style="border:1px solid var(--sp-border,#e2e8f0);box-shadow:none;margin-bottom:14px;padding:12px;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;"><i class="fas fa-file-import" style="color:#0891b2;margin-right:6px;"></i>Import Private Numbers into Owner Range</div>
+      <div class="zy-own-api-grid" style="margin-bottom:8px;">
+        <div>
+          <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px;">Owner Main Range *</label>
+          <select id="zy-own-imp-range" class="form-control">
+            <option value="">-- Select Owner Range --</option>
+            ${zyOwnApiRangeOptions(st.numbersRangeId)}
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px;">Provider Label (Optional)</label>
+          <input id="zy-own-imp-provider" type="text" class="form-control" maxlength="60" placeholder="Manual (Own)" value="Manual (Own)">
+        </div>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:4px;">Paste Numbers (one per line, comma, or semicolon — max 5,000 per batch)</label>
+        <textarea id="zy-own-imp-text" class="form-control monospace" rows="4" placeholder="1234567890&#10;+447700900123"></textarea>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span style="font-size:11.5px;color:var(--sp-text-muted,#64748b);">Duplicate numbers already registered anywhere in the system are skipped automatically.</span>
+        <button type="button" class="btn btn-primary btn-sm" id="zy-own-imp-btn" onclick="zyOwnApiImportNumbers()">
+          <i class="fas fa-upload"></i> Import Private Numbers
+        </button>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="zy-own-num-search" type="text" class="form-control" style="max-width:220px;" placeholder="Search number / client…" value="${escapeHtml(st.numbersSearch)}" onkeydown="if(event.key==='Enter')zyOwnApiFilterNumbers()">
+        <select id="zy-own-num-range" class="form-control" style="max-width:220px;" onchange="zyOwnApiFilterNumbers()">
+          <option value="">All Owner Ranges</option>
+          ${zyOwnApiRangeOptions(st.numbersRangeId)}
+        </select>
+        <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiFilterNumbers()"><i class="fas fa-search"></i> Filter</button>
+      </div>
+      <button type="button" class="btn btn-danger btn-sm" id="zy-own-bulk-del-btn" ${st.selectedIds.size ? '' : 'disabled'} onclick="zyOwnApiBulkDeleteNumbers()">
+        <i class="fas fa-trash"></i> Delete Selected (${st.selectedIds.size})
+      </button>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table zy-table">
+        <thead>
+          <tr>
+            <th style="width:32px;"><input type="checkbox" ${allChecked ? 'checked' : ''} onchange="zyOwnApiToggleSelectAll(this.checked)"></th>
+            <th>Number</th>
+            <th>Range</th>
+            <th>Provider</th>
+            <th>Client</th>
+            <th>SMS</th>
+            <th>Status</th>
+            <th style="width:70px;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.length ? rows.map(n => `
+            <tr>
+              <td><input type="checkbox" ${st.selectedIds.has(Number(n.id)) ? 'checked' : ''} onchange="zyOwnApiToggleSelect(${Number(n.id)}, this.checked)"></td>
+              <td class="monospace fw-600">${escapeHtml(n.number || '—')}</td>
+              <td>${escapeHtml(n.range_name || '—')}</td>
+              <td>${escapeHtml(n.provider || 'Manual (Own)')}</td>
+              <td>${n.client_username ? escapeHtml(n.client_username) : '<span style="color:#059669;font-size:11.5px;font-weight:600;">Free Pool</span>'}</td>
+              <td>${Number(n.sms_count || 0)}</td>
+              <td>${statusBadge(n.status || 'assigned')}</td>
+              <td><button type="button" class="btn btn-danger btn-sm" onclick="zyOwnApiDeleteNumber(${Number(n.id)}, '${escapeHtml(String(n.number || ''))}')" title="Delete private number"><i class="fas fa-trash"></i></button></td>
+            </tr>`).join('') : `<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">No private numbers yet. Import numbers above or sync from your Lamix panel.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+    ${totalPages > 1 ? `
+      <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px;">
+        <button type="button" class="btn btn-outline btn-sm" ${curPage <= 1 ? 'disabled' : ''} onclick="zyOwnApiSetPage(${curPage - 1})">Prev</button>
+        <span style="font-size:12px;">Page ${curPage} / ${totalPages}</span>
+        <button type="button" class="btn btn-outline btn-sm" ${curPage >= totalPages ? 'disabled' : ''} onclick="zyOwnApiSetPage(${curPage + 1})">Next</button>
+      </div>` : ''}
+  `;
+}
+
+function zyOwnApiRenderCrTab() {
+  const rows = window._zyOwnApiState.crConns || [];
+  return `
+    <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-bottom:10px;">
+      Connect your own CR API SMS feed. Pulled messages are matched strictly against your private numbers only (never mixed with Owner or other Agents).
+    </div>
+    <div class="table-responsive">
+      <table class="table zy-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Panel URL</th>
+            <th>Token</th>
+            <th>Style / Interval</th>
+            <th>Status</th>
+            <th>Pulled</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.length ? rows.map(c => `
+            <tr>
+              <td><strong>${escapeHtml(c.panel_name || 'My CR API')}</strong></td>
+              <td class="monospace" style="font-size:11.5px;max-width:220px;word-break:break-all;">${escapeHtml(c.panel_url || '—')}</td>
+              <td class="monospace" style="font-size:11.5px;">${escapeHtml(c.token_masked || '—')}</td>
+              <td>${escapeHtml(String(c.api_style || 'auto').toUpperCase())} · ${Number(c.interval || 15)}s</td>
+              <td>
+                ${c.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Paused</span>'}
+                <div style="font-size:10.5px;color:#64748b;margin-top:2px;">${escapeHtml(c.last_status || '—')}</div>
+              </td>
+              <td>${Number(c.total_pulled || 0).toLocaleString()}</td>
+              <td>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiPullCr(${Number(c.id)})" title="Pull SMS now"><i class="fas fa-download"></i></button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiOpenCrModal(${Number(c.id)})" title="Edit"><i class="fas fa-pen"></i></button>
+                  <button type="button" class="btn btn-${c.active !== false ? 'warning' : 'success'} btn-sm" onclick="zyOwnApiToggleCr(${Number(c.id)}, ${c.active === false})" title="${c.active !== false ? 'Pause' : 'Resume'}"><i class="fas fa-${c.active !== false ? 'pause' : 'play'}"></i></button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="zyOwnApiDeleteCr(${Number(c.id)}, ${c.active !== false})" title="Delete (pause first)"><i class="fas fa-trash"></i></button>
+                </div>
+              </td>
+            </tr>`).join('') : `<tr><td colspan="7" style="text-align:center;padding:24px;color:#64748b;">No private CR API connections added yet.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function zyOwnApiRenderLamixTab() {
+  const rows = window._zyOwnApiState.lmxConns || [];
+  return `
+    <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-bottom:10px;">
+      Connect your own Lamix panel. Map Lamix ranges onto existing Owner Main Ranges so synced numbers enter your private vault only.
+    </div>
+    <div class="table-responsive">
+      <table class="table zy-table">
+        <thead>
+          <tr>
+            <th>Panel</th>
+            <th>URL / Token</th>
+            <th>SMS Status</th>
+            <th>Inventory Sync</th>
+            <th>Totals</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.length ? rows.map(c => `
+            <tr>
+              <td>
+                <strong>${escapeHtml(c.panel_name || 'My Lamix Panel')}</strong>
+                <div>${c.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Paused</span>'}</div>
+              </td>
+              <td class="monospace" style="font-size:11px;max-width:210px;word-break:break-all;">
+                <div>${escapeHtml(c.panel_url || '—')}</div>
+                <div style="color:#64748b;">${escapeHtml(c.token_masked || '—')}</div>
+              </td>
+              <td style="font-size:11.5px;">${escapeHtml(c.last_sms_status || '—')}</td>
+              <td style="font-size:11.5px;">${escapeHtml(c.last_inventory_status || '—')}</td>
+              <td style="font-size:11.5px;">
+                <div>SMS: <b>${Number(c.total_sms_pulled || 0)}</b></div>
+                <div>Nums: <b>${Number(c.total_numbers_imported || 0)}</b></div>
+              </td>
+              <td>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiTestLamix(${Number(c.id)})" title="Test API"><i class="fas fa-plug"></i></button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiOpenLamixMapModal(${Number(c.id)})" title="Fetch & Map Ranges"><i class="fas fa-diagram-project"></i> Map</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiPullLamixSms(${Number(c.id)})" title="Pull SMS"><i class="fas fa-comment-sms"></i></button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiSyncLamix(${Number(c.id)})" title="Sync Numbers"><i class="fas fa-rotate"></i></button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="zyOwnApiOpenLamixModal(${Number(c.id)})" title="Edit"><i class="fas fa-pen"></i></button>
+                  <button type="button" class="btn btn-${c.active !== false ? 'warning' : 'success'} btn-sm" onclick="zyOwnApiToggleLamix(${Number(c.id)}, ${c.active === false})" title="${c.active !== false ? 'Pause' : 'Resume'}"><i class="fas fa-${c.active !== false ? 'pause' : 'play'}"></i></button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="zyOwnApiDeleteLamix(${Number(c.id)}, ${c.active !== false})" title="Delete (pause first)"><i class="fas fa-trash"></i></button>
+                </div>
+              </td>
+            </tr>`).join('') : `<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No private Lamix connections added yet.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+window.zyOwnApiFilterNumbers = function () {
+  window._zyOwnApiState.numbersSearch = String(document.getElementById('zy-own-num-search')?.value || '').trim();
+  window._zyOwnApiState.numbersRangeId = String(document.getElementById('zy-own-num-range')?.value || '');
+  window._zyOwnApiState.numbersPage = 1;
+  pgOwnApi('numbers');
+};
+
+window.zyOwnApiSetPage = function (p) {
+  window._zyOwnApiState.numbersPage = Math.max(1, Number(p) || 1);
+  pgOwnApi('numbers');
+};
+
+window.zyOwnApiToggleSelect = function (id, checked) {
+  const st = window._zyOwnApiState;
+  if (checked) st.selectedIds.add(Number(id));
+  else st.selectedIds.delete(Number(id));
+  const btn = document.getElementById('zy-own-bulk-del-btn');
+  if (btn) {
+    btn.disabled = st.selectedIds.size === 0;
+    btn.innerHTML = `<i class="fas fa-trash"></i> Delete Selected (${st.selectedIds.size})`;
+  }
+};
+
+window.zyOwnApiToggleSelectAll = function (checked) {
+  const st = window._zyOwnApiState;
+  st.selectedIds = new Set(checked ? (st.numbers || []).map(n => Number(n.id)) : []);
+  pgOwnApi('numbers');
+};
+
+window.zyOwnApiImportNumbers = async function () {
+  const rangeId = Number(document.getElementById('zy-own-imp-range')?.value || 0);
+  const provider = String(document.getElementById('zy-own-imp-provider')?.value || 'Manual (Own)').trim();
+  const text = String(document.getElementById('zy-own-imp-text')?.value || '').trim();
+  if (!rangeId) { toast('Please select an Owner Main Range first.', 'error'); return; }
+  if (!text) { toast('Please paste at least one phone number.', 'error'); return; }
+  const btn = document.getElementById('zy-own-imp-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Importing…'; }
+  try {
+    const res = await apiFetch('/api/agent/own-api/numbers/import', {
+      method: 'POST',
+      body: JSON.stringify({ range_id: rangeId, provider, numbers_text: text })
+    });
+    toast(res?.message || 'Import complete.', res?.added > 0 ? 'success' : 'info');
+    await pgOwnApi('numbers');
+  } catch (err) {
+    toast(err.message || 'Import failed', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-upload"></i> Import Private Numbers'; }
+  }
+};
+
+window.zyOwnApiDeleteNumber = async function (id, numLabel) {
+  const ok = await zyConfirm(`Delete your private number "${numLabel}"?`, { title: 'Delete Private Number', confirmLabel: 'Delete' });
+  if (!ok) return;
+  try {
+    await apiFetch(`/api/agent/own-api/numbers/${Number(id)}`, { method: 'DELETE' });
+    toast('Private number deleted.', 'success');
+    await pgOwnApi('numbers');
+  } catch (err) {
+    toast(err.message || 'Delete failed', 'error');
+  }
+};
+
+window.zyOwnApiBulkDeleteNumbers = async function () {
+  const ids = [...(window._zyOwnApiState.selectedIds || [])];
+  if (!ids.length) return;
+  const ok = await zyConfirm(`Delete ${ids.length} selected private number(s)?`, { title: 'Bulk Delete', confirmLabel: 'Delete' });
+  if (!ok) return;
+  try {
+    const res = await apiFetch('/api/agent/own-api/numbers/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ number_ids: ids })
+    });
+    toast(`Deleted ${Number(res?.deleted || 0)} private number(s).`, 'success');
+    window._zyOwnApiState.selectedIds.clear();
+    await pgOwnApi('numbers');
+  } catch (err) {
+    toast(err.message || 'Bulk delete failed', 'error');
+  }
+};
+
+window.zyOwnApiOpenCrModal = function (id) {
+  const existing = id ? (window._zyOwnApiState.crConns || []).find(c => Number(c.id) === Number(id)) : null;
+  openModal(existing ? 'Edit Private CR API' : 'Add Private CR API', `
+    <form onsubmit="zyOwnApiSaveCr(event, ${existing ? Number(existing.id) : 'null'})">
+      <div class="form-group">
+        <label>Panel Name *</label>
+        <input id="zy-own-cr-name" class="form-control" required maxlength="80" value="${escapeHtml(existing?.panel_name || '')}" placeholder="e.g. My CR Panel">
+      </div>
+      <div class="form-group">
+        <label>Panel URL *</label>
+        <input id="zy-own-cr-url" class="form-control" required value="${escapeHtml(existing?.panel_url || '')}" placeholder="https://example.com/crapi/v1/viewstats">
+      </div>
+      <div class="form-group">
+        <label>API Token ${existing ? '(leave blank to keep current)' : '*'}</label>
+        <input id="zy-own-cr-token" type="password" class="form-control" ${existing ? '' : 'required'} autocomplete="off" placeholder="${existing ? escapeHtml(existing.token_masked || '••••••••') : 'Paste API token'}">
+      </div>
+      <div class="zy-own-api-grid">
+        <div class="form-group">
+          <label>API Style</label>
+          <select id="zy-own-cr-style" class="form-control">
+            <option value="auto" ${(!existing || existing.api_style === 'auto') ? 'selected' : ''}>Auto</option>
+            <option value="standard" ${existing?.api_style === 'standard' ? 'selected' : ''}>Standard</option>
+            <option value="mdr" ${existing?.api_style === 'mdr' ? 'selected' : ''}>MDR</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Poll Interval (sec)</label>
+          <input id="zy-own-cr-int" type="number" min="10" class="form-control" value="${Number(existing?.interval || 15)}">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save CR API</button>
+      </div>
+    </form>
+  `);
+};
+
+window.zyOwnApiSaveCr = async function (ev, id) {
+  ev.preventDefault();
+  const body = {
+    panel_name: document.getElementById('zy-own-cr-name').value.trim(),
+    panel_url: document.getElementById('zy-own-cr-url').value.trim(),
+    api_style: document.getElementById('zy-own-cr-style').value,
+    interval: parseInt(document.getElementById('zy-own-cr-int').value, 10) || 15
+  };
+  const tok = document.getElementById('zy-own-cr-token').value.trim();
+  if (tok || !id) body.token = tok;
+  try {
+    await apiFetch(id ? `/api/agent/own-api/cr-connections/${Number(id)}` : '/api/agent/own-api/cr-connections', {
+      method: id ? 'PATCH' : 'POST',
+      body: JSON.stringify(body)
+    });
+    closeModal();
+    toast(id ? 'CR API updated.' : 'CR API connected.', 'success');
+    await pgOwnApi('cr');
+  } catch (err) {
+    toast(err.message || 'Failed to save CR API', 'error');
+  }
+};
+
+window.zyOwnApiToggleCr = async function (id, makeActive) {
+  try {
+    await apiFetch(`/api/agent/own-api/cr-connections/${Number(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: Boolean(makeActive) })
+    });
+    toast(makeActive ? 'CR API resumed.' : 'CR API paused.', 'success');
+    await pgOwnApi('cr');
+  } catch (err) {
+    toast(err.message || 'Failed to update status', 'error');
+  }
+};
+
+window.zyOwnApiPullCr = async function (id) {
+  try {
+    const res = await apiFetch(`/api/agent/own-api/cr-connections/${Number(id)}/pull`, { method: 'POST', body: JSON.stringify({}) });
+    toast(res?.success ? `Pulled ${Number(res.pulled || 0)} SMS (${res.status || 'OK'}).` : (res?.error || res?.status || 'Pull failed'), res?.success ? 'success' : 'error');
+    await pgOwnApi('cr');
+  } catch (err) {
+    toast(err.message || 'Pull failed', 'error');
+  }
+};
+
+window.zyOwnApiDeleteCr = async function (id, isActive) {
+  if (isActive) { toast('Pause this CR API connection before deleting.', 'warning'); return; }
+  const ok = await zyConfirm('Delete this private CR API connection?', { title: 'Delete CR API', confirmLabel: 'Delete' });
+  if (!ok) return;
+  try {
+    await apiFetch(`/api/agent/own-api/cr-connections/${Number(id)}`, { method: 'DELETE' });
+    toast('CR API deleted.', 'success');
+    await pgOwnApi('cr');
+  } catch (err) {
+    toast(err.message || 'Delete failed', 'error');
+  }
+};
+
+window.zyOwnApiOpenLamixModal = function (id) {
+  const existing = id ? (window._zyOwnApiState.lmxConns || []).find(c => Number(c.id) === Number(id)) : null;
+  openModal(existing ? 'Edit Private Lamix Panel' : 'Add Private Lamix Panel', `
+    <form onsubmit="zyOwnApiSaveLamix(event, ${existing ? Number(existing.id) : 'null'})">
+      <div class="form-group">
+        <label>Panel Name *</label>
+        <input id="zy-own-lmx-name" class="form-control" required maxlength="80" value="${escapeHtml(existing?.panel_name || '')}" placeholder="e.g. My Lamix">
+      </div>
+      <div class="form-group">
+        <label>Panel URL *</label>
+        <input id="zy-own-lmx-url" class="form-control" required value="${escapeHtml(existing?.panel_url || 'https://panel.lamix.org')}" placeholder="https://panel.lamix.org">
+      </div>
+      <div class="form-group">
+        <label>Bearer API Token ${existing ? '(leave blank to keep current)' : '*'}</label>
+        <input id="zy-own-lmx-token" type="password" class="form-control" ${existing ? '' : 'required'} autocomplete="off" placeholder="${existing ? escapeHtml(existing.token_masked || '••••••••') : 'Paste Bearer token'}">
+      </div>
+      <div class="zy-own-api-grid">
+        <div class="form-group">
+          <label>SMS Poll Interval (sec)</label>
+          <input id="zy-own-lmx-poll" type="number" min="10" max="300" class="form-control" value="${Number(existing?.poll_interval_sec || 15)}">
+        </div>
+        <div class="form-group">
+          <label>Inventory Sync (min, 0 = manual)</label>
+          <input id="zy-own-lmx-sync" type="number" min="0" max="1440" class="form-control" value="${Number(existing?.sync_interval_min ?? 20)}">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Lamix Panel</button>
+      </div>
+    </form>
+  `);
+};
+
+window.zyOwnApiSaveLamix = async function (ev, id) {
+  ev.preventDefault();
+  const body = {
+    panel_name: document.getElementById('zy-own-lmx-name').value.trim(),
+    panel_url: document.getElementById('zy-own-lmx-url').value.trim(),
+    poll_interval_sec: parseInt(document.getElementById('zy-own-lmx-poll').value, 10) || 15,
+    sync_interval_min: parseInt(document.getElementById('zy-own-lmx-sync').value, 10)
+  };
+  if (Number.isNaN(body.sync_interval_min)) body.sync_interval_min = 20;
+  const tok = document.getElementById('zy-own-lmx-token').value.trim();
+  if (tok || !id) body.token = tok;
+  try {
+    await apiFetch(id ? `/api/agent/own-api/lamix-connections/${Number(id)}` : '/api/agent/own-api/lamix-connections', {
+      method: id ? 'PATCH' : 'POST',
+      body: JSON.stringify(body)
+    });
+    closeModal();
+    toast(id ? 'Lamix panel updated.' : 'Lamix panel connected.', 'success');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Failed to save Lamix panel', 'error');
+  }
+};
+
+window.zyOwnApiToggleLamix = async function (id, makeActive) {
+  try {
+    await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: Boolean(makeActive) })
+    });
+    toast(makeActive ? 'Lamix resumed.' : 'Lamix paused.', 'success');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Failed to update status', 'error');
+  }
+};
+
+window.zyOwnApiTestLamix = async function (id) {
+  try {
+    const res = await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}/test`, { method: 'POST', body: JSON.stringify({}) });
+    toast(res?.success ? 'Lamix API connection OK!' : (res?.error || 'Test failed'), res?.success ? 'success' : 'error');
+  } catch (err) {
+    toast(err.message || 'Test failed', 'error');
+  }
+};
+
+window.zyOwnApiPullLamixSms = async function (id) {
+  try {
+    const res = await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}/pull-sms`, { method: 'POST', body: JSON.stringify({}) });
+    toast(res?.success ? `Pulled ${Number(res.pulled || res.new_sms || 0)} SMS.` : (res?.error || 'Pull failed'), res?.success ? 'success' : 'error');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Pull failed', 'error');
+  }
+};
+
+window.zyOwnApiSyncLamix = async function (id) {
+  try {
+    const res = await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}/sync-inventory`, { method: 'POST', body: JSON.stringify({}) });
+    toast(res?.success ? `Sync complete. Imported: ${Number(res.imported || res.added || 0)}.` : (res?.error || 'Sync failed'), res?.success ? 'success' : 'error');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Sync failed', 'error');
+  }
+};
+
+window.zyOwnApiDeleteLamix = async function (id, isActive) {
+  if (isActive) { toast('Pause this Lamix connection before deleting.', 'warning'); return; }
+  const ok = await zyConfirm('Delete this private Lamix connection?', { title: 'Delete Lamix Panel', confirmLabel: 'Delete' });
+  if (!ok) return;
+  try {
+    await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}`, { method: 'DELETE' });
+    toast('Lamix connection deleted.', 'success');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Delete failed', 'error');
+  }
+};
+
+window.zyOwnApiOpenLamixMapModal = async function (id) {
+  const conn = (window._zyOwnApiState.lmxConns || []).find(c => Number(c.id) === Number(id));
+  if (!conn) return;
+  openModal(`Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `<div class="zy-loading">Fetching ranges from Lamix…</div>`);
+  try {
+    const res = await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}/fetch-ranges`, { method: 'POST', body: JSON.stringify({}) });
+    const lmxRanges = Array.isArray(res?.ranges) ? res.ranges : (conn.cached_lamix_ranges || []);
+    const mappings = conn.range_mappings || {};
+    if (!lmxRanges.length) {
+      openModal(`Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `
+        <div style="padding:16px;color:#64748b;">No Lamix ranges returned yet. ${escapeHtml(res?.error || '')}</div>
+        <div class="form-actions"><button type="button" class="btn btn-outline" onclick="closeModal()">Close</button></div>
+      `);
+      return;
+    }
+    const bodyHtml = lmxRanges.map((lr, idx) => {
+      const mapKey = lr.id ? String(lr.id) : `name:${String(lr.name || '')}`;
+      const mappedId = mappings[mapKey] || mappings[String(lr.id || '')] || mappings[`name:${String(lr.name || '')}`] || '';
+      const cnt = Number(lr.count ?? lr.numbers_count ?? lr.total_numbers ?? 0);
+      return `<div class="zy-own-api-map-row">
+        <div>
+          <strong>${escapeHtml(lr.name || lr.id || 'Range')}</strong>
+          ${lr.upstream_missing ? ' <span class="badge badge-gray" style="font-size:9.5px;">Kept (0 upstream)</span>' : ''}
+        </div>
+        <div style="font-size:11.5px;color:#64748b;">${cnt} nums</div>
+        <select class="form-control zy-own-lmx-map-sel" data-map-key="${escapeHtml(mapKey)}" id="zy-lmx-map-${idx}">
+          <option value="">-- Unmapped (skip) --</option>
+          ${zyOwnApiRangeOptions(mappedId)}
+        </select>
+      </div>`;
+    }).join('');
+    openModal(`Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `
+      <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-bottom:8px;">
+        Attach each Lamix range to an existing <b>Owner Main Range</b>. Synced numbers enter your private vault only.
+      </div>
+      <div style="max-height:380px;overflow:auto;border:1px solid var(--sp-border,#e2e8f0);border-radius:8px;margin-bottom:12px;">
+        ${bodyHtml}
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="button" class="btn btn-primary" onclick="zyOwnApiSaveLamixMap(${Number(id)})"><i class="fas fa-save"></i> Save Mappings</button>
+      </div>
+    `);
+  } catch (err) {
+    openModal(`Map Lamix Ranges`, `<div style="padding:16px;color:#b91c1c;">${escapeHtml(err.message || 'Failed to fetch ranges')}</div>`);
+  }
+};
+
+window.zyOwnApiSaveLamixMap = async function (id) {
+  const sels = Array.from(document.querySelectorAll('.zy-own-lmx-map-sel'));
+  const mappings = {};
+  for (const sel of sels) {
+    const k = sel.dataset.mapKey;
+    if (!k) continue;
+    mappings[k] = sel.value ? Number(sel.value) : null;
+  }
+  try {
+    await apiFetch(`/api/agent/own-api/lamix-connections/${Number(id)}/map-ranges`, {
+      method: 'POST',
+      body: JSON.stringify({ mappings })
+    });
+    closeModal();
+    toast('Lamix range mappings saved.', 'success');
+    await pgOwnApi('lamix');
+  } catch (err) {
+    toast(err.message || 'Failed to save mappings', 'error');
   }
 };
 
@@ -9679,6 +10872,7 @@ window.zyAgtWnSubmitPay = async function(clientId) {
     'live-access': () => { if (window.zyRenderLiveAccessPage) window.zyRenderLiveAccessPage({ role: 'agent' }); },
     'app-links': () => pgAppLinks(),
     'method-vault': () => pgMethodVault(),
+    'own-api': () => pgOwnApi('numbers'),
     'my-clients': pgMyClients,
     'top-leaderboard': () => pgTopLeaderboard(),
     'bulk-add': () => pgBulkAdd({ workspace: 'main' }),
@@ -9697,6 +10891,7 @@ window.zyAgtWnSubmitPay = async function(clientId) {
     'payment-requests': pgPaymentRequests, 'my-earnings': pgPaymentRequests, 'bank-accounts': pgBankAccounts,
     'client-payment-requests': () => pgClientPaymentRequests('pending', { workspace: 'main' }),
     'client-payment-tracker': () => pgClientPaymentTracker(),
+    'subscriptions': () => pgSubscriptions('cards'),
     'usd-statements': () => pgStatements('USD'), 'eur-statements': () => pgStatements('EUR'),
     'gbp-statements': () => pgStatements('GBP'),
     'wn-workspace-enter': () => { if (window.ZyWorkspace) window.ZyWorkspace.set('whitenoise', 'wn-dashboard'); },
@@ -9728,6 +10923,7 @@ window.zyAgtWnSubmitPay = async function(clientId) {
       ((page === 'cdr2' || page.startsWith('wn-')) && !window.ZY_WHITENOISE_ACCESS) ||
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
       (page === 'method-vault' && !window.ZY_METHOD_VAULT_ACCESS) ||
+      (page === 'own-api' && !window.ZY_OWN_API_ACCESS) ||
       (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
     )) {
       if (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise()) {

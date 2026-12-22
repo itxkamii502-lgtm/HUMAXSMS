@@ -1542,6 +1542,27 @@
             }
           }
         }
+        if (payload.type === 'own_api_access_updated') {
+          const p = String(window.location.pathname || '').toLowerCase();
+          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
+          if (isAgentPanel) {
+            const enabled = Boolean(payload.own_api_access);
+            window.ZY_OWN_API_ACCESS = enabled;
+            const navEl = document.getElementById('nav-own-api');
+            if (navEl) {
+              navEl.classList.toggle('zy-nav-hidden', !enabled);
+              navEl.hidden = !enabled;
+              if (enabled) navEl.style.removeProperty('display');
+              else navEl.style.setProperty('display', 'none', 'important');
+            }
+            const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('agent_current_page') || '').toLowerCase();
+            if (!enabled && curPage === 'own-api') {
+              if (typeof window.toast === 'function') window.toast('Own API & Private Numbers access has been disabled by the Owner.', 'info');
+              try { sessionStorage.setItem('agent_current_page', 'dashboard'); } catch (_) {}
+              if (typeof window.loadPage === 'function') window.loadPage('dashboard');
+            }
+          }
+        }
         if (payload.type === 'client_leaderboard_visibility_updated') {
           const p = String(window.location.pathname || '').toLowerCase();
           const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
@@ -2391,8 +2412,24 @@
               <span class="zy-pr-lbl">📅 Date to Date</span>
               <span class="zy-pr-val">${escHtmlSafe(dateRangeTxt)}</span>
             </div>
+            ${Number(rec.subscription_deduction_total_pkr || 0) > 0 ? `
+              <div class="zy-pr-row">
+                <span class="zy-pr-lbl">🧾 Gross Payout</span>
+                <span class="zy-pr-val">PKR ${Number(rec.gross_amount_pkr || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+              <div class="zy-pr-row">
+                <span class="zy-pr-lbl">🎫 Subscription</span>
+                <span class="zy-pr-val" style="color:#dc2626;font-weight:700;">- PKR ${Number(rec.subscription_deduction_total_pkr || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+              ${(Array.isArray(rec.subscription_deductions) ? rec.subscription_deductions : []).map(d => `
+                <div class="zy-pr-row" style="font-size:11.5px;opacity:0.9;">
+                  <span class="zy-pr-lbl" style="padding-left:14px;">• ${escHtmlSafe(d.title || 'Plan')}</span>
+                  <span class="zy-pr-val">${escHtmlSafe(d.duration_label || '')}${d.expires_at ? ` (till ${escHtmlSafe(String(d.expires_at).slice(0, 10))})` : ''}</span>
+                </div>
+              `).join('')}
+            ` : ''}
             <div class="zy-pr-row">
-              <span class="zy-pr-lbl">💵 Amount</span>
+              <span class="zy-pr-lbl">${Number(rec.subscription_deduction_total_pkr || 0) > 0 ? '💵 Net Sent' : '💵 Amount'}</span>
               <strong class="zy-pr-val zy-pr-amt">${escHtmlSafe(amtDisp)}</strong>
             </div>
             <div class="zy-pr-row">

@@ -115,6 +115,7 @@
       'payment-requests': 'MyPaymentRequests',
       'client-payment-requests': 'ClientPaymentRequests',
       'client-payment-tracker': 'ClientPaymentTracker',
+      'subscriptions': 'Subscriptions',
       'credit-notes': 'CreditNotes',
       'usd-statements': 'USDStatements',
       'eur-statements': 'EURStatements',
@@ -128,6 +129,7 @@
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
       'method-vault': 'MethodVault',
+      'own-api': 'OwnApi',
       'live-access': 'LiveAccess',
       'top-leaderboard': 'TopLeaderboard',
       'wn-dashboard': 'WhitenoiseDashboard',
@@ -204,6 +206,7 @@
       clientrateset: 'client-rate-set',
       clientpaymentrequests: 'client-payment-requests',
       clientpaymenttracker: 'client-payment-tracker',
+      subscriptions: 'subscriptions',
       mypaymentrequests: 'payment-requests',
       notifications: 'notifications',
       bulkadd: 'bulk-add',
@@ -214,6 +217,7 @@
       smsnumberstats: 'detailed-sms',
       allocationhistory: 'allocation-history',
       methodvault: 'method-vault',
+      ownapi: 'own-api',
       liveaccess: 'live-access',
       topleaderboard: 'top-leaderboard'
     },
@@ -429,6 +433,7 @@
     if (k === 'app-links') return !window.ZY_APP_LINKS_ACCESS;
     if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
     if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
+    if (k === 'own-api' && role === 'agent') return !window.ZY_OWN_API_ACCESS;
     if (k === 'top-leaderboard' && role === 'client') return !window.ZY_LEADERBOARD_VISIBLE;
     if (k === 'live-chat' && role === 'client') return window.ZY_LIVE_CHAT_ENABLED === false;
     return false;

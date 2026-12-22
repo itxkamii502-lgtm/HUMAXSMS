@@ -26820,6 +26820,364 @@ body.dark .zy-lc-v2 .zy-lc-dock-btn.is-col-teal:not(.is-active) {
   }
 }
 
+/* ═══ Agent Subscription Cards & Payout Auto-Deduction ═══ */
+.zy-sub-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.zy-sub-kpi-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-card, #ffffff);
+}
+.zy-sub-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--sp-text-muted, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+}
+.zy-sub-kpi-value {
+  font-size: 22px;
+  font-weight: 800;
+  margin-top: 4px;
+  color: var(--sp-text, #0f172a);
+  font-variant-numeric: tabular-nums;
+}
+.zy-sub-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+.zy-sub-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1.5px solid var(--sp-border, #dbe4f0);
+  background: var(--sp-bg-card, #ffffff);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.zy-sub-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.09);
+  border-color: #93c5fd;
+}
+.zy-sub-card.is-disabled {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.zy-sub-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.zy-sub-card-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--sp-text, #0f172a);
+  line-height: 1.25;
+  word-break: break-word;
+}
+.zy-sub-card-desc {
+  font-size: 12.5px;
+  color: var(--sp-text-muted, #64748b);
+  line-height: 1.4;
+  min-height: 18px;
+  word-break: break-word;
+}
+.zy-sub-price-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.06);
+  border: 1px solid rgba(37, 99, 235, 0.14);
+}
+.zy-sub-price {
+  font-size: 19px;
+  font-weight: 800;
+  color: #1d4ed8;
+  font-variant-numeric: tabular-nums;
+}
+body.dark .zy-sub-price {
+  color: #60a5fa;
+}
+.zy-sub-duration {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #5b21b6;
+  white-space: nowrap;
+}
+body.dark .zy-sub-duration {
+  background: rgba(124, 58, 237, 0.22);
+  color: #c4b5fd;
+}
+.zy-sub-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+.zy-sub-stat-box {
+  padding: 7px 6px;
+  border-radius: 8px;
+  background: var(--sp-bg-subtle, #f8fafc);
+  border: 1px solid var(--sp-border, #e2e8f0);
+}
+.zy-sub-stat-box span {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--sp-text-muted, #64748b);
+  text-transform: uppercase;
+}
+.zy-sub-stat-box strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 800;
+  margin-top: 2px;
+  color: var(--sp-text, #0f172a);
+}
+.zy-sub-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--sp-border, #e2e8f0);
+}
+.zy-sub-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.zy-sub-preset-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 999px;
+  border: 1px solid var(--sp-border, #cbd5e1);
+  background: var(--sp-bg-subtle, #f8fafc);
+  color: var(--sp-text, #334155);
+  cursor: pointer;
+}
+.zy-sub-preset-btn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+}
+
+/* Payout modal subscription selector */
+.zy-sub-pay-box {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #bfdbfe;
+  background: rgba(239, 246, 255, 0.72);
+}
+body.dark .zy-sub-pay-box {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+.zy-sub-pay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #1e40af;
+  margin-bottom: 8px;
+}
+body.dark .zy-sub-pay-head {
+  color: #93c5fd;
+}
+.zy-sub-pay-opt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--sp-border, #dbe4f0);
+  background: var(--sp-bg-card, #ffffff);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.zy-sub-pay-opt:last-child {
+  margin-bottom: 0;
+}
+.zy-sub-pay-opt:hover {
+  border-color: #3b82f6;
+}
+.zy-sub-pay-opt.is-checked {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.06);
+}
+.zy-sub-pay-opt input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.zy-sub-pay-meta {
+  flex: 1;
+  min-width: 0;
+}
+.zy-sub-pay-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sp-text, #0f172a);
+}
+.zy-sub-pay-sub {
+  font-size: 11px;
+  color: var(--sp-text-muted, #64748b);
+}
+.zy-sub-pay-amt {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #dc2626;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.zy-sub-pay-summary {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--sp-bg-card, #ffffff);
+  border: 1px solid var(--sp-border, #cbd5e1);
+  font-size: 12px;
+}
+.zy-sub-pay-sum-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 3px;
+}
+.zy-sub-pay-sum-row.is-net {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--sp-border, #cbd5e1);
+  font-size: 13.5px;
+  font-weight: 800;
+  margin-bottom: 0;
+}
+.zy-sub-pay-err {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(220, 38, 38, 0.1);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  color: #b91c1c;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+body.dark .zy-sub-pay-err {
+  color: #fca5a5;
+}
+.zy-sub-ded-badge {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(217, 119, 6, 0.13);
+  color: #b45309;
+  white-space: nowrap;
+}
+body.dark .zy-sub-ded-badge {
+  color: #fcd34d;
+}
+.zy-sub-note-empty {
+  margin: 8px 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  color: #047857;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+body.dark .zy-sub-note-empty {
+  color: #6ee7b7;
+}
+
+/* ── Own API & Private Numbers Mode ─────────────────────────── */
+.zy-own-api-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(8, 145, 178, 0.12);
+  color: #0e7490;
+  border: 1px solid rgba(8, 145, 178, 0.3);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+body.dark .zy-own-api-badge {
+  background: rgba(34, 211, 238, 0.14);
+  color: #67e8f9;
+  border-color: rgba(34, 211, 238, 0.32);
+}
+.zy-own-api-note {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(8, 145, 178, 0.08);
+  border: 1px solid rgba(8, 145, 178, 0.22);
+  color: #0e7490;
+  font-size: 12px;
+  line-height: 1.45;
+}
+body.dark .zy-own-api-note {
+  background: rgba(34, 211, 238, 0.09);
+  border-color: rgba(34, 211, 238, 0.25);
+  color: #67e8f9;
+}
+.zy-own-api-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.zy-own-api-map-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.4fr) 90px minmax(180px, 1.6fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--sp-border, #e2e8f0);
+}
+.zy-own-api-map-row:last-child {
+  border-bottom: none;
+}
+@media (max-width: 720px) {
+  .zy-own-api-map-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+
 
 
 

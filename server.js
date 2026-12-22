@@ -31100,9 +31100,117 @@ function sanitizeLamixConn(c) {
   };
 }
 
+function mergeLamixCachedRangesWithMapped(conn, liveRanges, rangesDb = null, nowIso = null) {
+  const ts = nowIso || new Date().toISOString();
+  const prevCached = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  const humexRanges = Array.isArray(rangesDb) ? rangesDb : (readDb('sms_ranges') || []);
+  const humexById = new Map(humexRanges.filter(Boolean).map(r => [Number(r.id), r]));
+  const connId = Number(conn?.id || 0);
+
+  const prevById = new Map();
+  const prevByName = new Map();
+  for (const pr of prevCached) {
+    if (!pr) continue;
+    const pid = String(pr.id || '').trim().toLowerCase();
+    const pname = String(pr.name || '').trim().toLowerCase();
+    if (pid) prevById.set(pid, pr);
+    if (pname) prevByName.set(pname, pr);
+  }
+
+  const seenIds = new Set();
+  const seenNames = new Set();
+  const merged = [];
+
+  for (const lr of (Array.isArray(liveRanges) ? liveRanges : [])) {
+    if (!lr) continue;
+    const lid = String(lr.id || '').trim();
+    const lname = String(lr.name || '').trim();
+    if (lid) seenIds.add(lid.toLowerCase());
+    if (lname) seenNames.add(lname.toLowerCase());
+    merged.push({
+      ...lr,
+      id: lid,
+      name: lname,
+      upstream_missing: false,
+      last_seen_at: lr.last_seen_at || lr.fetched_at || ts,
+      fetched_at: lr.fetched_at || ts
+    });
+  }
+
+  const addPreserved = (keyStr, srcObj, boundRangeId) => {
+    const rawKey = String(keyStr || '').trim();
+    if (!rawKey) return;
+    const isNameKey = rawKey.toLowerCase().startsWith('name:');
+    const cleanId = srcObj?.id != null ? String(srcObj.id).trim() : (isNameKey ? '' : rawKey);
+    const cleanName = srcObj?.name != null ? String(srcObj.name).trim() : (isNameKey ? rawKey.slice(5).trim() : '');
+    const idLow = cleanId.toLowerCase();
+    const nameLow = cleanName.toLowerCase();
+
+    if ((idLow && seenIds.has(idLow)) || (nameLow && seenNames.has(nameLow))) return;
+
+    const prev = (idLow && prevById.get(idLow)) || (nameLow && prevByName.get(nameLow)) || null;
+    const finalId = cleanId || String(prev?.id || '').trim();
+    const finalName = cleanName || String(prev?.name || '').trim() || rawKey;
+    const finalIdLow = finalId.toLowerCase();
+    const finalNameLow = finalName.toLowerCase();
+
+    if ((finalIdLow && seenIds.has(finalIdLow)) || (finalNameLow && seenNames.has(finalNameLow))) return;
+    if (finalIdLow) seenIds.add(finalIdLow);
+    if (finalNameLow) seenNames.add(finalNameLow);
+
+    const boundRng = boundRangeId ? humexById.get(Number(boundRangeId)) : null;
+    merged.push({
+      id: finalId,
+      name: finalName,
+      prefix: String(prev?.prefix || srcObj?.prefix || boundRng?.prefix || ''),
+      currency: String(prev?.currency || boundRng?.currency || 'USD'),
+      active: false,
+      numbers: 0,
+      unassignedNumbers: 0,
+      owner_payout_usd: Number(prev?.owner_payout_usd || 0),
+      rates: Array.isArray(prev?.rates) ? prev.rates : [],
+      upstream_missing: true,
+      bound_range_id: boundRng ? Number(boundRng.id) : (boundRangeId ? Number(boundRangeId) : null),
+      bound_range_name: boundRng ? String(boundRng.range_name || boundRng.name || '') : '',
+      last_seen_at: prev?.last_seen_at || prev?.fetched_at || null,
+      fetched_at: ts
+    });
+  };
+
+  // 1) Preserve everything referenced by sms_ranges[].lamix_source_ranges for this conn FIRST
+  //    (it stores the full human range name and prefix!)
+  for (const rng of humexRanges) {
+    if (!rng || !Array.isArray(rng.lamix_source_ranges)) continue;
+    for (const src of rng.lamix_source_ranges) {
+      if (!src) continue;
+      const sConnId = src.conn_id != null ? Number(src.conn_id) : (rng.lamix_conn_id != null ? Number(rng.lamix_conn_id) : 0);
+      if (connId && sConnId && sConnId !== connId) continue;
+      if (connId && !sConnId) continue;
+      const srcKey = src.id ? String(src.id) : (src.name ? `name:${String(src.name).toLowerCase()}` : '');
+      addPreserved(srcKey, src, rng.id);
+    }
+  }
+
+  // 2) Preserve any remaining entries referenced by conn.range_mappings
+  const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+  for (const [mKey, mRngId] of Object.entries(mappings)) {
+    const rid = Number(mRngId || 0);
+    if (!rid || !humexById.has(rid)) continue;
+    addPreserved(mKey, null, rid);
+  }
+
+  return merged;
+}
+
 app.get('/api/lamix-connections', (req, res) => {
   const conns = readDb('lamix_connections') || [];
-  res.json({ data: conns.map(sanitizeLamixConn), total: conns.length });
+  const rangesDb = readDb('sms_ranges') || [];
+  const enriched = conns.map(c => {
+    const safe = sanitizeLamixConn(c);
+    safe.cached_lamix_ranges = mergeLamixCachedRangesWithMapped(c, c.cached_lamix_ranges || [], rangesDb);
+    return safe;
+  });
+  res.json({ data: enriched, total: enriched.length });
 });
 
 app.post('/api/lamix-connections', (req, res) => {
@@ -31279,11 +31387,12 @@ app.post('/api/lamix-connections/:id/test', async (req, res) => {
     const freshConns = readDb('lamix_connections') || [];
     const idx = freshConns.findIndex(c => Number(c.id) === id);
     if (idx !== -1) {
+      const mergedCachedRanges = mergeLamixCachedRangesWithMapped(freshConns[idx], cachedRanges, readDb('sms_ranges') || []);
       freshConns[idx] = {
         ...freshConns[idx],
         extended_api_enabled: extendedOk,
         clients_api_enabled: clientsApiEnabled,
-        cached_lamix_ranges: cachedRanges,
+        cached_lamix_ranges: mergedCachedRanges,
         cached_lamix_clients: cachedClients,
         last_sms_status: `Verified — Messages API OK (${extendedMsg})`
       };
@@ -31661,7 +31770,7 @@ app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
     const rngRes = await fetchLamixApi(conns[cIdx], '/api/v1/ranges', 'ranges', {});
     const list = Array.isArray(rngRes.ranges) ? rngRes.ranges : [];
     const nowIso = new Date().toISOString();
-    const cachedRanges = list.map(r => ({
+    const cachedRanges = mergeLamixCachedRangesWithMapped(conns[cIdx], list.map(r => ({
       id: String(r.id || ''),
       name: String(r.name || ''),
       prefix: String(r.prefix || ''),
@@ -31672,7 +31781,7 @@ app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
       owner_payout_usd: getLamixRangePrimaryOwnerRate(r),
       rates: Array.isArray(r.rates) ? r.rates : [],
       fetched_at: nowIso
-    }));
+    })), readDb('sms_ranges') || [], nowIso);
 
     conns[cIdx] = {
       ...conns[cIdx],
@@ -31685,6 +31794,7 @@ app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
       success: true,
       ranges: cachedRanges,
       total: cachedRanges.length,
+      live_total: list.length,
       range_mappings: conns[cIdx].range_mappings || {},
       skipped_ranges: conns[cIdx].skipped_ranges || [],
       connection: sanitizeLamixConn(conns[cIdx])
@@ -34609,7 +34719,35 @@ function parseVerifyInputNumbers(rawInput) {
   };
 }
 
-function buildVerifyPanelRow(n, rngById, agById) {
+function resolveNumberVerifyProvider(n, rngById, lamixConnById) {
+  if (!n) return { key: 'prov:direct', label: 'Direct / Unassigned', is_lamix: false, lamix_conn_id: null };
+  const lConnIdRaw = n.lamix_conn_id;
+  if (lConnIdRaw != null && lConnIdRaw !== '' && Number.isFinite(Number(lConnIdRaw)) && Number(lConnIdRaw) > 0) {
+    const cid = Number(lConnIdRaw);
+    const conn = lamixConnById ? lamixConnById.get(cid) : null;
+    const rawLabel = (conn && conn.panel_name) ? String(conn.panel_name).trim() : (String(n.provider || '').trim() || `Lamix #${cid}`);
+    return { key: `lamix:${cid}`, label: rawLabel, is_lamix: true, lamix_conn_id: cid };
+  }
+  const rng = n.range_id != null ? (rngById ? rngById.get(Number(n.range_id)) : null) : null;
+  let rawProv = String(n.provider || n.panel_name || '').trim();
+  if (!rawProv && rng && !(rng.lamix_conn_id != null && Number(rng.lamix_conn_id) > 0) && !rng.is_combined_lamix) {
+    rawProv = String(rng.provider || '').trim();
+  }
+  const isUnknown = !rawProv || rawProv.toLowerCase() === 'unknown' || rawProv.toLowerCase() === 'n/a';
+  if (isUnknown) {
+    return { key: 'prov:direct', label: 'Direct / Manual', is_lamix: false, lamix_conn_id: null };
+  }
+  return { key: `prov:${rawProv.toLowerCase()}`, label: rawProv, is_lamix: false, lamix_conn_id: null };
+}
+
+function matchesVerifyProviderKey(provInfo, providerKey) {
+  const pk = String(providerKey || '').trim().toLowerCase();
+  if (!pk || pk === 'all') return true;
+  if (pk === 'lamix:all') return Boolean(provInfo && provInfo.is_lamix);
+  return Boolean(provInfo && String(provInfo.key || '').toLowerCase() === pk);
+}
+
+function buildVerifyPanelRow(n, rngById, agById, lamixConnById = null) {
   const rng = n.range_id != null ? rngById.get(Number(n.range_id)) : null;
   const rangeName = n.range_name || (rng && (rng.range_name || rng.name)) || n.country || (n.range_id ? `Range #${n.range_id}` : 'Unassigned');
   const isBlocked = String(n.status || '').toLowerCase() === 'blocked';
@@ -34620,12 +34758,16 @@ function buildVerifyPanelRow(n, rngById, agById) {
   const agentUsername = n.agent_id
     ? (agById.get(Number(n.agent_id)) || n.agent_username || `Agent #${n.agent_id}`)
     : '';
+  const prov = resolveNumberVerifyProvider(n, rngById, lamixConnById);
   return {
     id: n.id,
     number: String(n.number || '').trim(),
     digits: normalizeNumberDigits(n.number),
     range_id: n.range_id != null ? Number(n.range_id) : (rng ? Number(rng.id) : null),
     range_name: rangeName,
+    provider_key: prov.key,
+    provider_label: prov.label,
+    is_lamix: prov.is_lamix,
     status: isBlocked ? 'blocked' : (n.agent_id || n.client_id ? 'assigned' : 'active'),
     is_blocked: isBlocked,
     blocked_reason: isBlocked ? String(n.blocked_reason || 'Blocked') : '',
@@ -34688,6 +34830,166 @@ app.get('/api/numbers/verify/audit', requireAuth, (req, res) => {
   res.json({ success: true, workspace: wsScope || 'all', ...audit });
 });
 
+app.get('/api/numbers/verify/providers', requireAuth, (req, res) => {
+  if (normRole(req.sessionUser?.role) !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
+  }
+  const wsScope = resolveReqWorkspaceScope(req) || (String(req.query.workspace || '').trim().toLowerCase() === 'whitenoise' ? 'whitenoise' : 'main');
+  const allRanges = readDb('sms_ranges') || [];
+  const allNumbersDb = readDb('numbers') || [];
+  const lamixConns = readDb('lamix_connections') || [];
+  const wnTags = getWhitenoiseProviderTags();
+  const allRangesMap = new Map(allRanges.filter(Boolean).map(r => [Number(r.id), r]));
+  const lamixConnById = new Map(lamixConns.filter(Boolean).map(c => [Number(c.id), c]));
+
+  const inScope = obj => wsScope === 'whitenoise'
+    ? isWhitenoiseRecord(obj, allRangesMap, wnTags)
+    : !isWhitenoiseRecord(obj, allRangesMap, wnTags);
+
+  const ranges = allRanges.filter(r => r && inScope(r));
+  const numbersDb = allNumbersDb.filter(n => n && inScope(n));
+  const rngById = new Map(ranges.map(r => [Number(r.id), r]));
+
+  const systemTotals = { total: 0, active: 0, blocked: 0, master_free: 0, agent_held: 0, client_assigned: 0 };
+  const provMap = new Map();
+  const rangeAgg = new Map();
+
+  for (const r of ranges) {
+    rangeAgg.set(Number(r.id), {
+      id: Number(r.id),
+      range_name: String(r.range_name || r.name || r.country || `Range #${r.id}`),
+      total: 0,
+      active: 0,
+      blocked: 0,
+      providers: new Map()
+    });
+  }
+
+  for (const n of numbersDb) {
+    if (!n) continue;
+    const isBlocked = String(n.status || '').toLowerCase() === 'blocked';
+    systemTotals.total++;
+    if (isBlocked) systemTotals.blocked++;
+    else {
+      systemTotals.active++;
+      if (n.client_id) systemTotals.client_assigned++;
+      else if (n.agent_id) systemTotals.agent_held++;
+      else systemTotals.master_free++;
+    }
+
+    const prov = resolveNumberVerifyProvider(n, rngById, lamixConnById);
+    if (!provMap.has(prov.key)) {
+      provMap.set(prov.key, {
+        key: prov.key,
+        label: prov.label,
+        is_lamix: prov.is_lamix,
+        lamix_conn_id: prov.lamix_conn_id,
+        total: 0,
+        active: 0,
+        blocked: 0,
+        rangesMap: new Map()
+      });
+    }
+    const pAgg = provMap.get(prov.key);
+    pAgg.total++;
+    if (isBlocked) pAgg.blocked++;
+    else pAgg.active++;
+
+    const rid = n.range_id != null ? Number(n.range_id) : 0;
+    const rngObj = rid ? rngById.get(rid) : null;
+    const rName = rngObj ? String(rngObj.range_name || rngObj.name || rngObj.country || `Range #${rid}`) : String(n.range_name || 'Unassigned');
+
+    if (rid) {
+      if (!pAgg.rangesMap.has(rid)) {
+        pAgg.rangesMap.set(rid, { id: rid, range_name: rName, total: 0, active: 0, blocked: 0 });
+      }
+      const pr = pAgg.rangesMap.get(rid);
+      pr.total++;
+      if (isBlocked) pr.blocked++;
+      else pr.active++;
+
+      if (!rangeAgg.has(rid)) {
+        rangeAgg.set(rid, { id: rid, range_name: rName, total: 0, active: 0, blocked: 0, providers: new Map() });
+      }
+      const ra = rangeAgg.get(rid);
+      ra.total++;
+      if (isBlocked) ra.blocked++;
+      else ra.active++;
+      if (!ra.providers.has(prov.key)) {
+        ra.providers.set(prov.key, { key: prov.key, label: prov.label, is_lamix: prov.is_lamix, total: 0, active: 0, blocked: 0 });
+      }
+      const rap = ra.providers.get(prov.key);
+      rap.total++;
+      if (isBlocked) rap.blocked++;
+      else rap.active++;
+    }
+  }
+
+  const providers = Array.from(provMap.values()).map(p => ({
+    key: p.key,
+    label: p.label,
+    is_lamix: p.is_lamix,
+    lamix_conn_id: p.lamix_conn_id,
+    total: p.total,
+    active: p.active,
+    blocked: p.blocked,
+    ranges_count: p.rangesMap.size,
+    ranges: Array.from(p.rangesMap.values()).sort((a, b) => a.range_name.localeCompare(b.range_name, undefined, { sensitivity: 'base' }))
+  })).sort((a, b) => {
+    if (a.is_lamix !== b.is_lamix) return a.is_lamix ? -1 : 1;
+    return b.total - a.total || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+  });
+
+  // If there are multiple Lamix connections with numbers, also offer a combined "Lamix (All Connections)" filter
+  const lamixList = providers.filter(p => p.is_lamix);
+  if (lamixList.length > 1) {
+    const combRanges = new Map();
+    let total = 0, active = 0, blocked = 0;
+    for (const lp of lamixList) {
+      total += lp.total;
+      active += lp.active;
+      blocked += lp.blocked;
+      for (const rr of lp.ranges) {
+        if (!combRanges.has(rr.id)) {
+          combRanges.set(rr.id, { id: rr.id, range_name: rr.range_name, total: 0, active: 0, blocked: 0 });
+        }
+        const cr = combRanges.get(rr.id);
+        cr.total += rr.total;
+        cr.active += rr.active;
+        cr.blocked += rr.blocked;
+      }
+    }
+    providers.unshift({
+      key: 'lamix:all',
+      label: 'Lamix (All APIs)',
+      is_lamix: true,
+      lamix_conn_id: null,
+      total,
+      active,
+      blocked,
+      ranges_count: combRanges.size,
+      ranges: Array.from(combRanges.values()).sort((a, b) => a.range_name.localeCompare(b.range_name, undefined, { sensitivity: 'base' }))
+    });
+  }
+
+  const ranges_all = Array.from(rangeAgg.values()).map(ra => ({
+    id: ra.id,
+    range_name: ra.range_name,
+    total: ra.total,
+    active: ra.active,
+    blocked: ra.blocked,
+    providers_summary: Array.from(ra.providers.values()).sort((a, b) => b.total - a.total)
+  })).sort((a, b) => a.range_name.localeCompare(b.range_name, undefined, { sensitivity: 'base' }));
+
+  res.json({
+    success: true,
+    workspace: wsScope,
+    system_totals: systemTotals,
+    providers,
+    ranges_all
+  });
+});
+
 app.post('/api/numbers/verify', requireAuth, (req, res) => {
   try {
     if (normRole(req.sessionUser?.role) !== 'owner') {
@@ -34696,6 +34998,8 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
     const body = req.body || {};
     const wsScope = resolveReqWorkspaceScope(req) || (String(body.workspace || '').trim().toLowerCase() === 'whitenoise' ? 'whitenoise' : 'main');
     const scope = String(body.scope || (body.range_id ? 'range' : 'all')).trim().toLowerCase() === 'range' ? 'range' : 'all';
+    const rawProviderKey = String(body.provider_key || 'all').trim();
+    const providerKey = (!rawProviderKey || rawProviderKey.toLowerCase() === 'all') ? 'all' : rawProviderKey;
     const rawNumbers = body.numbers_text !== undefined ? body.numbers_text : body.numbers;
 
     const parsed = parseVerifyInputNumbers(rawNumbers);
@@ -34706,6 +35010,8 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
     const allRanges = readDb('sms_ranges') || [];
     const allNumbersDb = readDb('numbers') || [];
     const agents = readDb('agents') || [];
+    const lamixConns = readDb('lamix_connections') || [];
+    const lamixConnById = new Map(lamixConns.filter(Boolean).map(c => [Number(c.id), c]));
     const wnTags = getWhitenoiseProviderTags();
     const allRangesMap = new Map(allRanges.filter(Boolean).map(r => [Number(r.id), r]));
     const inScope = obj => wsScope === 'whitenoise'
@@ -34716,6 +35022,18 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
     const numbersDb = allNumbersDb.filter(n => n && inScope(n));
     const rngById = new Map(ranges.map(r => [Number(r.id), r]));
     const agById = new Map(agents.map(a => [Number(a.id), a.username || a.name || `Agent #${a.id}`]));
+
+    let providerLabel = 'All Providers';
+    if (providerKey === 'lamix:all') {
+      providerLabel = 'Lamix (All APIs)';
+    } else if (providerKey.toLowerCase().startsWith('lamix:')) {
+      const cid = Number(providerKey.split(':')[1]);
+      const lc = lamixConnById.get(cid);
+      providerLabel = (lc && lc.panel_name) ? String(lc.panel_name) : `Lamix #${cid}`;
+    } else if (providerKey.toLowerCase().startsWith('prov:')) {
+      const pRaw = providerKey.slice(5);
+      providerLabel = pRaw === 'direct' ? 'Direct / Manual' : pRaw;
+    }
 
     let targetRange = null;
     let targetRangeName = wsScope === 'whitenoise' ? 'All Whitenoise Ranges' : 'All Ranges (HUMAX Main Only)';
@@ -34744,10 +35062,15 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
         if (!allByDigits.has(dg)) allByDigits.set(dg, []);
         allByDigits.get(dg).push(n);
       }
-      if (scope === 'all' || matchesRangeRef(n, targetRange.id, targetRangeName)) {
-        scopeRows.push(n);
-        scopeIdSet.add(Number(n.id));
+      const inRangeMatch = scope === 'all' || matchesRangeRef(n, targetRange.id, targetRangeName);
+      if (!inRangeMatch) continue;
+      const provInfo = resolveNumberVerifyProvider(n, rngById, lamixConnById);
+      if (providerKey !== 'all' && !matchesVerifyProviderKey(provInfo, providerKey)) continue;
+      if (providerKey !== 'all' && providerKey.toLowerCase().startsWith('prov:') && provInfo.label) {
+        providerLabel = provInfo.label;
       }
+      scopeRows.push(n);
+      scopeIdSet.add(Number(n.id));
     }
 
     const matched_active = [];
@@ -34758,7 +35081,7 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
     let scopeActiveCount = 0;
 
     for (const n of scopeRows) {
-      const row = buildVerifyPanelRow(n, rngById, agById);
+      const row = buildVerifyPanelRow(n, rngById, agById, lamixConnById);
       if (row.is_blocked) scopeBlockedCount++;
       else scopeActiveCount++;
 
@@ -34780,12 +35103,13 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
       const existingAnywhere = allByDigits.get(inp.digits);
       if (existingAnywhere && existingAnywhere.length > 0) {
         const firstOther = existingAnywhere.find(x => !scopeIdSet.has(Number(x.id))) || existingAnywhere[0];
-        const row = buildVerifyPanelRow(firstOther, rngById, agById);
+        const row = buildVerifyPanelRow(firstOther, rngById, agById, lamixConnById);
         other_range_dup.push({
           ...row,
           input_number: inp.raw,
           existing_range_id: row.range_id,
           existing_range_name: row.range_name,
+          existing_provider_label: row.provider_label,
           existing_status: row.status
         });
       } else {
@@ -34794,6 +35118,7 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
           digits: inp.digits,
           range_id: targetRange ? Number(targetRange.id) : null,
           range_name: targetRange ? targetRangeName : 'Not Assigned',
+          provider_label: providerLabel,
           status: 'not_in_panel'
         });
       }
@@ -34808,6 +35133,8 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
       owner_id: Number(req.sessionUser.id),
       ws_scope: wsScope,
       scope,
+      provider_key: providerKey,
+      provider_label: providerLabel,
       range_id: targetRange ? Number(targetRange.id) : null,
       range_name: targetRangeName,
       created_at: Date.now(),
@@ -34821,6 +35148,8 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
         input_unique_valid: parsed.valid.length,
         input_batch_duplicates: parsed.batch_duplicates,
         input_invalid: parsed.invalid_count,
+        provider_key: providerKey,
+        provider_label: providerLabel,
         scope_total: scopeRows.length,
         scope_active: scopeActiveCount,
         scope_blocked: scopeBlockedCount
@@ -34839,6 +35168,8 @@ app.post('/api/numbers/verify', requireAuth, (req, res) => {
       success: true,
       verify_id: verifyId,
       scope,
+      provider_key: providerKey,
+      provider_label: providerLabel,
       range_id: run.range_id,
       range_name: targetRangeName,
       summary: run.summary,
@@ -35030,6 +35361,12 @@ app.post('/api/numbers/verify/:verifyId/add-new', requireAuth, (req, res) => {
       continue;
     }
     existingDigits.add(dg);
+    const pkLow = String(run.provider_key || '').trim().toLowerCase();
+    const isLamixConnAdd = pkLow.startsWith('lamix:') && pkLow !== 'lamix:all';
+    const lamixConnIdAdd = isLamixConnAdd ? Number(pkLow.split(':')[1]) : null;
+    const provTagAdd = (pkLow.startsWith('prov:') && pkLow !== 'prov:direct')
+      ? String(run.provider_label || rng.provider || 'Manual').trim()
+      : (isLamixConnAdd ? String(run.provider_label || rng.provider || 'Lamix').trim() : (rng.provider || 'Manual'));
     const rec = {
       id: baseId++,
       number: item.number,
@@ -35042,7 +35379,8 @@ app.post('/api/numbers/verify/:verifyId/add-new', requireAuth, (req, res) => {
       client_id: null,
       user: 'unallocated',
       country: rng.country || '',
-      provider: rng.provider || 'Manual',
+      provider: provTagAdd,
+      ...(lamixConnIdAdd ? { lamix_conn_id: lamixConnIdAdd, source: 'lamix_api' } : {}),
       payterm: ptMeta.key,
       client_payterm: ptMeta.key,
       payout_schedule: ptMeta.schedule,
@@ -35055,7 +35393,7 @@ app.post('/api/numbers/verify/:verifyId/add-new', requireAuth, (req, res) => {
       allocated_at: nowIso,
       last_sms: null,
       sms_count: 0,
-      notes: 'Added via Number Verify'
+      notes: `Added via Number Verify${run.provider_label && run.provider_label !== 'All Providers' ? ` (${run.provider_label})` : ''}`
     };
     numbers.push(rec);
     if (run.scope === 'all' || Number(run.range_id) === Number(rng.id)) {

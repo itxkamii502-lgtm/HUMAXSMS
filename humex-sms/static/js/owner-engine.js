@@ -2175,6 +2175,69 @@ function zyLamixResolveRangeStatus(conn, lr, humexById) {
   return { key, lrId, lrName, nameKey, mappedId, mappedRng, isSkipped, state };
 }
 
+function zyLamixGetEffectiveCachedRanges(conn, humexRanges) {
+  const base = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  const humexById = new Map((Array.isArray(humexRanges) ? humexRanges : []).filter(Boolean).map(r => [Number(r.id), r]));
+  const connId = Number(conn?.id || 0);
+  const seenIds = new Set();
+  const seenNames = new Set();
+  const out = [];
+
+  for (const lr of base) {
+    if (!lr) continue;
+    const lid = String(lr.id || '').trim().toLowerCase();
+    const lname = String(lr.name || '').trim().toLowerCase();
+    if (lid) seenIds.add(lid);
+    if (lname) seenNames.add(lname);
+    out.push(lr);
+  }
+
+  const pushMissing = (rawKey, srcObj, boundId) => {
+    const k = String(rawKey || '').trim();
+    if (!k) return;
+    const isNameKey = k.toLowerCase().startsWith('name:');
+    const cid = srcObj?.id != null ? String(srcObj.id).trim() : (isNameKey ? '' : k);
+    const cname = srcObj?.name != null ? String(srcObj.name).trim() : (isNameKey ? k.slice(5).trim() : k);
+    const cidLow = cid.toLowerCase();
+    const cnameLow = cname.toLowerCase();
+    if ((cidLow && seenIds.has(cidLow)) || (cnameLow && seenNames.has(cnameLow))) return;
+    if (cidLow) seenIds.add(cidLow);
+    if (cnameLow) seenNames.add(cnameLow);
+    const boundRng = boundId ? humexById.get(Number(boundId)) : null;
+    out.push({
+      id: cid,
+      name: cname,
+      prefix: String(srcObj?.prefix || boundRng?.prefix || ''),
+      currency: String(boundRng?.currency || 'USD'),
+      active: false,
+      numbers: 0,
+      unassignedNumbers: 0,
+      owner_payout_usd: 0,
+      rates: [],
+      upstream_missing: true,
+      bound_range_id: boundRng ? Number(boundRng.id) : (boundId ? Number(boundId) : null),
+      bound_range_name: boundRng ? String(boundRng.range_name || boundRng.name || '') : ''
+    });
+  };
+
+  for (const r of (Array.isArray(humexRanges) ? humexRanges : [])) {
+    if (!r || !Array.isArray(r.lamix_source_ranges)) continue;
+    for (const s of r.lamix_source_ranges) {
+      if (!s) continue;
+      const sCid = s.conn_id != null ? Number(s.conn_id) : (r.lamix_conn_id != null ? Number(r.lamix_conn_id) : 0);
+      if (connId && sCid !== connId) continue;
+      const sk = s.id ? String(s.id) : (s.name ? `name:${String(s.name).toLowerCase()}` : '');
+      pushMissing(sk, s, r.id);
+    }
+  }
+  const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+  for (const [mKey, mRid] of Object.entries(mappings)) {
+    const rid = Number(mRid || 0);
+    if (rid && humexById.has(rid)) pushMissing(mKey, null, rid);
+  }
+  return out;
+}
+
 async function renderLamixRanges(preferredConnId = null) {
   const _navSeq = window.zyGetNavSeq ? window.zyGetNavSeq() : 0;
   try {
@@ -2226,13 +2289,15 @@ async function renderLamixRanges(preferredConnId = null) {
 
     const activeConn = conns.find(x => Number(x.id) === Number(st.connId)) || conns[0];
     const humexById = new Map(humexRanges.map(r => [Number(r.id), r]));
-    const cached = Array.isArray(activeConn.cached_lamix_ranges) ? activeConn.cached_lamix_ranges : [];
+    const cached = zyLamixGetEffectiveCachedRanges(activeConn, humexRanges);
 
-    let newCount = 0, mappedCount = 0, skippedCount = 0;
+    let newCount = 0, mappedCount = 0, skippedCount = 0, endedLinkedCount = 0;
     const enriched = cached.map(lr => {
       const info = zyLamixResolveRangeStatus(activeConn, lr, humexById);
-      if (info.state === 'mapped') mappedCount++;
-      else if (info.state === 'skipped') skippedCount++;
+      if (info.state === 'mapped') {
+        mappedCount++;
+        if (lr.upstream_missing) endedLinkedCount++;
+      } else if (info.state === 'skipped') skippedCount++;
       else newCount++;
       return { lr, info };
     });
@@ -2241,7 +2306,7 @@ async function renderLamixRanges(preferredConnId = null) {
     const visible = enriched.filter(({ lr, info }) => {
       if (st.filter !== 'all' && info.state !== st.filter) return false;
       if (q) {
-        const hay = `${lr.name || ''} ${lr.prefix || ''} ${info.mappedRng?.range_name || ''}`.toLowerCase();
+        const hay = `${lr.name || ''} ${lr.prefix || ''} ${info.mappedRng?.range_name || ''} ${lr.bound_range_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2249,7 +2314,7 @@ async function renderLamixRanges(preferredConnId = null) {
 
     const apiTabsHtml = conns.map((cn, idx) => {
       const isActive = Number(cn.id) === Number(activeConn.id);
-      const cnt = Array.isArray(cn.cached_lamix_ranges) ? cn.cached_lamix_ranges.length : 0;
+      const cnt = zyLamixGetEffectiveCachedRanges(cn, humexRanges).length;
       const extBadge = cn.extended_api_enabled === true
         ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;margin-right:4px;"></span>'
         : '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#f59e0b;margin-right:4px;"></span>';
@@ -2288,17 +2353,24 @@ async function renderLamixRanges(preferredConnId = null) {
             ? `$${Number(lr.owner_payout_usd).toFixed(4)}`
             : '<span class="text-muted">—</span>';
           const numFree = lr.unassignedNumbers != null ? `${Number(lr.unassignedNumbers).toLocaleString()} free` : '';
-          const numText = `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
+          const numText = lr.upstream_missing
+            ? `<span style="color:#b45309;font-weight:700;">0</span><div class="fs-11" style="color:#b45309;">Upstream ended</div>`
+            : `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
 
+          const boundRngObj = info.mappedRng || (lr.bound_range_id ? humexById.get(Number(lr.bound_range_id)) : null);
           let statusHtml = `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
-          if (info.state === 'mapped' && info.mappedRng) {
-            const srcCount = Array.isArray(info.mappedRng.lamix_source_ranges) ? info.mappedRng.lamix_source_ranges.length : 0;
-            const srcApis = new Set((info.mappedRng.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
+          if ((info.state === 'mapped' || boundRngObj) && boundRngObj) {
+            const srcCount = Array.isArray(boundRngObj.lamix_source_ranges) ? boundRngObj.lamix_source_ranges.length : 0;
+            const srcApis = new Set((boundRngObj.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
+            const origName = boundRngObj.range_name || boundRngObj.name || `Range #${boundRngObj.id}`;
             statusHtml = `
-              <span class="badge badge-green" title="Mapped to HUMAX Range #${info.mappedRng.id}">
-                <i class="fas fa-link"></i> ${escapeHtml(info.mappedRng.range_name || info.mappedRng.name)}
+              <span class="badge badge-green" title="Mapped to HUMAX Range #${boundRngObj.id}">
+                <i class="fas fa-link"></i> #${Number(boundRngObj.id)} · ${escapeHtml(origName)}
               </span>
-              ${srcCount > 1 ? `<div class="fs-11 text-muted" style="margin-top:2px;">Combined (${srcCount} ranges${srcApis.size > 1 ? ` · ${srcApis.size} APIs` : ''})</div>` : ''}
+              <div class="fs-11 text-muted" style="margin-top:2px;">
+                Linked: <b>${escapeHtml(lr.name || lr.id || '—')}</b>${lr.upstream_missing ? ' · <span style="color:#b45309;font-weight:700;">Kept (0 upstream)</span>' : ''}
+              </div>
+              ${srcCount > 1 ? `<div class="fs-11 text-muted" style="margin-top:1px;">Combined (${srcCount} ranges${srcApis.size > 1 ? ` · ${srcApis.size} APIs` : ''})</div>` : ''}
             `;
           } else if (info.state === 'skipped') {
             statusHtml = `<span class="badge badge-gray"><i class="fas fa-ban"></i> Skipped</span>`;
@@ -2324,15 +2396,18 @@ async function renderLamixRanges(preferredConnId = null) {
           }
 
           return `
-            <tr>
+            <tr${lr.upstream_missing ? ' style="background:#fffbeb;"' : ''}>
               <td style="width:30px;text-align:center;">
                 <input type="checkbox" class="zy-lmx-st-chk" value="${safeKeyAttr}" ${checked} onchange="zyLamixStudioToggleKey('${safeKeyAttr}', this.checked)">
               </td>
               <td>
-                <div style="font-weight:700;font-size:12.5px;">${escapeHtml(lr.name || lr.id || 'Unnamed')}</div>
+                <div style="font-weight:700;font-size:12.5px;">
+                  ${escapeHtml(lr.name || lr.id || 'Unnamed')}
+                  ${lr.upstream_missing ? '<span class="badge badge-amber" style="font-size:10px;padding:1px 6px;margin-left:5px;">Upstream 0 / Kept Linked</span>' : ''}
+                </div>
                 <div class="fs-11 text-muted monospace">
                   Pfx: ${escapeHtml(lr.prefix || '—')} · ${escapeHtml(lr.currency || 'USD')}
-                  ${lr.active === false ? ' · <span style="color:#dc2626;font-weight:700;">Paused</span>' : ''}
+                  ${lr.active === false && !lr.upstream_missing ? ' · <span style="color:#dc2626;font-weight:700;">Paused</span>' : ''}
                 </div>
               </td>
               <td class="monospace" style="color:#0f766e;font-weight:700;">${costStr}</td>
@@ -2382,6 +2457,7 @@ async function renderLamixRanges(preferredConnId = null) {
           <span><b>Total:</b> <span class="badge badge-blue">${cached.length}</span></span>
           <span><b>New:</b> <span class="badge badge-amber">${newCount}</span></span>
           <span><b>Added / Combined:</b> <span class="badge badge-green">${mappedCount}</span></span>
+          ${endedLinkedCount > 0 ? `<span><b>Linked (0 Upstream):</b> <span class="badge badge-amber">${endedLinkedCount}</span></span>` : ''}
           <span><b>Skipped:</b> <span class="badge badge-gray">${skippedCount}</span></span>
         </div>
       </div>
@@ -2555,7 +2631,7 @@ function zyLamixStudioOnModeChange(mode) {
 function zyLamixStudioUpdateSelMeta() {
   const st = window._zyLamixStudio;
   const conn = (st.conns || []).find(x => Number(x.id) === Number(st.connId));
-  const cached = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+  const cached = zyLamixGetEffectiveCachedRanges(conn, st.humexRanges || []);
   const humexById = new Map((st.humexRanges || []).map(r => [Number(r.id), r]));
   const selected = cached.filter(lr => st.selectedKeys.has(zyLamixResolveRangeStatus(conn, lr, humexById).key));
 
@@ -2602,7 +2678,7 @@ function zyLamixStudioSelectBulk(kind) {
   }
   if (kind === 'new') {
     const conn = (st.conns || []).find(x => Number(x.id) === Number(st.connId));
-    const cached = Array.isArray(conn?.cached_lamix_ranges) ? conn.cached_lamix_ranges : [];
+    const cached = zyLamixGetEffectiveCachedRanges(conn, st.humexRanges || []);
     const humexById = new Map((st.humexRanges || []).map(r => [Number(r.id), r]));
     st.selectedKeys = new Set();
     for (const lr of cached) {
@@ -6735,6 +6811,11 @@ window.zyOwnerDeleteBlockedNumbers = async function () {
 // ─── NUMBER VERIFY & DUPLICATE INTEGRITY HUB ──────────────────────
 window._zyVerifyState = {
   ranges: [],
+  providers: [],
+  rangesAll: [],
+  systemTotals: null,
+  providerKey: 'all',
+  providerLabel: 'All Providers',
   audit: null,
   verifyId: null,
   scope: 'range',
@@ -6783,15 +6864,25 @@ async function renderVerifyNumbers() {
 
     <div id="zy-verify-audit-banner"></div>
 
+    <div id="zy-verify-providers-panel" style="margin-bottom:14px;"></div>
+
     <div class="apx-card zy-panel" style="margin-bottom:16px;">
       <div class="apx-card-header zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <div class="apx-card-title"><i class="fas fa-list-check"></i> Step 1 — Select Scope &amp; Paste Active Provider Numbers</div>
+        <div class="apx-card-title"><i class="fas fa-list-check"></i> Step 1 — Select Provider, Range &amp; Paste Active Provider Numbers</div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-gray" title="Whitenoise numbers are verified separately in Humax#WHT">HUMAX Main Only (Whitenoise Separate)</span>
           <span id="zy-verify-line-count" class="badge badge-blue">0 numbers pasted</span>
         </div>
       </div>
       <div class="apx-card-body" style="padding:16px;">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:14px;margin-bottom:14px;align-items:end;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-bottom:14px;align-items:end;">
+          <div>
+            <label for="zy-verify-provider-select" class="zy-filter-label" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;display:block;margin-bottom:6px;">Select Provider</label>
+            <select id="zy-verify-provider-select" class="apx-select" onchange="zyVerifyOnProviderChange(this.value)" style="width:100%;height:38px;border:1.5px solid #cbd5e1;border-radius:6px;background:#fff;padding:0 10px;font-size:13px;color:#1e293b;">
+              <option value="all">All Providers (Loading…)</option>
+            </select>
+          </div>
+
           <div>
             <label class="zy-filter-label" style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;display:block;margin-bottom:6px;">Verification Scope</label>
             <div style="display:flex;gap:8px;">
@@ -6799,7 +6890,7 @@ async function renderVerifyNumbers() {
                 <input type="radio" name="zy-verify-scope" value="range" checked onchange="zyVerifyOnScopeChange('range')"> Specific Range
               </label>
               <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:12.5px;font-weight:600;background:#fff;color:#1e293b;">
-                <input type="radio" name="zy-verify-scope" value="all" onchange="zyVerifyOnScopeChange('all')"> All Ranges (Overall)
+                <input type="radio" name="zy-verify-scope" value="all" onchange="zyVerifyOnScopeChange('all')"> All Ranges
               </label>
             </div>
           </div>
@@ -6832,7 +6923,7 @@ async function renderVerifyNumbers() {
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="font-size:12px;color:#64748b;">
             <i class="fas fa-circle-info" style="color:#2563eb;margin-right:4px;"></i>
-            Numbers currently in the selected scope but <b>not</b> in your provider list will be flagged under <b>Missing from Provider</b> so you can select and block them together.
+            When a <b>Provider</b> is selected (e.g. <b>Lamix</b>), only that provider's numbers are checked — even inside shared/mixed ranges. <b>Whitenoise</b> stays completely separate.
           </div>
           <button type="button" id="zy-verify-run-btn" class="btn btn-primary" style="height:40px;padding:0 22px;font-weight:700;" onclick="zyVerifyRun()">
             <i class="fas fa-magnifying-glass-chart"></i> Verify Numbers Against Panel
@@ -6847,26 +6938,133 @@ async function renderVerifyNumbers() {
   await Promise.all([zyVerifyLoadScopeRanges(), zyVerifyRefreshAudit(false)]);
 }
 
-async function zyVerifyLoadScopeRanges() {
+function zyVerifyRenderProvidersStrip() {
+  const host = document.getElementById('zy-verify-providers-panel');
+  const st = window._zyVerifyState;
+  if (!host) return;
+  const totals = st.systemTotals || {};
+  const providers = Array.isArray(st.providers) ? st.providers : [];
+  if (!providers.length && !Number(totals.total || 0)) {
+    host.innerHTML = '';
+    return;
+  }
+  const activeKey = String(st.providerKey || 'all');
+  const allCard = `
+    <button type="button" onclick="zyVerifyOnProviderChange('all')"
+      style="text-align:left;padding:10px 12px;border-radius:8px;cursor:pointer;border:1.5px solid ${activeKey === 'all' ? '#2563eb' : '#e2e8f0'};background:${activeKey === 'all' ? '#eff6ff' : '#fff'};transition:0.15s;">
+      <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;"><i class="fas fa-layer-group" style="color:#2563eb;margin-right:4px;"></i>All Providers (System Total)</div>
+      <div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:2px;">${Number(totals.total || 0).toLocaleString()} <span style="font-size:11px;font-weight:600;color:#64748b;">nums</span></div>
+      <div style="font-size:11px;color:#059669;">${Number(totals.active || 0).toLocaleString()} active · <span style="color:#dc2626;">${Number(totals.blocked || 0).toLocaleString()} blocked</span></div>
+    </button>`;
+  const pCards = providers.map(p => {
+    const isSel = activeKey === p.key;
+    return `
+      <button type="button" onclick="zyVerifyOnProviderChange('${String(p.key).replace(/'/g, "\\'")}')"
+        style="text-align:left;padding:10px 12px;border-radius:8px;cursor:pointer;border:1.5px solid ${isSel ? (p.is_lamix ? '#0284c7' : '#2563eb') : '#e2e8f0'};background:${isSel ? (p.is_lamix ? '#f0f9ff' : '#eff6ff') : '#fff'};transition:0.15s;">
+        <div style="font-size:11px;font-weight:700;color:${p.is_lamix ? '#0369a1' : '#475569'};text-transform:uppercase;display:flex;align-items:center;gap:5px;">
+          <i class="fas ${p.is_lamix ? 'fa-bolt' : 'fa-server'}"></i>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.label)}</span>
+        </div>
+        <div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:2px;">${Number(p.total || 0).toLocaleString()} <span style="font-size:11px;font-weight:600;color:#64748b;">· ${Number(p.ranges_count || 0)} rng</span></div>
+        <div style="font-size:11px;color:#059669;">${Number(p.active || 0).toLocaleString()} active · <span style="color:#dc2626;">${Number(p.blocked || 0).toLocaleString()} blocked</span></div>
+      </button>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <div style="font-size:11.5px;font-weight:800;color:#334155;text-transform:uppercase;">
+          <i class="fas fa-database" style="color:#0284c7;margin-right:5px;"></i> System Numbers by Provider (Whitenoise Excluded)
+        </div>
+        <span style="font-size:11px;color:#64748b;">Click any provider card to filter ranges &amp; verify only its numbers</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(185px, 1fr));gap:8px;">
+        ${allCard}${pCards}
+      </div>
+    </div>`;
+}
+
+function zyVerifyRebuildRangeOptions() {
   const sel = document.getElementById('zy-verify-range-select');
   if (!sel) return;
+  const st = window._zyVerifyState;
+  const pk = String(st.providerKey || 'all');
+  const prev = st.rangeId || '';
+
+  let list = [];
+  if (pk === 'all') {
+    list = Array.isArray(st.rangesAll) && st.rangesAll.length ? st.rangesAll : (st.ranges || []);
+  } else {
+    const pObj = (st.providers || []).find(p => p.key === pk);
+    list = pObj && Array.isArray(pObj.ranges) ? pObj.ranges : [];
+  }
+
+  const pTag = pk === 'all' ? '' : ` — ${st.providerLabel || pk}`;
+  sel.innerHTML = `<option value="">-- Select Range${list.length ? ` (${list.length})` : ' (0 for provider)'} --</option>` + list.map(r => {
+    const rName = r.range_name || r.name || r.country || `Range #${r.id}`;
+    const totalCnt = Number(r.total ?? r.total_count ?? r.numbers_count ?? 0);
+    const blockedCnt = Number(r.blocked ?? r.blocked_count ?? 0);
+    const activeCnt = Number(r.active ?? r.active_count ?? Math.max(0, totalCnt - blockedCnt));
+    const mixNote = (pk === 'all' && Array.isArray(r.providers_summary) && r.providers_summary.length > 1)
+      ? ` · ${r.providers_summary.length} providers`
+      : pTag;
+    const meta = blockedCnt > 0
+      ? `${activeCnt.toLocaleString()} active · ${blockedCnt.toLocaleString()} blocked${mixNote}`
+      : `${totalCnt.toLocaleString()} nums${mixNote}`;
+    return `<option value="${escapeHtml(String(r.id))}"${String(r.id) === String(prev) ? ' selected' : ''}>${escapeHtml(rName)} (${escapeHtml(meta)})</option>`;
+  }).join('');
+}
+
+window.zyVerifyOnProviderChange = function (providerKey) {
+  const st = window._zyVerifyState;
+  const pk = (!providerKey || providerKey === 'all') ? 'all' : String(providerKey);
+  st.providerKey = pk;
+  const pObj = (st.providers || []).find(p => p.key === pk);
+  st.providerLabel = pk === 'all' ? 'All Providers' : (pObj ? pObj.label : pk);
+
+  const pSel = document.getElementById('zy-verify-provider-select');
+  if (pSel && pSel.value !== pk) pSel.value = pk;
+
+  // Reset range selection if current range does not contain this provider's numbers
+  if (pk !== 'all' && pObj && st.rangeId) {
+    const exists = (pObj.ranges || []).some(r => String(r.id) === String(st.rangeId));
+    if (!exists) st.rangeId = '';
+  }
+
+  zyVerifyRenderProvidersStrip();
+  zyVerifyRebuildRangeOptions();
+};
+
+async function zyVerifyLoadScopeRanges() {
+  const sel = document.getElementById('zy-verify-range-select');
+  const pSel = document.getElementById('zy-verify-provider-select');
+  if (!sel) return;
   try {
+    const res = await apiFetch('/api/numbers/verify/providers?workspace=main');
+    if (res && res.success) {
+      const st = window._zyVerifyState;
+      st.systemTotals = res.system_totals || null;
+      st.providers = Array.isArray(res.providers) ? res.providers : [];
+      st.rangesAll = Array.isArray(res.ranges_all) ? res.ranges_all : [];
+      st.ranges = st.rangesAll;
+
+      if (pSel) {
+        const curPk = st.providerKey || 'all';
+        const sysTot = Number(st.systemTotals?.total || 0);
+        pSel.innerHTML = `<option value="all"${curPk === 'all' ? ' selected' : ''}>All Providers (${sysTot.toLocaleString()} nums total)</option>` +
+          st.providers.map(p => `<option value="${escapeHtml(p.key)}"${curPk === p.key ? ' selected' : ''}>${p.is_lamix ? '⚡ ' : ''}${escapeHtml(p.label)} (${Number(p.total || 0).toLocaleString()} nums · ${Number(p.active || 0).toLocaleString()} active · ${Number(p.ranges_count || 0)} rng)</option>`).join('');
+      }
+      zyVerifyRenderProvidersStrip();
+      zyVerifyRebuildRangeOptions();
+      return;
+    }
     const data = await apiFetch('/api/numbers/sms-ranges?workspace=main');
     const ranges = (Array.isArray(data) ? data : (data?.data || []))
       .slice()
       .sort((a, b) => String(a.range_name || a.name || '').localeCompare(String(b.range_name || b.name || ''), undefined, { sensitivity: 'base' }));
     window._zyVerifyState.ranges = ranges;
-    const prev = window._zyVerifyState.rangeId || '';
-    sel.innerHTML = '<option value="">-- Select Range --</option>' + ranges.map(r => {
-      const rName = r.range_name || r.name || r.country || `Range #${r.id}`;
-      const activeCnt = Number(r.active_count ?? ((r.total_count ?? r.numbers_count ?? 0) - (r.blocked_count ?? 0)));
-      const totalCnt = Number(r.total_count ?? r.numbers_count ?? 0);
-      const blockedCnt = Number(r.blocked_count ?? 0);
-      const meta = blockedCnt > 0
-        ? `${activeCnt.toLocaleString()} active · ${blockedCnt.toLocaleString()} blocked`
-        : `${totalCnt.toLocaleString()} nums`;
-      return `<option value="${escapeHtml(String(r.id))}"${String(r.id) === String(prev) ? ' selected' : ''}>${escapeHtml(rName)} (${meta})</option>`;
-    }).join('');
+    window._zyVerifyState.rangesAll = ranges;
+    zyVerifyRebuildRangeOptions();
   } catch (err) {
     sel.innerHTML = '<option value="">Failed to load ranges</option>';
   }
@@ -7100,6 +7298,7 @@ async function zyVerifyRun() {
   const scopeRadio = document.querySelector('input[name="zy-verify-scope"]:checked');
   const scope = scopeRadio ? scopeRadio.value : st.scope || 'range';
   const rangeId = document.getElementById('zy-verify-range-select')?.value || '';
+  const providerKey = document.getElementById('zy-verify-provider-select')?.value || st.providerKey || 'all';
   const numbersText = document.getElementById('zy-verify-textarea')?.value || '';
 
   if (scope === 'range' && !rangeId) {
@@ -7123,6 +7322,7 @@ async function zyVerifyRun() {
       body: JSON.stringify({
         workspace: 'main',
         scope,
+        provider_key: providerKey,
         range_id: scope === 'range' ? Number(rangeId) : null,
         numbers_text: numbersText
       })
@@ -7131,6 +7331,8 @@ async function zyVerifyRun() {
 
     st.verifyId = res.verify_id;
     st.scope = res.scope;
+    st.providerKey = res.provider_key || 'all';
+    st.providerLabel = res.provider_label || 'All Providers';
     st.rangeId = res.range_id || '';
     st.rangeName = res.range_name || 'All Ranges';
     st.summary = res.summary || {};
@@ -7170,14 +7372,17 @@ function zyVerifyRenderResultsShell() {
     { key: 'missing_active', label: 'Missing from Provider (Active)', count: s.missing_active_count || 0, color: '#dc2626', icon: 'fa-triangle-exclamation' },
     { key: 'matched_active', label: 'Verified Active', count: s.matched_count || 0, color: '#059669', icon: 'fa-circle-check' },
     { key: 'missing_blocked', label: 'Already Blocked', count: s.missing_blocked_count || 0, color: '#64748b', icon: 'fa-ban' },
-    { key: 'other_range_dup', label: 'In Other Ranges (Duplicate)', count: s.other_range_dup_count || 0, color: '#d97706', icon: 'fa-clone' },
+    { key: 'other_range_dup', label: 'Other Range / Provider', count: s.other_range_dup_count || 0, color: '#d97706', icon: 'fa-clone' },
     { key: 'new_unadded', label: 'New (Not in Panel)', count: s.new_unadded_count || 0, color: '#2563eb', icon: 'fa-plus-circle' }
   ];
 
+  const scopeProvTag = (s.provider_label && s.provider_label !== 'All Providers')
+    ? ` · ${escapeHtml(s.provider_label)}`
+    : '';
   host.innerHTML = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:10px;margin-bottom:14px;">
       <div class="card" style="padding:12px 14px;margin:0;border-left:4px solid #334155;">
-        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Panel Scope (${escapeHtml(st.rangeName)})</div>
+        <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Panel Scope (${escapeHtml(st.rangeName)}${scopeProvTag})</div>
         <div style="font-size:22px;font-weight:800;color:#0f172a;">${Number(s.scope_total || 0).toLocaleString()}</div>
         <div style="font-size:11.5px;color:#475569;">${Number(s.scope_active || 0).toLocaleString()} active · ${Number(s.scope_blocked || 0).toLocaleString()} blocked</div>
       </div>
@@ -7311,14 +7516,18 @@ function zyVerifyRenderTable() {
     const tierTxt = item.pool_label || (st.category === 'new_unadded' ? 'New Provider Number' : '—');
     const agTxt = item.agent_username ? escapeHtml(item.agent_username) : '—';
     const rangeCol = st.category === 'other_range_dup'
-      ? `<span class="badge badge-amber" style="background:#fef3c7;color:#92400e;">Exists in: ${escapeHtml(item.existing_range_name || item.range_name || '—')}</span>`
+      ? `<span class="badge badge-amber" style="background:#fef3c7;color:#92400e;">Exists in: ${escapeHtml(item.existing_range_name || item.range_name || '—')}${item.existing_provider_label ? ` · ${escapeHtml(item.existing_provider_label)}` : ''}</span>`
       : escapeHtml(item.range_name || '—');
+    const provBadge = item.provider_label
+      ? `<span class="badge ${item.is_lamix ? 'badge-blue' : 'badge-gray'}" style="font-size:11px;">${item.is_lamix ? '<i class="fas fa-bolt" style="margin-right:3px;"></i>' : ''}${escapeHtml(item.provider_label)}</span>`
+      : '—';
 
     return `
       <tr>
         ${showChecks ? `<td><input type="checkbox" ${checked ? 'checked' : ''} onchange="zyVerifyToggleRow(${id}, this.checked)"></td>` : ''}
         <td class="monospace fw-700">${escapeHtml(item.number || item.digits || '')}</td>
         <td>${rangeCol}</td>
+        <td>${provBadge}</td>
         <td>${escapeHtml(tierTxt)}</td>
         <td>${agTxt}</td>
         <td>${statusBadge}</td>
@@ -7344,6 +7553,7 @@ function zyVerifyRenderTable() {
             ${showChecks ? `<th style="width:34px;"><input type="checkbox" ${allPageChecked ? 'checked' : ''} onchange="zyVerifyTogglePageAll(this.checked)"></th>` : ''}
             <th>Number</th>
             <th>Range</th>
+            <th>Provider</th>
             <th>Pool Tier</th>
             <th>Agent</th>
             <th>Status</th>

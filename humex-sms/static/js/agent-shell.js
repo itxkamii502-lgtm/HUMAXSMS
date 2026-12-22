@@ -12,9 +12,6 @@ const ZY_AGENT_MENU = [
   { t: null, c: '#2563eb', items: [
       ['Dashboard', 'dashboard', 'fa-gauge-high'],
   ] },
-  { t: null, c: '#7c3aed', items: [
-      ['Apps Method', 'method-vault', 'fa-film'],
-  ] },
   { t: null, c: '#0891b2', items: [
       ['Own API & Numbers', 'own-api', 'fa-plug-circle-bolt'],
   ] },
@@ -50,6 +47,9 @@ const ZY_AGENT_MENU = [
   ] },
   { t: null, c: '#10b981', items: [
       ['Live Access', 'live-access', 'fa-tower-broadcast'],
+  ] },
+  { t: null, c: '#7c3aed', items: [
+      ['Apps Method', 'method-vault', 'fa-film'],
   ] },
   { t: null, c: '#0d9488', items: [
       ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],

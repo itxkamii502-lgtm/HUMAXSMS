@@ -8958,11 +8958,6 @@ async function openAdminAddAgentModal() {
           <input type="checkbox" id="aa-applinks-access"> Apps Links Access (Show Apps Links Directory &amp; Allow Sharing with Clients)
         </label>
       </div>
-      <div class="form-group" style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:10px 12px;">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#5b21b6;margin:0;">
-          <input type="checkbox" id="aa-vault-access"> Apps Method Video Vault Access (25 GB Shared Pool · Timed Watermarked Videos)
-        </label>
-      </div>
       <div class="form-group" style="background:#ecfeff;border:1px solid #a5f3fc;border-radius:8px;padding:10px 12px;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#155e75;margin:0;">
           <input type="checkbox" id="aa-own-api-access"> Own API &amp; Private Numbers Mode (Independent Sub-Owner · Private APIs &amp; Hidden Numbers)
@@ -9042,7 +9037,6 @@ async function submitAdminAddAgent(event) {
       payload.whitenoise_access = Boolean(document.getElementById('aa-wn-access')?.checked);
     } else {
       payload.app_links_access = Boolean(document.getElementById('aa-applinks-access')?.checked);
-      payload.method_vault_access = Boolean(document.getElementById('aa-vault-access')?.checked);
       payload.own_api_access = Boolean(document.getElementById('aa-own-api-access')?.checked);
     }
 
@@ -9154,7 +9148,7 @@ async function renderAdminAgents(page = 1, search = '', opts = {}) {
               }
               const row = [
                 idCell,
-                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.method_vault_access ? ' <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-size:10px;" title="Apps Method Video Vault Enabled">VAULT</span>' : ''}${a.own_api_access ? ' <span class="badge" style="background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc;font-size:10px;" title="Own API &amp; Private Numbers Enabled (Sub-Owner Mode)">OWN API</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
+                `<span class="zy-col-username"><strong>${escapeHtml(a.username || '—')}</strong>${a.app_links_access ? ' <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;" title="Apps Links Enabled">APPS</span>' : ''}${a.own_api_access ? ' <span class="badge" style="background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc;font-size:10px;" title="Own API &amp; Private Numbers Enabled (Sub-Owner Mode)">OWN API</span>' : ''}${a.two_fa ? ' <span class="badge" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-size:10px;" title="2FA Protected — Password changes require Agent Authenticator OTP"><i class="fas fa-shield-halved"></i> 2FA</span>' : ''}</span>`,
                 escapeHtml(a.full_name || '—'),
                 `<span class="text-success fw-600" title="Auto-earned from SMS traffic">$${zyFmtMoney((a.balance || 0), 4)}</span>`
               ];
@@ -9351,12 +9345,6 @@ async function openEditAgentModal(id) {
             Apps Links Access (Show Apps Links Directory &amp; Allow Sharing with Clients)
           </label>
         </div>
-        <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px 14px;margin-bottom:10px;">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#5b21b6;margin:0;">
-            <input type="checkbox" id="edit-ag-vault-access" ${agent.method_vault_access ? 'checked' : ''}>
-            Apps Method Video Vault Access (Upload Methods, Approve Client Requests &amp; Send Timed Videos)
-          </label>
-        </div>
         <div style="background:#ecfeff;border:1px solid #a5f3fc;border-radius:10px;padding:10px 14px;margin-bottom:14px;">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#155e75;margin:0;">
             <input type="checkbox" id="edit-ag-own-api-access"
@@ -9432,7 +9420,6 @@ async function submitEditAgent(event, id) {
     payload.whitenoise_access = Boolean(document.getElementById('edit-ag-wn-access')?.checked);
   } else {
     payload.app_links_access = Boolean(document.getElementById('edit-ag-applinks-access')?.checked);
-    payload.method_vault_access = Boolean(document.getElementById('edit-ag-vault-access')?.checked);
     const ownApiEl = document.getElementById('edit-ag-own-api-access');
     if (ownApiEl) {
       const nextOwnApi = Boolean(ownApiEl.checked);

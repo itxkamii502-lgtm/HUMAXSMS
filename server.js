@@ -474,10 +474,17 @@ function atomicWriteFileSync(filePath, content) {
   fs.renameSync(tmpPath, filePath);
 }
 
-function writeDb(name, data) {
+function writeDb(name, data, opts = null) {
   try {
     const filePath = path.join(DATA_DIR, `${name}.json`);
-    const jsonStr = (name === 'sms_log')
+    const isLargeCompactTable = (
+      name === 'sms_log' ||
+      name === 'numbers' ||
+      name === 'number_ownership_ledger' ||
+      name === 'allocation_history' ||
+      name === 'whitenoise_daily_stats'
+    );
+    const jsonStr = isLargeCompactTable
       ? JSON.stringify(data)
       : JSON.stringify(data, null, 2);
     atomicWriteFileSync(filePath, jsonStr);
@@ -498,7 +505,8 @@ function writeDb(name, data) {
     if (name === 'sms_log' || name === 'numbers' || name === 'users' || name === 'whitenoise_daily_stats' || name === 'registration_requests' || name === 'payout_requests' || name === 'blocked_ips') {
       dashboardStatsCache.clear();
     }
-    if (name === 'numbers' && Array.isArray(data) && !SUPPRESS_OWNERSHIP_LEDGER_HOOK) {
+    const skipOwnership = Boolean(opts && opts.skipOwnershipLedger);
+    if (name === 'numbers' && Array.isArray(data) && !SUPPRESS_OWNERSHIP_LEDGER_HOOK && !skipOwnership) {
       try { syncNumberOwnershipLedgerOnWrite(data); } catch (e) { console.error('[OWNERSHIP_LEDGER] hook error:', e.message); }
     }
     return true;
@@ -542,15 +550,54 @@ function nextId(data, tableName = null) {
 }
 
 // Debounced background write (always writes whatever is current in the cache at flush time)
-const DB_FLUSH_MS = process.env.DATA_DIR ? 50 : 1500;
-function debouncedWriteDb(name, ms = DB_FLUSH_MS) {
+// NOTE: Production VPS sets DATA_DIR too, so never trigger 50ms test flush when NODE_ENV=production!
+const IS_PRODUCTION_ENV = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+const IS_FAST_FLUSH_ENV = !IS_PRODUCTION_ENV && (
+  String(process.env.NODE_ENV || '').toLowerCase() === 'test' ||
+  process.env.HUMEX_FAST_FLUSH === '1' ||
+  Boolean(process.env.DATA_DIR)
+);
+const DB_FLUSH_MS = IS_FAST_FLUSH_ENV ? 50 : 2000;
+const DB_FLUSH_MS_BY_TABLE = IS_FAST_FLUSH_ENV ? {} : {
+  sms_log: 15000,
+  numbers: 10000,
+  number_ownership_ledger: 10000,
+  allocation_history: 10000,
+  whitenoise_daily_stats: 5000
+};
+const debounceWriteOpts = new Map();
+function debouncedWriteDb(name, ms = null, writeOpts = null) {
+  if (writeOpts) {
+    const prev = debounceWriteOpts.get(name);
+    if (!prev) {
+      debounceWriteOpts.set(name, { ...writeOpts });
+    } else if (!writeOpts.skipOwnershipLedger) {
+      prev.skipOwnershipLedger = false;
+    }
+  } else if (debounceWriteOpts.has(name)) {
+    debounceWriteOpts.get(name).skipOwnershipLedger = false;
+  }
   if (debounceTimers.has(name)) return;
-  const t = setTimeout(() => { debounceTimers.delete(name); const cur = DB_CACHE.get(name); if (cur) writeDb(name, cur); }, ms);
+  const delayMs = ms != null ? ms : (DB_FLUSH_MS_BY_TABLE[name] || DB_FLUSH_MS);
+  const t = setTimeout(() => {
+    debounceTimers.delete(name);
+    const opts = debounceWriteOpts.get(name) || null;
+    debounceWriteOpts.delete(name);
+    const cur = DB_CACHE.get(name);
+    if (cur) writeDb(name, cur, opts);
+  }, delayMs);
   if (t.unref) t.unref();
   debounceTimers.set(name, t);
 }
 function flushPendingWrites() {
-  for (const [name, t] of Array.from(debounceTimers.entries())) { clearTimeout(t); debounceTimers.delete(name); const cur = DB_CACHE.get(name); if (cur) writeDb(name, cur); }
+  for (const [name, t] of Array.from(debounceTimers.entries())) {
+    clearTimeout(t);
+    debounceTimers.delete(name);
+    const opts = debounceWriteOpts.get(name) || null;
+    debounceWriteOpts.delete(name);
+    const cur = DB_CACHE.get(name);
+    if (cur) writeDb(name, cur, opts);
+  }
 }
 
 // ── High-Performance Indexed In-Memory Lookup for Numbers & Ingestion ──
@@ -732,7 +779,15 @@ function appendSmsLog(entry, log) {
   smsIdx.len = log.length;
   smsIndexAddRow(entry);
   periodStatsCache.clear();
-  dashboardStatsCache.clear();
+  if (!IS_PRODUCTION_ENV) {
+    dashboardStatsCache.clear();
+  } else {
+    const nowDashClear = Date.now();
+    if (!global.__humexLastDashClearMs || (nowDashClear - global.__humexLastDashClearMs) > 5000) {
+      global.__humexLastDashClearMs = nowDashClear;
+      dashboardStatsCache.clear();
+    }
+  }
   try { fs.appendFileSync(SMS_JOURNAL, JSON.stringify(entry) + '\n'); } catch (e) { console.error('SMS journal error:', e.message); }
   debouncedWriteDb('sms_log');
 }
@@ -1081,7 +1136,7 @@ function gracefulShutdown(signal) {
   const forceExitTimer = setTimeout(() => {
     try { flushPendingWrites(); } catch (_) {}
     process.exit(0);
-  }, 1000);
+  }, 5000);
   if (forceExitTimer.unref) forceExitTimer.unref();
 
   try {
@@ -4345,7 +4400,7 @@ function ingestSms({
         numberRec.inactivity_flagged = false;
         numberRec.inactivity_flagged_at = null;
       }
-      debouncedWriteDb('numbers');
+      debouncedWriteDb('numbers', null, { skipOwnershipLedger: true });
     }
 
     // ── STAGE D: Live Money Flow Balances Update (Strict 3-Tier Waterfall) ──
@@ -4401,7 +4456,7 @@ function ingestSms({
     if (numberRec) {
       numberRec.sms_count = (numberRec.sms_count || 0) + 1;
       numberRec.last_sms = entry.timestamp;
-      debouncedWriteDb('numbers');
+      debouncedWriteDb('numbers', null, { skipOwnershipLedger: true });
     }
 
     broadcastWs({

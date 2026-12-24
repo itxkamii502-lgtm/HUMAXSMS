@@ -8,7 +8,8 @@ module.exports = {
       instances: 1, // Single fork required for in-memory DB cache & WebSocket hub
       autorestart: true,
       watch: false,
-      max_memory_restart: '1G',
+      max_memory_restart: '4G',
+      node_args: '--max-old-space-size=4096',
       kill_timeout: 10000,
       listen_timeout: 8000,
       max_restarts: 10,

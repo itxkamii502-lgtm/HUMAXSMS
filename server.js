@@ -817,7 +817,11 @@ function recoverSmsJournal() {
       smsIdx.len = log.length;
       added++;
     }
-    log.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+    log.sort((a, b) => {
+      const ta = String(a && a.timestamp || '');
+      const tb = String(b && b.timestamp || '');
+      return tb > ta ? 1 : (tb < ta ? -1 : 0);
+    });
     writeDb('sms_log', log);
     if (added) console.log(`[HUMEX SMS] Recovered ${added} unique SMS from journal`);
   } catch (e) { console.error('Journal recovery error:', e); }
@@ -840,7 +844,11 @@ function rotateSmsLog() {
       const f = path.join(ARCHIVE_DIR, `sms_log_${month}.json`);
       let ex = []; try { ex = JSON.parse(fs.readFileSync(f, 'utf-8')); } catch (e) { ex = []; }
       const ids = new Set(ex.map(r => r.id)); for (const r of rows) if (!ids.has(r.id)) ex.push(r);
-      ex.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+      ex.sort((a, b) => {
+        const ta = String(a && a.timestamp || '');
+        const tb = String(b && b.timestamp || '');
+        return tb > ta ? 1 : (tb < ta ? -1 : 0);
+      });
       fs.writeFileSync(f + '.tmp', JSON.stringify(ex)); fs.renameSync(f + '.tmp', f);
     }
     writeDb('sms_log', keep); // only after every archive file is safely written
@@ -34290,45 +34298,110 @@ function cleanSmsMetaVal(val) {
   return s;
 }
 
-function buildSmsEnricher() {
+let _smsEnricherLookupCache = null;
+function getSmsEnricherLookups() {
   const agents = readDb('agents') || [];
+  const clients = readDb('clients') || [];
+  const numbers = readDb('numbers') || [];
+  const ranges = readDb('sms_ranges') || [];
+  const agMtime = DB_MTIME.get('agents') || 0;
+  const clMtime = DB_MTIME.get('clients') || 0;
+  const numMtime = DB_MTIME.get('numbers') || 0;
+  const rngMtime = DB_MTIME.get('sms_ranges') || 0;
+
+  if (
+    _smsEnricherLookupCache &&
+    _smsEnricherLookupCache.agentsRef === agents &&
+    _smsEnricherLookupCache.clientsRef === clients &&
+    _smsEnricherLookupCache.numbersRef === numbers &&
+    _smsEnricherLookupCache.rangesRef === ranges &&
+    _smsEnricherLookupCache.agentsLen === agents.length &&
+    _smsEnricherLookupCache.clientsLen === clients.length &&
+    _smsEnricherLookupCache.numbersLen === numbers.length &&
+    _smsEnricherLookupCache.rangesLen === ranges.length &&
+    _smsEnricherLookupCache.agMtime === agMtime &&
+    _smsEnricherLookupCache.clMtime === clMtime &&
+    _smsEnricherLookupCache.numMtime === numMtime &&
+    _smsEnricherLookupCache.rngMtime === rngMtime
+  ) {
+    return _smsEnricherLookupCache;
+  }
+
   const agentMap = {};
   const agentByUsername = {};
-  agents.forEach(a => {
-    if (!a) return;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
+    if (!a) continue;
     if (a.id != null) agentMap[Number(a.id)] = a;
     if (a.username) agentByUsername[String(a.username).trim().toLowerCase()] = a;
-  });
+  }
 
-  const clients = readDb('clients') || [];
   const clientMap = {};
   const clientByUsername = {};
-  clients.forEach(c => {
-    if (!c) return;
+  for (let i = 0; i < clients.length; i++) {
+    const c = clients[i];
+    if (!c) continue;
     if (c.id != null) clientMap[Number(c.id)] = c;
     if (c.username) clientByUsername[String(c.username).trim().toLowerCase()] = c;
-  });
+  }
 
-  const numbers = readDb('numbers') || [];
   const numByRaw = new Map();
   const numByDigits = new Map();
-  numbers.forEach(n => {
-    if (!n || !n.number) return;
+  for (let i = 0; i < numbers.length; i++) {
+    const n = numbers[i];
+    if (!n || !n.number) continue;
     const raw = String(n.number).trim();
     const dig = raw.replace(/\D/g, '');
     if (raw) numByRaw.set(raw, n);
     if (dig) numByDigits.set(dig, n);
-  });
+  }
 
-  const ranges = readDb('sms_ranges') || [];
   const rangeById = new Map();
   const rangeByName = new Map();
-  ranges.forEach(r => {
-    if (!r) return;
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    if (!r) continue;
     if (r.id != null) rangeById.set(Number(r.id), r);
     const rn = String(r.range_name || r.name || '').trim().toLowerCase();
     if (rn) rangeByName.set(rn, r);
-  });
+  }
+
+  _smsEnricherLookupCache = {
+    agentsRef: agents,
+    clientsRef: clients,
+    numbersRef: numbers,
+    rangesRef: ranges,
+    agentsLen: agents.length,
+    clientsLen: clients.length,
+    numbersLen: numbers.length,
+    rangesLen: ranges.length,
+    agMtime,
+    clMtime,
+    numMtime,
+    rngMtime,
+    agentMap,
+    agentByUsername,
+    clientMap,
+    clientByUsername,
+    numByRaw,
+    numByDigits,
+    rangeById,
+    rangeByName
+  };
+  return _smsEnricherLookupCache;
+}
+
+function buildSmsEnricher() {
+  const {
+    agentMap,
+    agentByUsername,
+    clientMap,
+    clientByUsername,
+    numByRaw,
+    numByDigits,
+    rangeById,
+    rangeByName
+  } = getSmsEnricherLookups();
 
   return function enrichSms(s) {
     const item = { ...s };
@@ -34738,15 +34811,29 @@ function handleSmsLogsQuery(req, res, { whitenoiseOnly = false } = {}) {
     return String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 19);
   };
 
-  // Sort across the ENTIRE filtered list (default: timestamp descending)
+  // Sort across the ENTIRE filtered list (default: timestamp descending, fast lexicographic compare)
   if (reqSortBy && !group_by) {
     list.sort((a, b) => {
       const c = cmpSortVals(getSmsSortVal(a, reqSortBy), getSmsSortVal(b, reqSortBy), reqSortDir);
       if (c !== 0) return c;
-      return (b.timestamp || '').localeCompare(a.timestamp || '');
+      const ta = String(a && a.timestamp || '');
+      const tb = String(b && b.timestamp || '');
+      return tb > ta ? 1 : (tb < ta ? -1 : 0);
     });
   } else {
-    list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    let alreadySorted = true;
+    for (let i = 1; i < list.length; i++) {
+      const prevTs = String(list[i - 1] && list[i - 1].timestamp || '');
+      const curTs = String(list[i] && list[i].timestamp || '');
+      if (curTs > prevTs) { alreadySorted = false; break; }
+    }
+    if (!alreadySorted) {
+      list.sort((a, b) => {
+        const ta = String(a && a.timestamp || '');
+        const tb = String(b && b.timestamp || '');
+        return tb > ta ? 1 : (tb < ta ? -1 : 0);
+      });
+    }
   }
 
   const isExport = req.query.export === 'csv' || req.path.endsWith('/export');
@@ -35585,7 +35672,19 @@ app.get('/api/live-access', requireAuth, (req, res) => {
     liveAccessSortedCache.headTs !== headTs ||
     liveAccessSortedCache.tailTs !== tailTs
   ) {
-    const sorted = [...smsAll].sort((a, b) => String(b?.timestamp || '').localeCompare(String(a?.timestamp || '')));
+    let alreadyDesc = true;
+    for (let i = 1; i < smsAll.length; i++) {
+      const prevTs = String(smsAll[i - 1] && smsAll[i - 1].timestamp || '');
+      const curTs = String(smsAll[i] && smsAll[i].timestamp || '');
+      if (curTs > prevTs) { alreadyDesc = false; break; }
+    }
+    const sorted = alreadyDesc
+      ? smsAll
+      : [...smsAll].sort((a, b) => {
+          const ta = String(a && a.timestamp || '');
+          const tb = String(b && b.timestamp || '');
+          return tb > ta ? 1 : (tb < ta ? -1 : 0);
+        });
     liveAccessSortedCache = { ref: smsAll, len: smsAll.length, headTs, tailTs, list: sorted };
   }
   const sorted = liveAccessSortedCache.list;

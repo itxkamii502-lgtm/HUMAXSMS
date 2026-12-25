@@ -4481,6 +4481,42 @@ window.zyRenderUnifiedDashboard = function (cfg) {
            <i class="fas fa-arrow-up-right-from-square"></i> ${zyEsc(strip.action.label)}
          </button>`
       : '';
+    const holdData = (wt.holdStrip && Array.isArray(wt.holdStrip.periods) && wt.holdStrip.periods.length) ? wt.holdStrip : null;
+    if (holdData) {
+      window._zyWtHoldDetailsCurrent = holdData;
+      window.zyOpenWtHoldDetail = function() {
+        const hd = window._zyWtHoldDetailsCurrent;
+        if (!hd || typeof zyModal !== 'function') return;
+        const rows = (hd.periods || []).map(hp => `
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid rgba(220,38,38,0.22);border-radius:8px;background:rgba(220,38,38,0.06);">
+            <div style="min-width:0;">
+              <div style="font-size:12px;font-weight:700;color:var(--sp-text-primary,#0f172a);">${zyEsc(hp.rangeLabel || '')}</div>
+              ${hp.reason ? `<div style="font-size:11.5px;color:var(--sp-text-muted,#64748b);margin-top:2px;">${zyEsc(hp.reason)}</div>` : ''}
+            </div>
+            <div style="font-size:12.5px;font-weight:800;color:#dc2626;white-space:nowrap;">${zyEsc(hp.amountText || '')}</div>
+          </div>
+        `).join('');
+        zyModal('Hold Payment Details', `
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12.5px;color:var(--sp-text-secondary,#334155);">
+              Total on hold: <strong style="color:#dc2626;">${zyEsc(hd.totalText || '')}</strong>
+            </div>
+            ${rows}
+            <div style="font-size:11.5px;color:var(--sp-text-muted,#64748b);margin-top:2px;">
+              This held week is kept separate until released. Your working week continues normally.
+            </div>
+          </div>
+        `);
+      };
+    } else {
+      window._zyWtHoldDetailsCurrent = null;
+    }
+    const holdTooltip = holdData
+      ? holdData.periods.map(hp => `${hp.rangeLabel || ''}: ${hp.amountText || ''}${hp.reason ? ' (' + hp.reason + ')' : ''}`).join(' | ')
+      : '';
+    const holdBadgeHtml = holdData
+      ? `<button type="button" class="zy-ud-wt-hold-corner zy-ud-num" title="${zyEsc(holdTooltip)}" onclick="window.zyOpenWtHoldDetail()"><i class="fas fa-pause-circle"></i> Hold Payment: ${zyEsc(holdData.totalText || '')}</button>`
+      : '';
     weeklyTargetHtml = `
       <!-- Weekly Target Column (Mon–Sun UTC, Non-Clickable) -->
       <div class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''}">
@@ -4494,9 +4530,12 @@ window.zyRenderUnifiedDashboard = function (cfg) {
               <div class="zy-ud-wt-range zy-ud-num">${zyEsc(wt.rangeLabel || 'Mon–Sun')}</div>
             </div>
           </div>
-          <span class="zy-ud-wt-badge zy-ud-num ${wtReached ? 'is-reached' : (wt.badgeTone === 'amber' ? 'is-amber' : '')}">
-            ${wtReached ? '<i class="fas fa-circle-check"></i> ' : ''}${zyEsc(wt.badgeText || `${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%`)}
-          </span>
+          <div class="zy-ud-wt-top-right">
+            ${holdBadgeHtml}
+            <span class="zy-ud-wt-badge zy-ud-num ${wtReached ? 'is-reached' : (wt.badgeTone === 'amber' ? 'is-amber' : '')}">
+              ${wtReached ? '<i class="fas fa-circle-check"></i> ' : ''}${zyEsc(wt.badgeText || `${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%`)}
+            </span>
+          </div>
         </div>
         <div class="zy-ud-wt-main">
           <div class="zy-ud-wt-val-group">
@@ -4523,28 +4562,6 @@ window.zyRenderUnifiedDashboard = function (cfg) {
               ${strip.tagText ? `<span class="zy-ud-wt-att-tag ${strip.tone === 'ready' ? 'is-ready' : (strip.tone === 'amber' ? 'is-amber' : '')}">${zyEsc(strip.tagText)}</span>` : ''}
             </div>
             ${stripActionHtml ? `<div class="zy-ud-wt-ps-right">${stripActionHtml}</div>` : ''}
-          </div>
-        ` : ''}
-        ${(wt.holdStrip && Array.isArray(wt.holdStrip.periods) && wt.holdStrip.periods.length) ? `
-          <div class="zy-ud-wt-pending-strip is-hold">
-            <div class="zy-ud-wt-ps-left" style="width:100%;justify-content:space-between;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-                <span class="zy-ud-wt-ps-dot"></span>
-                <span class="zy-ud-wt-ps-lbl">On Hold (Separate Week)</span>
-                <strong class="zy-ud-wt-ps-amt zy-ud-num">${zyEsc(wt.holdStrip.totalText || '')}</strong>
-                <span class="zy-ud-wt-att-tag is-hold"><i class="fas fa-pause-circle"></i> Pending Release</span>
-              </div>
-              <div style="display:flex;flex-direction:column;gap:3px;width:100%;margin-top:4px;">
-                ${wt.holdStrip.periods.map(hp => `
-                  <div style="font-size:11.5px;color:#991b1b;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <span class="zy-ud-num" style="font-weight:700;">${zyEsc(hp.rangeLabel || '')}</span>
-                    <span>&middot;</span>
-                    <strong class="zy-ud-num">${zyEsc(hp.amountText || '')}</strong>
-                    ${hp.reason ? `<span style="opacity:0.85;">(${zyEsc(hp.reason)})</span>` : ''}
-                  </div>
-                `).join('')}
-              </div>
-            </div>
           </div>
         ` : ''}
       </div>

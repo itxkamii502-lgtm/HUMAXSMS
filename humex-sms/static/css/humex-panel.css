@@ -7062,6 +7062,34 @@ a.zy-ud-wt-card {
   color: var(--sp-text-muted, #64748b);
   margin-top: 2px;
 }
+.zy-ud-wt-top-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.zy-ud-wt-hold-corner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(220, 38, 38, 0.34);
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.zy-ud-wt-hold-corner:hover {
+  background: rgba(220, 38, 38, 0.15);
+  border-color: rgba(220, 38, 38, 0.5);
+}
 .zy-ud-wt-badge {
   display: inline-flex;
   align-items: center;
@@ -7179,6 +7207,10 @@ a.zy-ud-wt-card {
   .zy-ud-wt-chips {
     justify-content: flex-start;
   }
+  .zy-ud-wt-top-right {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
 }
 [data-theme="dark"] .zy-ud-wt-card,
 body.dark .zy-ud-wt-card {
@@ -7214,6 +7246,16 @@ body.dark .zy-ud-wt-badge.is-reached {
 body.dark .zy-ud-wt-badge.is-amber {
   background: rgba(245, 158, 11, 0.18);
   color: #fbbf24;
+}
+[data-theme="dark"] .zy-ud-wt-hold-corner,
+body.dark .zy-ud-wt-hold-corner {
+  background: rgba(220, 38, 38, 0.18);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+[data-theme="dark"] .zy-ud-wt-hold-corner:hover,
+body.dark .zy-ud-wt-hold-corner:hover {
+  background: rgba(220, 38, 38, 0.28);
 }
 [data-theme="dark"] .zy-ud-wt-chip,
 body.dark .zy-ud-wt-chip {
@@ -7324,11 +7366,6 @@ body.dark .zy-ud-wt-att-row.is-pending {
   background: rgba(245, 158, 11, 0.08);
   border-color: rgba(245, 158, 11, 0.35);
 }
-.zy-ud-wt-pending-strip.is-hold {
-  margin-top: 8px;
-  background: rgba(220, 38, 38, 0.07);
-  border-color: rgba(220, 38, 38, 0.35);
-}
 .zy-ud-wt-ps-left {
   display: flex;
   align-items: center;
@@ -7346,14 +7383,6 @@ body.dark .zy-ud-wt-att-row.is-pending {
 }
 .zy-ud-wt-pending-strip.is-ready .zy-ud-wt-ps-dot {
   background: #059669;
-}
-.zy-ud-wt-pending-strip.is-hold .zy-ud-wt-ps-dot {
-  background: #dc2626;
-}
-.zy-ud-wt-att-tag.is-hold {
-  background: rgba(220, 38, 38, 0.12);
-  color: #b91c1c;
-  border: 1px solid rgba(220, 38, 38, 0.25);
 }
 .zy-ud-wt-ps-lbl {
   font-weight: 600;
@@ -7401,15 +7430,6 @@ body.dark .zy-ud-wt-pending-strip.is-ready {
 body.dark .zy-ud-wt-pending-strip.is-amber {
   background: rgba(245, 158, 11, 0.12);
   border-color: rgba(245, 158, 11, 0.35);
-}
-[data-theme="dark"] .zy-ud-wt-pending-strip.is-hold,
-body.dark .zy-ud-wt-pending-strip.is-hold {
-  background: rgba(220, 38, 38, 0.14);
-  border-color: rgba(248, 113, 113, 0.4);
-}
-[data-theme="dark"] .zy-ud-wt-att-tag.is-hold,
-body.dark .zy-ud-wt-att-tag.is-hold {
-  color: #fecaca;
 }
 
 /* Payout Proof Upload Picker */

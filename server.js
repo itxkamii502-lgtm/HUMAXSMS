@@ -26969,6 +26969,38 @@ function registerPaginatedCrud(routePath, tableName) {
         else if (targetRole === 'client') targetTable = 'clients';
 
         const paidNowIso = new Date().toISOString();
+        if (targetRole === 'client' && getPayoutRequestType(existing) === 'weekly') {
+          const clientListHold = readDb('clients') || [];
+          const holdCl = clientListHold.find(c =>
+            c && (
+              (existing.client_id != null && Number(c.id) === Number(existing.client_id)) ||
+              (existing.user_id != null && Number(c.id) === Number(existing.user_id)) ||
+              (targetUsername && String(c.username || '').trim().toLowerCase() === targetUsername)
+            )
+          );
+          const holdAid = Number(holdCl?.agent_id || existing.agent_id || (isAgent ? sessionUser.id : 0));
+          const holdCid = holdCl ? Number(holdCl.id) : (existing.client_id != null ? Number(existing.client_id) : null);
+          if (holdAid > 0) {
+            const activeHoldsForReq = getActiveAgentPaymentHolds(holdAid, holdCid);
+            if (activeHoldsForReq.length > 0) {
+              let reqWkStart = String(existing.tracked_week_start || '').trim().slice(0, 10);
+              let reqWkEnd = String(existing.tracked_week_end || '').trim().slice(0, 10);
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(reqWkStart)) {
+                const reqMonYmd = getUtcWeekMondayYmd(existing.timestamp || existing.created || paidNowIso);
+                reqWkStart = addDaysYmd(reqMonYmd, -7);
+                reqWkEnd = addDaysYmd(reqWkStart, 6);
+              } else if (!/^\d{4}-\d{2}-\d{2}$/.test(reqWkEnd)) {
+                reqWkEnd = addDaysYmd(reqWkStart, 6);
+              }
+              const hitHold = activeHoldsForReq.find(h => h.date_to >= reqWkStart && h.date_from <= reqWkEnd);
+              if (hitHold) {
+                return res.status(409).json({
+                  error: `This request overlaps an active Payment Hold (${hitHold.date_from} → ${hitHold.date_to})${hitHold.reason ? ` — ${hitHold.reason}` : ''}. Keep it Pending until you Unhold / Release.`
+                });
+              }
+            }
+          }
+        }
         let subPrepPatch = null;
         if (targetRole === 'client' && isAgent && Array.isArray(req.body?.subscription_card_ids) && req.body.subscription_card_ids.length > 0) {
           const clientListSub = readDb('clients') || [];

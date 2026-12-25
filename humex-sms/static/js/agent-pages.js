@@ -4863,6 +4863,45 @@ function zyCptFmtDayCell(val, sms) {
   return `<div class="zy-cpt-day-amt">${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div><div class="zy-cpt-day-sms">${cnt} SMS</div>`;
 }
 
+function zyCptRenderActiveHoldsPanel(d) {
+  const holds = Array.isArray(d?.active_holds) ? d.active_holds : [];
+  if (!holds.length) return '';
+  const totalHeld = Number(d?.total_held_pkr || holds.reduce((s, h) => s + Number(h.held_amount_pkr || 0), 0));
+  const itemsHtml = holds.map(h => {
+    const scopeTxt = h.client_username ? `Client: ${zyEsc(h.client_username)}` : 'All Clients';
+    const reasonHtml = h.reason ? ` <span class="text-muted">&middot; ${zyEsc(h.reason)}</span>` : '';
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.75);border:1px solid #fcd34d;">
+        <div style="min-width:0;font-size:12px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="color:#92400e;"><i class="fas fa-pause-circle"></i> ${zyEsc(h.date_from)} &rarr; ${zyEsc(h.date_to)}</strong>
+            <span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;">${scopeTxt}</span>
+            <span style="font-weight:800;color:#b45309;">${zyCptFmtPkr(h.held_amount_pkr || 0)}</span>
+            <span class="text-muted" style="font-size:11px;">(${Number(h.held_sms || 0)} SMS${h.affected_clients ? ` · ${Number(h.affected_clients)} client${Number(h.affected_clients) > 1 ? 's' : ''}` : ''})</span>
+          </div>
+          ${h.reason ? `<div style="font-size:11px;color:#78350f;margin-top:2px;">Note: ${zyEsc(h.reason)}</div>` : ''}
+        </div>
+        <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${Number(h.id)})">
+          <i class="fas fa-play"></i> Unhold / Release
+        </button>
+      </div>`;
+  }).join('');
+
+  return `
+    <div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#fffbeb;border:1px solid #f59e0b;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div style="font-weight:800;font-size:13px;color:#92400e;display:flex;align-items:center;gap:7px;">
+          <i class="fas fa-hand"></i> Payment Holds Active (${holds.length}) &middot; Held Total: <span>${zyCptFmtPkr(totalHeld)}</span>
+        </div>
+        <button type="button" class="btn btn-xs" style="background:#d97706;color:#fff;border:none;" onclick="zyCptOpenHoldModal()">
+          <i class="fas fa-plus"></i> Hold Another Week
+        </button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">${itemsHtml}</div>
+      <div style="font-size:11px;color:#78350f;margin-top:7px;">Only SMS inside the held dates are paused. Earlier and newer working weeks continue normally toward target and payout.</div>
+    </div>`;
+}
+
 function zyCptRender(preserveFocus = false) {
   const root = document.getElementById('zy-cpt-root');
   const d = window._zyCptState.data;
@@ -4943,12 +4982,18 @@ function zyCptRender(preserveFocus = false) {
       const payAnchorWs = String(r.pay_week_start || r.week_start || '');
       const neededMorePkr = target > 0 ? Math.max(0, Math.round((target - selfUnpaid) * 100) / 100) : 0;
 
-      const breakdownHtml = unpaidWksList.length > 0 ? `
+      const heldWksList = allWksList.filter(wb => wb.is_held && Number(wb.held_pkr || 0) > 0.01);
+      const breakdownHtml = (unpaidWksList.length > 0 || heldWksList.length > 0) ? `
         <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;max-width:210px;">
           ${unpaidWksList.map(wb => {
             const shortMon = String(wb.week_start || '').slice(5);
             const valShown = Number(wb.remaining_unpaid_pkr || 0);
             return `<span title="${zyEsc(wb.week_start)} to ${zyEsc(wb.week_end)}: Unpaid ${zyCptFmtPkr(valShown)}" style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">${zyEsc(shortMon)}: ${zyCptFmtPkr(valShown)}</span>`;
+          }).join('')}
+          ${heldWksList.map(wb => {
+            const shortMon = String(wb.week_start || '').slice(5);
+            const hVal = Number(wb.held_pkr || 0);
+            return `<span title="${zyEsc(wb.week_start)} to ${zyEsc(wb.week_end)}: On Hold${wb.held_reason ? ' — ' + zyEsc(wb.held_reason) : ''}" style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;"><i class="fas fa-pause-circle"></i> ${zyEsc(shortMon)}: ${zyCptFmtPkr(hVal)}</span>`;
           }).join('')}
         </div>` : '';
 
@@ -5045,11 +5090,16 @@ function zyCptRender(preserveFocus = false) {
             <i class="fas fa-magnifying-glass"></i>
             <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
           </div>
+          <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#b45309;" onclick="zyCptOpenHoldModal()">
+            <i class="fas fa-pause-circle"></i> Hold Week / Dates
+          </button>
           <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
             <i class="fas fa-money-bill-transfer"></i> Requests Queue
           </button>
         </div>
       </div>
+
+      ${zyCptRenderActiveHoldsPanel(d)}
 
       <div class="zy-cpt-kpi-grid">
         <div class="zy-cpt-kpi is-green">
@@ -5216,6 +5266,7 @@ function zyCptRender(preserveFocus = false) {
                 <div class="zy-cpt-client-name">${zyEsc(r.username)}</div>
                 <div class="zy-cpt-client-sub">
                   <span>${Number(r.week_sms_count || 0).toLocaleString()} SMS</span>
+                  ${Number(r.held_pkr || 0) > 0.01 ? `<span style="color:#b45309;font-weight:700;">· Hold ${zyCptFmtPkr(r.held_pkr)}</span>` : ''}
                   ${r.saved_wallet ? `<span class="zy-cpt-wallet-dot">· ${zyEsc(r.saved_method)}</span>` : ''}
                 </div>
               </div>
@@ -5299,11 +5350,16 @@ function zyCptRender(preserveFocus = false) {
             <i class="fas fa-magnifying-glass"></i>
             <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search client username…" oninput="zyCptOnSearch(this.value)">
           </div>
+          <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#b45309;" onclick="zyCptOpenHoldModal()">
+            <i class="fas fa-pause-circle"></i> Hold Week / Dates
+          </button>
           <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('client-payment-requests')">
             <i class="fas fa-money-bill-transfer"></i> Requests Queue
           </button>
         </div>
       </div>
+
+      ${zyCptRenderActiveHoldsPanel(d)}
 
       <div class="zy-cpt-kpi-grid">
         <div class="zy-cpt-kpi is-green">
@@ -5483,6 +5539,139 @@ window.zyCptSaveTarget = async function() {
     toast(err.message || 'Failed to update target', 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Save Target'; }
+  }
+};
+
+window.zyCptOpenHoldModal = function() {
+  const d = window._zyCptState.data || {};
+  const curWs = String(d.current_week_start || d.week_start || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const addDays = (ymd, delta) => {
+    const dt = new Date(`${ymd}T00:00:00Z`);
+    if (isNaN(dt.getTime())) return ymd;
+    dt.setUTCDate(dt.getUTCDate() + delta);
+    return dt.toISOString().slice(0, 10);
+  };
+  const snapMon = (ymd) => {
+    const dt = new Date(`${ymd}T00:00:00Z`);
+    if (isNaN(dt.getTime())) return ymd;
+    const off = (dt.getUTCDay() + 6) % 7;
+    dt.setUTCDate(dt.getUTCDate() - off);
+    return dt.toISOString().slice(0, 10);
+  };
+  const baseMon = snapMon(curWs);
+  const weekPresets = [];
+  for (let i = 0; i < 6; i++) {
+    const ws = addDays(baseMon, -7 * i);
+    const we = addDays(ws, 6);
+    const lbl = i === 0 ? `Current Week (${ws} → ${we})` : (i === 1 ? `Last Week (${ws} → ${we})` : `${ws} → ${we}`);
+    weekPresets.push(`<option value="${ws}|${we}">${zyEsc(lbl)}</option>`);
+  }
+  const defaultWs = addDays(baseMon, -7);
+  const defaultWe = addDays(defaultWs, 6);
+
+  const clientMap = new Map();
+  for (const r of [...(d.old_pending_items || []), ...(d.reached_clients || []), ...(d.tracking_clients || [])]) {
+    if (r && r.client_id) clientMap.set(Number(r.client_id), String(r.username || `Client #${r.client_id}`));
+  }
+  const clientOpts = Array.from(clientMap.entries())
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([cid, uname]) => `<option value="${cid}">${zyEsc(uname)}</option>`)
+    .join('');
+
+  openModal('Hold Payment Week / Date Range', `
+    <div style="font-size:12px;color:var(--sp-text-muted,#475569);margin-bottom:12px;padding:9px 11px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;">
+      <i class="fas fa-info-circle" style="color:#d97706;"></i>
+      Only earnings inside the selected <strong>From &rarr; To</strong> dates will be held separately on each client's dashboard. Earlier and newer working weeks keep running normally toward target and payout.
+    </div>
+    <form onsubmit="zyCptSubmitHold(event)">
+      <div class="form-group" style="margin-bottom:10px;">
+        <label class="form-label">Quick Week Select (Mon–Sun)</label>
+        <select class="form-control" id="zy-cpt-hold-preset" onchange="zyCptApplyHoldPreset(this.value)">
+          <option value="">-- Custom Dates Below --</option>
+          ${weekPresets.join('')}
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+        <div class="form-group" style="margin:0;">
+          <label class="form-label">From Date *</label>
+          <input type="date" id="zy-cpt-hold-from" class="form-control" value="${defaultWs}" required>
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label class="form-label">To Date *</label>
+          <input type="date" id="zy-cpt-hold-to" class="form-control" value="${defaultWe}" required>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom:10px;">
+        <label class="form-label">Apply Hold To</label>
+        <select id="zy-cpt-hold-client" class="form-control">
+          <option value="all">All My Clients (Entire Week Pending)</option>
+          ${clientOpts}
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:14px;">
+        <label class="form-label">Reason / Note (shown to client)</label>
+        <input type="text" id="zy-cpt-hold-reason" class="form-control" maxlength="200" placeholder="e.g. Week payment delayed / Pending provider settlement">
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button type="submit" id="zy-cpt-hold-submit-btn" class="btn btn-primary" style="background:#d97706;border-color:#d97706;">
+          <i class="fas fa-pause-circle"></i> Place Payment Hold
+        </button>
+      </div>
+    </form>
+  `);
+};
+
+window.zyCptApplyHoldPreset = function(val) {
+  if (!val || !val.includes('|')) return;
+  const [fromYmd, toYmd] = val.split('|');
+  const f = document.getElementById('zy-cpt-hold-from');
+  const t = document.getElementById('zy-cpt-hold-to');
+  if (f) f.value = fromYmd;
+  if (t) t.value = toYmd;
+};
+
+window.zyCptSubmitHold = async function(ev) {
+  ev.preventDefault();
+  const date_from = document.getElementById('zy-cpt-hold-from')?.value || '';
+  const date_to = document.getElementById('zy-cpt-hold-to')?.value || '';
+  const client_id = document.getElementById('zy-cpt-hold-client')?.value || 'all';
+  const reason = (document.getElementById('zy-cpt-hold-reason')?.value || '').trim();
+  if (!date_from || !date_to) { toast('Select both From and To dates', 'warning'); return; }
+  if (date_from > date_to) { toast('From Date must be on or before To Date', 'warning'); return; }
+  const btn = document.getElementById('zy-cpt-hold-submit-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving…'; }
+  try {
+    const res = await apiFetch('/api/agent/payment-holds', {
+      method: 'POST',
+      body: JSON.stringify({ date_from, date_to, client_id, reason })
+    });
+    if (res && res.success) {
+      closeModal();
+      toast(`Payment hold placed for ${date_from} → ${date_to} (${zyCptFmtPkr(res.hold?.held_amount_pkr || 0)} held)`, 'success');
+      await zyCptFetchAndRender(window._zyCptState.mode, false);
+    } else {
+      toast(res?.error || 'Could not place payment hold', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to place payment hold', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-pause-circle"></i> Place Payment Hold'; }
+  }
+};
+
+window.zyCptReleaseHold = async function(holdId) {
+  if (!holdId) return;
+  try {
+    const res = await apiFetch(`/api/agent/payment-holds/${Number(holdId)}/release`, { method: 'POST' });
+    if (res && res.success) {
+      toast('Payment hold released — balance returned to normal payable pool', 'success');
+      await zyCptFetchAndRender(window._zyCptState.mode, false);
+    } else {
+      toast(res?.error || 'Failed to release hold', 'error');
+    }
+  } catch (err) {
+    toast(err?.message || 'Failed to release hold', 'error');
   }
 };
 

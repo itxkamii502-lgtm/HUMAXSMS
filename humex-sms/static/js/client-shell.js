@@ -618,6 +618,18 @@ pgDashboard = async function () {
       }
     };
 
+    const agentHold = wtRaw.agent_hold && typeof wtRaw.agent_hold === 'object' ? wtRaw.agent_hold : null;
+    const heldTotalPkr = Number(agentHold?.total_pkr || 0);
+    const heldPeriods = Array.isArray(agentHold?.periods) ? agentHold.periods.filter(hp => hp && (Number(hp.amount_pkr || 0) > 0.009 || Number(hp.sms_count || 0) > 0)) : [];
+    const holdStrip = (heldTotalPkr > 0.01 && heldPeriods.length > 0) ? {
+      totalText: fmtPkr(heldTotalPkr),
+      periods: heldPeriods.map(hp => ({
+        rangeLabel: `${hp.date_from} → ${hp.date_to}`,
+        amountText: fmtPkr(hp.amount_pkr || 0),
+        reason: String(hp.reason || '').trim()
+      }))
+    } : null;
+
     const clientWeeklyTarget = {
       title: 'Weekly Target',
       rangeLabel: wtStart && wtEnd ? `${wtStart} → ${wtEnd}` : 'Mon–Sun',
@@ -630,7 +642,8 @@ pgDashboard = async function () {
       displayPercent: wtRawPctCur,
       reached: wtReachedCur || (wtStatus === 'paid' && wtThisWeekOnly > 0),
       metaItems: wtMeta,
-      pendingStrip
+      pendingStrip,
+      holdStrip
     };
 
     const clientHasLiveAccess = Boolean((meRes && typeof meRes.live_access_enabled === 'boolean') ? meRes.live_access_enabled : window.ZY_LIVE_ACCESS_ENABLED);

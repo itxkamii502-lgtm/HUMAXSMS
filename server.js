@@ -2037,7 +2037,138 @@ function getAgentClientWeeklyTargetInfo(agentId = null) {
   return { target_pkr: targetPkr, target_source: targetSource };
 }
 
-function countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, role = 'client', fxRate = 280) {
+function getActiveAgentPaymentHolds(agentId, clientId = null) {
+  const aid = Number(agentId);
+  if (!Number.isInteger(aid) || aid <= 0) return [];
+  const all = readDb('client_payment_holds') || [];
+  const cid = (clientId != null && clientId !== '') ? Number(clientId) : null;
+  return all
+    .filter(h => {
+      if (!h || String(h.status || 'active').toLowerCase() !== 'active') return false;
+      if (Number(h.agent_id) !== aid) return false;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_from || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_to || ''))) return false;
+      if (cid != null && Number.isInteger(cid) && cid > 0) {
+        return h.client_id == null || h.client_id === '' || Number(h.client_id) === cid;
+      }
+      return true;
+    })
+    .sort((a, b) => String(b.date_from || '').localeCompare(String(a.date_from || '')) || (Number(b.id) - Number(a.id)));
+}
+
+function findMatchingPaymentHold(ymd, activeHolds) {
+  if (!ymd || !Array.isArray(activeHolds) || activeHolds.length === 0) return null;
+  for (const h of activeHolds) {
+    if (h && ymd >= h.date_from && ymd <= h.date_to) return h;
+  }
+  return null;
+}
+
+function computeClientHeldBreakdown(agentId, clientId, scopedSms, fxRate = 280, refDate = new Date()) {
+  const activeHolds = getActiveAgentPaymentHolds(agentId, clientId);
+  if (!activeHolds.length || !Array.isArray(scopedSms)) {
+    return {
+      active_holds: [],
+      periods: [],
+      total_pkr: 0,
+      total_usd: 0,
+      completed_pkr: 0,
+      completed_usd: 0,
+      current_week_pkr: 0,
+      current_week_usd: 0,
+      sms_count: 0,
+      held_week_starts: []
+    };
+  }
+  const currentWeekStartYmd = getUtcWeekMondayYmd(refDate);
+  const byHoldId = new Map();
+  for (const h of activeHolds) {
+    byHoldId.set(Number(h.id), {
+      id: Number(h.id),
+      date_from: h.date_from,
+      date_to: h.date_to,
+      reason: String(h.reason || '').trim(),
+      client_id: h.client_id != null ? Number(h.client_id) : null,
+      amount_pkr: 0,
+      amount_usd: 0,
+      completed_pkr: 0,
+      current_week_pkr: 0,
+      sms_count: 0,
+      created_at: h.created_at || null
+    });
+  }
+  let completedPkr = 0;
+  let completedUsd = 0;
+  let currentWeekPkr = 0;
+  let currentWeekUsd = 0;
+  let totalSms = 0;
+  const heldWeekStarts = new Set();
+
+  for (const s of scopedSms) {
+    if (!s || s.client_deleted) continue;
+    const isWn = Boolean(
+      s.is_whitenoise ||
+      String(s.source || '').toLowerCase() === 'whitenoise' ||
+      String(s.provider || '').toLowerCase().includes('whitenoise') ||
+      String(s.payout_schedule || '').toLowerCase() === 'monthly30_5'
+    );
+    const rawPt = isWn ? 'Monthly' : migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly');
+    if (isWn || rawPt === 'Monthly') continue;
+    const tsYmd = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
+    if (!tsYmd) continue;
+    const hold = findMatchingPaymentHold(tsYmd, activeHolds);
+    if (!hold) continue;
+
+    const amtUsd = Number(s.client_amount) || 0;
+    const amtPkr = s.client_amount_pkr != null
+      ? (Number(s.client_amount_pkr) || 0)
+      : amtUsd * (Number(s.fx_usd_to_pkr) || fxRate);
+
+    const rec = byHoldId.get(Number(hold.id));
+    if (rec) {
+      rec.amount_pkr += amtPkr;
+      rec.amount_usd += amtUsd;
+      rec.sms_count += 1;
+      if (tsYmd >= currentWeekStartYmd) rec.current_week_pkr += amtPkr;
+      else rec.completed_pkr += amtPkr;
+    }
+    if (tsYmd >= currentWeekStartYmd) {
+      currentWeekPkr += amtPkr;
+      currentWeekUsd += amtUsd;
+    } else {
+      completedPkr += amtPkr;
+      completedUsd += amtUsd;
+    }
+    totalSms += 1;
+    const wkMon = getUtcWeekMondayYmd(tsYmd);
+    if (wkMon) heldWeekStarts.add(wkMon);
+  }
+
+  const periods = Array.from(byHoldId.values())
+    .map(p => ({
+      ...p,
+      amount_pkr: round2(p.amount_pkr),
+      amount_usd: round4(p.amount_usd),
+      completed_pkr: round2(p.completed_pkr),
+      current_week_pkr: round2(p.current_week_pkr),
+      includes_current_week: p.date_to >= currentWeekStartYmd
+    }))
+    .sort((a, b) => String(b.date_from).localeCompare(String(a.date_from)));
+
+  return {
+    active_holds: activeHolds,
+    periods,
+    total_pkr: round2(completedPkr + currentWeekPkr),
+    total_usd: round4(completedUsd + currentWeekUsd),
+    completed_pkr: round2(completedPkr),
+    completed_usd: round4(completedUsd),
+    current_week_pkr: round2(currentWeekPkr),
+    current_week_usd: round4(currentWeekUsd),
+    sms_count: totalSms,
+    held_week_starts: Array.from(heldWeekStarts)
+  };
+}
+
+function countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, role = 'client', fxRate = 280, activeHolds = null) {
   if (!carriedOverPkr || carriedOverPkr <= 0.01 || !Array.isArray(scopedSms)) return 0;
   const weekTotals = new Map();
   for (const s of scopedSms) {
@@ -2052,6 +2183,7 @@ function countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd,
     if (isWn || rawPt === 'Monthly') continue;
     const tsYmd = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
     if (!tsYmd || tsYmd >= currentWeekStartYmd) continue;
+    if (role === 'client' && activeHolds && findMatchingPaymentHold(tsYmd, activeHolds)) continue;
     const wkStart = getUtcWeekMondayYmd(tsYmd);
     if (!wkStart) continue;
     const amtUsd = role === 'client'
@@ -2075,7 +2207,7 @@ function countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd,
   return Math.max(1, count);
 }
 
-function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr, thisWeekSmsCount, currentWeekStartYmd, targetPkr, requestWindowOpen, role = 'client', fxRate = 280) {
+function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr, thisWeekSmsCount, currentWeekStartYmd, targetPkr, requestWindowOpen, role = 'client', fxRate = 280, activeHolds = null) {
   const weekStats = new Map();
   if (Array.isArray(scopedSms)) {
     for (const s of scopedSms) {
@@ -2098,15 +2230,21 @@ function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr,
       const amtPkr = role === 'client'
         ? (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : amtUsd * (Number(s.fx_usd_to_pkr) || fxRate))
         : amtUsd * fxRate;
-      const cur = weekStats.get(wkStart) || { sms_count: 0, earned_pkr: 0 };
-      cur.sms_count += 1;
-      cur.earned_pkr += amtPkr;
+      const holdMatch = (role === 'client' && activeHolds) ? findMatchingPaymentHold(tsYmd, activeHolds) : null;
+      const cur = weekStats.get(wkStart) || { sms_count: 0, earned_pkr: 0, held_pkr: 0, held_reason: '' };
+      if (holdMatch) {
+        cur.held_pkr += amtPkr;
+        if (!cur.held_reason && holdMatch.reason) cur.held_reason = holdMatch.reason;
+      } else {
+        cur.sms_count += 1;
+        cur.earned_pkr += amtPkr;
+      }
       weekStats.set(wkStart, cur);
     }
   }
 
   const rows = [];
-  const curEntry = weekStats.get(currentWeekStartYmd) || { sms_count: thisWeekSmsCount || 0, earned_pkr: thisWeekWeeklyPkr || 0 };
+  const curEntry = weekStats.get(currentWeekStartYmd) || { sms_count: thisWeekSmsCount || 0, earned_pkr: thisWeekWeeklyPkr || 0, held_pkr: 0, held_reason: '' };
   const curPkr = round2(thisWeekWeeklyPkr != null ? thisWeekWeeklyPkr : curEntry.earned_pkr);
   const curMet = targetPkr > 0 ? (curPkr + 1e-6 >= targetPkr) : (curPkr > 0);
   rows.push({
@@ -2115,6 +2253,7 @@ function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr,
     sms_count: Number(thisWeekSmsCount || curEntry.sms_count || 0),
     earned_pkr: curPkr,
     unpaid_pkr: curPkr,
+    held_pkr: round2(curEntry.held_pkr || 0),
     is_current_week: true,
     target_met: curMet,
     status: 'current_week',
@@ -2131,13 +2270,17 @@ function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr,
     if (remainingUnpaid <= 0.01 && rows.length >= 4) break;
     const st = weekStats.get(wkStart);
     const earned = round2(st.earned_pkr);
+    const heldAmt = round2(st.held_pkr || 0);
     const unpaid = remainingUnpaid > 0.01 ? round2(Math.min(earned, remainingUnpaid)) : 0;
     remainingUnpaid = Math.max(0, round2(remainingUnpaid - unpaid));
     const singleMet = targetPkr > 0 ? (earned + 1e-6 >= targetPkr) : (earned > 0);
 
     let status = 'paid';
     let statusLabel = 'Paid / Settled';
-    if (unpaid > 0.01) {
+    if (heldAmt > 0.01 && earned <= 0.01) {
+      status = 'on_hold';
+      statusLabel = st.held_reason ? `On Hold · ${st.held_reason}` : 'On Hold (Pending Release)';
+    } else if (unpaid > 0.01) {
       if (!singleMet && !poolMet) {
         status = 'below_target';
         statusLabel = 'Incomplete · Pending Attached';
@@ -2153,20 +2296,23 @@ function buildWeeklyPkrBreakdown(scopedSms, prevWeeksFreePkr, thisWeekWeeklyPkr,
       }
     }
 
-    if (unpaid > 0.01 || earned > 0.01) {
+    if (unpaid > 0.01 || earned > 0.01 || heldAmt > 0.01) {
       rows.push({
         week_start: wkStart,
         week_end: addDaysYmd(wkStart, 6),
         sms_count: Number(st.sms_count || 0),
         earned_pkr: earned,
         unpaid_pkr: unpaid,
+        held_pkr: heldAmt,
+        held_reason: st.held_reason || '',
+        is_agent_held: heldAmt > 0.01,
         is_current_week: false,
         target_met: singleMet,
         status,
         status_label: statusLabel
       });
     }
-    if (rows.length >= 8) break;
+    if (rows.length >= 10) break;
   }
 
   if (remainingUnpaid > 0.01) {
@@ -14325,6 +14471,7 @@ app.get('/api/sms/period-stats', (req, res) => {
       pending_requests_count: pendingReqCount,
       pending_unpaid_pkr: prevWeeksUnpaidPkr,
       week_breakdown: Array.isArray(ww.week_breakdown) ? ww.week_breakdown : [],
+      agent_hold: ww.agent_hold || { total_pkr: 0, completed_pkr: 0, current_week_pkr: 0, sms_count: 0, periods: [] },
       status: wtStatus
     };
   } else if (isAgent) {
@@ -15780,8 +15927,9 @@ app.put('/api/agent/pkr-target', requireAuth, (req, res) => {
 });
 
 // ── Agent Live Weekly (API-Only) Client Payment Tracker ─────────
-function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDescOrAsc, paidWeeklyPayouts, currentWeekStart, payoutPkrVal) {
+function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDescOrAsc, paidWeeklyPayouts, currentWeekStart, payoutPkrVal, heldWeekStartSet = null) {
   // completedWeekEntries: Array of { week_start, earned_pkr } sorted ASCENDING chronologically (< currentWeekStart)
+  const skipHeld = (wk) => Boolean(heldWeekStartSet && heldWeekStartSet.has(wk));
   const sortedAsc = [...completedWeekEntriesDescOrAsc].sort((a, b) => a.week_start.localeCompare(b.week_start));
   const byWeek = new Map();
   for (const item of sortedAsc) {
@@ -15801,23 +15949,25 @@ function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDes
     .filter(p => p && (!p.tracked_week_start || !byWeek.has(String(p.tracked_week_start))));
 
   // Pass 1: Apply payouts explicitly tagged to a completed week_start.
-  // Only overflow excess (> week's own earnings) spills backwards to earlier unpaid weeks (< tw).
+  // Only overflow excess (> week's own earnings) spills backwards to earlier non-held unpaid weeks (< tw).
   for (const p of explicitTagged) {
     const tw = String(p.tracked_week_start);
     const totalPkr = Math.max(0, round2(payoutPkrVal(p)));
     if (totalPkr <= 0) continue;
 
     const targetRec = byWeek.get(tw);
-    const roomSelf = Math.max(0, round2(targetRec.earned_pkr - targetRec.paid_pkr));
+    const roomSelf = skipHeld(tw) ? 0 : Math.max(0, round2(targetRec.earned_pkr - targetRec.paid_pkr));
     const applySelf = Math.min(totalPkr, roomSelf);
     targetRec.paid_pkr = round2(targetRec.paid_pkr + applySelf);
-    targetRec.matched_payouts.push(p);
+    if (applySelf > 0) targetRec.matched_payouts.push(p);
 
     let leftover = round2(totalPkr - applySelf);
     if (leftover > 0.01) {
       const twIdx = sortedAsc.findIndex(x => x.week_start === tw);
       for (let j = twIdx - 1; j >= 0 && leftover > 0.01; j--) {
-        const priorRec = byWeek.get(sortedAsc[j].week_start);
+        const pw = sortedAsc[j].week_start;
+        if (skipHeld(pw)) continue;
+        const priorRec = byWeek.get(pw);
         const roomPrior = Math.max(0, round2(priorRec.earned_pkr - priorRec.paid_pkr));
         if (roomPrior <= 0.01) continue;
         const applyPrior = Math.min(leftover, roomPrior);
@@ -15831,7 +15981,7 @@ function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDes
     }
   }
 
-  // Pass 2: Apply untagged or non-matching payouts safely without blanking unrelated unpaid weeks.
+  // Pass 2: Apply untagged or non-matching payouts safely across non-held unpaid weeks only.
   for (const p of otherPaid) {
     const totalPkr = Math.max(0, round2(payoutPkrVal(p)));
     if (totalPkr <= 0) continue;
@@ -15840,8 +15990,9 @@ function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDes
     let leftover = totalPkr;
     if (upTo) {
       for (let j = sortedAsc.length - 1; j >= 0 && leftover > 0.01; j--) {
-        if (sortedAsc[j].week_start > upTo) continue;
-        const rec = byWeek.get(sortedAsc[j].week_start);
+        const w = sortedAsc[j].week_start;
+        if (w > upTo || skipHeld(w)) continue;
+        const rec = byWeek.get(w);
         const room = Math.max(0, round2(rec.earned_pkr - rec.paid_pkr));
         if (room <= 0.01) continue;
         const apply = Math.min(leftover, room);
@@ -15851,7 +16002,9 @@ function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDes
       }
     } else {
       for (let j = 0; j < sortedAsc.length && leftover > 0.01; j++) {
-        const rec = byWeek.get(sortedAsc[j].week_start);
+        const w = sortedAsc[j].week_start;
+        if (skipHeld(w)) continue;
+        const rec = byWeek.get(w);
         const room = Math.max(0, round2(rec.earned_pkr - rec.paid_pkr));
         if (room <= 0.01) continue;
         const apply = Math.min(leftover, room);
@@ -15930,6 +16083,26 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
   const clientById = new Map();
   const clientByUsername = new Map();
   const clientAllWeeksMap = new Map();
+  const activeAgentHolds = getActiveAgentPaymentHolds(aid);
+  const holdAggById = new Map();
+  for (const h of activeAgentHolds) {
+    holdAggById.set(Number(h.id), {
+      id: Number(h.id),
+      agent_id: Number(h.agent_id),
+      client_id: h.client_id != null ? Number(h.client_id) : null,
+      client_username: String(h.client_username || ''),
+      date_from: h.date_from,
+      date_to: h.date_to,
+      reason: String(h.reason || '').trim(),
+      status: 'active',
+      created_at: h.created_at || null,
+      created_by: h.created_by || '',
+      held_amount_pkr: 0,
+      held_sms: 0,
+      affected_client_ids: new Set()
+    });
+  }
+  const clientHoldsMap = new Map();
 
   for (const cl of allClients) {
     const cid = Number(cl.id);
@@ -15937,6 +16110,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
     clientById.set(cid, cl);
     if (uname) clientByUsername.set(uname, cl);
     clientAllWeeksMap.set(cid, new Map());
+    clientHoldsMap.set(cid, activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid));
   }
 
   const getOrInitWeekBucket = (cid, wkMon) => {
@@ -15952,6 +16126,11 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
         week_total_pkr: 0,
         week_total_usd: 0,
         week_sms_count: 0,
+        held_pkr: 0,
+        held_usd: 0,
+        held_sms: 0,
+        held_reason: '',
+        held_ranges: [],
         last_sms_at: null
       };
       cw.set(wkMon, b);
@@ -15997,8 +16176,25 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       ? Number(s.client_amount_pkr) || 0
       : amtUsd * (Number(s.fx_usd_to_pkr) || fx);
 
-    const b = getOrInitWeekBucket(Number(cl.id), wkMon);
+    const cid = Number(cl.id);
+    const b = getOrInitWeekBucket(cid, wkMon);
     if (!b) continue;
+    const matchedHold = findMatchingPaymentHold(tsYmd, clientHoldsMap.get(cid));
+    if (matchedHold) {
+      b.held_pkr += amtPkr;
+      b.held_usd += amtUsd;
+      b.held_sms += 1;
+      if (!b.held_reason && matchedHold.reason) b.held_reason = String(matchedHold.reason);
+      const hrKey = `${matchedHold.date_from}..${matchedHold.date_to}`;
+      if (!b.held_ranges.includes(hrKey)) b.held_ranges.push(hrKey);
+      const hAgg = holdAggById.get(Number(matchedHold.id));
+      if (hAgg) {
+        hAgg.held_amount_pkr += amtPkr;
+        hAgg.held_sms += 1;
+        hAgg.affected_client_ids.add(cid);
+      }
+      continue;
+    }
     const wkStartMs = Date.parse(`${wkMon}T00:00:00Z`);
     const tsMs = Date.parse(`${tsYmd}T00:00:00Z`);
     const dIdx = Math.floor((tsMs - wkStartMs) / 86400000);
@@ -16014,6 +16210,23 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       b.last_sms_at = isoTs;
     }
   }
+
+  const enrichedActiveHolds = Array.from(holdAggById.values()).map(h => ({
+    id: h.id,
+    agent_id: h.agent_id,
+    client_id: h.client_id,
+    client_username: h.client_username,
+    date_from: h.date_from,
+    date_to: h.date_to,
+    reason: h.reason,
+    status: h.status,
+    created_at: h.created_at,
+    created_by: h.created_by,
+    held_amount_pkr: round2(h.held_amount_pkr),
+    held_sms: h.held_sms,
+    affected_clients: h.affected_client_ids.size
+  }));
+  const totalAgentHeldPkr = round2(enrichedActiveHolds.reduce((s, h) => s + Number(h.held_amount_pkr || 0), 0));
 
   const allPayouts = readDb('payout_requests') || [];
   const payoutPkrVal = p => {
@@ -16091,18 +16304,27 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
 
     // Deterministic per-week ledger across ALL completed weeks (< currentWeekStart)
     const completedBuckets = Array.from(cwMap.values())
-      .filter(b => b.week_start < currentWeekStart && (b.week_total_pkr > 0 || b.week_sms_count > 0))
+      .filter(b => b.week_start < currentWeekStart && (b.week_total_pkr > 0 || b.week_sms_count > 0 || b.held_pkr > 0 || b.held_sms > 0))
       .sort((a, b) => a.week_start.localeCompare(b.week_start));
+    const heldWeekStartSet = new Set(
+      completedBuckets
+        .filter(b => b.held_pkr > 0.01 && b.week_total_pkr <= 0.01)
+        .map(b => b.week_start)
+    );
+    const clientHeldTotalPkr = round2(Array.from(cwMap.values()).reduce((s, b) => s + Number(b.held_pkr || 0), 0));
+    const clientHeldTotalSms = Array.from(cwMap.values()).reduce((s, b) => s + Number(b.held_sms || 0), 0);
+    const clientHeldCompletedPkr = round2(completedBuckets.reduce((s, b) => s + Number(b.held_pkr || 0), 0));
 
     const ledgerRes = allocateClientPaidWeeklyPayoutsToCompletedWeeks(
       completedBuckets.map(b => ({ week_start: b.week_start, earned_pkr: b.week_total_pkr })),
       paidWeeklyPayouts,
       currentWeekStart,
-      payoutPkrVal
+      payoutPkrVal,
+      heldWeekStartSet
     );
 
     if (isOldMode) {
-      // Combine all completed weeks within the last 1 month into ONE unified record per client
+      // Combine all non-held completed weeks within the last 1 month into ONE unified record per client; held weeks stay isolated!
       const windowWeeksAsc = completedBuckets
         .filter(b => b.week_start >= oldWindowFromMon)
         .sort((a, b) => a.week_start.localeCompare(b.week_start));
@@ -16126,14 +16348,17 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       for (const b of windowWeeksAsc) {
         const lRec = ledgerRes.byWeek.get(b.week_start) || { earned_pkr: b.week_total_pkr, paid_pkr: 0, matched_payouts: [] };
         const wkTotalPkr = round2(b.week_total_pkr);
+        const wkHeldPkr = round2(b.held_pkr || 0);
         const wkPaidPkr = round2(lRec.paid_pkr);
         const wkSelfRem = Math.max(0, round2(wkTotalPkr - wkPaidPkr));
         const wkReached = targetPkr > 0 ? (wkTotalPkr + 1e-6 >= targetPkr) : (wkTotalPkr > 0);
-        const wkRowStatus = (wkTotalPkr > 0 && wkSelfRem <= 0.01)
-          ? 'paid'
-          : (wkPaidPkr > 0 && wkSelfRem > 0.01
-              ? 'partial'
-              : (wkReached ? 'ready' : 'tracking'));
+        const wkRowStatus = (wkHeldPkr > 0.01 && wkTotalPkr <= 0.01)
+          ? 'on_hold'
+          : ((wkTotalPkr > 0 && wkSelfRem <= 0.01)
+              ? 'paid'
+              : (wkPaidPkr > 0 && wkSelfRem > 0.01
+                  ? 'partial'
+                  : (wkReached ? 'ready' : 'tracking')));
 
         for (let di = 0; di < 7; di++) {
           combDaysPkr[di] += Number(b.day_pkr[di] || 0);
@@ -16175,6 +16400,10 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
           earned_pkr: wkTotalPkr,
           paid_pkr: wkPaidPkr,
           remaining_unpaid_pkr: wkSelfRem,
+          held_pkr: wkHeldPkr,
+          held_sms: Number(b.held_sms || 0),
+          held_reason: String(b.held_reason || ''),
+          is_held: wkHeldPkr > 0.01,
           target_reached: wkReached,
           status: wkRowStatus
         });
@@ -16205,7 +16434,9 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       const combProgressPct = targetPkr > 0 ? Math.round((progBase / targetPkr) * 1000) / 10 : (combEarnedPkr > 0 ? 100 : 0);
 
       let combStatus = 'tracking';
-      if (combEarnedPkr > 0 && combRemUnpaidPkr <= 0.01) {
+      if (combEarnedPkr <= 0.01 && clientHeldCompletedPkr > 0.01) {
+        combStatus = 'on_hold';
+      } else if (combEarnedPkr > 0 && combRemUnpaidPkr <= 0.01) {
         combStatus = 'paid';
       } else if (pendingRequests.length > 0) {
         combStatus = 'pending_request';
@@ -16240,6 +16471,9 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
         week_total_pkr: combEarnedPkr,
         week_total_usd: round4(combEarnedUsd),
         week_sms_count: combSmsCount,
+        held_pkr: clientHeldCompletedPkr,
+        held_total_pkr: clientHeldTotalPkr,
+        held_sms: clientHeldTotalSms,
         last_sms_at: latestSmsAt,
         target_reached: combTargetReached,
         withdrawable: Boolean(combRemUnpaidPkr > 0.01 && (combTargetReached || pendingRequests.length > 0)),
@@ -16379,6 +16613,10 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       combined_display_total_pkr: effectiveDisplayTotalPkr,
       week_total_usd: weekTotalUsd,
       week_sms_count: b.week_sms_count,
+      held_pkr: round2(b.held_pkr || 0),
+      held_total_pkr: clientHeldTotalPkr,
+      held_sms: Number(b.held_sms || 0),
+      held_reason: String(b.held_reason || ''),
       last_sms_at: b.last_sms_at,
       target_reached: targetReached,
       progress_pct: progressPct,
@@ -16448,7 +16686,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       total_earned_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_total_pkr || 0), 0)),
       total_paid_pkr: round2(oldPendingItems.reduce((s, r) => s + Number(r.week_paid_pkr || 0), 0)),
       total_remaining_unpaid_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.week_remaining_unpaid_pkr || 0), 0)),
-      total_payable_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.weekly_unpaid_payable_pkr || 0), 0))
+      total_payable_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.weekly_unpaid_payable_pkr || 0), 0)),
+      total_held_pkr: totalAgentHeldPkr
     };
     return {
       mode: 'old',
@@ -16464,6 +16703,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       target_source: targetSource,
       fx_usd_to_pkr: fx,
       server_time: now.toISOString(),
+      active_holds: enrichedActiveHolds,
+      total_held_pkr: totalAgentHeldPkr,
       old_pending_items: oldPendingItems,
       old_withdrawable_items: oldWithdrawableItems,
       old_non_withdrawable_items: oldNonWithdrawableItems,
@@ -16545,10 +16786,13 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
     target_source: targetSource,
     fx_usd_to_pkr: fx,
     server_time: now.toISOString(),
+    active_holds: enrichedActiveHolds,
+    total_held_pkr: totalAgentHeldPkr,
     reached_clients: reachedClients,
     tracking_clients: trackingClients,
     summary: {
       total_clients: rows.length,
+      total_held_pkr: totalAgentHeldPkr,
       reached: sumGroup(reachedClients),
       tracking: sumGroup(trackingClients),
       overall: sumGroup(rows)
@@ -16602,6 +16846,142 @@ app.put('/api/agent/client-payment-tracker/target', requireAuth, (req, res) => {
     success: true,
     target_pkr: round2(target),
     client_min_payout_pkr: agents[idx].client_min_payout_pkr ?? getGlobalMinPayoutPkr()
+  });
+});
+
+// ── Agent-to-Client Payment Week / Date-Range Holds ─────────
+app.get('/api/agent/payment-holds', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  if (normRole(sessionUser.role) !== 'agent') {
+    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
+  }
+  const aid = Number(sessionUser.id);
+  const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
+  const allHolds = (readDb('client_payment_holds') || [])
+    .filter(h => h && Number(h.agent_id) === aid)
+    .sort((a, b) => Number(b.id) - Number(a.id));
+  res.json({
+    success: true,
+    active_holds: tracker.active_holds || [],
+    total_held_pkr: Number(tracker.total_held_pkr || 0),
+    history: allHolds.filter(h => String(h.status || '').toLowerCase() === 'released').slice(0, 20)
+  });
+});
+
+app.post('/api/agent/payment-holds', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  if (normRole(sessionUser.role) !== 'agent') {
+    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
+  }
+  const aid = Number(sessionUser.id);
+  const dateFrom = normalizeYmd(String(req.body?.date_from || '').trim());
+  const dateTo = normalizeYmd(String(req.body?.date_to || '').trim());
+  if (!dateFrom || !dateTo) {
+    return res.status(400).json({ error: 'Valid date_from and date_to (YYYY-MM-DD) are required.' });
+  }
+  if (dateFrom > dateTo) {
+    return res.status(400).json({ error: 'From Date must be on or before To Date.' });
+  }
+  const spanDays = Math.floor((Date.parse(`${dateTo}T00:00:00Z`) - Date.parse(`${dateFrom}T00:00:00Z`)) / 86400000) + 1;
+  if (!Number.isFinite(spanDays) || spanDays < 1 || spanDays > 366) {
+    return res.status(400).json({ error: 'Hold date range must be between 1 and 366 days.' });
+  }
+
+  let clientId = null;
+  let clientUsername = '';
+  const rawCid = req.body?.client_id;
+  if (rawCid !== undefined && rawCid !== null && rawCid !== '' && String(rawCid).toLowerCase() !== 'all') {
+    const cid = Number(rawCid);
+    if (!Number.isInteger(cid) || cid <= 0) {
+      return res.status(400).json({ error: 'Invalid client_id.' });
+    }
+    const clients = readDb('clients') || [];
+    const cl = clients.find(c => c && Number(c.id) === cid);
+    if (!cl || Number(cl.agent_id) !== aid) {
+      return res.status(403).json({ error: 'Forbidden. You can only hold payments for your own clients.' });
+    }
+    clientId = cid;
+    clientUsername = String(cl.username || '').trim();
+  }
+
+  const reason = String(req.body?.reason || '').trim().slice(0, 200);
+  const holds = readDb('client_payment_holds') || [];
+  const dup = holds.find(h =>
+    h &&
+    String(h.status || 'active').toLowerCase() === 'active' &&
+    Number(h.agent_id) === aid &&
+    (h.client_id == null ? clientId == null : Number(h.client_id) === clientId) &&
+    h.date_from === dateFrom &&
+    h.date_to === dateTo
+  );
+  if (dup) {
+    return res.status(409).json({ error: `An active payment hold already exists for ${dateFrom} → ${dateTo}.` });
+  }
+
+  const nowIso = new Date().toISOString();
+  const newHold = {
+    id: nextId(holds, 'client_payment_holds'),
+    agent_id: aid,
+    agent_username: String(sessionUser.username || '').trim(),
+    client_id: clientId,
+    client_username: clientUsername,
+    date_from: dateFrom,
+    date_to: dateTo,
+    reason,
+    status: 'active',
+    created_at: nowIso,
+    created_by: String(sessionUser.username || '').trim(),
+    released_at: null,
+    released_by: null
+  };
+  holds.unshift(newHold);
+  writeDb('client_payment_holds', holds);
+  periodStatsCache.clear();
+  const scopeLabel = clientUsername ? `client ${clientUsername}` : 'ALL clients';
+  logAudit(sessionUser.username || 'Agent', 'Hold Client Payments', `Placed payment hold #${newHold.id} for ${scopeLabel} (${dateFrom} → ${dateTo})${reason ? ` — ${reason}` : ''}`, 'client_payment_holds');
+  const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
+  const enriched = (tracker.active_holds || []).find(h => Number(h.id) === Number(newHold.id)) || newHold;
+  res.json({
+    success: true,
+    hold: enriched,
+    active_holds: tracker.active_holds || [],
+    total_held_pkr: Number(tracker.total_held_pkr || 0)
+  });
+});
+
+app.post('/api/agent/payment-holds/:id/release', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  if (normRole(sessionUser.role) !== 'agent') {
+    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
+  }
+  const aid = Number(sessionUser.id);
+  const holdId = Number(req.params.id);
+  if (!Number.isInteger(holdId) || holdId <= 0) {
+    return res.status(400).json({ error: 'Invalid hold ID.' });
+  }
+  const holds = readDb('client_payment_holds') || [];
+  const idx = holds.findIndex(h => h && Number(h.id) === holdId);
+  if (idx === -1) return res.status(404).json({ error: 'Payment hold not found.' });
+  if (Number(holds[idx].agent_id) !== aid) {
+    return res.status(403).json({ error: 'Forbidden. You can only release your own payment holds.' });
+  }
+  const nowIso = new Date().toISOString();
+  holds[idx] = {
+    ...holds[idx],
+    status: 'released',
+    released_at: nowIso,
+    released_by: String(sessionUser.username || '').trim()
+  };
+  writeDb('client_payment_holds', holds);
+  periodStatsCache.clear();
+  const scopeLabel = holds[idx].client_username ? `client ${holds[idx].client_username}` : 'ALL clients';
+  logAudit(sessionUser.username || 'Agent', 'Release Client Payment Hold', `Released payment hold #${holdId} for ${scopeLabel} (${holds[idx].date_from} → ${holds[idx].date_to})`, 'client_payment_holds');
+  const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
+  res.json({
+    success: true,
+    hold: holds[idx],
+    active_holds: tracker.active_holds || [],
+    total_held_pkr: Number(tracker.total_held_pkr || 0)
   });
 });
 
@@ -17098,6 +17478,12 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   }
 
   if (maxWeeklyApiPayablePkr <= 0.01) {
+    const heldCompletedPkr = Number(ww.agent_hold?.completed_pkr || 0);
+    if (heldCompletedPkr > 0.01) {
+      return res.status(409).json({
+        error: `This balance includes Rs. ${cleanMoneyStr(heldCompletedPkr, 2)} PKR currently On Hold. Release the hold first before paying.`
+      });
+    }
     return res.status(409).json({
       error: Number(ww.pending_pkr || 0) > 0
         ? `No extra unpaid Weekly (API) balance available — Rs. ${cleanMoneyStr(ww.pending_pkr, 2)} PKR is already reserved in a pending request. Settle the pending request instead.`
@@ -22752,43 +23138,72 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   let combinedWeekPkr = thisWeekWeeklyPkr;
   let combinedWeeksCount = 1;
   let weekBreakdown = [];
+  let agentHoldInfo = { total_pkr: 0, completed_pkr: 0, current_week_pkr: 0, sms_count: 0, periods: [] };
+  let effectiveThisWeekWeeklyPkr = thisWeekWeeklyPkr;
+  let effectiveThisWeekWeeklyUsd = thisWeekWeeklyUsd;
 
   if (sRole === 'client') {
     const clAgentId = userRec?.agent_id || sessionUser?.agent_id || resolveSessionAgentId(sessionUser);
     clientTargetPkr = getAgentClientWeeklyTargetInfo(clAgentId).target_pkr;
     requestWindowOpen = (dayOffsetNow === 0 || dayOffsetNow === 1); // Strictly 2 days per week (Mon & Tue UTC)
 
-    if (clientTargetPkr > 0 && prevWeeksFreePkr + 1e-6 < clientTargetPkr) {
-      // Prior completed week(s) still below fixed target -> carry forward into current week until target is met
+    const rawAgentHold = computeClientHeldBreakdown(clAgentId, userId, scopedSms, fxRate, refDate);
+    const activeHoldsForCl = rawAgentHold.active_holds || [];
+    const heldCurrentPkr = round2(Math.min(rawAgentHold.current_week_pkr, thisWeekWeeklyPkr));
+    const heldCurrentUsd = round4(Math.min(rawAgentHold.current_week_usd, thisWeekWeeklyUsd));
+    effectiveThisWeekWeeklyPkr = Math.max(0, round2(thisWeekWeeklyPkr - heldCurrentPkr));
+    effectiveThisWeekWeeklyUsd = Math.max(0, round4(thisWeekWeeklyUsd - heldCurrentUsd));
+
+    const heldCompletedCapPkr = round2(Math.min(rawAgentHold.completed_pkr, prevWeeksFreePkr));
+    const heldCompletedCapUsd = round4(Math.min(rawAgentHold.completed_usd, prevWeeksFreeUsd));
+    const nonHeldPrevFreePkr = Math.max(0, round2(prevWeeksFreePkr - heldCompletedCapPkr));
+    const nonHeldPrevFreeUsd = Math.max(0, round4(prevWeeksFreeUsd - heldCompletedCapUsd));
+
+    agentHoldInfo = {
+      total_pkr: round2(heldCompletedCapPkr + heldCurrentPkr),
+      total_usd: round4(heldCompletedCapUsd + heldCurrentUsd),
+      completed_pkr: heldCompletedCapPkr,
+      completed_usd: heldCompletedCapUsd,
+      current_week_pkr: heldCurrentPkr,
+      current_week_usd: heldCurrentUsd,
+      sms_count: Number(rawAgentHold.sms_count || 0),
+      periods: rawAgentHold.periods.filter(p => Number(p.amount_pkr || 0) > 0.009 || p.sms_count > 0)
+    };
+
+    if (clientTargetPkr > 0 && nonHeldPrevFreePkr + 1e-6 < clientTargetPkr) {
+      // Non-held prior completed week(s) still below fixed target -> carry forward into current working week until target is met
       weeklyAvailableUsd = 0;
       weeklyAvailablePkr = 0;
-      carriedOverPkr = prevWeeksFreePkr;
+      carriedOverPkr = nonHeldPrevFreePkr;
       completedPendingPkr = 0;
       completedPendingUsd = 0;
     } else {
-      // Prior week(s) completed the target (>= target_pkr): keep isolated in Pending Payment, NEVER merge back into Monday's fresh progress bar!
+      // Non-held prior week(s) completed the target (>= target_pkr): keep isolated in Pending Payment, NEVER merge held weeks into it!
+      weeklyAvailableUsd = nonHeldPrevFreeUsd;
+      weeklyAvailablePkr = nonHeldPrevFreePkr;
       carriedOverPkr = 0;
-      completedPendingPkr = prevWeeksFreePkr;
-      completedPendingUsd = prevWeeksFreeUsd;
+      completedPendingPkr = nonHeldPrevFreePkr;
+      completedPendingUsd = nonHeldPrevFreeUsd;
       if (!requestWindowOpen) {
         weeklyAvailableUsd = 0;
         weeklyAvailablePkr = 0;
       }
     }
 
-    combinedWeekPkr = round2(thisWeekWeeklyPkr + carriedOverPkr);
-    carriedWeeksCount = countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, 'client', fxRate);
+    combinedWeekPkr = round2(effectiveThisWeekWeeklyPkr + carriedOverPkr);
+    carriedWeeksCount = countAttachedPriorWeeks(scopedSms, carriedOverPkr, currentWeekStartYmd, 'client', fxRate, activeHoldsForCl);
     combinedWeeksCount = carriedOverPkr > 0.01 ? (carriedWeeksCount + 1) : 1;
     weekBreakdown = buildWeeklyPkrBreakdown(
       scopedSms,
-      prevWeeksFreePkr,
-      thisWeekWeeklyPkr,
+      nonHeldPrevFreePkr,
+      effectiveThisWeekWeeklyPkr,
       thisWeekWeeklySms,
       currentWeekStartYmd,
       clientTargetPkr,
       requestWindowOpen,
       'client',
-      fxRate
+      fxRate,
+      activeHoldsForCl
     );
   } else {
     weekBreakdown = buildWeeklyPkrBreakdown(
@@ -22818,8 +23233,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     held_usd: round4(Number(wkTerm.held_usd) || 0),
     cleared_pkr: round2(Number(wkTerm.cleared_pkr) || 0),
     held_pkr: round2(Number(wkTerm.held_pkr) || 0),
-    this_week_usd: thisWeekWeeklyUsd,
-    this_week_pkr: thisWeekWeeklyPkr,
+    this_week_usd: effectiveThisWeekWeeklyUsd,
+    this_week_pkr: effectiveThisWeekWeeklyPkr,
     this_week_sms: thisWeekWeeklySms,
     matured_usd: weeklyMaturedUsd,
     matured_pkr: weeklyMaturedPkr,
@@ -22833,8 +23248,8 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     window_end_date: windowEndYmd,
     next_window_start: nextMondayYmd,
     next_window_end: nextWindowEndYmd,
-    prev_weeks_unpaid_pkr: prevWeeksFreePkr,
-    pending_unpaid_pkr: prevWeeksFreePkr,
+    prev_weeks_unpaid_pkr: sRole === 'client' ? Math.max(0, round2(prevWeeksFreePkr - Number(agentHoldInfo.completed_pkr || 0))) : prevWeeksFreePkr,
+    pending_unpaid_pkr: sRole === 'client' ? Math.max(0, round2(prevWeeksFreePkr - Number(agentHoldInfo.completed_pkr || 0))) : prevWeeksFreePkr,
     completed_pending_pkr: completedPendingPkr,
     completed_pending_usd: completedPendingUsd,
     carried_over_pkr: carriedOverPkr,
@@ -22842,6 +23257,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     combined_week_pkr: combinedWeekPkr,
     combined_weeks_count: combinedWeeksCount,
     week_breakdown: weekBreakdown,
+    agent_hold: agentHoldInfo,
     is_matured: sRole === 'client' ? weeklyAvailablePkr > 0 : weeklyAvailableUsd > 0,
     paid_usd: round4(weeklyPaidUsd),
     paid_pkr: round2(weeklyPaidPkr),
@@ -25568,6 +25984,13 @@ function registerPaginatedCrud(routePath, tableName) {
             });
           }
           if (isClient && Number(ww.target_pkr || 0) > 0 && Number(ww.prev_weeks_unpaid_pkr || 0) + 1e-6 < Number(ww.target_pkr)) {
+            const heldOnly = Number(ww.agent_hold?.completed_pkr || 0);
+            if (heldOnly > 0.01 && Number(ww.prev_weeks_unpaid_pkr || 0) <= 0.01) {
+              const pList = (ww.agent_hold?.periods || []).map(p => `${p.date_from}→${p.date_to}`).join(', ');
+              return res.status(400).json({
+                error: `Your completed balance of Rs. ${cleanMoneyStr(heldOnly, 2)} PKR is currently On Hold by your Agent (${pList}). It will unlock once released.`
+              });
+            }
             return res.status(400).json({
               error: `Weekly target of Rs. ${cleanMoneyStr(ww.target_pkr, 2)} PKR is not completed across previous weeks yet (Accumulated: Rs. ${cleanMoneyStr(ww.prev_weeks_unpaid_pkr || 0, 2)} PKR). It carries into this week until target is met.`
             });

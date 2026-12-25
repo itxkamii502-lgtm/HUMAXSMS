@@ -1779,6 +1779,20 @@ async function pgClientPaymentRequests() {
         <div class="stat-change">${pendingSub}</div>
       </div>
 
+      ${(() => {
+        const ah = ww?.agent_hold;
+        const heldAmt = Number(ah?.total_pkr || 0);
+        const periods = Array.isArray(ah?.periods) ? ah.periods.filter(p => p && (Number(p.amount_pkr || 0) > 0.009 || Number(p.sms_count || 0) > 0)) : [];
+        if (heldAmt <= 0.01 || !periods.length) return '';
+        const rangeTxt = periods.map(p => `${zyEsc(p.date_from)} → ${zyEsc(p.date_to)}`).join(', ');
+        return `
+      <div class="sp-card" style="padding:14px 16px;border-radius:10px;border:1px solid rgba(220,38,38,0.35);background:rgba(220,38,38,0.06);">
+        <div class="stat-label" style="color:#b91c1c;"><i class="fas fa-pause-circle"></i> On Hold</div>
+        <div class="stat-value" style="color:#dc2626;">Rs. ${zyFmtMoney(heldAmt, 2)}</div>
+        <div class="stat-change" style="color:#991b1b;">${rangeTxt}</div>
+      </div>`;
+      })()}
+
       ${monthlyTargetCardHtml}
     </div>
 

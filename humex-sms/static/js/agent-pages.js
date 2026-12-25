@@ -4808,7 +4808,7 @@ window.zyCptStartLiveTimer = function() {
     }
     if (document.hidden) return;
     const modalOv = document.getElementById('modal-overlay');
-    if (modalOv && modalOv.classList.contains('open')) return;
+    if (modalOv && (modalOv.classList.contains('show') || modalOv.classList.contains('open'))) return;
     zyCptFetchAndRender(window._zyCptState.mode, true);
   }, 15000);
 };

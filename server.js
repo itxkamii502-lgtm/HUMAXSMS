@@ -6054,10 +6054,18 @@ function resolveLamixTargetRange(conn, { lamixRangeId = '', lamixRangeName = '',
     return provLow.includes('lamix') || (connPanelLow && provLow === connPanelLow);
   };
 
-  // 1. Explicit Many-to-1 Combine / Range Mapping by Lamix range UUID or name
+  // 0. Never auto-bind or import ranges explicitly marked Skipped or Unbound/Unmapped
   const idKey = lamixRangeId ? String(lamixRangeId).trim() : '';
   const nameRaw = lamixRangeName ? String(lamixRangeName).trim() : '';
   const nameMapKey = nameRaw ? `name:${nameRaw.toLowerCase()}` : '';
+  const skippedSet = new Set(Array.isArray(conn && conn.skipped_ranges) ? conn.skipped_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
+  const unboundSet = new Set(Array.isArray(conn && conn.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
+  const isBlockedKey = (k) => Boolean(k && (skippedSet.has(k.toLowerCase()) || unboundSet.has(k.toLowerCase())));
+  if (isBlockedKey(idKey) || isBlockedKey(nameMapKey)) {
+    return null;
+  }
+
+  // 1. Explicit Many-to-1 Combine / Range Mapping by Lamix range UUID or name
   const mappedId = (idKey && mappings[idKey] != null)
     ? Number(mappings[idKey])
     : ((nameMapKey && mappings[nameMapKey] != null) ? Number(mappings[nameMapKey]) : null);
@@ -6402,6 +6410,7 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       Object.values(updatedConnMappings).map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0)
     );
     const skippedSet = new Set(Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
+    const unboundSet = new Set(Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
     const liveDigitsSet = new Set();
     let maxNumId = numbers.reduce((mx, x) => Math.max(mx, Number(x?.id) || 0), 0);
     let numbersMutated = false;
@@ -6419,9 +6428,16 @@ async function syncLamixExtendedInventory(connId, options = {}) {
 
       const lrId = String(ln.rangeId || '').trim();
       const lrName = String(ln.range || '').trim();
-      const isSkippedRange = (lrId && skippedSet.has(lrId.toLowerCase())) || (lrName && skippedSet.has(`name:${lrName.toLowerCase()}`));
-      if (isSkippedRange) {
+      const lrIdLow = lrId.toLowerCase();
+      const lrNameKeyLow = lrName ? `name:${lrName.toLowerCase()}` : '';
+      const isSkippedRange = (lrIdLow && skippedSet.has(lrIdLow)) || (lrNameKeyLow && skippedSet.has(lrNameKeyLow));
+      const isUnboundRange = (lrIdLow && unboundSet.has(lrIdLow)) || (lrNameKeyLow && unboundSet.has(lrNameKeyLow));
+      if (isSkippedRange || isUnboundRange) {
         numbersUnmappedSkipped++;
+        if (isUnboundRange) {
+          const umKey = lrName || lrId || 'Unknown Range';
+          unmappedRangeCounts.set(umKey, (unmappedRangeCounts.get(umKey) || 0) + 1);
+        }
         continue;
       }
 
@@ -18102,6 +18118,7 @@ app.post('/api/agent/own-api/lamix-connections', requireAuth, requireApiRole(['a
     extended_api_enabled: null,
     range_mappings: {},
     skipped_ranges: [],
+    unbound_ranges: [],
     cached_lamix_ranges: [],
     reclaim_miss_tracker: {},
     last_sms_pulled_at: null,
@@ -18213,23 +18230,47 @@ app.post('/api/agent/own-api/lamix-connections/:id/map-ranges', requireAuth, req
   const rangesDb = readDb('sms_ranges') || [];
   const wnTags = getWhitenoiseProviderTags();
   const validRangeIds = new Set(rangesDb.filter(r => r && !isWhitenoiseRecord(r, null, wnTags)).map(r => Number(r.id)));
-  const cleaned = { ...(conns[idx].range_mappings || {}) };
+  const conn = conns[idx];
+  const cachedByKey = new Map();
+  for (const cr of (conn.cached_lamix_ranges || [])) {
+    if (cr.id) cachedByKey.set(String(cr.id), cr);
+    if (cr.name) cachedByKey.set(`name:${String(cr.name).toLowerCase()}`, cr);
+  }
+  const cleaned = { ...(conn.range_mappings || {}) };
+  const nextUnbound = new Set(Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim()).filter(Boolean) : []);
+  const rebindLower = new Set();
   for (const [k, v] of Object.entries(incoming)) {
     const key = String(k || '').trim();
     if (!key) continue;
+    const cr = cachedByKey.get(key);
+    const nameAlias = (cr && cr.name) ? `name:${String(cr.name).toLowerCase()}` : '';
     if (v === null || v === '' || v === 0) {
       delete cleaned[key];
+      nextUnbound.add(key);
+      if (nameAlias) {
+        delete cleaned[nameAlias];
+        nextUnbound.add(nameAlias);
+      }
     } else {
       const targetRid = Number(v);
       if (!validRangeIds.has(targetRid)) {
         return res.status(400).json({ error: `Invalid Owner Range ID: ${v}. Agents can only map to existing non-Whitenoise Owner ranges.` });
       }
       cleaned[key] = targetRid;
+      rebindLower.add(key.toLowerCase());
+      if (nameAlias) {
+        cleaned[nameAlias] = targetRid;
+        rebindLower.add(nameAlias.toLowerCase());
+      }
     }
   }
+  const finalUnbound = Array.from(nextUnbound).filter(k => !rebindLower.has(k.toLowerCase()));
+  const finalSkipped = (Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges : []).filter(k => !rebindLower.has(String(k || '').trim().toLowerCase()));
   conns[idx].range_mappings = cleaned;
+  conns[idx].unbound_ranges = finalUnbound;
+  conns[idx].skipped_ranges = finalSkipped;
   writeDb('lamix_connections', conns);
-  res.json({ success: true, range_mappings: cleaned });
+  res.json({ success: true, range_mappings: cleaned, unbound_ranges: finalUnbound });
 });
 
 app.post('/api/agent/own-api/lamix-connections/:id/pull-sms', requireAuth, requireApiRole(['agent']), requireAgentOwnApiAccess, async (req, res) => {
@@ -32891,6 +32932,7 @@ app.post('/api/lamix-connections', (req, res) => {
     extended_api_enabled: null,
     range_mappings: {},
     skipped_ranges: [],
+    unbound_ranges: [],
     cached_lamix_ranges: [],
     reclaim_miss_tracker: {},
     last_sms_pulled_at: null,
@@ -33353,7 +33395,8 @@ app.post('/api/lamix-connections/:id/combine-ranges', (req, res) => {
     }
   }
   const nextSkipped = (Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges : []).filter(k => !unskipSet.has(String(k || '').trim().toLowerCase()));
-  conns[cIdx] = { ...conn, range_mappings: nextMappings, skipped_ranges: nextSkipped, updated_at: new Date().toISOString() };
+  const nextUnbound = (Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges : []).filter(k => !unskipSet.has(String(k || '').trim().toLowerCase()));
+  conns[cIdx] = { ...conn, range_mappings: nextMappings, skipped_ranges: nextSkipped, unbound_ranges: nextUnbound, updated_at: new Date().toISOString() };
   writeDb('lamix_connections', conns);
 
   // Move any already-imported Lamix numbers belonging to these mapped Lamix ranges into the unified targetRange
@@ -33393,23 +33436,80 @@ app.post('/api/lamix-connections/:id/combine-ranges', (req, res) => {
   });
 });
 
+function unlinkLamixSourceRangesForKeys(humexRanges, connId, targetKeysLowerSet) {
+  let unlinkedCount = 0;
+  let mutated = false;
+  if (!Array.isArray(humexRanges) || !targetKeysLowerSet || targetKeysLowerSet.size === 0) {
+    return { mutated, unlinkedCount };
+  }
+  for (const rng of humexRanges) {
+    if (!rng || !Array.isArray(rng.lamix_source_ranges) || !rng.lamix_source_ranges.length) continue;
+    const beforeLen = rng.lamix_source_ranges.length;
+    const kept = rng.lamix_source_ranges.filter(src => {
+      if (!src) return false;
+      const sConnId = src.conn_id != null ? Number(src.conn_id) : (rng.lamix_conn_id != null ? Number(rng.lamix_conn_id) : 0);
+      if (connId && sConnId && sConnId !== Number(connId)) return true;
+      if (connId && !sConnId) return true;
+      const sid = src.id != null ? String(src.id).trim().toLowerCase() : '';
+      const snameKey = src.name ? `name:${String(src.name).trim().toLowerCase()}` : '';
+      const matched = (sid && targetKeysLowerSet.has(sid)) || (snameKey && targetKeysLowerSet.has(snameKey));
+      return !matched;
+    });
+    if (kept.length !== beforeLen) {
+      rng.lamix_source_ranges = kept;
+      rng.is_combined_lamix = kept.length > 1;
+      if (kept.length === 0 && Number(rng.lamix_conn_id) === Number(connId)) {
+        delete rng.lamix_conn_id;
+      }
+      unlinkedCount += (beforeLen - kept.length);
+      mutated = true;
+    }
+  }
+  return { mutated, unlinkedCount };
+}
+
 app.post('/api/lamix-connections/:id/map-ranges', (req, res) => {
   const id = Number(req.params.id);
   const conns = readDb('lamix_connections') || [];
   const idx = conns.findIndex(c => Number(c.id) === id);
   if (idx === -1) return res.status(404).json({ error: 'Lamix connection not found' });
 
+  const conn = conns[idx];
   const incoming = (req.body && req.body.range_mappings && typeof req.body.range_mappings === 'object') ? req.body.range_mappings : {};
   const cleaned = {};
+  const rebindLower = new Set();
+  const prevMappings = (conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
+  const unboundSet = new Set(Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim()).filter(Boolean) : []);
+  const unlinkedKeysLower = new Set();
+
   for (const [k, v] of Object.entries(incoming)) {
+    const cleanKey = String(k || '').trim();
+    if (!cleanKey) continue;
     const rid = Number(v);
-    if (k && Number.isFinite(rid) && rid > 0) {
-      cleaned[String(k).trim()] = rid;
+    if (Number.isFinite(rid) && rid > 0) {
+      cleaned[cleanKey] = rid;
+      rebindLower.add(cleanKey.toLowerCase());
+    } else {
+      unboundSet.add(cleanKey);
+      unlinkedKeysLower.add(cleanKey.toLowerCase());
     }
   }
-  conns[idx] = { ...conns[idx], range_mappings: cleaned, updated_at: new Date().toISOString() };
+  for (const oldKey of Object.keys(prevMappings)) {
+    if (!(oldKey in cleaned)) {
+      unboundSet.add(oldKey);
+      unlinkedKeysLower.add(String(oldKey).trim().toLowerCase());
+    }
+  }
+  if (unlinkedKeysLower.size > 0) {
+    const humexRanges = readDb('sms_ranges') || [];
+    const { mutated } = unlinkLamixSourceRangesForKeys(humexRanges, id, unlinkedKeysLower);
+    if (mutated) writeDb('sms_ranges', humexRanges);
+  }
+  const nextUnbound = Array.from(unboundSet).filter(k => !rebindLower.has(k.toLowerCase()));
+  const nextSkipped = (Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges : []).filter(k => !rebindLower.has(String(k || '').trim().toLowerCase()));
+  conns[idx] = { ...conn, range_mappings: cleaned, unbound_ranges: nextUnbound, skipped_ranges: nextSkipped, updated_at: new Date().toISOString() };
   writeDb('lamix_connections', conns);
-  res.json({ success: true, connection: sanitizeLamixConn(conns[idx]) });
+  res.json({ success: true, unbound_ranges: nextUnbound, connection: sanitizeLamixConn(conns[idx]) });
 });
 
 app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
@@ -33449,6 +33549,7 @@ app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
       live_total: list.length,
       range_mappings: conns[cIdx].range_mappings || {},
       skipped_ranges: conns[cIdx].skipped_ranges || [],
+      unbound_ranges: conns[cIdx].unbound_ranges || [],
       connection: sanitizeLamixConn(conns[cIdx])
     });
   } catch (err) {
@@ -33462,7 +33563,8 @@ app.post('/api/lamix-connections/:id/fetch-ranges', async (req, res) => {
       error: err.message,
       ranges: conns[cIdx].cached_lamix_ranges || [],
       range_mappings: conns[cIdx].range_mappings || {},
-      skipped_ranges: conns[cIdx].skipped_ranges || []
+      skipped_ranges: conns[cIdx].skipped_ranges || [],
+      unbound_ranges: conns[cIdx].unbound_ranges || []
     });
   }
 });
@@ -33496,10 +33598,15 @@ app.post('/api/lamix-connections/:id/skip-ranges', (req, res) => {
   const nextMappings = { ...(conn.range_mappings || {}) };
 
   if (shouldSkip) {
+    const lowerTargets = new Set();
     for (const tk of targetKeys) {
       curSkipped.add(tk);
       delete nextMappings[tk];
+      lowerTargets.add(tk.toLowerCase());
     }
+    const humexRanges = readDb('sms_ranges') || [];
+    const { mutated } = unlinkLamixSourceRangesForKeys(humexRanges, id, lowerTargets);
+    if (mutated) writeDb('sms_ranges', humexRanges);
   } else {
     const lowerTargets = new Set(Array.from(targetKeys).map(x => x.toLowerCase()));
     for (const ex of Array.from(curSkipped)) {
@@ -33518,6 +33625,7 @@ app.post('/api/lamix-connections/:id/skip-ranges', (req, res) => {
   res.json({
     success: true,
     skipped_ranges: conns[cIdx].skipped_ranges,
+    unbound_ranges: conns[cIdx].unbound_ranges || [],
     range_mappings: conns[cIdx].range_mappings,
     connection: sanitizeLamixConn(conns[cIdx])
   });
@@ -33530,7 +33638,7 @@ app.post('/api/lamix-connections/:id/unmap-ranges', (req, res) => {
   if (cIdx === -1) return res.status(404).json({ error: 'Lamix connection not found' });
 
   const keys = Array.isArray(req.body?.lamix_range_keys) ? req.body.lamix_range_keys.map(v => String(v || '').trim()).filter(Boolean) : [];
-  if (!keys.length) return res.status(400).json({ error: 'Please select at least 1 Lamix range to unmap.' });
+  if (!keys.length) return res.status(400).json({ error: 'Please select at least 1 Lamix range to unbind.' });
 
   const conn = conns[cIdx];
   const cachedByKey = new Map();
@@ -33538,18 +33646,56 @@ app.post('/api/lamix-connections/:id/unmap-ranges', (req, res) => {
     if (cr.id) cachedByKey.set(String(cr.id), cr);
     if (cr.name) cachedByKey.set(`name:${String(cr.name).toLowerCase()}`, cr);
   }
+  const humexRanges = readDb('sms_ranges') || [];
+  // Also include matching source references from sms_ranges[].lamix_source_ranges
   const nextMappings = { ...(conn.range_mappings || {}) };
+  const nextUnbound = new Set(Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim()).filter(Boolean) : []);
+  const targetKeysLower = new Set();
+
   for (const k of keys) {
+    targetKeysLower.add(k.toLowerCase());
+    nextUnbound.add(k);
     delete nextMappings[k];
     const cr = cachedByKey.get(k);
-    if (cr && cr.name) delete nextMappings[`name:${String(cr.name).toLowerCase()}`];
+    if (cr) {
+      if (cr.id) {
+        const cid = String(cr.id).trim();
+        targetKeysLower.add(cid.toLowerCase());
+        nextUnbound.add(cid);
+        delete nextMappings[cid];
+      }
+      if (cr.name) {
+        const nAlias = `name:${String(cr.name).trim().toLowerCase()}`;
+        targetKeysLower.add(nAlias);
+        nextUnbound.add(nAlias);
+        delete nextMappings[nAlias];
+      }
+    }
+  }
+  // Remove any remaining range_mappings keys matching case-insensitively
+  for (const mk of Object.keys(nextMappings)) {
+    if (targetKeysLower.has(mk.toLowerCase())) {
+      delete nextMappings[mk];
+    }
   }
 
-  conns[cIdx] = { ...conn, range_mappings: nextMappings, updated_at: new Date().toISOString() };
+  const { mutated: rangesMutated, unlinkedCount } = unlinkLamixSourceRangesForKeys(humexRanges, id, targetKeysLower);
+  if (rangesMutated) writeDb('sms_ranges', humexRanges);
+
+  const finalUnbound = Array.from(nextUnbound);
+  conns[cIdx] = {
+    ...conn,
+    range_mappings: nextMappings,
+    unbound_ranges: finalUnbound,
+    updated_at: new Date().toISOString()
+  };
   writeDb('lamix_connections', conns);
+  logAudit(req.sessionUser?.username || 'Owner', 'Unbind Lamix Ranges', `Unbound ${keys.length} Lamix range(s) on ${conn.panel_name} (future syncs will skip their numbers until re-bound).`, 'Lamix API');
   res.json({
     success: true,
     range_mappings: nextMappings,
+    unbound_ranges: finalUnbound,
+    unlinked_sources: unlinkedCount,
     connection: sanitizeLamixConn(conns[cIdx])
   });
 });
@@ -33651,7 +33797,8 @@ app.post('/api/lamix-connections/:id/add-individual-ranges', (req, res) => {
 
   writeDb('sms_ranges', humexRanges);
   const nextSkipped = (Array.isArray(conn.skipped_ranges) ? conn.skipped_ranges : []).filter(k => !unskipSet.has(String(k || '').trim().toLowerCase()));
-  conns[cIdx] = { ...conn, range_mappings: nextMappings, skipped_ranges: nextSkipped, updated_at: new Date().toISOString() };
+  const nextUnbound = (Array.isArray(conn.unbound_ranges) ? conn.unbound_ranges : []).filter(k => !unskipSet.has(String(k || '').trim().toLowerCase()));
+  conns[cIdx] = { ...conn, range_mappings: nextMappings, skipped_ranges: nextSkipped, unbound_ranges: nextUnbound, updated_at: new Date().toISOString() };
   writeDb('lamix_connections', conns);
 
   let movedNumbers = 0;

@@ -2161,6 +2161,7 @@ window._zyLamixStudio = window._zyLamixStudio || {
 function zyLamixResolveRangeStatus(conn, lr, humexById) {
   const mappings = (conn && conn.range_mappings && typeof conn.range_mappings === 'object') ? conn.range_mappings : {};
   const skippedSet = new Set(Array.isArray(conn?.skipped_ranges) ? conn.skipped_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
+  const unboundSet = new Set(Array.isArray(conn?.unbound_ranges) ? conn.unbound_ranges.map(x => String(x || '').trim().toLowerCase()) : []);
   const lrId = String(lr?.id || '').trim();
   const lrName = String(lr?.name || '').trim();
   const key = lrId || (lrName ? `name:${lrName.toLowerCase()}` : '');
@@ -2169,12 +2170,13 @@ function zyLamixResolveRangeStatus(conn, lr, humexById) {
   const mappedId = (lrId && mappings[lrId]) ? Number(mappings[lrId]) : ((nameKey && mappings[nameKey]) ? Number(mappings[nameKey]) : 0);
   const mappedRng = mappedId ? (humexById.get(mappedId) || null) : null;
   const isSkipped = Boolean((lrId && skippedSet.has(lrId.toLowerCase())) || (nameKey && skippedSet.has(nameKey)));
+  const isUnbound = Boolean(!mappedRng && ((lrId && unboundSet.has(lrId.toLowerCase())) || (nameKey && unboundSet.has(nameKey))));
 
   let state = 'new';
   if (mappedRng) state = 'mapped';
   else if (isSkipped) state = 'skipped';
 
-  return { key, lrId, lrName, nameKey, mappedId, mappedRng, isSkipped, state };
+  return { key, lrId, lrName, nameKey, mappedId, mappedRng, isSkipped, isUnbound, state };
 }
 
 function zyLamixGetEffectiveCachedRanges(conn, humexRanges) {
@@ -2360,7 +2362,9 @@ async function renderLamixRanges(preferredConnId = null) {
             : `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
 
           const boundRngObj = info.mappedRng || (lr.bound_range_id ? humexById.get(Number(lr.bound_range_id)) : null);
-          let statusHtml = `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
+          let statusHtml = info.isUnbound
+            ? `<span class="badge badge-amber" title="Unbound — numbers will NOT sync until re-bound"><i class="fas fa-unlink"></i> Unbound · New</span>`
+            : `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
           if ((info.state === 'mapped' || boundRngObj) && boundRngObj) {
             const srcCount = Array.isArray(boundRngObj.lamix_source_ranges) ? boundRngObj.lamix_source_ranges.length : 0;
             const srcApis = new Set((boundRngObj.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
@@ -2382,7 +2386,7 @@ async function renderLamixRanges(preferredConnId = null) {
           let actionsHtml = '';
           if (info.state === 'mapped') {
             actionsHtml = `
-              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioUnmapSingle('${safeKeyAttr}')" title="Unmap from HUMAX range"><i class="fas fa-unlink"></i> Unmap</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioUnmapSingle('${safeKeyAttr}')" title="Unbind / Unmap from HUMAX range — future syncs will ignore its numbers until re-bound"><i class="fas fa-unlink"></i> Unbind</button>
               <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSkipSingle('${safeKeyAttr}', true)" title="Skip this range"><i class="fas fa-ban"></i></button>
             `;
           } else if (info.state === 'skipped') {
@@ -2480,6 +2484,7 @@ async function renderLamixRanges(preferredConnId = null) {
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <input id="zy-lmx-st-search" placeholder="Search name or prefix..." value="${escapeHtml(st.search || '')}" oninput="zyLamixStudioSetSearch(this.value)" style="height:30px;font-size:12px;width:185px;">
               <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('new')">Select New</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('mapped')">Select Mapped</button>
               <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('visible')">Select Visible</button>
               <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSelectBulk('clear')">Clear</button>
             </div>
@@ -2522,6 +2527,7 @@ async function renderLamixRanges(preferredConnId = null) {
                 <option value="add_individual" ${st.actionMode === 'add_individual' ? 'selected' : ''}>Add Each Selected Range Separately</option>
                 <option value="skip_selected" ${st.actionMode === 'skip_selected' ? 'selected' : ''}>Skip Selected Ranges</option>
                 <option value="unskip_selected" ${st.actionMode === 'unskip_selected' ? 'selected' : ''}>Unskip / Restore Selected Ranges</option>
+                <option value="unbind_selected" ${st.actionMode === 'unbind_selected' ? 'selected' : ''}>Unbind / Unmap Selected Ranges (Stop Syncing Numbers)</option>
               </select>
             </div>
 
@@ -2678,14 +2684,14 @@ function zyLamixStudioSelectBulk(kind) {
     zyLamixStudioUpdateSelMeta();
     return;
   }
-  if (kind === 'new') {
+  if (kind === 'new' || kind === 'mapped') {
     const conn = (st.conns || []).find(x => Number(x.id) === Number(st.connId));
     const cached = zyLamixGetEffectiveCachedRanges(conn, st.humexRanges || []);
     const humexById = new Map((st.humexRanges || []).map(r => [Number(r.id), r]));
     st.selectedKeys = new Set();
     for (const lr of cached) {
       const info = zyLamixResolveRangeStatus(conn, lr, humexById);
-      if (info.state === 'new' && info.key) st.selectedKeys.add(info.key);
+      if (info.state === kind && info.key) st.selectedKeys.add(info.key);
     }
     document.querySelectorAll('.zy-lmx-st-chk').forEach(ch => {
       ch.checked = st.selectedKeys.has(ch.value);
@@ -2762,13 +2768,13 @@ async function zyLamixStudioUnmapSingle(key) {
       body: JSON.stringify({ lamix_range_keys: [key] })
     });
     if (res && res.success) {
-      toast('Range unmapped (HUMAX range catalog preserved)', 'info');
+      toast('Range unbound — future syncs will skip its numbers until re-bound (HUMAX catalog & existing data preserved)', 'info');
       await renderLamixRanges(connId);
     } else {
-      toast(res?.error || 'Unmap failed', 'error');
+      toast(res?.error || 'Unbind failed', 'error');
     }
   } catch (err) {
-    toast(err?.message || 'Failed to unmap range', 'error');
+    toast(err?.message || 'Failed to unbind range', 'error');
   }
 }
 
@@ -2822,6 +2828,21 @@ async function zyLamixStudioExecute(event) {
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...'; }
 
   try {
+    if (mode === 'unbind_selected') {
+      const res = await apiFetch(`/api/lamix-connections/${connId}/unmap-ranges`, {
+        method: 'POST',
+        body: JSON.stringify({ lamix_range_keys: keys })
+      });
+      if (res && res.success) {
+        toast(`Unbound ${keys.length} Lamix range(s) — future syncs will skip their numbers until re-bound`, 'success');
+        st.selectedKeys = new Set();
+        await renderLamixRanges(connId);
+      } else {
+        toast(res?.error || 'Failed to unbind selected ranges', 'error');
+      }
+      return;
+    }
+
     if (mode === 'skip_selected' || mode === 'unskip_selected') {
       const skipped = mode === 'skip_selected';
       const res = await apiFetch(`/api/lamix-connections/${connId}/skip-ranges`, {

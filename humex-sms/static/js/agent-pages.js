@@ -10812,14 +10812,14 @@ window.zyOwnApiOpenLamixMapModal = async function (id) {
         </div>
         <div style="font-size:11.5px;color:#64748b;">${cnt} nums</div>
         <select class="form-control zy-own-lmx-map-sel" data-map-key="${escapeHtml(mapKey)}" id="zy-lmx-map-${idx}">
-          <option value="">-- Unbound / Unmapped (no numbers imported) --</option>
+          <option value="">-- New / Unmapped (no numbers imported) --</option>
           ${zyOwnApiRangeOptions(mappedId)}
         </select>
       </div>`;
     }).join('');
     openModal(`Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `
       <div style="font-size:12px;color:var(--sp-text-muted,#64748b);margin-bottom:8px;">
-        Attach each Lamix range to an existing <b>Owner Main Range</b>. Synced numbers enter your private vault only. Ranges left <b>Unbound / Unmapped</b> are treated as new and their numbers will NOT be imported.
+        Attach each Lamix range to an existing <b>Owner Main Range</b>. Synced numbers enter your private vault only. Ranges left <b>New / Unmapped</b> will not import numbers.
       </div>
       <div style="max-height:380px;overflow:auto;border:1px solid var(--sp-border,#e2e8f0);border-radius:8px;margin-bottom:12px;">
         ${bodyHtml}

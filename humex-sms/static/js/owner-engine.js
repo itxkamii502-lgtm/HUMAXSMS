@@ -2362,9 +2362,7 @@ async function renderLamixRanges(preferredConnId = null) {
             : `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
 
           const boundRngObj = info.mappedRng || (lr.bound_range_id ? humexById.get(Number(lr.bound_range_id)) : null);
-          let statusHtml = info.isUnbound
-            ? `<span class="badge badge-amber" title="Unbound — numbers will NOT sync until re-bound"><i class="fas fa-unlink"></i> Unbound · New</span>`
-            : `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
+          let statusHtml = `<span class="badge badge-blue"><i class="fas fa-sparkles"></i> New</span>`;
           if ((info.state === 'mapped' || boundRngObj) && boundRngObj) {
             const srcCount = Array.isArray(boundRngObj.lamix_source_ranges) ? boundRngObj.lamix_source_ranges.length : 0;
             const srcApis = new Set((boundRngObj.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
@@ -2386,7 +2384,7 @@ async function renderLamixRanges(preferredConnId = null) {
           let actionsHtml = '';
           if (info.state === 'mapped') {
             actionsHtml = `
-              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioUnmapSingle('${safeKeyAttr}')" title="Unbind / Unmap from HUMAX range — future syncs will ignore its numbers until re-bound"><i class="fas fa-unlink"></i> Unbind</button>
+              <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioUnmapSingle('${safeKeyAttr}')" title="Unbind — return to New range (numbers won't import until added again)"><i class="fas fa-unlink"></i> Unbind</button>
               <button type="button" class="btn btn-outline btn-xs" onclick="zyLamixStudioSkipSingle('${safeKeyAttr}', true)" title="Skip this range"><i class="fas fa-ban"></i></button>
             `;
           } else if (info.state === 'skipped') {
@@ -2527,7 +2525,7 @@ async function renderLamixRanges(preferredConnId = null) {
                 <option value="add_individual" ${st.actionMode === 'add_individual' ? 'selected' : ''}>Add Each Selected Range Separately</option>
                 <option value="skip_selected" ${st.actionMode === 'skip_selected' ? 'selected' : ''}>Skip Selected Ranges</option>
                 <option value="unskip_selected" ${st.actionMode === 'unskip_selected' ? 'selected' : ''}>Unskip / Restore Selected Ranges</option>
-                <option value="unbind_selected" ${st.actionMode === 'unbind_selected' ? 'selected' : ''}>Unbind / Unmap Selected Ranges (Stop Syncing Numbers)</option>
+                <option value="unbind_selected" ${st.actionMode === 'unbind_selected' ? 'selected' : ''}>Unbind Selected Ranges (Return to New)</option>
               </select>
             </div>
 
@@ -2768,7 +2766,7 @@ async function zyLamixStudioUnmapSingle(key) {
       body: JSON.stringify({ lamix_range_keys: [key] })
     });
     if (res && res.success) {
-      toast('Range unbound — future syncs will skip its numbers until re-bound (HUMAX catalog & existing data preserved)', 'info');
+      toast('Range unbound — now shown as a normal New range (no numbers imported until added again)', 'info');
       await renderLamixRanges(connId);
     } else {
       toast(res?.error || 'Unbind failed', 'error');
@@ -2834,7 +2832,7 @@ async function zyLamixStudioExecute(event) {
         body: JSON.stringify({ lamix_range_keys: keys })
       });
       if (res && res.success) {
-        toast(`Unbound ${keys.length} Lamix range(s) — future syncs will skip their numbers until re-bound`, 'success');
+        toast(`Unbound ${keys.length} Lamix range(s) — now shown as normal New ranges`, 'success');
         st.selectedKeys = new Set();
         await renderLamixRanges(connId);
       } else {

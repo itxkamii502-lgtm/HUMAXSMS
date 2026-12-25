@@ -4787,7 +4787,8 @@ window._zyCptState = {
   showPaidArchive: false,
   autoLive: true,
   timer: null,
-  loading: false
+  loading: false,
+  reqSeq: 0
 };
 
 window.zyCptStopLiveTimer = function() {
@@ -4807,6 +4808,7 @@ window.zyCptStartLiveTimer = function() {
       return;
     }
     if (document.hidden) return;
+    if (window._zyCptState.loading) return;
     const modalOv = document.getElementById('modal-overlay');
     if (modalOv && (modalOv.classList.contains('show') || modalOv.classList.contains('open'))) return;
     zyCptFetchAndRender(window._zyCptState.mode, true);
@@ -4817,6 +4819,7 @@ async function pgClientPaymentTracker(initialMode = 'live') {
   const c = document.getElementById('page-content');
   zyCrumb(['PAYMENTS', 'Client Payment Tracker']);
   window.zyCptStopLiveTimer();
+  window._zyCptState.loading = false;
   window._zyCptState.mode = (initialMode === 'old') ? 'old' : 'live';
   c.innerHTML = `<div id="zy-cpt-root" class="zy-cpt-root"><div class="zy-loading">Loading live API payment tracker…</div></div>`;
   await zyCptFetchAndRender(window._zyCptState.mode, false);
@@ -4825,14 +4828,39 @@ async function pgClientPaymentTracker(initialMode = 'live') {
 
 async function zyCptFetchAndRender(mode = 'live', silent = false) {
   const root = document.getElementById('zy-cpt-root');
-  if (!root || window._zyCptState.loading) return;
+  if (!root) return;
+  if (silent && window._zyCptState.loading) return;
   const safeMode = (mode === 'old') ? 'old' : 'live';
+  const mySeq = ++window._zyCptState.reqSeq;
   window._zyCptState.loading = true;
   try {
-    const data = await apiFetch(`/api/agent/client-payment-tracker?mode=${encodeURIComponent(safeMode)}&workspace=main`, { silent });
+    const data = await apiFetch(`/api/agent/client-payment-tracker?mode=${encodeURIComponent(safeMode)}&workspace=main`, {
+      silent,
+      timeoutMs: 25000
+    });
+    if (mySeq !== window._zyCptState.reqSeq) return;
+    if (!document.getElementById('zy-cpt-root')) return;
     if (!data || data.error) {
       if (!silent) {
-        root.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:var(--sp-danger);">${zyEsc(data?.error || 'Failed to load payment tracker.')}</div></div>`;
+        const hasExisting = Boolean(window._zyCptState.data && (window._zyCptState.data.mode === safeMode || (safeMode === 'live' && window._zyCptState.data.mode === 'live')));
+        if (hasExisting) {
+          zyCptRender(false);
+          if (typeof toast === 'function') toast(data?.error || 'Server is busy — showing last loaded data.', 'warning');
+          return;
+        }
+        const errMsg = data?.error || 'Server took too long to respond or connection was interrupted.';
+        document.getElementById('zy-cpt-root').innerHTML = `
+          <div class="zy-panel">
+            <div class="zy-panel-body" style="padding:36px 24px;text-align:center;">
+              <div style="font-size:15px;font-weight:700;color:var(--sp-danger,#dc2626);margin-bottom:6px;">
+                <i class="fas fa-triangle-exclamation"></i> Failed to load payment tracker
+              </div>
+              <div style="font-size:12.5px;color:var(--sp-text-muted,#64748b);margin-bottom:14px;">${zyEsc(errMsg)}</div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender('${safeMode}', false)">
+                <i class="fas fa-rotate"></i> Retry
+              </button>
+            </div>
+          </div>`;
       }
       return;
     }
@@ -4840,11 +4868,26 @@ async function zyCptFetchAndRender(mode = 'live', silent = false) {
     window._zyCptState.mode = data.mode === 'old' ? 'old' : 'live';
     zyCptRender(silent);
   } catch (err) {
-    if (!silent) {
-      root.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="padding:28px;text-align:center;color:var(--sp-danger);">Failed to load Client Payment Tracker: ${zyEsc(err.message)}</div></div>`;
+    if (mySeq !== window._zyCptState.reqSeq) return;
+    const liveRoot = document.getElementById('zy-cpt-root');
+    if (!silent && liveRoot) {
+      liveRoot.innerHTML = `
+        <div class="zy-panel">
+          <div class="zy-panel-body" style="padding:36px 24px;text-align:center;">
+            <div style="font-size:15px;font-weight:700;color:var(--sp-danger,#dc2626);margin-bottom:6px;">
+              <i class="fas fa-triangle-exclamation"></i> Failed to load Client Payment Tracker
+            </div>
+            <div style="font-size:12.5px;color:var(--sp-text-muted,#64748b);margin-bottom:14px;">${zyEsc(err.message || 'Connection error')}</div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender('${safeMode}', false)">
+              <i class="fas fa-rotate"></i> Retry
+            </button>
+          </div>
+        </div>`;
     }
   } finally {
-    window._zyCptState.loading = false;
+    if (mySeq === window._zyCptState.reqSeq) {
+      window._zyCptState.loading = false;
+    }
   }
 }
 

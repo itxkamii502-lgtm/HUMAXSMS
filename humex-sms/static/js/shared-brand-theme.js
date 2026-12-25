@@ -1964,7 +1964,7 @@
       }
     }
 
-    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (isGet ? 12000 : 25000);
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (isGet ? 20000 : 25000);
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       if (!isNoNavAbort && ZyNavCtrl.isStale(reqNavSeq)) {

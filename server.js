@@ -2037,10 +2037,10 @@ function getAgentClientWeeklyTargetInfo(agentId = null) {
   return { target_pkr: targetPkr, target_source: targetSource };
 }
 
-function getActiveAgentPaymentHolds(agentId, clientId = null) {
+function getActiveAgentPaymentHolds(agentId, clientId = null, allHoldsOverride = null) {
   const aid = Number(agentId);
   if (!Number.isInteger(aid) || aid <= 0) return [];
-  const all = readDb('client_payment_holds') || [];
+  const all = Array.isArray(allHoldsOverride) ? allHoldsOverride : (readDb('client_payment_holds') || []);
   const cid = (clientId != null && clientId !== '') ? Number(clientId) : null;
   return all
     .filter(h => {
@@ -2063,8 +2063,10 @@ function findMatchingPaymentHold(ymd, activeHolds) {
   return null;
 }
 
-function computeClientHeldBreakdown(agentId, clientId, scopedSms, fxRate = 280, refDate = new Date()) {
-  const activeHolds = getActiveAgentPaymentHolds(agentId, clientId);
+function computeClientHeldBreakdown(agentId, clientId, scopedSms, fxRate = 280, refDate = new Date(), activeHoldsOverride = null) {
+  const activeHolds = Array.isArray(activeHoldsOverride)
+    ? activeHoldsOverride
+    : getActiveAgentPaymentHolds(agentId, clientId);
   if (!activeHolds.length || !Array.isArray(scopedSms)) {
     return {
       active_holds: [],
@@ -9856,6 +9858,7 @@ function computeAgentClientMonthlyTracker(agentId) {
   const allPayouts = readDb('payout_requests') || [];
   const allClients = (readDb('clients') || []).filter(c => c && Number(c.agent_id) === aid && c.status !== 'deleted');
   const mcGlobal = getMonthlyCycleConfig(now);
+  const batchCtx = buildSplitWalletBatchContext(allPayouts);
 
   const clientsOut = allClients.map(cl => {
     const cid = Number(cl.id);
@@ -9864,7 +9867,8 @@ function computeAgentClientMonthlyTracker(agentId) {
     const split = computeUserSplitWallets(
       { role: 'Client', id: cid, username: uname, agent_id: aid },
       allPayouts,
-      now
+      now,
+      batchCtx
     );
     const mw = split.monthly_wallet || {};
     const clientMonthlyReqs = allPayouts.filter(p => {
@@ -16021,17 +16025,38 @@ function allocateClientPaidWeeklyPayoutsToCompletedWeeks(completedWeekEntriesDes
   return { byWeek, sortedAsc, leftoverUnallocated: remainingPayouts };
 }
 
+const _agentPaymentTrackerCache = new Map();
+function getAgentPaymentTrackerCacheSig() {
+  const keys = ['sms_log', 'payout_requests', 'clients', 'agents', 'client_payment_holds', 'settings', 'whitenoise_daily_stats', 'sms_ranges'];
+  let sig = '';
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    sig += `${k}:${DB_MTIME.get(k) || 0}|`;
+  }
+  return sig;
+}
+
 function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, requestedMode = null) {
   const aid = Number(agentId);
-  const agents = readDb('agents') || [];
-  const ag = agents.find(a => Number(a.id) === aid) || {};
-  const fx = getUsdToPkrRate();
-
   const now = new Date();
   const todayYmd = now.toISOString().slice(0, 10);
   const currentWeekStart = getUtcWeekMondayYmd(todayYmd);
   const modeNorm = String(requestedMode || '').trim().toLowerCase();
   const isOldMode = modeNorm === 'old' || modeNorm === 'pending' || modeNorm === 'old_pending';
+
+  const reqWsKey = (!isOldMode && requestedWeekStart && /^\d{4}-\d{2}-\d{2}$/.test(String(requestedWeekStart).trim()))
+    ? (getUtcWeekMondayYmd(String(requestedWeekStart).trim()) || currentWeekStart)
+    : currentWeekStart;
+  const cacheSig = getAgentPaymentTrackerCacheSig();
+  const cacheKey = `${aid}|${isOldMode ? 'old' : 'live'}|${reqWsKey}|${todayYmd}|${cacheSig}`;
+  const cachedEntry = _agentPaymentTrackerCache.get(cacheKey);
+  if (cachedEntry && (Date.now() - cachedEntry.ts) < 15000) {
+    return cachedEntry.data;
+  }
+
+  const agents = readDb('agents') || [];
+  const ag = agents.find(a => Number(a.id) === aid) || {};
+  const fx = getUsdToPkrRate();
 
   let weekStartYmd = currentWeekStart;
   if (!isOldMode && requestedWeekStart && /^\d{4}-\d{2}-\d{2}$/.test(String(requestedWeekStart).trim())) {
@@ -16138,20 +16163,13 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
     return b;
   };
 
-  // Strictly API-only SMS (exclude ALL Whitenoise / Monthly {W} records)
-  const wnRangesMap = buildRangesLookupMap();
-  const wnTags = getWhitenoiseProviderTags();
-  const allSms = readSmsWithArchive();
+  // Single-pass batch context shared across SMS scan and ALL per-client split wallet lookups (O(SMS + clients))
+  const batchCtx = buildSplitWalletBatchContext();
+  const wnRangesMap = batchCtx.wnRangesMap;
+  const wnTags = batchCtx.wnTags;
+  const allSms = batchCtx.nonWnSms;
   for (const s of allSms) {
     if (!s || s.client_deleted) continue;
-    const isWn = Boolean(
-      s.is_whitenoise ||
-      String(s.source || '').toLowerCase() === 'whitenoise' ||
-      String(s.provider || '').toLowerCase().includes('whitenoise') ||
-      String(s.payout_schedule || '').toLowerCase() === 'monthly30_5' ||
-      isWhitenoiseRecord(s, wnRangesMap, wnTags)
-    );
-    if (isWn) continue;
     const rawPt = migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly');
     if (rawPt === 'Monthly') continue;
 
@@ -16252,11 +16270,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
 
     const cwMap = clientAllWeeksMap.get(cid) || new Map();
 
-    // Compute exact Weekly (API) wallet balance excluding Monthly {W}
+    // Compute exact Weekly (API) wallet balance excluding Monthly {W} using pre-indexed batchCtx
     const split = computeUserSplitWallets(
       { role: 'Client', id: cid, username: uname, agent_id: aid },
       allPayouts,
-      now
+      now,
+      batchCtx
     );
     const ww = split.weekly_wallet || {};
     const weeklyBalancePkr = Math.max(0, round2(Number(ww.balance_pkr || 0)));
@@ -16689,7 +16708,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       total_payable_pkr: round2(unpaidRows.reduce((s, r) => s + Number(r.weekly_unpaid_payable_pkr || 0), 0)),
       total_held_pkr: totalAgentHeldPkr
     };
-    return {
+    const oldResult = {
       mode: 'old',
       combined_per_client: true,
       is_current_week: false,
@@ -16710,6 +16729,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       old_non_withdrawable_items: oldNonWithdrawableItems,
       old_summary: oldSummary
     };
+    if (_agentPaymentTrackerCache.size > 40) {
+      const oldestKey = _agentPaymentTrackerCache.keys().next().value;
+      if (oldestKey !== undefined) _agentPaymentTrackerCache.delete(oldestKey);
+    }
+    _agentPaymentTrackerCache.set(cacheKey, { ts: Date.now(), data: oldResult });
+    return oldResult;
   }
 
   const reachedClients = rows
@@ -16766,7 +16791,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
     };
   };
 
-  return {
+  const liveResult = {
     mode: isCurrentWeek ? 'live' : 'week',
     week_start: weekStartYmd,
     week_end: weekEndYmd,
@@ -16798,6 +16823,12 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       overall: sumGroup(rows)
     }
   };
+  if (_agentPaymentTrackerCache.size > 40) {
+    const oldestKey = _agentPaymentTrackerCache.keys().next().value;
+    if (oldestKey !== undefined) _agentPaymentTrackerCache.delete(oldestKey);
+  }
+  _agentPaymentTrackerCache.set(cacheKey, { ts: Date.now(), data: liveResult });
+  return liveResult;
 }
 
 app.get('/api/agent/client-payment-tracker', requireAuth, (req, res) => {
@@ -22950,53 +22981,309 @@ function getPayoutRequestType(p) {
   return 'weekly';
 }
 
-function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate = new Date()) {
+function buildSplitWalletBatchContext(allPayoutsOverride = null) {
+  const wnRangesMap = buildRangesLookupMap();
+  const wnTags = getWhitenoiseProviderTags();
+  const fxRate = getUsdToPkrRate();
+  const allPayouts = Array.isArray(allPayoutsOverride) ? allPayoutsOverride : (readDb('payout_requests') || []);
+  const allHolds = readDb('client_payment_holds') || [];
+  const rawSms = readSmsWithArchive();
+  const nonWnSms = [];
+  const smsByClientId = new Map();
+  const smsByClientUserNoId = new Map();
+  const smsByAgentId = new Map();
+  const smsByAgentUser = new Map();
+  const ownerNonOwnSms = [];
+
+  for (let i = 0; i < rawSms.length; i++) {
+    const s = rawSms[i];
+    if (!s) continue;
+    const isWn = Boolean(
+      s.is_whitenoise ||
+      String(s.source || '').toLowerCase() === 'whitenoise' ||
+      String(s.provider || '').toLowerCase().includes('whitenoise') ||
+      String(s.payout_schedule || '').toLowerCase() === 'monthly30_5' ||
+      isWhitenoiseRecord(s, wnRangesMap, wnTags)
+    );
+    if (isWn) continue;
+    nonWnSms.push(s);
+
+    if (!s.client_deleted) {
+      if (s.client_id != null && s.client_id !== '') {
+        const cid = Number(s.client_id);
+        let arr = smsByClientId.get(cid);
+        if (!arr) { arr = []; smsByClientId.set(cid, arr); }
+        arr.push(s);
+      } else if (s.client_username) {
+        const cu = String(s.client_username).toLowerCase();
+        let arr = smsByClientUserNoId.get(cu);
+        if (!arr) { arr = []; smsByClientUserNoId.set(cu, arr); }
+        arr.push(s);
+      }
+    }
+    if (!s.own_api_traffic) {
+      ownerNonOwnSms.push(s);
+      if (s.agent_id != null && s.agent_id !== '') {
+        const aid = Number(s.agent_id);
+        let arr = smsByAgentId.get(aid);
+        if (!arr) { arr = []; smsByAgentId.set(aid, arr); }
+        arr.push(s);
+      }
+      if (s.agent_username) {
+        const au = String(s.agent_username).toLowerCase();
+        let arr = smsByAgentUser.get(au);
+        if (!arr) { arr = []; smsByAgentUser.set(au, arr); }
+        arr.push(s);
+      }
+    }
+  }
+
+  const wnStats = readDb('whitenoise_daily_stats') || [];
+  const wnStatsVirtualByClientId = new Map();
+  const wnStatsVirtualByClientNameNoId = new Map();
+  const wnStatsVirtualByAgentId = new Map();
+  const wnStatsVirtualByAgentName = new Map();
+  const wnStatsVirtualAll = [];
+  for (let i = 0; i < wnStats.length; i++) {
+    const st = wnStats[i];
+    if (!st) continue;
+    const vs = statRowToVirtualSms(st, fxRate);
+    wnStatsVirtualAll.push(vs);
+    if (!st.client_deleted) {
+      if (st.client_id != null && st.client_id !== '') {
+        const cid = Number(st.client_id);
+        let arr = wnStatsVirtualByClientId.get(cid);
+        if (!arr) { arr = []; wnStatsVirtualByClientId.set(cid, arr); }
+        arr.push(vs);
+      } else if (st.client_name) {
+        const cn = String(st.client_name).toLowerCase();
+        let arr = wnStatsVirtualByClientNameNoId.get(cn);
+        if (!arr) { arr = []; wnStatsVirtualByClientNameNoId.set(cn, arr); }
+        arr.push(vs);
+      }
+    }
+    if (st.agent_id != null && st.agent_id !== '') {
+      const aid = Number(st.agent_id);
+      let arr = wnStatsVirtualByAgentId.get(aid);
+      if (!arr) { arr = []; wnStatsVirtualByAgentId.set(aid, arr); }
+      arr.push(vs);
+    }
+    if (st.agent_name) {
+      const an = String(st.agent_name).toLowerCase();
+      let arr = wnStatsVirtualByAgentName.get(an);
+      if (!arr) { arr = []; wnStatsVirtualByAgentName.set(an, arr); }
+      arr.push(vs);
+    }
+  }
+
+  const payoutsByUser = new Map();
+  const payoutsByClientIdNoUser = new Map();
+  const payoutsByAgentIdNoUser = new Map();
+  for (let i = 0; i < allPayouts.length; i++) {
+    const p = allPayouts[i];
+    if (!p) continue;
+    const pUser = String(p.recipient_username || p.username || p.user || '').trim().toLowerCase();
+    if (pUser) {
+      let arr = payoutsByUser.get(pUser);
+      if (!arr) { arr = []; payoutsByUser.set(pUser, arr); }
+      arr.push(p);
+    } else {
+      const pRole = String(p.role || p.recipient_role || '').toLowerCase();
+      if (pRole === 'client' || !pRole) {
+        const cid = Number(p.client_id || p.user_id);
+        if (Number.isFinite(cid)) {
+          let arr = payoutsByClientIdNoUser.get(cid);
+          if (!arr) { arr = []; payoutsByClientIdNoUser.set(cid, arr); }
+          arr.push(p);
+        }
+      }
+      if (pRole === 'agent' || !pRole) {
+        const aid = Number(p.agent_id || p.user_id);
+        if (Number.isFinite(aid)) {
+          let arr = payoutsByAgentIdNoUser.get(aid);
+          if (!arr) { arr = []; payoutsByAgentIdNoUser.set(aid, arr); }
+          arr.push(p);
+        }
+      }
+    }
+  }
+
+  const userRecByKey = new Map();
+  const userTables = ['users', 'agents', 'clients'];
+  for (const tbl of userTables) {
+    const rows = readDb(tbl) || [];
+    for (let i = 0; i < rows.length; i++) {
+      const x = rows[i];
+      if (!x) continue;
+      const u = String(x.username || '').trim().toLowerCase();
+      const e = String(x.email || '').trim().toLowerCase();
+      if (u && !userRecByKey.has(u)) userRecByKey.set(u, x);
+      if (e && !userRecByKey.has(e)) userRecByKey.set(e, x);
+      if (u === 'humax#sms') {
+        if (!userRecByKey.has('owner')) userRecByKey.set('owner', x);
+        if (!userRecByKey.has('admin')) userRecByKey.set('admin', x);
+      }
+    }
+  }
+
+  const targetInfoByAgentId = new Map();
+  const activeHoldsByAgentId = new Map();
+  for (let i = 0; i < allHolds.length; i++) {
+    const h = allHolds[i];
+    if (!h || String(h.status || 'active').toLowerCase() !== 'active') continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_from || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_to || ''))) continue;
+    const aid = Number(h.agent_id);
+    if (!Number.isInteger(aid) || aid <= 0) continue;
+    let arr = activeHoldsByAgentId.get(aid);
+    if (!arr) { arr = []; activeHoldsByAgentId.set(aid, arr); }
+    arr.push(h);
+  }
+  for (const arr of activeHoldsByAgentId.values()) {
+    arr.sort((a, b) => String(b.date_from || '').localeCompare(String(a.date_from || '')) || (Number(b.id) - Number(a.id)));
+  }
+
+  return {
+    wnRangesMap,
+    wnTags,
+    fxRate,
+    allPayouts,
+    allHolds,
+    nonWnSms,
+    ownerNonOwnSms,
+    smsByClientId,
+    smsByClientUserNoId,
+    smsByAgentId,
+    smsByAgentUser,
+    wnStatsVirtualAll,
+    wnStatsVirtualByClientId,
+    wnStatsVirtualByClientNameNoId,
+    wnStatsVirtualByAgentId,
+    wnStatsVirtualByAgentName,
+    payoutsByUser,
+    payoutsByClientIdNoUser,
+    payoutsByAgentIdNoUser,
+    userRecByKey,
+    targetInfoByAgentId,
+    activeHoldsByAgentId
+  };
+}
+
+function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate = new Date(), batchCtx = null) {
   const sRole = (sessionUser?.role || '').toLowerCase();
   const userId = Number(sessionUser?.id);
   const myUsername = String(sessionUser?.username || '').trim().toLowerCase();
-  const wnRangesMapSw = buildRangesLookupMap();
-  const wnTagsSw = getWhitenoiseProviderTags();
-  const allSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
-  const wnStatsVirtual = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
-  const allPayouts = Array.isArray(allPayoutsOverride) ? allPayoutsOverride : (readDb('payout_requests') || []);
-  const fxRate = getUsdToPkrRate();
+  const fxRate = batchCtx ? batchCtx.fxRate : getUsdToPkrRate();
+  const allPayouts = batchCtx
+    ? batchCtx.allPayouts
+    : (Array.isArray(allPayoutsOverride) ? allPayoutsOverride : (readDb('payout_requests') || []));
 
   let earned = 0;
   let earnedPkr = 0;
   let scopedSms = [];
-  if (sRole === 'client') {
-    scopedSms = [
-      ...allSms.filter(s => !s.client_deleted && ((s.client_id != null && s.client_id !== '' && Number(s.client_id) === userId) || ((s.client_id == null || s.client_id === '') && s.client_username && s.client_username.toLowerCase() === myUsername))),
-      ...wnStatsVirtual
-    ];
-    earned = scopedSms.reduce((sum, s) => sum + (Number(s.client_amount) || 0), 0);
-    earnedPkr = scopedSms.reduce((sum, s) => sum + (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : (Number(s.client_amount) || 0) * (Number(s.fx_usd_to_pkr) || fxRate)), 0);
-  } else if (sRole === 'agent') {
-    scopedSms = [
-      ...allSms.filter(s => !s.own_api_traffic && ((s.agent_username && s.agent_username.toLowerCase() === myUsername) || Number(s.agent_id) === userId)),
-      ...wnStatsVirtual
-    ];
-    earned = scopedSms.reduce((sum, s) => sum + (Number(s.agent_amount) || 0), 0);
-    earnedPkr = earned * fxRate;
-  } else if (sRole === 'owner' || sRole === 'admin') {
-    scopedSms = [...allSms.filter(s => !s.own_api_traffic), ...wnStatsVirtual];
-    earned = scopedSms.reduce((sum, s) => sum + (Number(s.owner_amount) || 0), 0);
-    earnedPkr = earned * fxRate;
+  if (batchCtx) {
+    if (sRole === 'client') {
+      const a1 = batchCtx.smsByClientId.get(userId);
+      const a2 = myUsername ? batchCtx.smsByClientUserNoId.get(myUsername) : null;
+      const w1 = batchCtx.wnStatsVirtualByClientId.get(userId);
+      const w2 = myUsername ? batchCtx.wnStatsVirtualByClientNameNoId.get(myUsername) : null;
+      if (a1) for (let i = 0; i < a1.length; i++) scopedSms.push(a1[i]);
+      if (a2) for (let i = 0; i < a2.length; i++) scopedSms.push(a2[i]);
+      if (w1) for (let i = 0; i < w1.length; i++) scopedSms.push(w1[i]);
+      if (w2) for (let i = 0; i < w2.length; i++) scopedSms.push(w2[i]);
+      for (let i = 0; i < scopedSms.length; i++) {
+        const s = scopedSms[i];
+        const usd = Number(s.client_amount) || 0;
+        earned += usd;
+        earnedPkr += (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : usd * (Number(s.fx_usd_to_pkr) || fxRate));
+      }
+    } else if (sRole === 'agent') {
+      const a1 = batchCtx.smsByAgentId.get(userId);
+      const a2 = myUsername ? batchCtx.smsByAgentUser.get(myUsername) : null;
+      if (a1 && a2) {
+        const seen = new Set(a1);
+        for (let i = 0; i < a1.length; i++) scopedSms.push(a1[i]);
+        for (let i = 0; i < a2.length; i++) {
+          if (!seen.has(a2[i])) scopedSms.push(a2[i]);
+        }
+      } else if (a1) {
+        for (let i = 0; i < a1.length; i++) scopedSms.push(a1[i]);
+      } else if (a2) {
+        for (let i = 0; i < a2.length; i++) scopedSms.push(a2[i]);
+      }
+      const w1 = batchCtx.wnStatsVirtualByAgentId.get(userId);
+      const w2 = myUsername ? batchCtx.wnStatsVirtualByAgentName.get(myUsername) : null;
+      if (w1 && w2) {
+        const seenW = new Set(w1);
+        for (let i = 0; i < w1.length; i++) scopedSms.push(w1[i]);
+        for (let i = 0; i < w2.length; i++) {
+          if (!seenW.has(w2[i])) scopedSms.push(w2[i]);
+        }
+      } else if (w1) {
+        for (let i = 0; i < w1.length; i++) scopedSms.push(w1[i]);
+      } else if (w2) {
+        for (let i = 0; i < w2.length; i++) scopedSms.push(w2[i]);
+      }
+      for (let i = 0; i < scopedSms.length; i++) {
+        earned += (Number(scopedSms[i].agent_amount) || 0);
+      }
+      earnedPkr = earned * fxRate;
+    } else if (sRole === 'owner' || sRole === 'admin') {
+      scopedSms = batchCtx.ownerNonOwnSms.concat(batchCtx.wnStatsVirtualAll);
+      for (let i = 0; i < scopedSms.length; i++) {
+        earned += (Number(scopedSms[i].owner_amount) || 0);
+      }
+      earnedPkr = earned * fxRate;
+    }
+  } else {
+    const wnRangesMapSw = buildRangesLookupMap();
+    const wnTagsSw = getWhitenoiseProviderTags();
+    const allSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
+    const wnStatsVirtual = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
+    if (sRole === 'client') {
+      scopedSms = [
+        ...allSms.filter(s => !s.client_deleted && ((s.client_id != null && s.client_id !== '' && Number(s.client_id) === userId) || ((s.client_id == null || s.client_id === '') && s.client_username && s.client_username.toLowerCase() === myUsername))),
+        ...wnStatsVirtual
+      ];
+      earned = scopedSms.reduce((sum, s) => sum + (Number(s.client_amount) || 0), 0);
+      earnedPkr = scopedSms.reduce((sum, s) => sum + (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : (Number(s.client_amount) || 0) * (Number(s.fx_usd_to_pkr) || fxRate)), 0);
+    } else if (sRole === 'agent') {
+      scopedSms = [
+        ...allSms.filter(s => !s.own_api_traffic && ((s.agent_username && s.agent_username.toLowerCase() === myUsername) || Number(s.agent_id) === userId)),
+        ...wnStatsVirtual
+      ];
+      earned = scopedSms.reduce((sum, s) => sum + (Number(s.agent_amount) || 0), 0);
+      earnedPkr = earned * fxRate;
+    } else if (sRole === 'owner' || sRole === 'admin') {
+      scopedSms = [...allSms.filter(s => !s.own_api_traffic), ...wnStatsVirtual];
+      earned = scopedSms.reduce((sum, s) => sum + (Number(s.owner_amount) || 0), 0);
+      earnedPkr = earned * fxRate;
+    }
   }
 
   const holdSummary = computeUserHoldSummary(scopedSms, sRole, fxRate, refDate);
 
-  const userPayouts = allPayouts.filter(p => {
-    if (!p) return false;
-    const pRole = String(p.role || p.recipient_role || '').toLowerCase();
-    const pUser = String(p.recipient_username || p.username || p.user || '').trim().toLowerCase();
-    if (pUser) {
-      return pUser === myUsername;
-    }
-    if (sRole === 'client') return (pRole === 'client' || !pRole) && (Number(p.client_id || p.user_id) === userId);
-    if (sRole === 'agent') return (pRole === 'agent' || !pRole) && (Number(p.agent_id || p.user_id) === userId);
-    return false;
-  });
+  const userPayouts = batchCtx
+    ? (() => {
+        const out = [];
+        const byU = myUsername ? batchCtx.payoutsByUser.get(myUsername) : null;
+        if (byU) for (let i = 0; i < byU.length; i++) out.push(byU[i]);
+        const byId = sRole === 'client'
+          ? batchCtx.payoutsByClientIdNoUser.get(userId)
+          : (sRole === 'agent' ? batchCtx.payoutsByAgentIdNoUser.get(userId) : null);
+        if (byId) for (let i = 0; i < byId.length; i++) out.push(byId[i]);
+        return out;
+      })()
+    : allPayouts.filter(p => {
+        if (!p) return false;
+        const pRole = String(p.role || p.recipient_role || '').toLowerCase();
+        const pUser = String(p.recipient_username || p.username || p.user || '').trim().toLowerCase();
+        if (pUser) {
+          return pUser === myUsername;
+        }
+        if (sRole === 'client') return (pRole === 'client' || !pRole) && (Number(p.client_id || p.user_id) === userId);
+        if (sRole === 'agent') return (pRole === 'agent' || !pRole) && (Number(p.agent_id || p.user_id) === userId);
+        return false;
+      });
 
   const isPaidStatus = p => {
     const st = String(p.status || '').toLowerCase();
@@ -23044,7 +23331,9 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   const balancePkr = round2(earnedPkr - totalPaidPkr);
   const availableBalancePkr = Math.max(0, round2(earnedPkr - totalPaidPkr - pendingHoldPkr));
 
-  const userRec = findUserAnywhere(sessionUser?.username)?.user;
+  const userRec = batchCtx
+    ? (batchCtx.userRecByKey.get(myUsername) || null)
+    : findUserAnywhere(sessionUser?.username)?.user;
   const dbBalance = userRec && userRec.balance !== undefined ? Number(userRec.balance) : balance;
   const dbBalancePkr = userRec && userRec.balance_pkr !== undefined ? Number(userRec.balance_pkr) : round2(dbBalance * fxRate);
 
@@ -23144,10 +23433,21 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
 
   if (sRole === 'client') {
     const clAgentId = userRec?.agent_id || sessionUser?.agent_id || resolveSessionAgentId(sessionUser);
-    clientTargetPkr = getAgentClientWeeklyTargetInfo(clAgentId).target_pkr;
+    const clAidNum = Number(clAgentId);
+    if (batchCtx && Number.isInteger(clAidNum) && clAidNum > 0) {
+      if (!batchCtx.targetInfoByAgentId.has(clAidNum)) {
+        batchCtx.targetInfoByAgentId.set(clAidNum, getAgentClientWeeklyTargetInfo(clAidNum));
+      }
+      clientTargetPkr = batchCtx.targetInfoByAgentId.get(clAidNum).target_pkr;
+    } else {
+      clientTargetPkr = getAgentClientWeeklyTargetInfo(clAgentId).target_pkr;
+    }
     requestWindowOpen = (dayOffsetNow === 0 || dayOffsetNow === 1); // Strictly 2 days per week (Mon & Tue UTC)
 
-    const rawAgentHold = computeClientHeldBreakdown(clAgentId, userId, scopedSms, fxRate, refDate);
+    const preAgentHolds = (batchCtx && Number.isInteger(clAidNum) && clAidNum > 0)
+      ? (batchCtx.activeHoldsByAgentId.get(clAidNum) || []).filter(h => h.client_id == null || h.client_id === '' || Number(h.client_id) === userId)
+      : null;
+    const rawAgentHold = computeClientHeldBreakdown(clAgentId, userId, scopedSms, fxRate, refDate, preAgentHolds);
     const activeHoldsForCl = rawAgentHold.active_holds || [];
     const heldCurrentPkr = round2(Math.min(rawAgentHold.current_week_pkr, thisWeekWeeklyPkr));
     const heldCurrentUsd = round4(Math.min(rawAgentHold.current_week_usd, thisWeekWeeklyUsd));
@@ -25636,6 +25936,7 @@ function registerPaginatedCrud(routePath, tableName) {
 
       const allPayoutsForAg = (wsScope === 'main' || wsScope === 'whitenoise') ? (readDb('payout_requests') || []) : null;
       const nowForAg = allPayoutsForAg ? new Date() : null;
+      const batchCtxAg = allPayoutsForAg ? buildSplitWalletBatchContext(allPayoutsForAg) : null;
       slice = slice.map(item => {
         const safe = safeUser(item);
         const agId = Number(safe.id);
@@ -25648,7 +25949,7 @@ function registerPaginatedCrud(routePath, tableName) {
         };
         delete row.live_access_blocked_clis;
         if (wsScope === 'main' || wsScope === 'whitenoise') {
-          const split = computeUserSplitWallets({ ...item, role: 'Agent' }, allPayoutsForAg, nowForAg);
+          const split = computeUserSplitWallets({ ...item, role: 'Agent' }, allPayoutsForAg, nowForAg, batchCtxAg);
           if (wsScope === 'main') {
             row.balance = round2(split?.weekly_wallet?.balance_usd || 0);
             row.weekly_wallet = split?.weekly_wallet || null;
@@ -25674,11 +25975,12 @@ function registerPaginatedCrud(routePath, tableName) {
       if (isOwner && tableName === 'users' && (wsScope === 'main' || wsScope === 'whitenoise')) {
         const allPayoutsForUsers = readDb('payout_requests') || [];
         const nowForUsers = new Date();
+        const batchCtxUsers = buildSplitWalletBatchContext(allPayoutsForUsers);
         slice = slice.map(item => {
           const safe = safeUser(item);
           const roleLow = String(safe.role || '').trim().toLowerCase();
           if (roleLow === 'client') return safe;
-          const split = computeUserSplitWallets(safe, allPayoutsForUsers, nowForUsers);
+          const split = computeUserSplitWallets(safe, allPayoutsForUsers, nowForUsers, batchCtxUsers);
           if (wsScope === 'main') {
             return { ...safe, balance: round2(split?.weekly_wallet?.balance_usd || 0), weekly_wallet: split?.weekly_wallet || null };
           }

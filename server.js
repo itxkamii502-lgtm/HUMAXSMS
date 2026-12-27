@@ -42508,7 +42508,7 @@ app.post('/api/chat/conversations/:id/messages/bulk-delete', requireAuth, (req, 
   });
 });
 
-// POST /api/chat/conversations/:id/clear-history — clears entire conversation history for caller's view ONLY (blocked for Clients in Channels)
+// POST /api/chat/conversations/:id/clear-history — default clears only caller's view; scope='everyone' deletes for all members (managing agent of group/channel only)
 app.post('/api/chat/conversations/:id/clear-history', requireAuth, (req, res) => {
   const actor = resolveLiveChatActor(req.sessionUser);
   if (!actor) return res.status(401).json({ error: 'Unauthorized' });
@@ -42523,7 +42523,54 @@ app.post('/api/chat/conversations/:id/clear-history', requireAuth, (req, res) =>
     return res.status(403).json({ error: 'Clearing channel messages is not allowed.' });
   }
 
+  const rawScope = String((req.body && req.body.scope) || 'me').trim().toLowerCase();
+  const scope = rawScope === 'everyone' ? 'everyone' : 'me';
   const allMessages = readDb('chat_messages') || [];
+
+  if (scope === 'everyone') {
+    const canClearEveryone = isAgentGroupOrChannel(conv) && actor.role === 'agent' && Number(conv.owner_agent_id) === actor.id;
+    if (!canClearEveryone) {
+      return res.status(403).json({ error: 'Only the group admin can clear messages for everyone.' });
+    }
+
+    const prevPinnedId = conv.pinned_message_id;
+    const prevLastId = Number(conv.last_message_id || 0);
+    let clearedCount = 0;
+
+    for (const msg of allMessages) {
+      if (Number(msg.conversation_id) !== convId) continue;
+      if (msg.silent_removed && Array.isArray(msg.hidden_for) && msg.hidden_for.includes('*')) continue;
+      silentRemoveChatMessageRecord(msg, actor, conv, allMessages);
+      clearedCount++;
+    }
+
+    conv.pinned_message_id = null;
+    recomputeConversationLastVisibleMessage(conv, allMessages);
+
+    if (clearedCount > 0 || prevPinnedId !== conv.pinned_message_id || prevLastId !== Number(conv.last_message_id || 0)) {
+      writeDb('chat_messages', allMessages);
+      writeDb('chat_conversations', convs);
+    }
+
+    if (Array.isArray(conv.participants) && conv.participants.length > 0) {
+      sendChatWsEvent({
+        type: 'chat:history_cleared',
+        conversation_id: convId,
+        scope: 'everyone',
+        cleared_by: actor.key,
+        last_message_id: Number(conv.last_message_id || 0),
+        last_message_preview: String(conv.last_message_preview || '')
+      }, conv.participants);
+    }
+
+    return res.json({
+      success: true,
+      scope: 'everyone',
+      cleared_count: clearedCount,
+      conversation: hydrateConversationForActor(conv, actor, allMessages)
+    });
+  }
+
   let clearedCount = 0;
   for (const msg of allMessages) {
     if (Number(msg.conversation_id) !== convId) continue;
@@ -42540,6 +42587,7 @@ app.post('/api/chat/conversations/:id/clear-history', requireAuth, (req, res) =>
 
   res.json({
     success: true,
+    scope: 'me',
     cleared_count: clearedCount,
     conversation: hydrateConversationForActor(conv, actor, allMessages)
   });

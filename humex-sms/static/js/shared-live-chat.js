@@ -1441,6 +1441,34 @@
       return;
     }
 
+    if (ev.type === 'chat:history_cleared') {
+      const convId = Number(ev.conversation_id);
+      if (convId > 0) {
+        state.messagesByConv.set(convId, []);
+        state.selectedMsgIds.clear();
+        if (Number(state.activeConvId) === convId) {
+          state.selectMode = false;
+          state.reactionPickerMsgId = null;
+        }
+        state.expandedDeletedIds.clear();
+        const conv = state.conversations.find(c => Number(c.id) === convId);
+        if (conv) {
+          conv.pinned_message_id = null;
+          conv.pinned_message = null;
+          conv.last_message_id = Number(ev.last_message_id || 0);
+          conv.last_message_preview = String(ev.last_message_preview || '');
+          conv.has_messages = Boolean(conv.last_message_id);
+          conv.unread_count = 0;
+        }
+        recomputeUnread();
+        if (state.mounted) {
+          renderInboxList();
+          if (Number(state.activeConvId) === convId) renderThreadArea(false);
+        }
+      }
+      return;
+    }
+
     if (ev.type === 'chat:group_created' || ev.type === 'chat:group_updated') {
       fetchBootstrap(true);
       return;
@@ -2283,17 +2311,92 @@
     }
   }
 
+  function openClearChatChoiceModal(conv, onChoose) {
+    const existing = document.getElementById('zy-clear-chat-backdrop');
+    if (existing) existing.remove();
+
+    const isCh = isChannelConv(conv);
+    const kindLabel = isCh ? 'Channel' : 'Group';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'zy-chat-modal-backdrop zy-clear-chat-backdrop';
+    backdrop.id = 'zy-clear-chat-backdrop';
+    backdrop.innerHTML = `
+      <div class="zy-chat-modal zy-clear-chat-modal" role="dialog" aria-modal="true" aria-label="Clear ${kindLabel} Chat">
+        <div class="zy-chat-modal-head">
+          <span><i class="fas fa-eraser" style="margin-right:7px;color:#dc2626;"></i>Clear ${kindLabel} Chat</span>
+          <button type="button" class="zy-chat-icon-btn" id="zy-clear-chat-close" aria-label="Close"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="zy-chat-modal-body zy-clear-chat-body">
+          <p class="zy-clear-chat-desc">Choose how you want to clear messages in <strong>${esc(conv.title || kindLabel)}</strong>:</p>
+          <div class="zy-clear-choice-list">
+            <button type="button" class="zy-clear-choice-btn is-danger" data-clear-scope="everyone">
+              <span class="zy-clear-choice-ico"><i class="fas fa-trash-can"></i></span>
+              <span class="zy-clear-choice-txt">
+                <strong>Clear for Everyone</strong>
+                <small>Deletes all messages for you and every client in this ${kindLabel.toLowerCase()}.</small>
+              </span>
+            </button>
+            <button type="button" class="zy-clear-choice-btn" data-clear-scope="me">
+              <span class="zy-clear-choice-ico"><i class="fas fa-eye-slash"></i></span>
+              <span class="zy-clear-choice-txt">
+                <strong>Clear for Me Only</strong>
+                <small>Hides messages only from your view. Clients will still see them.</small>
+              </span>
+            </button>
+          </div>
+          <div class="zy-clear-chat-foot">
+            <button type="button" class="zy-clear-cancel-btn" id="zy-clear-chat-cancel">Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const cleanup = () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (backdrop.parentNode) backdrop.remove();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') cleanup();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) cleanup();
+    });
+    const closeBtn = backdrop.querySelector('#zy-clear-chat-close');
+    const cancelBtn = backdrop.querySelector('#zy-clear-chat-cancel');
+    if (closeBtn) closeBtn.addEventListener('click', cleanup);
+    if (cancelBtn) cancelBtn.addEventListener('click', cleanup);
+
+    backdrop.querySelectorAll('[data-clear-scope]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const chosenScope = btn.getAttribute('data-clear-scope') === 'everyone' ? 'everyone' : 'me';
+        backdrop.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        try {
+          await onChoose(chosenScope);
+        } finally {
+          cleanup();
+        }
+      });
+    });
+
+    document.body.appendChild(backdrop);
+  }
+
   async function clearChatHistory(convId) {
-    const runClear = async () => {
+    const conv = state.conversations.find(c => Number(c.id) === Number(convId)) || null;
+    const isManagedMulti = Boolean(conv && (isGroupConv(conv) || isChannelConv(conv)) && conv.can_manage);
+
+    const runClear = async (scope = 'me') => {
       try {
         const data = await reqJson(`/api/chat/conversations/${convId}/clear-history`, {
           method: 'POST',
-          body: JSON.stringify({})
+          body: JSON.stringify({ scope })
         });
         state.messagesByConv.set(Number(convId), []);
         state.selectedMsgIds.clear();
         state.selectMode = false;
         state.expandedDeletedIds.clear();
+        state.reactionPickerMsgId = null;
         if (data && data.conversation) {
           const cIdx = state.conversations.findIndex(c => Number(c.id) === Number(convId));
           if (cIdx !== -1) state.conversations[cIdx] = data.conversation;
@@ -2303,17 +2406,24 @@
           renderInboxList();
           renderThreadArea(false);
         }
-        if (typeof toast === 'function') toast('Chat history cleared', 'success');
+        if (typeof toast === 'function') {
+          toast(scope === 'everyone' ? 'Chat cleared for everyone' : 'Chat cleared from your view', 'success');
+        }
       } catch (err) {
         if (typeof toast === 'function') toast(err.message || 'Failed to clear chat history', 'error');
       }
     };
 
+    if (isManagedMulti) {
+      openClearChatChoiceModal(conv, runClear);
+      return;
+    }
+
     if (typeof window.zyConfirm === 'function') {
       const ok = await window.zyConfirm('Clear Chat History', 'Remove all messages in this chat from your view?');
-      if (ok) await runClear();
+      if (ok) await runClear('me');
     } else {
-      await runClear();
+      await runClear('me');
     }
   }
 
@@ -4817,6 +4927,7 @@
     const backBtnTitle = (meRoleLower === 'client' || window.innerWidth > 900) ? 'Back to Panel' : 'Back';
     const showChannelHeadAva = !(isCh && !isAdminRole);
     const showHeaderMoreMenu = Boolean(isAdminRole || showClientMvBtn);
+    const useDesktopMoreMenu = meRoleLower === 'agent';
 
     rightEl.innerHTML = `
       <div class="zy-chat-thread-col ${isCh ? 'is-channel-col' : ''}">
@@ -4855,13 +4966,13 @@
                 <span>Apps Method</span>
               </button>
             ` : ''}
-            ${isAdminRole ? `
+            ${(!useDesktopMoreMenu && isAdminRole) ? `
               <button type="button" class="zy-chat-head-btn ${conv.is_pinned ? 'is-active' : ''}" id="zy-chat-pin-conv-btn" title="${conv.is_pinned ? 'Unpin Chat' : 'Pin Chat to Top'}">
                 <i class="fas fa-thumbtack"></i>
                 <span>${conv.is_pinned ? 'Pinned' : 'Pin'}</span>
               </button>
             ` : ''}
-            ${(isAdminRole && allowClearAndSelect) ? `
+            ${(!useDesktopMoreMenu && isAdminRole && allowClearAndSelect) ? `
               <button type="button" class="zy-chat-head-btn ${state.selectMode ? 'is-active' : ''}" id="zy-chat-select-btn" title="${state.selectMode ? 'Exit Selection' : 'Select Messages to Delete'}">
                 <i class="fas ${state.selectMode ? 'fa-times' : 'fa-check-double'}"></i>
                 <span>${state.selectMode ? 'Cancel' : 'Select'}</span>
@@ -4871,7 +4982,7 @@
                 <span>Clear</span>
               </button>
             ` : ''}
-            ${(isAdminRole && isMulti && !hideGroupDrawer) ? `
+            ${(!useDesktopMoreMenu && isAdminRole && isMulti && !hideGroupDrawer) ? `
               <button type="button" class="zy-chat-head-btn" id="zy-chat-group-info-btn" title="${conv.can_manage ? (isCh ? 'Channel Settings' : 'Group Admin Settings') : 'Info'}">
                 <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
                 <span>${conv.can_manage ? 'Manage' : 'Info'}</span>
@@ -4879,17 +4990,23 @@
             ` : ''}
           </div>
           ${showHeaderMoreMenu ? `
-            <div class="zy-chat-more-wrap">
+            <div class="zy-chat-more-wrap ${useDesktopMoreMenu ? 'is-always-visible' : ''}">
               ${showClientMvBtn ? `
                 <button type="button" class="zy-chat-more-btn zy-chat-mob-mv-btn" id="zy-chat-mob-quick-method-btn" aria-label="Apps Method" title="Apps Method">
                   <i class="fas fa-film"></i>
                 </button>
               ` : ''}
               ${isAdminRole ? `
-                <button type="button" class="zy-chat-more-btn" id="zy-chat-more-btn" aria-label="Chat options" title="Options">
+                <button type="button" class="zy-chat-more-btn" id="zy-chat-more-btn" aria-label="Chat options" title="Menu">
                   <i class="fas fa-bars"></i>
                 </button>
                 <div class="zy-chat-more-menu" id="zy-chat-more-menu" style="display:none;">
+                  ${(isMulti && !hideGroupDrawer) ? `
+                    <button type="button" class="zy-chat-more-item" id="zy-chat-mob-group-info">
+                      <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
+                      <span>${conv.can_manage ? (isCh ? 'Channel Settings' : 'Manage Group') : 'Group Info'}</span>
+                    </button>
+                  ` : ''}
                   <button type="button" class="zy-chat-more-item ${conv.is_pinned ? 'is-active' : ''}" id="zy-chat-mob-pin-conv">
                     <i class="fas fa-thumbtack"></i>
                     <span>${conv.is_pinned ? 'Unpin Chat' : 'Pin Chat'}</span>
@@ -4899,15 +5016,10 @@
                       <i class="fas ${state.selectMode ? 'fa-times' : 'fa-check-double'}"></i>
                       <span>${state.selectMode ? 'Cancel Select' : 'Select Messages'}</span>
                     </button>
+                    <div class="zy-chat-more-divider"></div>
                     <button type="button" class="zy-chat-more-item is-danger" id="zy-chat-mob-clear">
                       <i class="fas fa-eraser"></i>
                       <span>Clear Chat</span>
-                    </button>
-                  ` : ''}
-                  ${(isMulti && !hideGroupDrawer) ? `
-                    <button type="button" class="zy-chat-more-item" id="zy-chat-mob-group-info">
-                      <i class="fas ${conv.can_manage ? 'fa-sliders' : 'fa-circle-info'}"></i>
-                      <span>${conv.can_manage ? (isCh ? 'Channel Settings' : 'Group Manage') : 'Info'}</span>
                     </button>
                   ` : ''}
                 </div>

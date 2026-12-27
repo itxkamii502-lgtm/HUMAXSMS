@@ -346,17 +346,69 @@
 
         ${(String(user.role || '').toLowerCase() === 'agent' || (String(user.role || '').toLowerCase() === 'owner' && String(user.owner_scope || '').toLowerCase() !== 'whitenoise')) ? `
         <!-- CARD 4B: RATE-CHANGE SECURITY PIN -->
+        ${(() => {
+          const isAgentRole = String(user.role || '').toLowerCase() === 'agent';
+          const pinEnabled = !isAgentRole || user.rate_pin_enabled !== false;
+          const pillCls = isAgentRole
+            ? (!pinEnabled ? 'is-off' : (user.has_rate_pin ? 'is-on' : 'is-off'))
+            : (user.has_rate_pin ? 'is-on' : 'is-off');
+          const pillIcon = isAgentRole
+            ? (!pinEnabled ? 'fa-lock-open' : (user.has_rate_pin ? 'fa-key' : 'fa-triangle-exclamation'))
+            : (user.has_rate_pin ? 'fa-key' : 'fa-triangle-exclamation');
+          const pillLabel = isAgentRole
+            ? (!pinEnabled ? 'PIN OFF' : (user.has_rate_pin ? 'PIN ON' : 'Not Created'))
+            : (user.has_rate_pin ? 'PIN Active' : 'Not Created');
+          return `
         <div id="pro-rate-pin-card" class="zy-pro-card">
           <div class="zy-pro-card-head">
             <div>
               <div class="zy-pro-card-title">RATE-CHANGE SECURITY PIN</div>
-              <div class="zy-pro-card-sub">Required whenever changing or hiding an already-set range rate. Keep this PIN private.</div>
+              <div class="zy-pro-card-sub">${isAgentRole ? 'Optional protection when changing or hiding an already-set range rate. Turn ON or OFF anytime.' : 'Required whenever changing or hiding an already-set range rate. Keep this PIN private.'}</div>
             </div>
-            <span id="pro-rate-pin-pill" class="zy-pro-pill ${user.has_rate_pin ? 'is-on' : 'is-off'}">
-              <i class="fas ${user.has_rate_pin ? 'fa-key' : 'fa-triangle-exclamation'}"></i>
-              ${user.has_rate_pin ? 'PIN Active' : 'Not Created'}
+            <span id="pro-rate-pin-pill" class="zy-pro-pill ${pillCls}">
+              <i class="fas ${pillIcon}"></i>
+              ${pillLabel}
             </span>
           </div>
+
+          ${isAgentRole ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;border:1px solid ${pinEnabled ? 'rgba(16,185,129,0.32)' : 'rgba(245,158,11,0.4)'};background:${pinEnabled ? 'rgba(16,185,129,0.07)' : 'rgba(245,158,11,0.09)'};margin-bottom:14px;flex-wrap:wrap;">
+              <div style="font-size:12.5px;color:var(--sp-text-secondary);">
+                ${pinEnabled
+                  ? '<strong>PIN Protection is ON</strong> — required when updating existing range rates.'
+                  : '<strong>PIN Protection is OFF</strong> — you can update range rates without entering a PIN.'}
+              </div>
+              ${pinEnabled
+                ? `<button type="button" id="pro-rpin-tgl-btn" class="zy-pro-btn zy-pro-btn-outline" onclick="${user.has_rate_pin ? 'window.HumexProfile.toggleRatePinOffBox()' : 'window.HumexProfile.setRatePinEnabled(false)'}">
+                     <i class="fas fa-lock-open"></i> Turn OFF PIN
+                   </button>`
+                : (user.has_rate_pin
+                    ? `<button type="button" id="pro-rpin-tgl-btn" class="zy-pro-btn zy-pro-btn-primary" onclick="window.HumexProfile.setRatePinEnabled(true)">
+                         <i class="fas fa-shield-halved"></i> Turn ON PIN
+                       </button>`
+                    : `<span style="font-size:11.5px;font-weight:700;color:#b45309;">Create a PIN below to turn ON</span>`)}
+            </div>
+            ${(pinEnabled && user.has_rate_pin) ? `
+              <form id="pro-rpin-off-form" style="display:none;padding:12px;border-radius:8px;border:1px solid rgba(245,158,11,0.4);background:rgba(245,158,11,0.06);margin-bottom:14px;" onsubmit="window.HumexProfile.confirmTurnOffRatePin(event)">
+                <div class="zy-pro-grid-2">
+                  <div class="zy-pro-field">
+                    <label class="zy-pro-label" for="pro-rpin-off-curr">Current Security PIN</label>
+                    <input type="password" id="pro-rpin-off-curr" class="zy-pro-input is-mono" maxlength="12" placeholder="Current PIN" autocomplete="off">
+                  </div>
+                  <div class="zy-pro-field">
+                    <label class="zy-pro-label" for="pro-rpin-off-pwd">OR Account Password</label>
+                    <input type="password" id="pro-rpin-off-pwd" class="zy-pro-input" placeholder="If PIN forgotten" autocomplete="current-password">
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="submit" id="pro-rpin-off-submit" class="zy-pro-btn zy-pro-btn-primary" style="background:#d97706;border-color:#d97706;">
+                    <i class="fas fa-lock-open"></i> Confirm Turn OFF
+                  </button>
+                  <button type="button" class="zy-pro-btn zy-pro-btn-outline" onclick="window.HumexProfile.toggleRatePinOffBox(false)">Cancel</button>
+                </div>
+              </form>
+            ` : ''}
+          ` : ''}
 
           ${!user.has_rate_pin ? `
             <form id="pro-rpin-create-form" onsubmit="window.HumexProfile.createRatePin(event)">
@@ -430,6 +482,8 @@
             </form>
           `}
         </div>
+        `;
+        })()}
         ` : ''}
 
         <!-- CARD 5: TWO-FACTOR AUTHENTICATION (2FA) -->
@@ -866,8 +920,11 @@
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        syncCachedUser({ has_rate_pin: true });
-        if (window._zyCrsState) window._zyCrsState.has_rate_pin = true;
+        syncCachedUser({ has_rate_pin: true, ...(data.rate_pin_enabled !== undefined ? { rate_pin_enabled: Boolean(data.rate_pin_enabled) } : {}) });
+        if (window._zyCrsState) {
+          window._zyCrsState.has_rate_pin = true;
+          if (data.rate_pin_enabled !== undefined) window._zyCrsState.rate_pin_enabled = Boolean(data.rate_pin_enabled);
+        }
         showToast(data.message || 'Security PIN created!', 'success');
         renderProfileView('page-content', 'details');
       } else {
@@ -962,6 +1019,54 @@
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  function toggleRatePinOffBox(forceShow) {
+    const form = document.getElementById('pro-rpin-off-form');
+    if (!form) return;
+    const show = typeof forceShow === 'boolean' ? forceShow : (form.style.display === 'none');
+    form.style.display = show ? 'block' : 'none';
+    if (show) setTimeout(() => document.getElementById('pro-rpin-off-curr')?.focus(), 40);
+  }
+
+  async function setRatePinEnabled(enabled, verifyBody = {}) {
+    const btn = document.getElementById(enabled ? 'pro-rpin-tgl-btn' : (document.getElementById('pro-rpin-off-submit') ? 'pro-rpin-off-submit' : 'pro-rpin-tgl-btn'));
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/user/rate-pin/toggle', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled), ...verifyBody })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        syncCachedUser({ has_rate_pin: Boolean(data.has_rate_pin), rate_pin_enabled: data.rate_pin_enabled !== false });
+        if (window._zyCrsState) {
+          window._zyCrsState.has_rate_pin = Boolean(data.has_rate_pin);
+          window._zyCrsState.rate_pin_enabled = data.rate_pin_enabled !== false;
+        }
+        showToast(data.message || (enabled ? 'Rate PIN turned ON.' : 'Rate PIN turned OFF.'), 'success');
+        renderProfileView('page-content', 'details');
+      } else {
+        showToast(data.error || 'Could not update Rate PIN setting.', 'error');
+      }
+    } catch (_) {
+      showToast('Network error while updating Rate PIN setting.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function confirmTurnOffRatePin(e) {
+    if (e) e.preventDefault();
+    const current_pin = String(document.getElementById('pro-rpin-off-curr')?.value || '').trim();
+    const password = String(document.getElementById('pro-rpin-off-pwd')?.value || '');
+    if (!current_pin && !password) {
+      showToast('Enter your current Security PIN or account login password.', 'error');
+      return;
+    }
+    await setRatePinEnabled(false, current_pin ? { current_pin } : { password });
   }
 
   async function start2FASetup() {
@@ -1353,6 +1458,9 @@
     changeRatePin,
     forgotRatePin,
     toggleForgotRatePin,
+    toggleRatePinOffBox,
+    setRatePinEnabled,
+    confirmTurnOffRatePin,
     start2FASetup,
     confirmEnable2FA,
     disable2FA,

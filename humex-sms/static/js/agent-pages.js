@@ -384,9 +384,14 @@ function zyCrsUpdatePinButtonUi() {
   const btn = document.getElementById('crs-pin-manage-btn');
   if (!btn) return;
   const hasPin = Boolean(window._zyCrsState && window._zyCrsState.has_rate_pin);
-  btn.innerHTML = hasPin
-    ? `<i class="fas fa-shield-halved" style="color:#059669;"></i> Rate PIN Active`
-    : `<i class="fas fa-key" style="color:#d97706;"></i> Create Rate PIN`;
+  const pinEnabled = !window._zyCrsState || window._zyCrsState.rate_pin_enabled !== false;
+  if (!pinEnabled) {
+    btn.innerHTML = `<i class="fas fa-lock-open" style="color:#d97706;"></i> Rate PIN: OFF`;
+  } else if (hasPin) {
+    btn.innerHTML = `<i class="fas fa-shield-halved" style="color:#059669;"></i> Rate PIN: ON`;
+  } else {
+    btn.innerHTML = `<i class="fas fa-key" style="color:#d97706;"></i> Create Rate PIN`;
+  }
 }
 
 async function zyCrsReload(force = true) {
@@ -401,6 +406,7 @@ async function zyCrsReload(force = true) {
     }
     window._zyCrsState.fx = Number(res.usd_to_pkr_rate || 280);
     window._zyCrsState.has_rate_pin = Boolean(res.has_rate_pin);
+    window._zyCrsState.rate_pin_enabled = res.rate_pin_enabled !== false;
     window._zyCrsState.auto_first25_request_mode = Boolean(res.auto_first25_request_mode);
     window._zyCrsState.weekly_target = res.weekly_target || {};
     window._zyCrsState.ranges = Array.isArray(res.ranges) ? res.ranges : [];
@@ -1019,17 +1025,50 @@ window._zyCrsPendingPinCb = null;
 
 window.zyCrsOpenPinManagerModal = function(opts = {}) {
   const hasPin = Boolean(window._zyCrsState && window._zyCrsState.has_rate_pin);
+  const pinEnabled = !window._zyCrsState || window._zyCrsState.rate_pin_enabled !== false;
   const forAction = Boolean(opts && opts.onSuccess);
   window._zyCrsPendingPinCb = forAction ? opts.onSuccess : null;
   const actionLabel = zyEsc((opts && opts.label) || 'save rate changes');
+
+  if (!forAction && !pinEnabled) {
+    zyModal(
+      'Rate Security PIN (OFF)',
+      `<div style="padding:10px 12px;border-radius:8px;border:1px solid #fcd34d;background:rgba(245,158,11,0.09);font-size:12.5px;color:#92400e;margin-bottom:12px;line-height:1.45;">
+        <i class="fas fa-lock-open"></i> <strong>Rate PIN is currently OFF.</strong> You can change or hide range rates without entering a PIN. Turn it ON anytime below.
+      </div>
+      ${hasPin ? `
+        <div style="font-size:12.5px;color:var(--sp-text-secondary);line-height:1.45;">
+          Your saved Security PIN is still stored safely. Click <strong>Turn ON Rate PIN</strong> whenever you want PIN protection active again.
+        </div>
+      ` : `
+        <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;line-height:1.45;">
+          Create a 4–12 character Security PIN to turn ON rate-change protection.
+        </div>
+        <div class="zy-pro-field" style="margin-bottom:10px;">
+          <label class="zy-pro-label" for="zy-crs-pin-new">New Security PIN (4–12 chars)</label>
+          <input type="password" id="zy-crs-pin-new" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Enter new PIN" autocomplete="new-password">
+        </div>
+        <div class="zy-pro-field">
+          <label class="zy-pro-label" for="zy-crs-pin-conf">Confirm Security PIN</label>
+          <input type="password" id="zy-crs-pin-conf" class="zy-input monospace" minlength="4" maxlength="12" placeholder="Repeat new PIN" autocomplete="new-password">
+        </div>
+      `}
+      <div id="zy-crs-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:8px;"></div>`,
+      `<button type="button" class="zy-btn-grey" onclick="closeModal()">Close</button>
+       ${hasPin
+         ? `<button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-toggle-btn" onclick="zyCrsToggleRatePin(true)"><i class="fas fa-shield-halved"></i> Turn ON Rate PIN</button>`
+         : `<button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-save-btn" onclick="zyCrsSubmitCreatePin()"><i class="fas fa-shield-halved"></i> Create &amp; Turn ON</button>`}`
+    );
+    return;
+  }
 
   if (!hasPin) {
     zyModal(
       forAction ? 'Create Your Security PIN First' : 'Create Rate-Change Security PIN',
       `<div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:12px;line-height:1.45;">
         ${forAction
-          ? `Changing an already-set range rate requires a personal <strong>Security PIN</strong>. Create your private 4–12 character PIN now to ${actionLabel}.`
-          : 'Create your private 4–12 character Security PIN. This PIN is required whenever changing or hiding an already-set range rate.'}
+          ? `Changing an already-set range rate requires a personal <strong>Security PIN</strong>. Create your private 4–12 character PIN now to ${actionLabel}, or turn PIN protection OFF if you prefer.`
+          : 'Create your private 4–12 character Security PIN, or turn PIN requirement OFF if you do not want a PIN prompt when updating range rates.'}
       </div>
       <div class="zy-pro-field" style="margin-bottom:10px;">
         <label class="zy-pro-label" for="zy-crs-pin-new">New Security PIN (4–12 chars)</label>
@@ -1041,6 +1080,9 @@ window.zyCrsOpenPinManagerModal = function(opts = {}) {
       </div>
       <div id="zy-crs-pin-err" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-top:8px;"></div>`,
       `<button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+       <button type="button" class="btn btn-outline btn-sm" id="zy-crs-pin-toggle-btn" onclick="zyCrsToggleRatePin(false)">
+         <i class="fas fa-lock-open"></i> Turn OFF PIN
+       </button>
        <button type="button" class="btn btn-primary btn-sm" id="zy-crs-pin-save-btn" onclick="zyCrsSubmitCreatePin()">
          <i class="fas fa-shield-halved"></i> Create PIN${forAction ? ' &amp; Continue' : ''}
        </button>`
@@ -1104,7 +1146,34 @@ window.zyCrsOpenPinManagerModal = function(opts = {}) {
 
   zyModal(
     'Manage Rate Security PIN',
-    `<div id="zy-crs-pin-verify-box">
+    `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:8px;border:1px solid rgba(16,185,129,0.35);background:rgba(16,185,129,0.08);margin-bottom:12px;flex-wrap:wrap;">
+      <div style="font-size:12.5px;font-weight:700;color:#065f46;">
+        <i class="fas fa-shield-halved"></i> Rate PIN is ON
+      </div>
+      <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#b45309;" onclick="zyCrsToggleModalOffBox()">
+        <i class="fas fa-lock-open"></i> Turn OFF PIN
+      </button>
+    </div>
+    <div id="zy-crs-pin-off-box" style="display:none;padding:10px 12px;border-radius:8px;border:1px solid #fcd34d;background:rgba(245,158,11,0.08);margin-bottom:12px;">
+      <div style="font-size:12px;color:#92400e;margin-bottom:8px;line-height:1.4;">
+        Enter your <strong>current Security PIN</strong> (or account login password if forgotten) to turn OFF PIN protection when editing range rates.
+      </div>
+      <div class="zy-pro-field" style="margin-bottom:8px;">
+        <label class="zy-pro-label" for="zy-crs-off-pin">Current Security PIN</label>
+        <input type="password" id="zy-crs-off-pin" class="zy-input monospace" maxlength="12" placeholder="Current PIN" autocomplete="off">
+      </div>
+      <div class="zy-pro-field" style="margin-bottom:8px;">
+        <label class="zy-pro-label" for="zy-crs-off-pwd">OR Account Login Password</label>
+        <input type="password" id="zy-crs-off-pwd" class="zy-input" placeholder="Only if you forgot your PIN" autocomplete="current-password">
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm" id="zy-crs-pin-toggle-btn" style="background:#d97706;color:#fff;border:none;" onclick="zyCrsToggleRatePin(false)">
+          <i class="fas fa-lock-open"></i> Confirm Turn OFF
+        </button>
+        <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalOffBox(false)">Cancel</button>
+      </div>
+    </div>
+    <div id="zy-crs-pin-verify-box">
       <div style="font-size:12.5px;color:var(--sp-text-secondary);margin-bottom:10px;">
         Change your Security PIN anytime, or reset it with your account password if forgotten.
       </div>
@@ -1156,6 +1225,65 @@ window.zyCrsOpenPinManagerModal = function(opts = {}) {
   );
 };
 
+window.zyCrsToggleModalOffBox = function(forceShow) {
+  const offBox = document.getElementById('zy-crs-pin-off-box');
+  const errEl = document.getElementById('zy-crs-pin-err');
+  if (errEl) errEl.style.display = 'none';
+  if (!offBox) return;
+  const show = typeof forceShow === 'boolean' ? forceShow : (offBox.style.display === 'none');
+  offBox.style.display = show ? 'block' : 'none';
+  if (show) setTimeout(() => document.getElementById('zy-crs-off-pin')?.focus(), 40);
+};
+
+window.zyCrsToggleRatePin = async function(enabled) {
+  const hasPin = Boolean(window._zyCrsState && window._zyCrsState.has_rate_pin);
+  const body = { enabled: Boolean(enabled) };
+  if (!enabled && hasPin) {
+    const current_pin = String(document.getElementById('zy-crs-off-pin')?.value || '').trim();
+    const password = String(document.getElementById('zy-crs-off-pwd')?.value || '');
+    if (!current_pin && !password) {
+      return _zyCrsShowModalPinErr('Enter your current Security PIN or account login password.');
+    }
+    if (current_pin) body.current_pin = current_pin;
+    else body.password = password;
+  }
+  const btn = document.getElementById('zy-crs-pin-toggle-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch('/api/user/rate-pin/toggle', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.success) {
+      _zyCrsShowModalPinErr(data?.error || 'Could not update Rate PIN setting.');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    window._zyCrsState.has_rate_pin = Boolean(data.has_rate_pin);
+    window._zyCrsState.rate_pin_enabled = data.rate_pin_enabled !== false;
+    zyCrsUpdatePinButtonUi();
+    try {
+      const cached = JSON.parse(localStorage.getItem('user') || 'null');
+      if (cached && typeof cached === 'object') {
+        cached.has_rate_pin = window._zyCrsState.has_rate_pin;
+        cached.rate_pin_enabled = window._zyCrsState.rate_pin_enabled;
+        localStorage.setItem('user', JSON.stringify(cached));
+      }
+    } catch (_) {}
+    toast(data.message || (enabled ? 'Rate PIN turned ON.' : 'Rate PIN turned OFF.'), 'success');
+    const cb = window._zyCrsPendingPinCb;
+    window._zyCrsPendingPinCb = null;
+    closeModal();
+    if (!enabled && typeof cb === 'function') await cb('');
+  } catch (err) {
+    _zyCrsShowModalPinErr(err?.message || 'Network error.');
+    if (btn) btn.disabled = false;
+  }
+};
+
 window.zyCrsToggleModalForgot = function(showForgot) {
   const vBox = document.getElementById('zy-crs-pin-verify-box');
   const fBox = document.getElementById('zy-crs-pin-forgot-box');
@@ -1198,6 +1326,7 @@ window.zyCrsSubmitCreatePin = async function() {
       return;
     }
     window._zyCrsState.has_rate_pin = true;
+    window._zyCrsState.rate_pin_enabled = true;
     zyCrsUpdatePinButtonUi();
     toast('Security PIN created and saved!', 'success');
     const cb = window._zyCrsPendingPinCb;
@@ -1304,6 +1433,7 @@ async function _zyCrsSendRatesWithPin(payload, onInlineErr) {
   if (!resp.ok || !data.success) {
     if (data && data.require_rate_pin_setup) {
       window._zyCrsState.has_rate_pin = false;
+      window._zyCrsState.rate_pin_enabled = true;
       zyCrsUpdatePinButtonUi();
     }
     const msg = data?.error || 'Failed to save client rate.';
@@ -1358,7 +1488,7 @@ window.zyCrsSaveRow = async function(rangeId) {
     await zyCrsReload(true);
     return true;
   };
-  if (alreadySet) {
+  if (alreadySet && st.rate_pin_enabled !== false) {
     zyCrsOpenPinManagerModal({
       label: `update rate for "${r.range_name}"`,
       onSuccess: runSave
@@ -1415,7 +1545,7 @@ window.zyCrsSaveAllModified = async function() {
     await zyCrsReload(true);
     return true;
   };
-  if (touchesExisting) {
+  if (touchesExisting && st.rate_pin_enabled !== false) {
     zyCrsOpenPinManagerModal({
       label: `save changes to ${items.length} range(s)`,
       onSuccess: runBulkSave
@@ -1451,6 +1581,10 @@ window.zyCrsUnpublishRow = async function(rangeId) {
     await zyCrsReload(true);
     return true;
   };
+  if (st.rate_pin_enabled === false) {
+    await runDelete('');
+    return;
+  }
   zyCrsOpenPinManagerModal({
     label: `hide "${r?.range_name || 'range'}" from Client Rate Card`,
     onSuccess: runDelete

@@ -13250,6 +13250,7 @@ app.get('/api/user/profile', (req, res) => {
       two_fa: !!u.two_fa,
       two_fa_backup_count: Array.isArray(u.two_fa_backup_codes) ? u.two_fa_backup_codes.length : 0,
       has_rate_pin: (found.role === 'Agent' || (normRole(found.role) === 'owner' && getOwnerScope(u) !== 'whitenoise')) ? Boolean(u.rate_pin_hash) : false,
+      ...(found.role === 'Agent' ? { rate_pin_enabled: u.rate_pin_enabled !== false } : {}),
       rate_pin_updated_at: u.rate_pin_updated_at || null,
       status: u.status || 'active',
       avatar_url: u.avatar_url || ''
@@ -13277,12 +13278,22 @@ app.post('/api/user/rate-pin/create', (req, res) => {
     return res.status(400).json({ success: false, error: 'PIN and confirmation do not match.' });
   }
   const nowIso = new Date().toISOString();
-  updateUserRecord(found.table, found.user.id, {
+  const createPatch = {
     rate_pin_hash: hashUserRatePin(v.pin),
     rate_pin_updated_at: nowIso
-  });
+  };
+  if (roleLc === 'agent') {
+    createPatch.rate_pin_enabled = true;
+  }
+  updateUserRecord(found.table, found.user.id, createPatch);
   logAudit(sessionUser.username, 'Rate PIN Created', 'Created personal Rate-Change Security PIN', 'Security');
-  res.json({ success: true, has_rate_pin: true, rate_pin_updated_at: nowIso, message: 'Security PIN created and saved!' });
+  res.json({
+    success: true,
+    has_rate_pin: true,
+    ...(roleLc === 'agent' ? { rate_pin_enabled: true } : {}),
+    rate_pin_updated_at: nowIso,
+    message: 'Security PIN created and saved!'
+  });
 });
 
 app.post('/api/user/rate-pin/change', (req, res) => {
@@ -13357,7 +13368,91 @@ app.post('/api/user/rate-pin/forgot', (req, res) => {
     rate_pin_updated_at: nowIso
   });
   logAudit(sessionUser.username, 'Rate PIN Reset', 'Reset Rate-Change Security PIN using account password', 'Security');
-  res.json({ success: true, has_rate_pin: true, rate_pin_updated_at: nowIso, message: 'Security PIN reset successfully!' });
+  res.json({
+    success: true,
+    has_rate_pin: true,
+    ...(roleLc === 'agent' ? { rate_pin_enabled: found.user.rate_pin_enabled !== false } : {}),
+    rate_pin_updated_at: nowIso,
+    message: 'Security PIN reset successfully!'
+  });
+});
+
+// Agent-only Rate PIN ON/OFF toggle (Owner panel & Owner endpoints remain unchanged)
+app.post('/api/user/rate-pin/toggle', (req, res) => {
+  const sessionUser = getSessionUser(req);
+  if (!sessionUser) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  const roleLc = normRole(sessionUser.role);
+  if (roleLc !== 'agent') {
+    return res.status(403).json({ success: false, error: 'Forbidden. Agent account required.' });
+  }
+  const found = findUserAnywhere(sessionUser.username);
+  if (!found || found.table !== 'agents') {
+    return res.status(404).json({ success: false, error: 'Agent account not found' });
+  }
+  if (typeof req.body?.enabled !== 'boolean') {
+    return res.status(400).json({ success: false, error: 'Please provide enabled as true or false.' });
+  }
+  const wantEnabled = req.body.enabled;
+  const hasPin = Boolean(found.user.rate_pin_hash);
+
+  if (wantEnabled) {
+    if (!hasPin) {
+      return res.status(400).json({
+        success: false,
+        require_rate_pin_setup: true,
+        error: 'Please create your Security PIN first before turning ON PIN protection.'
+      });
+    }
+  } else if (hasPin) {
+    const attemptKey = `rpin_tgl:agent:${found.user.id}:${req.ip || 'local'}`;
+    const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
+    if (waitSec > 0) {
+      return res.status(429).json({
+        success: false,
+        error: `Too many invalid attempts. Please wait ${waitSec}s and try again.`
+      });
+    }
+    const currentPin = String(req.body?.current_pin ?? req.body?.pin ?? '').trim();
+    const password = String(req.body?.password ?? '');
+    if (currentPin) {
+      if (!verifyUserRatePinHash(currentPin, found.user.rate_pin_hash)) {
+        checkAndRecordRatePinFailure(attemptKey, true);
+        return res.status(403).json({ success: false, error: 'Current Security PIN is incorrect.' });
+      }
+      USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+    } else if (password) {
+      if (!verifyPassword(password, found.user.password)) {
+        checkAndRecordRatePinFailure(attemptKey, true);
+        return res.status(403).json({ success: false, error: 'Account login password is incorrect.' });
+      }
+      USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+    } else {
+      return res.status(403).json({
+        success: false,
+        require_verification: true,
+        error: 'Enter your current Security PIN (or account login password) to turn OFF Rate PIN.'
+      });
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  updateUserRecord(found.table, found.user.id, {
+    rate_pin_enabled: wantEnabled,
+    rate_pin_updated_at: nowIso
+  });
+  logAudit(
+    sessionUser.username,
+    wantEnabled ? 'Rate PIN Enabled' : 'Rate PIN Disabled',
+    wantEnabled ? 'Turned ON Rate-Change Security PIN requirement' : 'Turned OFF Rate-Change Security PIN requirement',
+    'Security'
+  );
+  res.json({
+    success: true,
+    has_rate_pin: hasPin,
+    rate_pin_enabled: wantEnabled,
+    rate_pin_updated_at: nowIso,
+    message: wantEnabled ? 'Rate PIN protection is now ON.' : 'Rate PIN protection is now OFF.'
+  });
 });
 
 // ── USER PROFILE AVATAR (WHATSAPP-STYLE DP FOR LIVE CHAT) ───────
@@ -13743,6 +13838,7 @@ app.get('/api/auth/me', (req, res) => {
     ...(normRole(sessionUser.role) === 'owner' ? { owner_scope: getOwnerScope(sessionUser) } : {}),
     chat_id: clientChatId || dbUser.chat_id || '',
     has_rate_pin: (sessionUser.role === 'Agent' || (sessionUser.role === 'Owner' && getOwnerScope(sessionUser) !== 'whitenoise')) ? Boolean(dbUser.rate_pin_hash) : false,
+    ...(sessionUser.role === 'Agent' ? { rate_pin_enabled: dbUser.rate_pin_enabled !== false } : {}),
     agent_id: sessionUser.agent_id || null,
     payment_method: dbUser.payment_method || '',
     account_owner: dbUser.account_owner || dbUser.account_title || '',
@@ -15520,6 +15616,7 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     success: true,
     agent_id: agentId,
     has_rate_pin: Boolean(myAgentRec && myAgentRec.rate_pin_hash),
+    rate_pin_enabled: myAgentRec ? (myAgentRec.rate_pin_enabled !== false) : true,
     auto_first25_request_mode: Boolean(myAgentRec && myAgentRec.auto_first25_request_mode === true),
     wn_auto_first25_request_mode: isAgentAutoFirst25Enabled(agentId, allAgents, true),
     usd_to_pkr_rate: fx,
@@ -15716,12 +15813,14 @@ function handleSaveAgentClientRates(req, res) {
   if (touchesExistingRate) {
     const agents = readDb('agents') || [];
     const agRec = agents.find(a => a && Number(a.id) === agentId) || null;
-    if (!agRec || !agRec.rate_pin_hash) {
-      return res.status(403).json({
-        error: 'Please create your personal Security PIN first before changing an already-set range rate.',
-        require_rate_pin_setup: true
-      });
-    }
+    const agPinEnabled = !agRec || agRec.rate_pin_enabled !== false;
+    if (agPinEnabled) {
+      if (!agRec || !agRec.rate_pin_hash) {
+        return res.status(403).json({
+          error: 'Please create your personal Security PIN first before changing an already-set range rate.',
+          require_rate_pin_setup: true
+        });
+      }
     const attemptKey = `rpin_rate:${agentId}:${req.ip || 'local'}`;
     const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
     if (waitSec > 0) {
@@ -15745,7 +15844,8 @@ function handleSaveAgentClientRates(req, res) {
         require_rate_pin: true
       });
     }
-    USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+      USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -15850,12 +15950,14 @@ app.delete('/api/agent/client-rates/:rangeId', requireAuth, (req, res) => {
   if (targetRec && Number(targetRec.client_rate_pkr) > 0) {
     const agents = readDb('agents') || [];
     const agRec = agents.find(a => a && Number(a.id) === agentId) || null;
-    if (!agRec || !agRec.rate_pin_hash) {
-      return res.status(403).json({
-        error: 'Please create your personal Security PIN first before modifying an existing range rate.',
-        require_rate_pin_setup: true
-      });
-    }
+    const agPinEnabled = !agRec || agRec.rate_pin_enabled !== false;
+    if (agPinEnabled) {
+      if (!agRec || !agRec.rate_pin_hash) {
+        return res.status(403).json({
+          error: 'Please create your personal Security PIN first before modifying an existing range rate.',
+          require_rate_pin_setup: true
+        });
+      }
     const attemptKey = `rpin_rate:${agentId}:${req.ip || 'local'}`;
     const waitSec = checkAndRecordRatePinFailure(attemptKey, false);
     if (waitSec > 0) {
@@ -15878,7 +15980,8 @@ app.delete('/api/agent/client-rates/:rangeId', requireAuth, (req, res) => {
         require_rate_pin: true
       });
     }
-    USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+      USER_RATE_PIN_ATTEMPTS.delete(attemptKey);
+    }
   }
   const before = allRates.length;
   allRates = allRates.filter(x => !(x && Number(x.agent_id) === agentId && Number(x.range_id) === rangeId));

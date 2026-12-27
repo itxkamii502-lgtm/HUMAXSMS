@@ -498,6 +498,9 @@ function writeDb(name, data, opts = null) {
       // everything in the journal is now inside sms_log.json
       try { fs.writeFileSync(SMS_JOURNAL, ''); } catch (e) { /* ignore */ }
       const t = debounceTimers.get('sms_log'); if (t) { clearTimeout(t); debounceTimers.delete('sms_log'); }
+      if (!(opts && opts.fromAppendDebounce) && typeof invalidateSmsLookupIndex === 'function') {
+        invalidateSmsLookupIndex();
+      }
     }
     if (name === 'blocked_ips') {
       if (typeof invalidateBlockedIpsCache === 'function') invalidateBlockedIpsCache();
@@ -574,8 +577,13 @@ function debouncedWriteDb(name, ms = null, writeOpts = null) {
     } else if (!writeOpts.skipOwnershipLedger) {
       prev.skipOwnershipLedger = false;
     }
+    if (!writeOpts.fromAppendDebounce && prev) {
+      prev.fromAppendDebounce = false;
+    }
   } else if (debounceWriteOpts.has(name)) {
-    debounceWriteOpts.get(name).skipOwnershipLedger = false;
+    const prev = debounceWriteOpts.get(name);
+    prev.skipOwnershipLedger = false;
+    prev.fromAppendDebounce = false;
   }
   if (debounceTimers.has(name)) return;
   const delayMs = ms != null ? ms : (DB_FLUSH_MS_BY_TABLE[name] || DB_FLUSH_MS);
@@ -771,13 +779,148 @@ function scheduleLeaderboardUpdateBroadcast(agentId, timestampOrIso = null) {
   }, 250);
   LEADERBOARD_WS_TIMERS.set(aid, t);
 }
+// ── High-Performance RAM Lookup Indexes for sms_log (Zero Disk Change) ──
+function extractSmsIndexDateKey(r) {
+  const raw = String((r && (r.timestamp || r.date)) || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}(?:$|[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$)/.test(raw)) {
+    return raw.slice(0, 10);
+  }
+  const ms = Date.parse(raw);
+  if (Number.isFinite(ms)) {
+    try { return new Date(ms).toISOString().slice(0, 10); } catch (_) {}
+  }
+  return '';
+}
+
+function createSmsLookupIndex() {
+  return {
+    ref: null,
+    len: -1,
+    headId: null,
+    tailId: null,
+    byAgentId: new Map(),           // number -> { rows: [], prepend: [] }
+    byAgentUsername: new Map(),     // lower string -> { rows: [], prepend: [] }
+    byClientId: new Map(),          // number -> { rows: [], prepend: [] } (strictly !client_deleted)
+    byLegacyClientUname: new Map(), // lower string -> { rows: [], prepend: [] } (strictly !client_deleted && empty client_id)
+    byAgentClient: new Map(),       // `${agentId}:${clientId}` -> { rows: [], prepend: [] } (includes deleted for Agent historical CDR)
+    byDate: new Map()               // YYYY-MM-DD (or '') -> { rows: [], prepend: [] }
+  };
+}
+
+let smsLookupIdx = createSmsLookupIndex();
+
+function invalidateSmsLookupIndex() {
+  smsLookupIdx = createSmsLookupIndex();
+}
+
+function pushSmsBucket(map, key, row, isPrepend) {
+  let b = map.get(key);
+  if (!b) {
+    b = { rows: [], prepend: [] };
+    map.set(key, b);
+  }
+  if (isPrepend) {
+    b.prepend.push(row);
+    if (b.prepend.length > 256) {
+      b.rows = b.prepend.reverse().concat(b.rows);
+      b.prepend = [];
+    }
+  } else {
+    b.rows.push(row);
+  }
+}
+
+function readSmsBucket(map, key) {
+  const b = map.get(key);
+  if (!b) return null;
+  if (!b.prepend.length) return b.rows;
+  if (!b.rows.length) {
+    if (b.prepend.length === 1) return b.prepend;
+    return b.prepend.slice().reverse();
+  }
+  return b.prepend.slice().reverse().concat(b.rows);
+}
+
+function smsLookupIdxAddRow(idx, r, isPrepend = false) {
+  if (!r || typeof r !== 'object') return;
+  const hasAgentId = r.agent_id != null && r.agent_id !== '';
+  const aid = hasAgentId ? Number(r.agent_id) : NaN;
+  const hasValidAid = Number.isFinite(aid);
+  if (hasValidAid) {
+    pushSmsBucket(idx.byAgentId, aid, r, isPrepend);
+  }
+  if (r.agent_username) {
+    const au = String(r.agent_username).trim().toLowerCase();
+    if (au) pushSmsBucket(idx.byAgentUsername, au, r, isPrepend);
+  }
+  const hasClientId = r.client_id != null && r.client_id !== '';
+  const cid = hasClientId ? Number(r.client_id) : NaN;
+  const hasValidCid = Number.isFinite(cid);
+  if (hasValidAid && hasValidCid) {
+    pushSmsBucket(idx.byAgentClient, `${aid}:${cid}`, r, isPrepend);
+  }
+  if (!r.client_deleted) {
+    if (hasValidCid) {
+      pushSmsBucket(idx.byClientId, cid, r, isPrepend);
+    } else if (r.client_username) {
+      const cu = String(r.client_username).trim().toLowerCase();
+      if (cu) pushSmsBucket(idx.byLegacyClientUname, cu, r, isPrepend);
+    }
+  }
+  const dKey = extractSmsIndexDateKey(r);
+  pushSmsBucket(idx.byDate, dKey, r, isPrepend);
+}
+
+function buildSmsLookupIndex(log) {
+  const idx = createSmsLookupIndex();
+  if (!Array.isArray(log)) return idx;
+  for (let i = 0; i < log.length; i++) {
+    smsLookupIdxAddRow(idx, log[i], false);
+  }
+  idx.ref = log;
+  idx.len = log.length;
+  idx.headId = log.length ? (log[0] && log[0].id != null ? log[0].id : null) : null;
+  idx.tailId = log.length ? (log[log.length - 1] && log[log.length - 1].id != null ? log[log.length - 1].id : null) : null;
+  return idx;
+}
+
+function smsLookupIdxSync(log) {
+  if (!Array.isArray(log)) return createSmsLookupIndex();
+  const headId = log.length ? (log[0] && log[0].id != null ? log[0].id : null) : null;
+  const tailId = log.length ? (log[log.length - 1] && log[log.length - 1].id != null ? log[log.length - 1].id : null) : null;
+  if (
+    smsLookupIdx.ref === log &&
+    smsLookupIdx.len === log.length &&
+    smsLookupIdx.headId === headId &&
+    smsLookupIdx.tailId === tailId
+  ) {
+    return smsLookupIdx;
+  }
+  smsLookupIdx = buildSmsLookupIndex(log);
+  return smsLookupIdx;
+}
+
 function appendSmsLog(entry, log) {
   smsIndexSync(log);
+  const idxSyncedBefore = (
+    smsLookupIdx.ref === log &&
+    smsLookupIdx.len === log.length
+  );
   log.unshift(entry);
   DB_CACHE.set('sms_log', log);
   smsIdx.ref = log;
   smsIdx.len = log.length;
   smsIndexAddRow(entry);
+  if (idxSyncedBefore) {
+    smsLookupIdxAddRow(smsLookupIdx, entry, true);
+    smsLookupIdx.ref = log;
+    smsLookupIdx.len = log.length;
+    smsLookupIdx.headId = entry && entry.id != null ? entry.id : null;
+    if (log.length === 1) smsLookupIdx.tailId = smsLookupIdx.headId;
+  } else {
+    invalidateSmsLookupIndex();
+  }
   periodStatsCache.clear();
   if (!IS_PRODUCTION_ENV) {
     dashboardStatsCache.clear();
@@ -789,7 +932,7 @@ function appendSmsLog(entry, log) {
     }
   }
   try { fs.appendFileSync(SMS_JOURNAL, JSON.stringify(entry) + '\n'); } catch (e) { console.error('SMS journal error:', e.message); }
-  debouncedWriteDb('sms_log');
+  debouncedWriteDb('sms_log', null, { fromAppendDebounce: true });
 }
 function recoverSmsJournal() {
   try {
@@ -857,18 +1000,38 @@ function rotateSmsLog() {
 }
 // Current log + archives (for payments / long reports)
 const archiveFileCache = new Map();
-function readArchivedJsonCached(filePath) {
+function readArchivedEntryCached(filePath) {
   try {
     const stat = fs.statSync(filePath);
     const cached = archiveFileCache.get(filePath);
-    if (cached && cached.mtime === stat.mtimeMs) {
-      return cached.data;
+    if (cached && cached.mtime === stat.mtimeMs && cached.idx) {
+      return cached;
     }
     const raw = fs.readFileSync(filePath, 'utf-8');
     const parsed = JSON.parse(raw);
     const data = Array.isArray(parsed) ? parsed : [];
-    archiveFileCache.set(filePath, { mtime: stat.mtimeMs, data });
-    return data;
+    const idx = buildSmsLookupIndex(data);
+    const entry = { mtime: stat.mtimeMs, data, idx };
+    archiveFileCache.set(filePath, entry);
+    return entry;
+  } catch (e) {
+    return { mtime: 0, data: [], idx: createSmsLookupIndex() };
+  }
+}
+
+function readArchivedJsonCached(filePath) {
+  return readArchivedEntryCached(filePath).data;
+}
+
+function listMatchingArchiveFiles(fromDate) {
+  try {
+    if (!fs.existsSync(ARCHIVE_DIR)) return [];
+    const fromMonth = fromDate ? String(fromDate).slice(0, 7) : '0000-00';
+    const files = fs.readdirSync(ARCHIVE_DIR);
+    return files.filter(f => {
+      const m = /^sms_log_(\d{4}-\d{2})\.json$/.exec(f);
+      return m && m[1] >= fromMonth;
+    });
   } catch (e) {
     return [];
   }
@@ -876,18 +1039,7 @@ function readArchivedJsonCached(filePath) {
 
 function readSmsWithArchive(fromDate) {
   const current = readDb('sms_log') || [];
-  let archiveFiles = [];
-  try {
-    if (fs.existsSync(ARCHIVE_DIR)) {
-      const fromMonth = fromDate ? String(fromDate).slice(0, 7) : '0000-00';
-      const files = fs.readdirSync(ARCHIVE_DIR);
-      archiveFiles = files.filter(f => {
-        const m = /^sms_log_(\d{4}-\d{2})\.json$/.exec(f);
-        return m && m[1] >= fromMonth;
-      });
-    }
-  } catch (e) { /* ignore */ }
-
+  const archiveFiles = listMatchingArchiveFiles(fromDate);
   if (!archiveFiles.length) {
     return current;
   }
@@ -908,6 +1060,88 @@ function readSmsWithArchive(fromDate) {
         out.push(r);
       }
     }
+  }
+  return out;
+}
+
+// Indexed lookup helper across live sms_log + matching monthly archives (zero disk format change)
+function collectSmsFromIndex(idx, opts, pushUnique) {
+  if (!idx) return;
+  if (opts.mode === 'agent_client') {
+    const rows = readSmsBucket(idx.byAgentClient, `${opts.agentId}:${opts.clientId}`);
+    if (rows) for (let i = 0; i < rows.length; i++) pushUnique(rows[i]);
+    return;
+  }
+  if (opts.mode === 'agent') {
+    const byId = Number.isFinite(opts.agentId) ? readSmsBucket(idx.byAgentId, opts.agentId) : null;
+    if (byId) for (let i = 0; i < byId.length; i++) pushUnique(byId[i]);
+    if (opts.agentUsername) {
+      const byU = readSmsBucket(idx.byAgentUsername, opts.agentUsername);
+      if (byU) for (let i = 0; i < byU.length; i++) pushUnique(byU[i]);
+    }
+    return;
+  }
+  if (opts.mode === 'client') {
+    const byCid = Number.isFinite(opts.clientId) ? readSmsBucket(idx.byClientId, opts.clientId) : null;
+    if (byCid) for (let i = 0; i < byCid.length; i++) pushUnique(byCid[i]);
+    if (opts.clientUsername) {
+      const byLeg = readSmsBucket(idx.byLegacyClientUname, opts.clientUsername);
+      if (byLeg) for (let i = 0; i < byLeg.length; i++) pushUnique(byLeg[i]);
+    }
+    return;
+  }
+  if (opts.mode === 'date_keys') {
+    const keys = opts.dateKeys || [];
+    for (let k = 0; k < keys.length; k++) {
+      const rows = readSmsBucket(idx.byDate, keys[k]);
+      if (rows) for (let i = 0; i < rows.length; i++) pushUnique(rows[i]);
+    }
+  }
+}
+
+function buildDateKeysWithBuffer(dateFromYmd, dateToYmd, maxSpanDays = 62) {
+  const f = String(dateFromYmd || '').trim().slice(0, 10);
+  const t = String(dateToYmd || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
+  const fMs = Date.parse(f + 'T00:00:00Z');
+  const tMs = Date.parse(t + 'T00:00:00Z');
+  if (!Number.isFinite(fMs) || !Number.isFinite(tMs) || tMs < fMs) return null;
+  const spanDays = Math.round((tMs - fMs) / 86400000);
+  if (spanDays > maxSpanDays) return null;
+  const keys = [];
+  // ±1 day buffer guarantees zero missed SMS around midnight/timezone boundaries
+  for (let ms = fMs - 86400000; ms <= tMs + 86400000; ms += 86400000) {
+    keys.push(new Date(ms).toISOString().slice(0, 10));
+  }
+  keys.push(''); // include any records lacking parseable timestamps (filtered later identically)
+  return keys;
+}
+
+function readSmsIndexed(opts = {}) {
+  const current = readDb('sms_log') || [];
+  const curIdx = smsLookupIdxSync(current);
+  const archiveFiles = listMatchingArchiveFiles(opts.fromDate || null);
+
+  const out = [];
+  const seenIds = new Set();
+  const seenRefs = new Set();
+  const pushUnique = (r) => {
+    if (!r) return;
+    if (r.id != null) {
+      const idStr = String(r.id);
+      if (seenIds.has(idStr)) return;
+      seenIds.add(idStr);
+    } else {
+      if (seenRefs.has(r)) return;
+      seenRefs.add(r);
+    }
+    out.push(r);
+  };
+
+  collectSmsFromIndex(curIdx, opts, pushUnique);
+  for (let i = 0; i < archiveFiles.length; i++) {
+    const entry = readArchivedEntryCached(path.join(ARCHIVE_DIR, archiveFiles[i]));
+    collectSmsFromIndex(entry.idx, opts, pushUnique);
   }
   return out;
 }
@@ -12620,7 +12854,11 @@ function isUsernameTaken(newUsername, excludeId = null, currentTable = null) {
   return false;
 }
 
-app.get('/api/check-username', (req, res) => {
+app.get('/api/check-username', requireAuth, (req, res) => {
+  const sRole = String((req.sessionUser && req.sessionUser.role) || '').toLowerCase();
+  if (sRole !== 'owner' && sRole !== 'admin' && sRole !== 'agent') {
+    return res.status(403).json({ available: false, exists: false, error: 'Access denied.' });
+  }
   const u = String(req.query.username || '').trim();
   const excludeId = req.query.exclude_id ? Number(req.query.exclude_id) : null;
   const table = req.query.table ? String(req.query.table).trim() : null;
@@ -13918,30 +14156,52 @@ function getScopedSmsList(req, fromDate = null) {
   const isClient = sRole === 'client';
 
   const queryFrom = fromDate || (req.query && (req.query.date_from || req.query.from || req.query.dt1));
-  let list = readSmsWithArchive(queryFrom);
+  const queryTo = req.query && (req.query.date_to || req.query.to || req.query.dt2);
+  let list = [];
 
   if (isOwner) {
     const qAgentId = req.query.agent_id;
     if (qAgentId && qAgentId !== 'undefined' && qAgentId !== 'null') {
-      list = list.filter(s => Number(s.agent_id) === Number(qAgentId));
+      list = readSmsIndexed({
+        mode: 'agent',
+        agentId: Number(qAgentId),
+        fromDate: queryFrom
+      });
+    } else {
+      const dateKeys = buildDateKeysWithBuffer(queryFrom, queryTo, 62);
+      if (dateKeys) {
+        list = readSmsIndexed({ mode: 'date_keys', dateKeys, fromDate: queryFrom });
+      } else {
+        list = readSmsWithArchive(queryFrom);
+      }
     }
   } else if (isAgent) {
     const myId = Number(sessionUser.id);
-    list = list.filter(s => Number(s.agent_id) === myId);
     const qClientId = req.query.client_id;
     if (qClientId && qClientId !== 'undefined' && qClientId !== 'null') {
-      list = list.filter(s => Number(s.client_id) === Number(qClientId));
+      list = readSmsIndexed({
+        mode: 'agent_client',
+        agentId: myId,
+        clientId: Number(qClientId),
+        fromDate: queryFrom
+      });
+    } else {
+      list = readSmsIndexed({
+        mode: 'agent',
+        agentId: myId,
+        fromDate: queryFrom
+      });
     }
   } else if (isClient) {
     const myId = Number(sessionUser.id);
     const myUname = String(sessionUser.username || '').trim().toLowerCase();
-    // Strictly match active client_id (never leak deleted client records even if username was recreated)
-    list = list.filter(s =>
-      !s.client_deleted && (
-        (s.client_id != null && s.client_id !== '' && Number(s.client_id) === myId) ||
-        ((s.client_id == null || s.client_id === '') && s.client_username && String(s.client_username).trim().toLowerCase() === myUname)
-      )
-    );
+    // Strictly match active client_id (or legacy empty client_id by username); never leak deleted client records
+    list = readSmsIndexed({
+      mode: 'client',
+      clientId: myId,
+      clientUsername: myUname,
+      fromDate: queryFrom
+    });
   } else {
     list = [];
   }
@@ -23344,23 +23604,33 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
   } else {
     const wnRangesMapSw = buildRangesLookupMap();
     const wnTagsSw = getWhitenoiseProviderTags();
-    const allSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
     const wnStatsVirtual = getScopedWhitenoiseStatsAsVirtualSms(sessionUser);
     if (sRole === 'client') {
+      const clientSms = readSmsIndexed({
+        mode: 'client',
+        clientId: userId,
+        clientUsername: myUsername
+      }).filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
       scopedSms = [
-        ...allSms.filter(s => !s.client_deleted && ((s.client_id != null && s.client_id !== '' && Number(s.client_id) === userId) || ((s.client_id == null || s.client_id === '') && s.client_username && s.client_username.toLowerCase() === myUsername))),
+        ...clientSms,
         ...wnStatsVirtual
       ];
       earned = scopedSms.reduce((sum, s) => sum + (Number(s.client_amount) || 0), 0);
       earnedPkr = scopedSms.reduce((sum, s) => sum + (s.client_amount_pkr != null ? Number(s.client_amount_pkr) : (Number(s.client_amount) || 0) * (Number(s.fx_usd_to_pkr) || fxRate)), 0);
     } else if (sRole === 'agent') {
+      const agentSms = readSmsIndexed({
+        mode: 'agent',
+        agentId: userId,
+        agentUsername: myUsername
+      }).filter(s => !s.own_api_traffic && !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
       scopedSms = [
-        ...allSms.filter(s => !s.own_api_traffic && ((s.agent_username && s.agent_username.toLowerCase() === myUsername) || Number(s.agent_id) === userId)),
+        ...agentSms,
         ...wnStatsVirtual
       ];
       earned = scopedSms.reduce((sum, s) => sum + (Number(s.agent_amount) || 0), 0);
       earnedPkr = earned * fxRate;
     } else if (sRole === 'owner' || sRole === 'admin') {
+      const allSms = readSmsWithArchive().filter(s => !isWhitenoiseRecord(s, wnRangesMapSw, wnTagsSw));
       scopedSms = [...allSms.filter(s => !s.own_api_traffic), ...wnStatsVirtual];
       earned = scopedSms.reduce((sum, s) => sum + (Number(s.owner_amount) || 0), 0);
       earnedPkr = earned * fxRate;

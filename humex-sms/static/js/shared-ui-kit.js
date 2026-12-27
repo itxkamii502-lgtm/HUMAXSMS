@@ -52,13 +52,23 @@ function zyCrumb(parts) {
 /* ── DataTable with full toolbar ────────────────────────────── */
 const ZYT2 = {};
 if (typeof window !== 'undefined') window.ZYT2 = ZYT2;
+function zyIsOwnerPortalUi() {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.AGENT_ID || window.CLIENT_ID) return false;
+    return Boolean(typeof window.pgOwnerDashboard === 'function' || typeof window._zyOwnerNumLimit !== 'undefined' || /^\/(owner|admin)/i.test(String(location.pathname || '')));
+  } catch (_) {
+    return false;
+  }
+}
 function zyDT2(id, cfg) {
   let existingHidden = {};
   if (ZYT2[id] && ZYT2[id].cols && cfg.cols && ZYT2[id].cols.join(',') === cfg.cols.join(',')) {
     existingHidden = ZYT2[id].hiddenCols || {};
   }
+  const defaultPerPage = zyIsOwnerPortalUi() ? 25 : 20;
   ZYT2[id] = Object.assign({
-    cols: [], rows: [], page: 1, perPage: 20, sort: 0, dir: 1,
+    cols: [], rows: [], page: 1, perPage: defaultPerPage, sort: 0, dir: 1,
     search: '', check: false, ids: [], total: null
   }, cfg);
   ZYT2[id].hiddenCols = Object.assign({}, existingHidden, cfg.hiddenCols || {});
@@ -298,7 +308,7 @@ function zy2Render(id) {
         <div class="zy-show">
           <div class="zy-show-lbl">Show Records</div>
           <select onchange="zy2Size('${id}',this.value)">
-            ${[10, 20, 25, 50, 100, 500, 1000, 2000, 5000, 10000].map(n => `<option ${n === t.perPage ? 'selected' : ''}>${n}</option>`).join('')}
+            ${(zyIsOwnerPortalUi() ? [10, 25, 50, 100, 500, 1000, 2000, 5000, 10000] : [20, 50, 100, 500, 1000, 2000, 5000, 10000]).map(n => `<option ${n === t.perPage ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -3298,7 +3308,6 @@ function zyRenderCdrFilterGrid(options = {}) {
           <div class="zy-toolbar-select-wrap">
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="${onLimit}">
-              <option value="10" ${selectedLimit === '10' ? 'selected' : ''}>10</option>
               <option value="20" ${selectedLimit === '20' || !selectedLimit ? 'selected' : ''}>20</option>
               <option value="50" ${selectedLimit === '50' ? 'selected' : ''}>50</option>
               <option value="100" ${selectedLimit === '100' ? 'selected' : ''}>100</option>
@@ -6055,14 +6064,16 @@ window.zyCopyAppLinkUrl = function (btn) {
   } catch (_) {}
 };
 
-window.zyAppLinksPageSizeOptions = [20, 25, 50, 100, 250, 500, 1000, 1500];
+window.zyAppLinksPageSizeOptions = [20, 50, 100, 250, 500, 1000, 1500];
 
 window.zyRenderAppLinksLimitSelect = function(opts) {
-  const limit = Math.max(1, Number(opts?.limit) || 20);
+  const isOwn = zyIsOwnerPortalUi();
+  const defaultLim = isOwn ? 25 : 20;
+  const limit = Math.max(1, Number(opts?.limit) || defaultLim);
   const onLimitFn = String(opts?.onLimitFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
   const id = String(opts?.id || 'al-limit').replace(/[^a-zA-Z0-9_-]/g, '');
   if (!onLimitFn) return '';
-  const options = window.zyAppLinksPageSizeOptions;
+  const options = isOwn ? [25, 50, 100, 250, 500, 1000, 1500] : window.zyAppLinksPageSizeOptions;
   const hasCurrent = options.includes(limit);
   const optsHtml = (hasCurrent ? options : [...options, limit].sort((a, b) => a - b))
     .map(n => `<option value="${n}" ${n === limit ? 'selected' : ''}>${n.toLocaleString()}</option>`)

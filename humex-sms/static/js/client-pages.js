@@ -512,7 +512,6 @@ async function pgMyNumbers(opts) {
             <div class="zy-cl-num-show">
               <span class="zy-cl-num-show-lbl">Show</span>
               <select id="cl-num-per-page" aria-label="Show records" onchange="zy2Size('dt-numbers', this.value)">
-                <option value="10">10</option>
                 <option value="20" selected>20</option>
                 <option value="50">50</option>
                 <option value="100">100</option>
@@ -845,7 +844,6 @@ async function pgMySms() {
           <div class="zy-toolbar-select-wrap">
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="pgMySmsLoad(1)">
-              <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
@@ -1242,7 +1240,6 @@ async function pgCdr2(opts) {
           <div class="zy-toolbar-select-wrap">
             <label class="zy-toolbar-label" for="cdr2-limit">Show Records</label>
             <select id="cdr2-limit" class="zy-toolbar-select" onchange="pgClientCdr2Load(1)">
-              <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>

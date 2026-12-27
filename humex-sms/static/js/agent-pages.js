@@ -3061,7 +3061,6 @@ async function zyCdrPage(defaultGroup = null) {
           <div class="zy-toolbar-select-wrap">
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="zyCdrLoad(1)">
-              <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
@@ -3480,7 +3479,6 @@ async function pgCdr2() {
           <div class="zy-toolbar-select-wrap">
             <label class="zy-toolbar-label" for="cdr2-limit">Show Records</label>
             <select id="cdr2-limit" class="zy-toolbar-select" onchange="zyAgentCdr2Load(1)">
-              <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>

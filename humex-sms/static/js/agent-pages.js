@@ -190,6 +190,7 @@ async function pgSmsRanges(opts = {}) {
     host.innerHTML = zyDT2('dt-ranges', {
       cols: ['Range', payColHeader, 'Total', 'Hold', 'My Free', 'Owner Free', 'Action'],
       sortKeys: ['range', 'rate', 'total', 'hold', 'my_free', 'owner_free', null],
+      perPage: 50,
       showSearch: true,
       searchPlaceholder: 'Search range name...',
       rows
@@ -3061,7 +3062,7 @@ async function zyCdrPage(defaultGroup = null) {
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="zyCdrLoad(1)">
               <option value="10">10</option>
-              <option value="25" selected>25</option>
+              <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="500">500</option>
@@ -3161,7 +3162,7 @@ async function zyCdrLoad(page = 1) {
     params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
   }
 
-  const limitVal = val('rp-limit') || '25';
+  const limitVal = val('rp-limit') || '20';
   params.append('limit', limitVal);
   params.append('page', String(targetPage));
 
@@ -3170,8 +3171,8 @@ async function zyCdrLoad(page = 1) {
     if (!logs) return;
     const data = (logs && logs.data) || [];
     const effectiveLimit = limitVal === 'all'
-      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 25)
-      : (parseInt(limitVal, 10) || 25);
+      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 20)
+      : (parseInt(limitVal, 10) || 20);
 
     if (logs && logs.grouped && checkedBoxes.length) {
       const keyLabels = {
@@ -3480,7 +3481,7 @@ async function pgCdr2() {
             <label class="zy-toolbar-label" for="cdr2-limit">Show Records</label>
             <select id="cdr2-limit" class="zy-toolbar-select" onchange="zyAgentCdr2Load(1)">
               <option value="10">10</option>
-              <option value="25" selected>25</option>
+              <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="500">500</option>
@@ -3735,7 +3736,7 @@ async function zyAgentCdr2Load(page = 1) {
     params.append('sort_by', activeSort.sortKey);
     params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
   }
-  const limitVal = val('cdr2-limit') || '25';
+  const limitVal = val('cdr2-limit') || '20';
   params.append('limit', limitVal);
   params.append('page', String(targetPage));
 
@@ -3744,8 +3745,8 @@ async function zyAgentCdr2Load(page = 1) {
     if (!logs) return;
     const data = (logs && logs.data) || [];
     const effectiveLimit = limitVal === 'all'
-      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 25)
-      : (parseInt(limitVal, 10) || 25);
+      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 20)
+      : (parseInt(limitVal, 10) || 20);
 
     if (!data.length) {
       body.innerHTML = `
@@ -7041,11 +7042,11 @@ let _agentAppLinksQuery = '';
 let _agentAppLinksPage = 1;
 let _agentAppLinksLimit = (() => {
   try {
-    const v = parseInt(localStorage.getItem('agent_applinks_limit') || '25', 10);
-    return [25, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 25;
-  } catch (_) { return 25; }
+    const v = parseInt(localStorage.getItem('agent_applinks_limit') || '20', 10);
+    return [20, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 20;
+  } catch (_) { return 20; }
 })();
-let _agentAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, blocked_adult_count: 0, allowed_count: 0, latest_count: 0 };
+let _agentAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 20, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, blocked_adult_count: 0, allowed_count: 0, latest_count: 0 };
 let _agentAppLinksSearchTimer = null;
 
 function _agentSafeUrl(raw) {
@@ -7154,7 +7155,7 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
     const qs = new URLSearchParams({
       tab: apiTab,
       page: String(_agentAppLinksPage || 1),
-      limit: String(_agentAppLinksLimit || 25)
+      limit: String(_agentAppLinksLimit || 20)
     });
     if (_agentAppLinksTab !== 'clients' && _agentAppLinksQuery.trim()) {
       qs.set('search', _agentAppLinksQuery.trim());
@@ -7170,7 +7171,7 @@ async function zyLoadAgentAppLinksPage(refreshClients) {
       total: Number(linksRes?.total || 0),
       filtered_total: Number(linksRes?.filtered_total ?? linksRes?.total ?? _agentAppLinksData.length),
       page: Number(linksRes?.page || _agentAppLinksPage || 1),
-      limit: Number(linksRes?.limit || _agentAppLinksLimit || 25),
+      limit: Number(linksRes?.limit || _agentAppLinksLimit || 20),
       total_pages: Number(linksRes?.total_pages || 1),
       all_count: Number(linksRes?.all_count ?? linksRes?.total ?? 0),
       apps_count: Number(linksRes?.apps_count || 0),
@@ -7213,7 +7214,7 @@ window.zyAgentAppLinksGoPage = function(p) {
 };
 
 window.zyAgentAppLinksSetLimit = function(val) {
-  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 25));
+  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 20));
   _agentAppLinksLimit = n;
   _agentAppLinksPage = 1;
   try { localStorage.setItem('agent_applinks_limit', String(n)); } catch (_) {}
@@ -7676,7 +7677,7 @@ window.zyAgentToggleClientAppLinks = async function(clientId, enable, btnEl) {
 /* Agent Blocked Numbers view removed: all blocked & Lamix-reclaimed numbers are managed strictly by Owner. */
 
 /* ═══ AGENT ALLOCATION HISTORY (PRIVATE AGENT-POOL LOGS) ═══════ */
-const zyAgtAllocHistState = { type: 'all', client_id: '', search: '', page: 1, limit: 25 };
+const zyAgtAllocHistState = { type: 'all', client_id: '', search: '', page: 1, limit: 20 };
 let zyAgtAllocHistSearchTimer = null;
 
 function zyAgtAllocHistBadge(cat, label) {
@@ -7712,7 +7713,7 @@ async function zyAgtAllocHistLoad() {
       workspace: ws,
       type: zyAgtAllocHistState.type || 'all',
       page: String(zyAgtAllocHistState.page || 1),
-      limit: String(zyAgtAllocHistState.limit || 25)
+      limit: String(zyAgtAllocHistState.limit || 20)
     });
     if (zyAgtAllocHistState.client_id) qs.set('client_id', String(zyAgtAllocHistState.client_id));
     if (zyAgtAllocHistState.search) qs.set('search', zyAgtAllocHistState.search);
@@ -7721,7 +7722,7 @@ async function zyAgtAllocHistLoad() {
     const rows = Array.isArray(res?.data) ? res.data : [];
     const total = Number(res?.total || 0);
     const page = Number(res?.page || zyAgtAllocHistState.page || 1);
-    const limit = Number(res?.limit || zyAgtAllocHistState.limit || 25);
+    const limit = Number(res?.limit || zyAgtAllocHistState.limit || 20);
     const sum = res?.summary || {};
     const clients = Array.isArray(res?.clients) ? res.clients : [];
 

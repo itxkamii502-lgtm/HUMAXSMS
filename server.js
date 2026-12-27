@@ -12243,7 +12243,21 @@ function savePersistedSessions() {
 loadPersistedSessions();
 
 const TWO_FA_TRUST_WINDOW_SEC = 3 * 60 * 60; // 3 hours
-const TWO_FA_TRUST_SECRET = process.env.SESSION_SECRET || process.env.JWT_SECRET || crypto.createHash('sha256').update(DATA_DIR + ':humex-2fa-trust-v1').digest('hex');
+const TWO_FA_TRUST_SECRET = (() => {
+  const envSecret = process.env.SESSION_SECRET || process.env.JWT_SECRET;
+  if (envSecret && String(envSecret).trim()) return String(envSecret).trim();
+  try {
+    const meta = readMeta();
+    if (meta && typeof meta.two_fa_trust_secret === 'string' && meta.two_fa_trust_secret.length >= 32) {
+      return meta.two_fa_trust_secret;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    writeMeta({ ...(meta || {}), two_fa_trust_secret: generated });
+    return generated;
+  } catch (_) {
+    return crypto.randomBytes(32).toString('hex');
+  }
+})();
 
 function parseCookies(req) {
   const list = {};
@@ -12998,27 +13012,20 @@ app.post('/api/auth/login', (req, res) => {
     if (user) source = 'clients';
   }
 
-  // Lockout keys: IP+user and global per-account lockout (not bypassable by IP spoofing)
+  // Lockout key: strict per-IP + user lockout (prevents remote attackers from locking out real users)
   const isOwnerOrAdmin = user && (
     (source === 'users' && (String(user.role || '').toLowerCase() === 'owner' || String(user.role || '').toLowerCase() === 'admin' || user.id === 1)) ||
     cleanU === 'humax#sms' || cleanU === 'owner' || cleanU === 'admin'
   );
 
   const userLockKey = user
-    ? ('login_user:' + clientIp + ':' + user.id)
+    ? ('login_user:' + clientIp + ':' + source + ':' + user.id)
     : ('login_user:' + clientIp + ':unknown:' + cleanU);
-  const acctLockKey = user
-    ? ('login_acct:' + source + ':' + user.id)
-    : ('login_acct:unknown:' + cleanU);
 
   const maxLoginAttempts = isOwnerOrAdmin ? 10 : 5;
   const userBucket = rateLimitBuckets.get(userLockKey);
-  const acctBucket = rateLimitBuckets.get(acctLockKey);
-  if (
-    (userBucket && (Date.now() - userBucket.start < 15 * 60 * 1000) && userBucket.count >= maxLoginAttempts) ||
-    (acctBucket && (Date.now() - acctBucket.start < 15 * 60 * 1000) && acctBucket.count >= maxLoginAttempts)
-  ) {
-    return res.status(429).json({ success: false, error: 'Too many failed login attempts. Please wait 15 minutes before trying again.', detail: 'Rate limit exceeded' });
+  if (userBucket && (Date.now() - userBucket.start < 15 * 60 * 1000) && userBucket.count >= maxLoginAttempts) {
+    return res.status(429).json({ success: false, error: 'Too many failed login attempts from your IP. Please wait 15 minutes before trying again.', detail: 'Rate limit exceeded' });
   }
 
   // Password Verification: strict bcrypt verification
@@ -13058,7 +13065,7 @@ app.post('/api/auth/login', (req, res) => {
       const hasValid2faTrust = verify2faTrustCookie(req, source, user.id);
       if (!hasValid2faTrust) {
         if (!two_fa_code) {
-          if (isRateLimited('login_2fa_prompt:' + source + ':' + user.id, 10, 15 * 60 * 1000)) {
+          if (isRateLimited('login_2fa_prompt:' + clientIp + ':' + source + ':' + user.id, 10, 15 * 60 * 1000)) {
             return res.status(429).json({ success: false, error: 'Too many 2FA challenges. Please wait 15 minutes.', detail: 'Rate limit exceeded' });
           }
           return res.json({
@@ -13071,7 +13078,6 @@ app.post('/api/auth/login', (req, res) => {
           (Array.isArray(user.two_fa_backup_codes) && user.two_fa_backup_codes.includes(String(two_fa_code).trim()));
         if (!is2faValid) {
           isRateLimited(userLockKey, maxLoginAttempts, 15 * 60 * 1000);
-          isRateLimited(acctLockKey, maxLoginAttempts, 15 * 60 * 1000);
           return res.status(401).json({
             success: false,
             require_2fa: true,
@@ -13143,8 +13149,7 @@ app.post('/api/auth/login', (req, res) => {
     res.setHeader('Set-Cookie', cookiesToSet);
 
     rateLimitBuckets.delete(userLockKey);
-    rateLimitBuckets.delete(acctLockKey);
-    rateLimitBuckets.delete('login_2fa_prompt:' + source + ':' + user.id);
+    rateLimitBuckets.delete('login_2fa_prompt:' + clientIp + ':' + source + ':' + user.id);
     logAudit(user.username, 'Login Success', `Logged in as ${role}`, 'Auth');
 
     return res.json({
@@ -13159,7 +13164,6 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   isRateLimited(userLockKey, maxLoginAttempts, 15 * 60 * 1000);
-  isRateLimited(acctLockKey, maxLoginAttempts, 15 * 60 * 1000);
   logAudit(u, 'Login Failed', 'Invalid username or password', 'Auth');
   return res.status(401).json({ success: false, error: 'Invalid username or password', detail: 'Invalid username or password' });
 });
@@ -24043,7 +24047,45 @@ app.post('/api/payments', requireAuth, (req, res) => {
   }
 
   const payouts = readDb('payout_requests') || [];
+  const idempotencyKey = String((req.body && req.body.idempotency_key) || req.headers['x-idempotency-key'] || '').trim().slice(0, 128);
+  const finalMethod = method || (payCurrency === 'PKR' ? 'Bank / JazzCash / Easypaisa' : 'USDT');
+  const actorUserLow = String(sessionUser.username || '').trim().toLowerCase();
+  const targetUserLow = String(finalUsername || '').trim().toLowerCase();
+  if (idempotencyKey) {
+    const existingByKey = payouts.find(p =>
+      p && p.idempotency_key === idempotencyKey &&
+      String(p.paid_by_username || '').trim().toLowerCase() === actorUserLow
+    );
+    if (existingByKey) {
+      return res.status(409).json({
+        error: 'Duplicate payment request blocked (already recorded).',
+        duplicate: true,
+        existing_payment_id: existingByKey.id
+      });
+    }
+  }
+  const nowMs = Date.now();
+  const recentDup = payouts.find(p => {
+    if (!p) return false;
+    if (String(p.status || '').toLowerCase() === 'rejected') return false;
+    if (String(p.paid_by_username || '').trim().toLowerCase() !== actorUserLow) return false;
+    if (String(p.recipient_username || p.username || p.user || '').trim().toLowerCase() !== targetUserLow) return false;
+    if (String(p.currency || 'USD').toUpperCase() !== payCurrency) return false;
+    if (Math.abs(Number(p.amount || 0) - numAmount) > 1e-6) return false;
+    if (String(p.method || '').trim().toLowerCase() !== String(finalMethod).trim().toLowerCase()) return false;
+    const tMs = Date.parse(p.paid_at || p.created || p.timestamp || '');
+    return Number.isFinite(tMs) && (nowMs - tMs) >= 0 && (nowMs - tMs) < 15000;
+  });
+  if (recentDup) {
+    return res.status(409).json({
+      error: 'Duplicate payment blocked: an identical payment was already recorded a few seconds ago. Please wait 15 seconds before trying again.',
+      duplicate: true,
+      existing_payment_id: recentDup.id
+    });
+  }
+
   const targetId = targetUser.id;
+  const nowIso = new Date().toISOString();
   const rec = {
     id: nextId(payouts, 'payout_requests'),
     user: finalUsername,
@@ -24058,15 +24100,16 @@ app.post('/api/payments', requireAuth, (req, res) => {
     amount_usd: usdDeduct,
     currency: payCurrency,
     fx_usd_to_pkr: fx,
-    method: method || (payCurrency === 'PKR' ? 'Bank / JazzCash / Easypaisa' : 'USDT'),
+    method: finalMethod,
     notes: notes || '',
     paid_by_username: sessionUser.username,
     paid_by_role: sessionUser.role,
+    ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     status: 'completed',
-    created: new Date().toISOString(),
-    paid_at: new Date().toISOString(),
+    created: nowIso,
+    paid_at: nowIso,
     receipt_seen: ['client', 'agent'].includes(String(finalRole || '').toLowerCase()) ? false : true,
-    receipt_created_at: new Date().toISOString()
+    receipt_created_at: nowIso
   };
   payouts.unshift(rec);
   writeDb('payout_requests', payouts);
@@ -26286,6 +26329,17 @@ function registerPaginatedCrud(routePath, tableName) {
         delete item.paid_at;
         delete item.paid_by_username;
         delete item.paid_by_role;
+        delete item.paid_amount_pkr;
+        delete item.gross_amount_pkr;
+        delete item.net_paid_amount_pkr;
+        delete item.tracked_week_start;
+        delete item.tracked_week_end;
+        delete item.tracked_range_start;
+        delete item.tracked_range_end;
+        delete item.timestamp;
+        delete item.created;
+        delete item.receipt_seen;
+        delete item.receipt_created_at;
         item.username = sessionUser.username;
         item.user = sessionUser.username;
         item.role = sessionUser.role;
@@ -26457,7 +26511,13 @@ function registerPaginatedCrud(routePath, tableName) {
         }
       }
 
-      item.timestamp = item.timestamp || item.created || new Date().toISOString();
+      if (!isOwner) {
+        const nowReqIso = new Date().toISOString();
+        item.timestamp = nowReqIso;
+        item.created = nowReqIso;
+      } else {
+        item.timestamp = item.timestamp || item.created || new Date().toISOString();
+      }
       if (isClient && payoutType === 'weekly' && !item.tracked_week_start) {
         const reqMonYmd = getUtcWeekMondayYmd(item.timestamp);
         const priorWeekStartYmd = addDaysYmd(reqMonYmd, -7);
@@ -26611,6 +26671,34 @@ function registerPaginatedCrud(routePath, tableName) {
         }
         if (!hasWhitenoiseAccess(sessionUser) && isWhitenoiseRecord(item, buildRangesLookupMap())) {
           return res.status(403).json({ error: 'Forbidden. CDR 2 access is not enabled for your account.' });
+        }
+      }
+      if (tableName === 'payout_requests') {
+        const reqTargetRole = String(item.role || item.recipient_role || '').trim().toLowerCase();
+        const myUsername = String(sessionUser.username || '').trim().toLowerCase();
+        const itemUsername = String(item.username || item.user || item.recipient_username || '').trim().toLowerCase();
+        const isOwnReq = (item.user_id != null && Number(item.user_id) === Number(sessionUser.id) && (!reqTargetRole || reqTargetRole === sRole))
+          || (myUsername && itemUsername === myUsername);
+        if (isClient) {
+          if (!isOwnReq) {
+            return res.status(403).json({ error: 'Forbidden. You can only view your own payout requests.' });
+          }
+        } else if (isAgent) {
+          let isDownlineClientReq = false;
+          if (reqTargetRole === 'client') {
+            if (item.agent_id != null && Number(item.agent_id) === Number(sessionUser.id)) {
+              isDownlineClientReq = true;
+            } else {
+              const cls = readDb('clients') || [];
+              const cRec = cls.find(c => c && (Number(c.id) === Number(item.client_id || item.user_id) || (itemUsername && String(c.username || '').trim().toLowerCase() === itemUsername)));
+              if (cRec && Number(cRec.agent_id) === Number(sessionUser.id)) isDownlineClientReq = true;
+            }
+          }
+          if (!isOwnReq && !isDownlineClientReq) {
+            return res.status(403).json({ error: 'Forbidden. You cannot view this payout request.' });
+          }
+        } else {
+          return res.status(403).json({ error: 'Access denied.' });
         }
       }
     } else if (tableName === 'clients') {
@@ -26798,6 +26886,12 @@ function registerPaginatedCrud(routePath, tableName) {
         const canEdit = (isAgent && Number(existing.agent_id) === Number(sessionUser.id));
         if (!canEdit) {
           return res.status(403).json({ error: 'Forbidden. You cannot modify this number.' });
+        }
+      }
+      if (tableName === 'bank_accounts') {
+        const isClient = sRole === 'client';
+        if (isClient || !isAgent || Number(existing.agent_id) !== Number(sessionUser.id)) {
+          return res.status(403).json({ error: 'Forbidden. You can only modify your own bank accounts.' });
         }
       }
       if (tableName === 'payout_requests') {

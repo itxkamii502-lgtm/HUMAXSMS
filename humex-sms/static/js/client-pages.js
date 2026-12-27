@@ -199,6 +199,7 @@ async function pgSmsRanges(opts) {
     host.innerHTML = zyDT2('dt-cl-ranges', {
       cols: ['Range', payColHeader, 'Qty', 'Free', 'Action'],
       sortKeys: ['range', 'rate', 'qty', 'free', null],
+      perPage: 50,
       showSearch: true,
       searchPlaceholder: 'Search range name...',
       rows
@@ -512,7 +513,7 @@ async function pgMyNumbers(opts) {
               <span class="zy-cl-num-show-lbl">Show</span>
               <select id="cl-num-per-page" aria-label="Show records" onchange="zy2Size('dt-numbers', this.value)">
                 <option value="10">10</option>
-                <option value="25" selected>25</option>
+                <option value="20" selected>20</option>
                 <option value="50">50</option>
                 <option value="100">100</option>
                 <option value="500">500</option>
@@ -669,7 +670,7 @@ function zyRenderClientNumbers(list) {
   const cntEl = document.getElementById('cl-num-count');
   if (cntEl) cntEl.textContent = ZY_NUMROWS.length.toLocaleString();
 
-  const perPage = Number(document.getElementById('cl-num-per-page')?.value || 25) || 25;
+  const perPage = Number(document.getElementById('cl-num-per-page')?.value || 20) || 20;
   const body = document.querySelector('#page-content .zy-panel-body');
   if (body) {
     body.innerHTML = zyDT2('dt-numbers', {
@@ -845,7 +846,7 @@ async function pgMySms() {
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="pgMySmsLoad(1)">
               <option value="10">10</option>
-              <option value="25" selected>25</option>
+              <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="500">500</option>
@@ -944,7 +945,7 @@ async function pgMySmsLoad(page = 1) {
     params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
   }
 
-  const limitVal = val('rp-limit') || '25';
+  const limitVal = val('rp-limit') || '20';
   params.append('limit', limitVal);
   params.append('page', String(targetPage));
 
@@ -953,8 +954,8 @@ async function pgMySmsLoad(page = 1) {
     if (!logs) return;
     const data = (logs && logs.data) || [];
     const effectiveLimit = limitVal === 'all'
-      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 25)
-      : (parseInt(limitVal, 10) || 25);
+      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 20)
+      : (parseInt(limitVal, 10) || 20);
 
     const sum = logs && logs.summary ? logs.summary : {};
     const fx = Number(sum.usd_to_pkr_rate || window._zyClientFx || 280);
@@ -1242,7 +1243,7 @@ async function pgCdr2(opts) {
             <label class="zy-toolbar-label" for="cdr2-limit">Show Records</label>
             <select id="cdr2-limit" class="zy-toolbar-select" onchange="pgClientCdr2Load(1)">
               <option value="10">10</option>
-              <option value="25" selected>25</option>
+              <option value="20" selected>20</option>
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="500">500</option>
@@ -1419,7 +1420,7 @@ async function pgClientCdr2Load(page = 1) {
     params.append('sort_by', activeSort.sortKey);
     params.append('sort_dir', activeSort.dir === 1 ? 'asc' : 'desc');
   }
-  const limitVal = val('cdr2-limit') || '25';
+  const limitVal = val('cdr2-limit') || '20';
   params.append('limit', limitVal);
   params.append('page', String(targetPage));
 
@@ -1428,8 +1429,8 @@ async function pgClientCdr2Load(page = 1) {
     if (!logs) return;
     const data = (logs && logs.data) || [];
     const effectiveLimit = limitVal === 'all'
-      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 25)
-      : (parseInt(limitVal, 10) || 25);
+      ? Math.max(1, Number(logs.limit) || data.length || Number(logs.total) || 20)
+      : (parseInt(limitVal, 10) || 20);
     const sum = logs.summary || {};
     const fx = Number(sum.usd_to_pkr_rate || window._zyClientFx || 280);
 
@@ -2404,11 +2405,11 @@ let _clientAppLinksQuery = '';
 let _clientAppLinksPage = 1;
 let _clientAppLinksLimit = (() => {
   try {
-    const v = parseInt(localStorage.getItem('client_applinks_limit') || '25', 10);
-    return [25, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 25;
-  } catch (_) { return 25; }
+    const v = parseInt(localStorage.getItem('client_applinks_limit') || '20', 10);
+    return [20, 50, 100, 250, 500, 1000, 1500].includes(v) ? v : 20;
+  } catch (_) { return 20; }
 })();
-let _clientAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 25, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, latest_count: 0 };
+let _clientAppLinksMeta = { total: 0, filtered_total: 0, page: 1, limit: 20, total_pages: 1, all_count: 0, apps_count: 0, websites_count: 0, checked_count: 0, latest_count: 0 };
 let _clientAppLinksSearchTimer = null;
 
 function _clientSafeUrl(raw) {
@@ -2490,7 +2491,7 @@ async function zyLoadClientAppLinksPage() {
     const qs = new URLSearchParams({
       tab: _clientAppLinksTab || 'latest',
       page: String(_clientAppLinksPage || 1),
-      limit: String(_clientAppLinksLimit || 25)
+      limit: String(_clientAppLinksLimit || 20)
     });
     if (_clientAppLinksQuery.trim()) qs.set('search', _clientAppLinksQuery.trim());
 
@@ -2500,7 +2501,7 @@ async function zyLoadClientAppLinksPage() {
       total: Number(res?.total || 0),
       filtered_total: Number(res?.filtered_total ?? res?.total ?? _clientAppLinksData.length),
       page: Number(res?.page || _clientAppLinksPage || 1),
-      limit: Number(res?.limit || _clientAppLinksLimit || 25),
+      limit: Number(res?.limit || _clientAppLinksLimit || 20),
       total_pages: Number(res?.total_pages || 1),
       all_count: Number(res?.all_count ?? res?.total ?? 0),
       apps_count: Number(res?.apps_count || 0),
@@ -2533,7 +2534,7 @@ window.zyClientAppLinksGoPage = function(p) {
 };
 
 window.zyClientAppLinksSetLimit = function(val) {
-  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 25));
+  const n = Math.max(1, Math.min(2000, parseInt(val, 10) || 20));
   _clientAppLinksLimit = n;
   _clientAppLinksPage = 1;
   try { localStorage.setItem('client_applinks_limit', String(n)); } catch (_) {}

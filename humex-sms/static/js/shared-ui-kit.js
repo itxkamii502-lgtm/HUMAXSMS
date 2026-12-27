@@ -58,7 +58,7 @@ function zyDT2(id, cfg) {
     existingHidden = ZYT2[id].hiddenCols || {};
   }
   ZYT2[id] = Object.assign({
-    cols: [], rows: [], page: 1, perPage: 25, sort: 0, dir: 1,
+    cols: [], rows: [], page: 1, perPage: 20, sort: 0, dir: 1,
     search: '', check: false, ids: [], total: null
   }, cfg);
   ZYT2[id].hiddenCols = Object.assign({}, existingHidden, cfg.hiddenCols || {});
@@ -141,9 +141,9 @@ function zy2Render(id) {
 
   if (t.serverMode) {
     total = t.totalRecords != null ? t.totalRecords : t.rows.length;
-    pages = t.totalPages || Math.max(1, Math.ceil(total / (t.perPage || 25)));
+    pages = t.totalPages || Math.max(1, Math.ceil(total / (t.perPage || 20)));
     page = t.page = Math.max(1, Math.min(t.page || 1, pages));
-    from = (total > 0 && t.rows.length > 0) ? (page - 1) * (t.perPage || 25) + 1 : 0;
+    from = (total > 0 && t.rows.length > 0) ? (page - 1) * (t.perPage || 20) + 1 : 0;
     to = from > 0 ? Math.min(total, from + t.rows.length - 1) : 0;
     if (typeof t.onSortChange === 'function') {
       slice = t.rows;
@@ -298,7 +298,7 @@ function zy2Render(id) {
         <div class="zy-show">
           <div class="zy-show-lbl">Show Records</div>
           <select onchange="zy2Size('${id}',this.value)">
-            ${[10, 25, 50, 100, 500, 1000, 2000, 5000, 10000].map(n => `<option ${n === t.perPage ? 'selected' : ''}>${n}</option>`).join('')}
+            ${[10, 20, 25, 50, 100, 500, 1000, 2000, 5000, 10000].map(n => `<option ${n === t.perPage ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -346,7 +346,7 @@ function zy2Page(id, p) {
 function zy2Size(id, v) {
   const t = ZYT2[id];
   if (!t) return;
-  const newSize = parseInt(v, 10) || 25;
+  const newSize = parseInt(v, 10) || 20;
   t.perPage = newSize;
   t.page = 1;
   if (t.serverMode && typeof t.onSizeChange === 'function') {
@@ -3299,7 +3299,7 @@ function zyRenderCdrFilterGrid(options = {}) {
             <label class="zy-toolbar-label" for="rp-limit">Show Records</label>
             <select id="rp-limit" class="zy-toolbar-select" onchange="${onLimit}">
               <option value="10" ${selectedLimit === '10' ? 'selected' : ''}>10</option>
-              <option value="25" ${selectedLimit === '25' || !selectedLimit ? 'selected' : ''}>25</option>
+              <option value="20" ${selectedLimit === '20' || !selectedLimit ? 'selected' : ''}>20</option>
               <option value="50" ${selectedLimit === '50' ? 'selected' : ''}>50</option>
               <option value="100" ${selectedLimit === '100' ? 'selected' : ''}>100</option>
               <option value="500" ${selectedLimit === '500' ? 'selected' : ''}>500</option>
@@ -3710,7 +3710,7 @@ window.zyCopyVisibleMyNumbers = function(tableId) {
   } else {
     const allOrdered = t.serverMode ? t.rows : (typeof zy2Data === 'function' ? zy2Data(t) : t.rows);
     const page = Math.max(1, Number(t.page) || 1);
-    const perPage = Math.max(1, Number(t.perPage) || 25);
+    const perPage = Math.max(1, Number(t.perPage) || 20);
     targetRows = t.serverMode ? allOrdered : allOrdered.slice((page - 1) * perPage, page * perPage);
   }
 
@@ -5217,7 +5217,7 @@ window._zyLiveAccessRows = [];
 window._zyLiveAccessIds = new Set();
 window._zyLiveAccessPollTimer = null;
 window._zyLiveAccessPage = 1;
-window._zyLiveAccessLimit = 25;
+window._zyLiveAccessLimit = 20;
 window._zyLiveAccessHasNext = false;
 window._zyLiveAccessHasPrev = false;
 window._zyLiveAccessHideDatetime = false;
@@ -5338,7 +5338,7 @@ window.zyRenderLiveAccessTableBody = function () {
     return;
   }
 
-  tbody.innerHTML = rows.slice(0, window._zyLiveAccessLimit || 25).map(r => {
+  tbody.innerHTML = rows.slice(0, window._zyLiveAccessLimit || 20).map(r => {
     const rawTs = r.timestamp || r.date || '';
     const tzTs = (typeof window.zyFormatShortTime === 'function' && rawTs)
       ? window.zyFormatShortTime(rawTs)
@@ -5385,7 +5385,7 @@ window.zyHandleLiveAccessWsEvent = function (item) {
   }
   window._zyLiveAccessIds.add(key);
   window._zyLiveAccessRows.unshift(item);
-  const maxRows = window._zyLiveAccessLimit || 25;
+  const maxRows = window._zyLiveAccessLimit || 20;
   if (window._zyLiveAccessRows.length > maxRows) {
     window._zyLiveAccessRows = window._zyLiveAccessRows.slice(0, maxRows);
     window._zyLiveAccessHasNext = true;
@@ -5480,7 +5480,7 @@ window.zyFetchLiveAccessFeed = async function (silent = false, targetPage = null
   if (!tbody) return;
   const page = Math.max(1, Number(targetPage != null ? targetPage : window._zyLiveAccessPage) || 1);
   window._zyLiveAccessPage = page;
-  const limit = window._zyLiveAccessLimit || 25;
+  const limit = window._zyLiveAccessLimit || 20;
   const qEl = document.getElementById('zy-live-access-search');
   const q = qEl ? qEl.value.trim() : '';
   try {
@@ -5573,7 +5573,7 @@ window.zyRenderLiveAccessPage = async function (opts = {}) {
   if (bc) bc.textContent = 'Live Access';
 
   window._zyLiveAccessPage = 1;
-  window._zyLiveAccessLimit = 25;
+  window._zyLiveAccessLimit = 20;
   const allowedAgentTabs = ['feed', 'clients', 'block_clients', 'cli_block'];
   window._zyAgentLaTab = isAgent && allowedAgentTabs.includes(window._zyAgentLaTab) ? window._zyAgentLaTab : 'feed';
   if (window._zyLiveAccessPollTimer) {
@@ -6055,10 +6055,10 @@ window.zyCopyAppLinkUrl = function (btn) {
   } catch (_) {}
 };
 
-window.zyAppLinksPageSizeOptions = [25, 50, 100, 250, 500, 1000, 1500];
+window.zyAppLinksPageSizeOptions = [20, 25, 50, 100, 250, 500, 1000, 1500];
 
 window.zyRenderAppLinksLimitSelect = function(opts) {
-  const limit = Math.max(1, Number(opts?.limit) || 25);
+  const limit = Math.max(1, Number(opts?.limit) || 20);
   const onLimitFn = String(opts?.onLimitFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
   const id = String(opts?.id || 'al-limit').replace(/[^a-zA-Z0-9_-]/g, '');
   if (!onLimitFn) return '';
@@ -6082,7 +6082,7 @@ window.zyRenderAppLinksPager = function(opts) {
   const page = Math.max(1, Number(opts?.page) || 1);
   const totalPages = Math.max(1, Number(opts?.totalPages) || 1);
   const total = Math.max(0, Number(opts?.total) || 0);
-  const limit = Math.max(1, Number(opts?.limit) || 25);
+  const limit = Math.max(1, Number(opts?.limit) || 20);
   const onPageFn = String(opts?.onPageFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
   const onLimitFn = String(opts?.onLimitFn || '').replace(/[^a-zA-Z0-9_$.]/g, '');
   const idPrefix = String(opts?.idPrefix || 'al').replace(/[^a-zA-Z0-9_-]/g, '');

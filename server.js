@@ -47123,6 +47123,124 @@ function migrateClearedWeeklyPayouts() {
   }
 }
 
+// Strictly ONE-TIME idempotent migration for VPS/local:
+// Raises ONLY standard (non-Whitenoise) Owner -> Agent rates that are strictly below 0.01 USD up to 0.01 USD.
+// - Never lowers or modifies rates already >= 0.01 USD.
+// - Never touches Client rates (agent_client_rates.json, clients.json, client_rate / client_rate_pkr).
+// - Never touches historical sms_log.json or payout_requests.json.
+// - Persists a completion flag in settings.json so subsequent restarts NEVER auto-update again.
+function runOneTimeOwnerAgentMinRateFloor001() {
+  const FLAG_KEY = 'one_time_owner_agent_min_rate_001_done';
+  const settings = readDb('settings') || {};
+  if (settings[FLAG_KEY] === true) return { skipped: true, reason: 'already_done' };
+
+  const MIN_FLOOR = 0.01;
+  const raiseIfBelow = (obj, key) => {
+    if (!obj || !Object.prototype.hasOwnProperty.call(obj, key)) return false;
+    const raw = obj[key];
+    if (raw === null || raw === undefined || raw === '' || raw === 'NA' || raw === 'N/A') return false;
+    const v = Number(raw);
+    if (Number.isFinite(v) && v > 0 && v < MIN_FLOOR) {
+      obj[key] = MIN_FLOOR;
+      return true;
+    }
+    return false;
+  };
+
+  let rangesUpdated = 0;
+  let numbersUpdated = 0;
+  const wnRangeIds = new Set();
+  const wnRangeNames = new Set();
+
+  // 1. Standard sms_ranges (Owner cost + Agent payout fields only)
+  const ranges = readDb('sms_ranges') || [];
+  let rangesChanged = false;
+  if (Array.isArray(ranges)) {
+    for (const r of ranges) {
+      if (!r) continue;
+      if (isWhitenoiseRecord(r)) {
+        if (r.id != null) wnRangeIds.add(Number(r.id));
+        const rName = String(r.range_name || r.name || '').trim().toLowerCase();
+        if (rName) wnRangeNames.add(rName);
+        continue;
+      }
+      let touched = false;
+      // Owner own cost fields
+      for (const k of ['company_cost', 'cost', 'company_rate', 'buy_rate', 'carrier_rate']) {
+        if (raiseIfBelow(r, k)) touched = true;
+      }
+      // Agent payout fields
+      for (const k of ['agent_rate', 'payout', 'rate']) {
+        if (raiseIfBelow(r, k)) touched = true;
+      }
+      if (r.payterms && typeof r.payterms === 'object' && !Array.isArray(r.payterms)) {
+        for (const ptKey of Object.keys(r.payterms)) {
+          if (raiseIfBelow(r.payterms, ptKey)) touched = true;
+        }
+      }
+      if (touched) {
+        rangesChanged = true;
+        rangesUpdated++;
+      }
+    }
+    if (rangesChanged) {
+      writeDb('sms_ranges', ranges, { actor: 'System', action: 'one_time_min_rate_001' });
+    }
+  }
+
+  // 2. Live standard numbers (Owner -> Agent fields ONLY; NEVER touch client_rate / client_rate_pkr / client_payout)
+  const numbers = readDb('numbers') || [];
+  let numbersChanged = false;
+  if (Array.isArray(numbers)) {
+    for (const n of numbers) {
+      if (!n) continue;
+      if (n.own_api_traffic === true || (n.owner_agent_id != null && n.owner_agent_id !== '')) continue;
+      const nRName = String(n.range_name || n.range || '').trim().toLowerCase();
+      if (
+        isWhitenoiseRecord(n) ||
+        (n.range_id != null && wnRangeIds.has(Number(n.range_id))) ||
+        (nRName && wnRangeNames.has(nRName))
+      ) {
+        continue;
+      }
+      let touched = false;
+      for (const k of ['company_cost', 'cost', 'company_rate', 'agent_rate', 'payout']) {
+        if (raiseIfBelow(n, k)) touched = true;
+      }
+      if (touched) {
+        numbersChanged = true;
+        numbersUpdated++;
+      }
+    }
+    if (numbersChanged) {
+      writeDb('numbers', numbers, { actor: 'System', action: 'one_time_min_rate_001' });
+    }
+  }
+
+  // Mark strictly one-time done in persistent settings.json
+  const latestSettings = readDb('settings') || {};
+  latestSettings[FLAG_KEY] = true;
+  latestSettings.one_time_owner_agent_min_rate_001_at = new Date().toISOString();
+  latestSettings.one_time_owner_agent_min_rate_001_summary = {
+    floor_usd: MIN_FLOOR,
+    ranges_updated: rangesUpdated,
+    numbers_updated: numbersUpdated
+  };
+  writeDb('settings', latestSettings);
+
+  if (rangesChanged || numbersChanged) {
+    try { _agentPaymentTrackerCache.clear(); } catch (_) {}
+    try { periodStatsCache.clear(); } catch (_) {}
+    console.log(`[ONE-TIME MIGRATION] Owner->Agent 0.01 USD floor applied: ${rangesUpdated} range(s), ${numbersUpdated} live number(s) updated. Will not run again.`);
+    try {
+      logAudit('System', 'One-Time Min Rate 0.01 Applied', `Raised ${rangesUpdated} range(s) and ${numbersUpdated} live number(s) below 0.01 USD to 0.01 USD (Owner->Agent only; Client rates & history untouched).`, 'Ranges');
+    } catch (_) {}
+  } else {
+    console.log('[ONE-TIME MIGRATION] Owner->Agent 0.01 USD floor checked: no rates below 0.01 found. Flag saved; will not run again.');
+  }
+  return { skipped: false, rangesUpdated, numbersUpdated };
+}
+
 const BIND_HOST = process.env.HOST || '0.0.0.0';
 server.on('error', (err) => {
   console.error(`[HUMEX SMS] Server listen error on ${BIND_HOST}:${PORT}:`, err && err.message ? err.message : err);
@@ -47139,6 +47257,7 @@ server.listen(PORT, BIND_HOST, () => {
       try { fn(); } catch (err) { console.error(`[BOOT TASK ERROR] ${name}:`, err && err.message ? err.message : err); }
     };
     safeBootTask('runPaytermMigration', () => runPaytermMigration());
+    safeBootTask('runOneTimeOwnerAgentMinRateFloor001', () => runOneTimeOwnerAgentMinRateFloor001());
     safeBootTask('migrateClearedWeeklyPayouts', () => migrateClearedWeeklyPayouts());
     safeBootTask('seedOwnershipLedgerIfEmpty', () => seedOwnershipLedgerIfEmpty());
     safeBootTask('cleanupOrphanedNumbers', () => cleanupOrphanedNumbers());

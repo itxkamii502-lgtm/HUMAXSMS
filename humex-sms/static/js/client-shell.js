@@ -116,6 +116,7 @@ const ZY_CLIENT_MENU = [
   { label: 'Live Access', page: 'live-access', color: '#16a34a', tint: 'rgba(22, 163, 74, 0.14)', hiddenByDefault: true },
   { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
   { label: 'Apps Method', page: 'apps-method', color: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', hiddenByDefault: true },
+  { label: 'My Team', page: 'my-team', color: '#0ea5e9', tint: 'rgba(14, 165, 233, 0.14)', hiddenByDefault: true },
   { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)' },
   { label: 'Top 5 Leaderboard', page: 'top-leaderboard', color: '#d97706', tint: 'rgba(217, 119, 6, 0.14)', hiddenByDefault: true },
   {
@@ -149,6 +150,7 @@ const ZY_LABELS = {
   'app-links': 'Apps Links',
   'apps-method': 'Apps Method',
   'live-access': 'Live Access',
+  'my-team': 'My Team',
   'top-leaderboard': 'Top 5 Leaderboard',
   'my-numbers': 'My Numbers',
   'sms-overview': 'Ranges Add',
@@ -256,6 +258,8 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
     _zySetClientNavVisible(document.getElementById('nav-apps-method'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
     _zySetClientNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
     _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), Boolean(window.ZY_LEADERBOARD_VISIBLE));
+    _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
+    _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
 
     const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
     if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(curPage);
@@ -328,6 +332,14 @@ window.zySyncLeaderboardNav = function(visible) {
   window.ZY_LEADERBOARD_VISIBLE = Boolean(visible);
   _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), window.ZY_LEADERBOARD_VISIBLE);
 };
+window.zySyncSubAgentNav = function(enabled) {
+  window.ZY_IS_SUB_AGENT = Boolean(enabled);
+  _zySetClientNavVisible(document.getElementById('nav-my-team'), window.ZY_IS_SUB_AGENT);
+};
+window.zySyncSubAgentNav = function(enabled) {
+  window.ZY_IS_SUB_AGENT = Boolean(enabled);
+  _zySetClientNavVisible(document.getElementById('nav-my-team'), window.ZY_IS_SUB_AGENT);
+};
 window.zySyncLiveChatNav = function(enabled) {
   const on = enabled !== false;
   window.ZY_LIVE_CHAT_ENABLED = on;
@@ -359,6 +371,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
   window.zySyncLiveChatNav(chatEnabled);
   const lbVisible = me && typeof me.leaderboard_visible === 'boolean' ? me.leaderboard_visible : true;
   window.zySyncLeaderboardNav(lbVisible);
+  window.zySyncSubAgentNav(Boolean(me && me.is_sub_agent));
   if (!mvAllowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
     window.zyCloseClientAppsMethodDrawer();
   }
@@ -376,6 +389,7 @@ window.zyRefreshWhitenoiseNav = function(me) {
     (curPage === 'app-links' && !appAllowed) ||
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
     (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
+    (curPage === 'my-team' && !window.ZY_IS_SUB_AGENT) ||
     (curPage === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)
   ) {
     try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}

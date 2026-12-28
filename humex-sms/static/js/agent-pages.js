@@ -687,12 +687,14 @@ function zyCrsGetRowDraft(r) {
   const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 25));
   const baseAllocMode = r.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
   const baseRate = isWnRow ? '2' : (r.client_rate_pkr != null ? String(r.client_rate_pkr) : '');
+  const baseSubComm = r.sub_agent_commission_pkr != null ? String(r.sub_agent_commission_pkr) : '0';
   if (dirty) {
     if (isWnRow) dirty.client_rate_pkr = '2';
     return dirty;
   }
   return {
     client_rate_pkr: baseRate,
+    sub_agent_commission_pkr: baseSubComm,
     batch_size: baseBatch,
     allowed_quantities: [baseBatch],
     daily_request_limit: baseDaily,
@@ -713,6 +715,7 @@ function zyCrsEnsureDirty(rangeId) {
     const baseAllocMode = base.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     st.dirty[rangeId] = {
       client_rate_pkr: isWnRow ? '2' : (base.client_rate_pkr != null ? String(base.client_rate_pkr) : ''),
+      sub_agent_commission_pkr: base.sub_agent_commission_pkr != null ? String(base.sub_agent_commission_pkr) : '0',
       batch_size: baseBatch,
       allowed_quantities: [baseBatch],
       daily_request_limit: baseDaily,
@@ -766,6 +769,55 @@ window.zyCrsOnRateInput = function(rangeId, inpEl) {
   if (mEl) mEl.innerHTML = zyCrsFormatMarginHtml(agentPkr, inpEl.value, false);
   const eqEl = document.getElementById(`crs-usdeq-${rangeId}`);
   if (eqEl) eqEl.textContent = (!isNaN(v) && v > 0) ? `≈ $${zyFmtMoney((v / fx), 4)} USD` : 'Hidden from clients';
+  zyCrsRefreshSubCommHint(rangeId);
+  zyCrsSyncSaveAllBtn();
+};
+
+function zyCrsFormatSubCommHintHtml(agentPkr, clientRateStr, subCommStr, isWnRow = false, rangeObj = null) {
+  const cl = isWnRow ? 2 : parseFloat(clientRateStr);
+  const sc = subCommStr === '' ? 0 : parseFloat(subCommStr);
+  const schedHtml = (rangeObj && rangeObj.next_week_sub_agent_commission_pkr != null && rangeObj.next_week_effective_from)
+    ? `<div style="margin-top:2px;font-size:10px;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;display:inline-block;">Next wk (${zyEsc(rangeObj.next_week_effective_from)}): Rs. ${zyFmtMoney(Number(rangeObj.next_week_sub_agent_commission_pkr), 2)}</div>`
+    : '';
+  if (isNaN(cl) || cl <= 0 || agentPkr <= 0) {
+    return `<span style="color:var(--sp-text-muted);font-size:10.5px;">Set client rate first</span>${schedHtml}`;
+  }
+  const margin = Math.max(0, agentPkr - cl);
+  if (isNaN(sc) || sc < 0) {
+    return `<span style="color:var(--sp-danger);font-size:10.5px;font-weight:700;">Must be &ge; 0</span>${schedHtml}`;
+  }
+  if (sc > margin + 0.001) {
+    return `<span style="color:var(--sp-danger);font-size:10.5px;font-weight:700;">Max Rs. ${zyFmtMoney(margin, 2)}</span>${schedHtml}`;
+  }
+  const net = Math.max(0, margin - sc);
+  if (sc <= 0) {
+    return `<span class="zy-crs-num" style="color:var(--sp-text-muted);font-size:10.5px;">Max: Rs. ${zyFmtMoney(margin, 2)} · Net: Rs. ${zyFmtMoney(net, 2)}</span>${schedHtml}`;
+  }
+  return `<span class="zy-crs-num" style="color:#0369a1;font-size:10.5px;font-weight:700;">Agent Net: Rs. ${zyFmtMoney(net, 2)}</span>${schedHtml}`;
+}
+
+function zyCrsRefreshSubCommHint(rangeId) {
+  const r = (window._zyCrsState.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
+  if (!r) return;
+  const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
+  const draft = zyCrsGetRowDraft(r);
+  const agentPkr = Number(r.agent_rate_pkr || 0);
+  const cl = isWnRow ? 2 : parseFloat(draft.client_rate_pkr);
+  const sc = draft.sub_agent_commission_pkr === '' ? 0 : parseFloat(draft.sub_agent_commission_pkr);
+  const margin = (!isNaN(cl) && cl > 0 && agentPkr > 0) ? Math.max(0, agentPkr - cl) : 0;
+  const invalid = isNaN(sc) || sc < 0 || (agentPkr > 0 && !isNaN(cl) && cl > 0 && sc > margin + 0.001);
+  const inp = document.getElementById(`crs-subcomm-${rangeId}`);
+  if (inp) inp.classList.toggle('is-invalid', invalid);
+  const hint = document.getElementById(`crs-subcomm-hint-${rangeId}`);
+  if (hint) hint.innerHTML = zyCrsFormatSubCommHintHtml(agentPkr, draft.client_rate_pkr, draft.sub_agent_commission_pkr, isWnRow, r);
+}
+
+window.zyCrsOnSubCommInput = function(rangeId, inpEl) {
+  const draft = zyCrsEnsureDirty(rangeId);
+  if (!draft) return;
+  draft.sub_agent_commission_pkr = inpEl.value;
+  inpEl.classList.add('is-dirty');
+  zyCrsRefreshSubCommHint(rangeId);
   zyCrsSyncSaveAllBtn();
 };
 
@@ -851,6 +903,7 @@ function zyCrsRenderTable() {
             <th>Range</th>
             <th style="text-align:right;">Agent Payout</th>
             <th>Client Rate (PKR)</th>
+            <th>Sub-Agent Comm. (PKR)</th>
             <th>Batch Size</th>
             <th>Daily Limit</th>
             <th>Max Hold / Client</th>
@@ -898,6 +951,15 @@ function zyCrsRenderTable() {
                     <span id="crs-usdeq-${r.range_id}" class="zy-crs-num" style="font-size:11px;color:var(--sp-text-muted);">${usdEqText}</span>
                     <span id="crs-margin-${r.range_id}">${zyCrsFormatMarginHtml(agentPkr, rateDisplayStr, isWnRow)}</span>
                   </div>
+                </td>
+                <td>
+                  <input type="number" id="crs-subcomm-${r.range_id}" class="zy-input zy-crs-num ${isDirty ? 'is-dirty' : ''}"
+                         step="0.01" min="0" style="width:94px;height:32px;padding:0 8px;font-weight:700;"
+                         value="${zyEsc(draft.sub_agent_commission_pkr ?? '0')}"
+                         placeholder="0.00"
+                         title="Optional PKR commission per SMS paid to assigned Sub-Agent (0 up to full Agent profit margin). Changes to an active commission take effect next Monday."
+                         oninput="zyCrsOnSubCommInput(${Number(r.range_id)}, this)">
+                  <div id="crs-subcomm-hint-${r.range_id}" style="margin-top:2px;">${zyCrsFormatSubCommHintHtml(agentPkr, rateDisplayStr, draft.sub_agent_commission_pkr ?? '0', isWnRow, r)}</div>
                 </td>
                 <td>
                   <input type="number" id="crs-batch-${r.range_id}" class="zy-input zy-crs-num" min="1" max="1000" style="width:74px;height:32px;padding:0 8px;font-weight:700;"
@@ -1469,9 +1531,20 @@ window.zyCrsSaveRow = async function(rangeId) {
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
   const maxHold = Math.min(5000, Math.max(batchSize, parseInt(draft.max_hold_limit, 10) || batchSize));
   const allocMode = draft.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
+  const subCommRaw = draft.sub_agent_commission_pkr === '' || draft.sub_agent_commission_pkr == null ? 0 : parseFloat(draft.sub_agent_commission_pkr);
+  const maxMargin = Number(r.agent_rate_pkr) > 0 ? Math.max(0, Number(r.agent_rate_pkr) - pkr) : subCommRaw;
+  if (isNaN(subCommRaw) || subCommRaw < 0) {
+    toast(`Invalid Sub-Agent commission for ${r.range_name}`, 'error');
+    return;
+  }
+  if (Number(r.agent_rate_pkr) > 0 && subCommRaw > maxMargin + 0.001) {
+    toast(`Sub-Agent commission (Rs. ${zyFmtMoney(subCommRaw, 2)}) cannot exceed profit margin (Rs. ${zyFmtMoney(maxMargin, 2)})`, 'error');
+    return;
+  }
   const basePayload = {
     range_id: Number(rangeId),
     client_rate_pkr: pkr,
+    sub_agent_commission_pkr: Math.min(subCommRaw, maxMargin),
     batch_size: batchSize,
     allowed_quantities: [batchSize],
     daily_request_limit: dailyLimit,
@@ -1485,7 +1558,14 @@ window.zyCrsSaveRow = async function(rangeId) {
     const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
     if (!res) return false;
     delete st.dirty[rangeId];
-    toast(`Saved ${r.range_name} (Mode: ${allocMode === 'self_allocate' ? 'Self-Allocate' : 'Request'}, Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})`, 'success');
+    const savedItem = res.item || (Array.isArray(res.items) ? res.items[0] : null);
+    const extras = [];
+    if (Number(res.synced_numbers || 0) > 0) extras.push(`${Number(res.synced_numbers)} live number(s) synced`);
+    if (savedItem && savedItem.scheduled_for_next_week && savedItem.next_week_effective_from) {
+      extras.push(`Commission scheduled for next week (Mon ${savedItem.next_week_effective_from})`);
+    }
+    const extraTxt = extras.length ? ` · ${extras.join(' · ')}` : '';
+    toast(`Saved ${r.range_name} (Mode: ${allocMode === 'self_allocate' ? 'Self-Allocate' : 'Request'}, Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})${extraTxt}`, 'success');
     await zyCrsReload(true);
     return true;
   };
@@ -1526,9 +1606,20 @@ window.zyCrsSaveAllModified = async function() {
     const dailyLimit = Math.min(50, Math.max(1, parseInt(d.daily_request_limit, 10) || 1));
     const maxHold = Math.min(5000, Math.max(batchSize, parseInt(d.max_hold_limit, 10) || batchSize));
     const allocMode = d.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
+    const subCommRaw = d.sub_agent_commission_pkr === '' || d.sub_agent_commission_pkr == null ? 0 : parseFloat(d.sub_agent_commission_pkr);
+    const maxMargin = Number(r.agent_rate_pkr) > 0 ? Math.max(0, Number(r.agent_rate_pkr) - pkr) : subCommRaw;
+    if (isNaN(subCommRaw) || subCommRaw < 0) {
+      toast(`Invalid Sub-Agent commission on ${r.range_name}`, 'error');
+      return;
+    }
+    if (Number(r.agent_rate_pkr) > 0 && subCommRaw > maxMargin + 0.001) {
+      toast(`${r.range_name}: Sub-Agent comm. (Rs. ${zyFmtMoney(subCommRaw, 2)}) exceeds profit margin (Rs. ${zyFmtMoney(maxMargin, 2)})`, 'error');
+      return;
+    }
     items.push({
       range_id: rid,
       client_rate_pkr: pkr,
+      sub_agent_commission_pkr: Math.min(subCommRaw, maxMargin),
       batch_size: batchSize,
       allowed_quantities: [batchSize],
       daily_request_limit: dailyLimit,
@@ -1542,7 +1633,13 @@ window.zyCrsSaveAllModified = async function() {
     const res = await _zyCrsSendRatesWithPin(payload, onInlineErr);
     if (!res) return false;
     st.dirty = {};
-    toast(`Saved ${res.saved_count || items.length} range configuration(s)`, 'success');
+    const savedList = Array.isArray(res.items) ? res.items : (res.item ? [res.item] : []);
+    const schedCount = savedList.filter(x => x && x.scheduled_for_next_week).length;
+    const extras = [];
+    if (Number(res.synced_numbers || 0) > 0) extras.push(`${Number(res.synced_numbers)} live number(s) synced`);
+    if (schedCount > 0) extras.push(`${schedCount} commission change(s) scheduled for next week`);
+    const extraTxt = extras.length ? ` · ${extras.join(' · ')}` : '';
+    toast(`Saved ${res.saved_count || items.length} range configuration(s)${extraTxt}`, 'success');
     await zyCrsReload(true);
     return true;
   };
@@ -2377,6 +2474,7 @@ async function pgMyClients() {
       </div>
       <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         ${window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `<button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyOpenClientLiveAccessManager()"><i class="fas fa-tower-broadcast"></i> Client Live Access</button>` : ''}
+        <button type="button" class="btn btn-sm" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="zyOpenSubAgentManagerModal()"><i class="fas fa-sitemap"></i> Sub-Agents &amp; Team</button>
         <button type="button" id="zy-clients-toggle-all-pass" class="zy-pass-header-btn" onclick="zyToggleAllClientPass(this)" title="Show or hide all client passwords">
           <i class="fas fa-eye"></i> <span>Show All Passwords</span>
         </button>
@@ -2407,6 +2505,7 @@ async function pgMyClients() {
     const hasWnBadge = effClientWn ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
     const hasAppLinksBadge = x.app_links_access ? ` <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;">APPS</span>` : '';
     const hasLiveBadge = effClientLive ? ` <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:10px;">LIVE</span>` : '';
+    const hasSubBadge = x.is_sub_agent ? ` <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;" title="Sub-Agent (hidden from clients &amp; Live Chat)">SUB</span>` : '';
     const actionHtml = `
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyViewClientDetails(${x.id})" title="View Details" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;"><i class="fas fa-eye"></i></button>
@@ -2422,7 +2521,7 @@ async function pgMyClients() {
       ? `<span class="monospace" style="font-weight:700;color:#2563eb;background:rgba(37,99,235,0.08);border:1px solid rgba(37,99,235,0.22);padding:2px 7px;border-radius:6px;font-size:11.5px;">${zyEsc(x.chat_id)}</span>`
       : '<span style="color:#94a3b8;">Auto</span>';
     const r = [
-      `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasWnBadge}${hasAppLinksBadge}${hasLiveBadge}</span>`,
+      `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasSubBadge}${hasWnBadge}${hasAppLinksBadge}${hasLiveBadge}</span>`,
       { v: x.chat_id || '', h: chatIdHtml },
       { v: '', h: zyBuildClientPassCellHtml(x) },
       zyEsc(x.full_name || '—'),
@@ -2886,6 +2985,262 @@ window.zySaveEditClient = async function(id) {
     loadPage('my-clients');
   } else {
     toast(r?.error || 'Failed to update client', 'error');
+  }
+};
+
+window.zyOpenSubAgentManagerModal = async function() {
+  zyModal('Sub-Agents &amp; Team Management', `<div class="zy-loading" style="padding:20px;">Loading Sub-Agents…</div>`,
+    `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
+  const data = await apiFetch('/api/agent/sub-agents', { silent: true });
+  if (!data || !data.success) {
+    zyModal('Sub-Agents &amp; Team Management', `<div style="padding:14px;color:#dc2626;font-weight:600;">Failed to load Sub-Agents.</div>`,
+      `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
+    return;
+  }
+  window._zySubAgentsData = data;
+  const allClients = data.clients || [];
+  const subAgents = data.sub_agents || [];
+  const pendingReqs = Array.isArray(data.pending_requests) ? data.pending_requests : [];
+  const targetPkr = Number(data.target_pkr || 0);
+  const nonSubClients = allClients.filter(c => !c.is_sub_agent);
+
+  const pendingHtml = pendingReqs.length
+    ? `<div style="margin-bottom:14px;">
+        <div style="font-weight:800;font-size:12.5px;color:#92400e;margin-bottom:6px;">
+          <i class="fas fa-bell" style="margin-right:4px;"></i> Pending Targetable Payout Requests (${pendingReqs.length})
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${pendingReqs.map(pr => {
+            const memberCount = Array.isArray(pr.team_client_payouts) ? pr.team_client_payouts.length : 0;
+            return `<div style="border:1px solid #fcd34d;border-radius:10px;padding:10px 12px;background:#fffbeb;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div>
+                <div style="font-weight:800;font-size:13px;color:#0f172a;">
+                  ${zyEsc(pr.sub_agent_username || 'Sub-Agent')} · <span style="color:#047857;">Rs. ${zyFmtMoney(pr.amount_pkr, 2)}</span>
+                </div>
+                <div style="font-size:11.5px;color:#475569;margin-top:2px;">
+                  Week: <strong>${zyEsc(pr.week_start || '—')}</strong> · Team: <strong>Rs. ${zyFmtMoney(pr.team_total_pkr, 2)}</strong> (${memberCount} member(s)) · Comm.: <strong>Rs. ${zyFmtMoney(pr.sub_agent_commission_pkr, 2)}</strong>
+                </div>
+                ${pr.note ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${zyEsc(pr.note)}</div>` : ''}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;border:1px solid #047857;font-weight:700;" onclick="zyApproveSubAgentRequest(${Number(pr.sub_agent_id)}, ${Number(pr.id)}, ${Number(pr.amount_pkr || 0)})"><i class="fas fa-check"></i> Approve &amp; Mark Team Paid</button>
+                <button type="button" class="btn btn-sm" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-weight:700;" onclick="zyRejectSubAgentRequest(${Number(pr.sub_agent_id)}, ${Number(pr.id)})">Reject</button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`
+    : '';
+
+  const subRowsHtml = subAgents.length
+    ? subAgents.map(sa => `
+        <div style="border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800;font-size:13.5px;color:#0f172a;">
+              ${zyEsc(sa.username)} <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;">SUB-AGENT</span>
+            </div>
+            <div style="font-size:11.5px;color:#475569;margin-top:3px;">
+              Team: <strong>${sa.assigned_count}</strong> · Earned: <strong>Rs. ${zyFmtMoney(sa.earned_pkr, 2)}</strong> · Paid: <strong style="color:#059669;">Rs. ${zyFmtMoney(sa.paid_pkr, 2)}</strong> · Pending: <strong style="color:#d97706;">Rs. ${zyFmtMoney(sa.pending_pkr, 2)}</strong>
+            </div>
+            <div style="font-size:11.5px;margin-top:3px;display:flex;gap:10px;flex-wrap:wrap;">
+              <span style="color:#047857;font-weight:700;">Targetable Team: Rs. ${zyFmtMoney(sa.targetable_team_pkr || 0, 2)} (${Number(sa.targetable_count || 0)})</span>
+              <span style="color:#92400e;font-weight:700;">Hold: Rs. ${zyFmtMoney(sa.hold_team_pkr || 0, 2)}</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="zyEditSubAgentTeamModal(${sa.id})"><i class="fas fa-users-gear"></i> Team</button>
+            <button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyPaySubAgentModal(${sa.id})"><i class="fas fa-money-bill-wave"></i> Pay</button>
+            <button type="button" class="btn btn-sm" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-weight:700;" onclick="zyDisableSubAgent(${sa.id}, '${zyEsc(sa.username)}')">Remove</button>
+          </div>
+        </div>`).join('')
+    : `<div style="padding:14px;text-align:center;color:#64748b;font-size:12.5px;border:1px dashed #cbd5e1;border-radius:10px;">No Sub-Agents configured yet. Promote a client below.</div>`;
+
+  const promoteOpts = nonSubClients.map(c => `<option value="${c.id}">${zyEsc(c.username)}${c.full_name ? ' — ' + zyEsc(c.full_name) : ''}</option>`).join('');
+
+  zyModal('Sub-Agents &amp; Team Management', `
+    <div style="font-size:12px;color:#475569;margin-bottom:10px;line-height:1.45;">
+      Assigned clients and Live Chat <strong>never</strong> see Sub-Agent status. Sub-Agents only see their team&apos;s Mon&ndash;Sun working week, payment records, and live profit split (no CDR or numbers). Weekly target per client: <strong>Rs. ${zyFmtMoney(targetPkr, 2)}</strong>. Changes to active commissions in <strong>Client Ranges Add</strong> apply from next Monday.
+    </div>
+    ${pendingHtml}
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap;">
+      <select class="zy-input" id="zy-sa-promote-sel" style="flex:1;min-width:180px;">
+        <option value="">Select client to make Sub-Agent…</option>
+        ${promoteOpts}
+      </select>
+      <button type="button" class="zy-btn-blue" onclick="zyPromoteSubAgent()"><i class="fas fa-user-shield"></i> Make Sub-Agent</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:320px;overflow-y:auto;">
+      ${subRowsHtml}
+    </div>
+  `, `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
+};
+
+window.zyApproveSubAgentRequest = async function(subId, reqId, amt) {
+  const ok = typeof window.zyConfirm === 'function'
+    ? await window.zyConfirm('Approve & Mark Team Paid', `Approve payout request #${reqId} (Rs. ${zyFmtMoney(amt, 2)})? All covered targetable team members will automatically be marked Paid.`)
+    : true;
+  if (!ok) return;
+  const res = await apiFetch(`/api/agent/sub-agents/${subId}/pay`, {
+    method: 'POST',
+    body: JSON.stringify({ request_id: reqId, method: 'Direct Transfer' })
+  });
+  if (res && res.success) {
+    const cnt = Array.isArray(res.settled_member_payout_ids) ? res.settled_member_payout_ids.length : 0;
+    toast(`Request #${reqId} paid! ${cnt} team member(s) marked Paid automatically.`, 'success');
+    await zyOpenSubAgentManagerModal();
+  } else {
+    toast(res?.error || 'Could not approve request.', 'error');
+  }
+};
+
+window.zyRejectSubAgentRequest = async function(subId, reqId) {
+  const ok = typeof window.zyConfirm === 'function'
+    ? await window.zyConfirm('Reject Payout Request', `Reject Sub-Agent payout request #${reqId}? Balances will stay unpaid.`)
+    : true;
+  if (!ok) return;
+  const res = await apiFetch(`/api/agent/sub-agents/${subId}/requests/${reqId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: 'Rejected by Agent' })
+  });
+  if (res && res.success) {
+    toast(`Request #${reqId} rejected.`, 'info');
+    await zyOpenSubAgentManagerModal();
+  } else {
+    toast(res?.error || 'Could not reject request.', 'error');
+  }
+};
+
+window.zyPromoteSubAgent = async function() {
+  const sel = document.getElementById('zy-sa-promote-sel');
+  const cid = Number(sel && sel.value);
+  if (!cid) { toast('Please select a client first.', 'info'); return; }
+  const res = await apiFetch(`/api/agent/sub-agents/${cid}/config`, {
+    method: 'POST',
+    body: JSON.stringify({ is_sub_agent: true, assigned_client_ids: [] })
+  });
+  if (res && res.success) {
+    toast('Client promoted to Sub-Agent!', 'success');
+    await zyOpenSubAgentManagerModal();
+    if (document.getElementById('agt-clients-table-host')) loadPage('my-clients');
+  } else {
+    toast(res?.error || 'Could not enable Sub-Agent.', 'error');
+  }
+};
+
+window.zyDisableSubAgent = async function(cid, uname) {
+  const ok = typeof window.zyConfirm === 'function'
+    ? await window.zyConfirm('Remove Sub-Agent', `Remove Sub-Agent status from ${uname}? Assigned clients will remain active under your account.`)
+    : true;
+  if (!ok) return;
+  const res = await apiFetch(`/api/agent/sub-agents/${cid}/config`, {
+    method: 'POST',
+    body: JSON.stringify({ is_sub_agent: false })
+  });
+  if (res && res.success) {
+    toast('Sub-Agent removed.', 'success');
+    await zyOpenSubAgentManagerModal();
+    if (document.getElementById('agt-clients-table-host')) loadPage('my-clients');
+  } else {
+    toast(res?.error || 'Failed to update.', 'error');
+  }
+};
+
+window.zyEditSubAgentTeamModal = function(subId) {
+  const data = window._zySubAgentsData || { clients: [] };
+  const sa = (data.clients || []).find(c => Number(c.id) === Number(subId));
+  if (!sa) return;
+  const eligible = (data.clients || []).filter(c => Number(c.id) !== Number(subId) && !c.is_sub_agent);
+  const currentSet = new Set((sa.assigned_client_ids || []).map(Number));
+  const listHtml = eligible.length
+    ? eligible.map(c => {
+        const checked = currentSet.has(Number(c.id));
+        const otherSub = (!checked && c.sub_agent_id && Number(c.sub_agent_id) !== Number(subId));
+        return `<label style="display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;border:1px solid #e2e8f0;background:#ffffff;cursor:pointer;font-size:12.5px;">
+          <input type="checkbox" class="zy-sa-member-chk" value="${c.id}" ${checked ? 'checked' : ''}>
+          <span style="font-weight:700;color:#0f172a;flex:1;">${zyEsc(c.username)}</span>
+          ${otherSub ? '<span style="font-size:10.5px;color:#d97706;">(re-assign)</span>' : ''}
+        </label>`;
+      }).join('')
+    : '<div style="color:#64748b;font-size:12.5px;padding:10px;">No other clients available to assign.</div>';
+  zyModal(`Assign Team — ${zyEsc(sa.username)}`, `
+    <div style="font-size:12px;color:#475569;margin-bottom:8px;">Tick clients whose payment records and live profit split <strong>${zyEsc(sa.username)}</strong> can track (stealth — clients won&apos;t know).</div>
+    <div style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;">${listHtml}</div>
+  `, `<button class="zy-btn-grey" onclick="zyOpenSubAgentManagerModal()">Back</button>
+      <button class="zy-btn-blue" onclick="zySaveSubAgentTeam(${subId})">Save Team</button>`);
+};
+
+window.zySaveSubAgentTeam = async function(subId) {
+  const ids = Array.from(document.querySelectorAll('.zy-sa-member-chk:checked')).map(el => Number(el.value));
+  const res = await apiFetch(`/api/agent/sub-agents/${subId}/config`, {
+    method: 'POST',
+    body: JSON.stringify({ is_sub_agent: true, assigned_client_ids: ids })
+  });
+  if (res && res.success) {
+    toast(`Team saved (${res.assigned_count} member(s)).`, 'success');
+    await zyOpenSubAgentManagerModal();
+  } else {
+    toast(res?.error || 'Failed to save team.', 'error');
+  }
+};
+
+window.zyPaySubAgentModal = function(subId) {
+  const data = window._zySubAgentsData || { clients: [] };
+  const sa = (data.clients || []).find(c => Number(c.id) === Number(subId));
+  if (!sa) return;
+  const targAmt = Number(sa.targetable_team_pkr || 0);
+  const targCnt = Number(sa.targetable_count || 0);
+  const suggested = sa.pending_pkr > 0 ? zyFmtMoney(sa.pending_pkr, 2) : '';
+  zyModal(`Pay Commission — ${zyEsc(sa.username)}`, `
+    <div style="font-size:12.5px;color:#475569;margin-bottom:10px;line-height:1.5;">
+      Earned: <strong>Rs. ${zyFmtMoney(sa.earned_pkr, 2)}</strong> · Paid: <strong>Rs. ${zyFmtMoney(sa.paid_pkr, 2)}</strong> · Pending: <strong style="color:#d97706;">Rs. ${zyFmtMoney(sa.pending_pkr, 2)}</strong><br>
+      Targetable Team: <strong style="color:#047857;">Rs. ${zyFmtMoney(targAmt, 2)} (${targCnt})</strong> · Hold: <strong style="color:#92400e;">Rs. ${zyFmtMoney(sa.hold_team_pkr || 0, 2)}</strong>
+    </div>
+    <label class="zy-lbl">Amount (PKR)</label>
+    <input class="zy-input" type="number" step="0.01" min="0.01" id="zy-sa-pay-amt" value="${suggested}" placeholder="e.g. 5000">
+    ${targCnt > 0 ? `<label style="display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid #a7f3d0;background:#ecfdf5;font-size:12px;color:#065f46;font-weight:700;cursor:pointer;">
+      <input type="checkbox" id="zy-sa-settle-team" onchange="zyToggleSubAgentSettleAmt(${subId}, this.checked)">
+      <span>Settle targetable team members as Paid automatically (+Rs. ${zyFmtMoney(targAmt, 2)})</span>
+    </label>` : ''}
+    <label class="zy-lbl" style="margin-top:8px;">Method</label>
+    <input class="zy-input" id="zy-sa-pay-method" value="Bank / JazzCash / Easypaisa" placeholder="Transfer method">
+    <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
+    <input class="zy-input" id="zy-sa-pay-note" placeholder="Weekly commission payout">
+  `, `<button class="zy-btn-grey" onclick="zyOpenSubAgentManagerModal()">Back</button>
+      <button class="zy-btn-blue" onclick="zySubmitSubAgentPay(${subId})">Record Payment</button>`);
+};
+
+window.zyToggleSubAgentSettleAmt = function(subId, checked) {
+  const data = window._zySubAgentsData || { clients: [] };
+  const sa = (data.clients || []).find(c => Number(c.id) === Number(subId));
+  const inp = document.getElementById('zy-sa-pay-amt');
+  if (!sa || !inp) return;
+  const base = Number(sa.pending_pkr || 0);
+  const targ = Number(sa.targetable_team_pkr || 0);
+  inp.value = zyFmtMoney(checked ? (base + targ) : base, 2);
+};
+
+window.zySubmitSubAgentPay = async function(subId) {
+  const amt = parseFloat(document.getElementById('zy-sa-pay-amt')?.value || '0');
+  if (!amt || amt <= 0) { toast('Enter a valid PKR amount.', 'error'); return; }
+  const method = (document.getElementById('zy-sa-pay-method')?.value || '').trim();
+  const note = (document.getElementById('zy-sa-pay-note')?.value || '').trim();
+  const settleTeam = Boolean(document.getElementById('zy-sa-settle-team')?.checked);
+  const res = await apiFetch(`/api/agent/sub-agents/${subId}/pay`, {
+    method: 'POST',
+    body: JSON.stringify({
+      amount_pkr: amt,
+      method,
+      note,
+      settle_targetable_team: settleTeam,
+      idempotency_key: `sap-${subId}-${Date.now()}`
+    })
+  });
+  if (res && res.success) {
+    const cnt = Array.isArray(res.settled_member_payout_ids) ? res.settled_member_payout_ids.length : 0;
+    toast(`Recorded Rs. ${zyFmtMoney(amt, 2)} payout${cnt ? ` (${cnt} member(s) marked Paid)` : ''}.`, 'success');
+    await zyOpenSubAgentManagerModal();
+  } else {
+    toast(res?.error || 'Could not record payment.', 'error');
   }
 };
 

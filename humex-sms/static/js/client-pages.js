@@ -2991,6 +2991,7 @@ async function pgClientWnPayments() {
     'live-chat': () => { if (window.HumexLiveChat) window.HumexLiveChat.renderPage('page-content'); },
     'live-access': () => { if (window.zyRenderLiveAccessPage) window.zyRenderLiveAccessPage({ role: 'client' }); },
     'app-links': pgAppLinks,
+    'my-team': pgClientMyTeam,
     'top-leaderboard': pgTopLeaderboard,
     'my-profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
     'profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
@@ -3024,6 +3025,7 @@ async function pgClientWnPayments() {
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
       (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
       (page === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
+      (page === 'my-team' && !window.ZY_IS_SUB_AGENT) ||
       (page === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)
     )) {
       if (String(page || '').startsWith('wn-') && window.ZyWorkspace && typeof window.ZyWorkspace.set === 'function') {
@@ -3031,6 +3033,10 @@ async function pgClientWnPayments() {
         return;
       }
       page = 'dashboard';
+    }
+    if (page !== 'my-team' && window._zyMyTeamTimer) {
+      clearInterval(window._zyMyTeamTimer);
+      window._zyMyTeamTimer = null;
     }
     if (page !== 'live-chat' && window.HumexLiveChat) window.HumexLiveChat.unmount();
     if (map[page]) {
@@ -3050,3 +3056,383 @@ async function pgClientWnPayments() {
     if (window.zyCloseSidebar) window.zyCloseSidebar();
   };
 })();
+
+window._zyMyTeamPeriod = window._zyMyTeamPeriod || 'week';
+window._zyMyTeamTab = window._zyMyTeamTab || 'payments';
+window._zyMyTeamWeekStart = window._zyMyTeamWeekStart || '';
+
+async function pgClientMyTeam() {
+  if (window._zyMyTeamTimer) {
+    clearInterval(window._zyMyTeamTimer);
+    window._zyMyTeamTimer = null;
+  }
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  c.innerHTML = `
+    <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <div class="page-title" style="font-size:18px;font-weight:800;color:#0f172a;">
+          <i class="fas fa-sitemap" style="color:#0ea5e9;margin-right:6px;"></i> My Team &amp; Weekly Payouts (Live)
+        </div>
+        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">Mon&ndash;Sun working week live tracking, targetable vs hold balances, and payout requests.</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyMyTeamLoad(false)"><i class="fas fa-rotate"></i> Refresh</button>
+      </div>
+    </div>
+    <div id="zy-my-team-body"><div class="zy-loading" style="padding:28px;">Loading live team tracking…</div></div>`;
+
+  await zyMyTeamLoad(false);
+  window._zyMyTeamTimer = setInterval(() => {
+    const cur = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '');
+    if (cur === 'my-team' && document.getElementById('zy-my-team-body')) {
+      zyMyTeamLoad(true);
+    } else if (window._zyMyTeamTimer) {
+      clearInterval(window._zyMyTeamTimer);
+      window._zyMyTeamTimer = null;
+    }
+  }, 15000);
+}
+
+window.zyMyTeamSetWeek = function(ws) {
+  window._zyMyTeamWeekStart = ws || '';
+  zyMyTeamLoad(false);
+};
+
+window.zyMyTeamSetTab = function(t) {
+  window._zyMyTeamTab = t;
+  if (window._zyMyTeamData) zyMyTeamRender(window._zyMyTeamData);
+};
+
+window.zyMyTeamOpenRequestModal = function() {
+  const data = window._zyMyTeamData;
+  if (!data) return;
+  const s = data.summary || {};
+  const sw = data.selected_week || {};
+  const reqTeam = Number(s.requestable_team_pkr || 0);
+  const reqComm = Number(s.requestable_commission_pkr || 0);
+  const reqTotal = Number(s.requestable_combined_pkr || 0);
+  if (reqTotal <= 0) {
+    toast('No targetable completed-week payment is available to request yet.', 'info');
+    return;
+  }
+  const fmtRs = (v) => `Rs. ${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  zyModal('Request Targetable Payment', `
+    <div style="font-size:12.5px;color:#334155;margin-bottom:10px;line-height:1.5;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;">
+      Only <strong>Targetable (&ge; ${fmtRs(data.target_pkr)})</strong> completed-week balances are included. Non-targetable balances remain on Hold.<br>
+      Team Payout: <strong>${fmtRs(reqTeam)}</strong><br>
+      My Commission: <strong>${fmtRs(reqComm)}</strong><br>
+      Total Request: <strong style="color:#047857;font-size:14px;">${fmtRs(reqTotal)}</strong>
+    </div>
+    <label class="zy-lbl">Method</label>
+    <input class="zy-input" id="zy-mt-req-method" value="Bank / JazzCash / Easypaisa" placeholder="Transfer method">
+    <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
+    <input class="zy-input" id="zy-mt-req-note" value="Targetable payout request (${zyEsc(sw.week_start || '')})" placeholder="Optional note">
+  `, `<button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+      <button class="zy-btn-blue" onclick="zyMyTeamSubmitRequest()"><i class="fas fa-paper-plane"></i> Submit Request</button>`);
+};
+
+window.zyMyTeamSubmitRequest = async function() {
+  const data = window._zyMyTeamData || {};
+  const sw = data.selected_week || {};
+  const method = (document.getElementById('zy-mt-req-method')?.value || '').trim();
+  const note = (document.getElementById('zy-mt-req-note')?.value || '').trim();
+  const res = await apiFetch('/api/client/sub-agent/request-payout', {
+    method: 'POST',
+    body: JSON.stringify({
+      week_start: sw.week_start || '',
+      method,
+      note,
+      idempotency_key: `sar-${Date.now()}`
+    })
+  });
+  if (res && res.success) {
+    closeModal();
+    toast('Targetable payout request sent to your Agent!', 'success');
+    await zyMyTeamLoad(false);
+  } else {
+    toast(res?.error || 'Could not submit payout request.', 'error');
+  }
+};
+
+window.zyMyTeamOpenMarkPaidModal = function(memberId, username, unpaidAmt) {
+  const data = window._zyMyTeamData || {};
+  const sw = data.selected_week || {};
+  zyModal(`Mark Paid — ${zyEsc(username)}`, `
+    <div style="font-size:12.5px;color:#475569;margin-bottom:10px;">
+      Record that you settled <strong>${zyEsc(username)}</strong> directly. This updates the payment tracker immediately.
+    </div>
+    <label class="zy-lbl">Amount (PKR)</label>
+    <input class="zy-input" type="number" step="0.01" min="0.01" id="zy-mt-mp-amt" value="${Number(unpaidAmt || 0).toFixed(2)}">
+    <label class="zy-lbl" style="margin-top:8px;">Method</label>
+    <input class="zy-input" id="zy-mt-mp-method" value="Direct Transfer" placeholder="Method">
+    <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
+    <input class="zy-input" id="zy-mt-mp-note" value="Weekly payout (${zyEsc(sw.week_start || '')})" placeholder="Note">
+  `, `<button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+      <button class="zy-btn-blue" onclick="zyMyTeamSubmitMarkPaid(${Number(memberId)})">Confirm Paid</button>`);
+};
+
+window.zyMyTeamSubmitMarkPaid = async function(memberId) {
+  const data = window._zyMyTeamData || {};
+  const sw = data.selected_week || {};
+  const amt = parseFloat(document.getElementById('zy-mt-mp-amt')?.value || '0');
+  if (!amt || amt <= 0) { toast('Enter a valid PKR amount.', 'error'); return; }
+  const method = (document.getElementById('zy-mt-mp-method')?.value || '').trim();
+  const note = (document.getElementById('zy-mt-mp-note')?.value || '').trim();
+  const res = await apiFetch(`/api/client/sub-agent/team-member/${memberId}/mark-paid`, {
+    method: 'POST',
+    body: JSON.stringify({ week_start: sw.week_start || '', amount_pkr: amt, method, note })
+  });
+  if (res && res.success) {
+    closeModal();
+    toast('Team member marked Paid!', 'success');
+    await zyMyTeamLoad(false);
+  } else {
+    toast(res?.error || 'Could not mark member paid.', 'error');
+  }
+};
+
+async function zyMyTeamLoad(silent = false) {
+  const wsParam = window._zyMyTeamWeekStart ? `&week_start=${encodeURIComponent(window._zyMyTeamWeekStart)}` : '';
+  const data = await apiFetch(`/api/client/sub-agent/overview?period=all${wsParam}`, { silent: true });
+  const body = document.getElementById('zy-my-team-body');
+  if (!body) return;
+  if (!data || !data.success) {
+    if (!silent) {
+      body.innerHTML = `<div class="apx-card" style="padding:22px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Team access is not available for this account.')}</div>`;
+    }
+    return;
+  }
+  window._zyMyTeamData = data;
+  zyMyTeamRender(data);
+}
+
+function zyMyTeamRender(data) {
+  const body = document.getElementById('zy-my-team-body');
+  if (!body) return;
+  const s = data.summary || {};
+  const cw = data.current_week || {};
+  const sw = data.selected_week || {};
+  const cwDays = Array.isArray(cw.days) ? cw.days : [];
+  const cwMembers = Array.isArray(cw.members) ? cw.members : [];
+  const targMembers = Array.isArray(data.targetable_members) ? data.targetable_members : [];
+  const holdMembers = Array.isArray(data.non_targetable_members) ? data.non_targetable_members : [];
+  const pendComm = Array.isArray(data.pending_commission_changes) ? data.pending_commission_changes : [];
+  const teamPays = Array.isArray(data.team_payments) ? data.team_payments : [];
+  const myPays = Array.isArray(data.my_payouts) ? data.my_payouts : [];
+  const tab = window._zyMyTeamTab || 'payments';
+  const targetPkr = Number(data.target_pkr || 0);
+  const reqCombined = Number(s.requestable_combined_pkr || 0);
+  const fmtRs = (v) => `Rs. ${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const commNoticeHtml = pendComm.length
+    ? `<div style="margin-bottom:14px;padding:10px 14px;border-radius:10px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;font-size:12.5px;">
+        <div style="font-weight:800;margin-bottom:4px;"><i class="fas fa-calendar-check" style="margin-right:5px;"></i> Scheduled Commission Changes (Next Working Week)</div>
+        ${pendComm.map(pc => `<div style="font-size:12px;">
+          <strong>${zyEsc(pc.range_name || 'Range #' + pc.range_id)}</strong>: Current ${fmtRs(pc.current_commission_pkr)} &rarr; Next Week <strong>${fmtRs(pc.next_week_commission_pkr)}</strong> (effective Mon ${zyEsc(pc.effective_from)})
+        </div>`).join('')}
+      </div>`
+    : '';
+
+  const dayStripHtml = cwDays.length
+    ? `<div style="display:grid;grid-template-columns:repeat(7,minmax(90px,1fr));gap:8px;padding:12px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;overflow-x:auto;">
+        ${cwDays.map(d => `
+          <div style="padding:8px;border-radius:8px;border:1px solid ${d.is_today ? '#0284c7' : '#cbd5e1'};background:${d.is_today ? '#f0f9ff' : (d.is_future ? '#f1f5f9' : '#fff')};text-align:center;">
+            <div style="font-size:11px;font-weight:800;color:${d.is_today ? '#0369a1' : '#334155'};">${zyEsc(d.label)} ${d.is_today ? '· Today' : ''}</div>
+            <div style="font-size:10px;color:#64748b;">${zyEsc(d.short_date || '')}</div>
+            <div style="font-size:12px;font-weight:800;color:#0f172a;margin-top:4px;">${fmtRs(d.client_profit_pkr)}</div>
+            <div style="font-size:10px;color:#0284c7;font-weight:700;">Comm: ${fmtRs(d.sub_agent_profit_pkr)}</div>
+            <div style="font-size:10px;color:#64748b;">${Number(d.sms_count || 0)} SMS</div>
+          </div>`).join('')}
+      </div>`
+    : '';
+
+  const cwRowsHtml = cwMembers.length
+    ? cwMembers.map(m => `
+        <tr>
+          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}</td>
+          <td style="text-align:right;font-weight:700;">${Number(m.week_sms || 0).toLocaleString()}</td>
+          <td style="text-align:right;font-weight:700;color:#0f172a;">${fmtRs(m.client_profit_pkr)}</td>
+          <td style="text-align:right;font-weight:800;color:#0284c7;">${fmtRs(m.sub_agent_profit_pkr)}</td>
+          <td style="text-align:right;font-weight:700;color:#059669;">${fmtRs(m.agent_profit_pkr)}</td>
+          <td>${m.target_reached
+            ? '<span class="badge badge-green">Target Hit</span>'
+            : `<span class="badge badge-yellow">${fmtRs(Math.max(0, targetPkr - Number(m.client_profit_pkr || 0)))} to target</span>`}</td>
+        </tr>`).join('')
+    : `<tr><td colspan="6" style="text-align:center;padding:20px;color:#64748b;">No team members assigned yet.</td></tr>`;
+
+  const targRowsHtml = targMembers.length
+    ? targMembers.map(m => `
+        <tr>
+          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}</td>
+          <td style="text-align:right;">${fmtRs(m.prior_unpaid_pkr)}</td>
+          <td style="text-align:right;">${fmtRs(m.week_earned_pkr)}</td>
+          <td style="text-align:right;font-weight:700;">${fmtRs(m.combined_total_pkr)}</td>
+          <td style="text-align:right;color:#15803d;">${fmtRs(m.week_paid_pkr)}</td>
+          <td style="text-align:right;color:#047857;font-weight:800;">${fmtRs(m.all_time_unpaid_pkr)}</td>
+          <td style="text-align:right;color:#0284c7;font-weight:700;">${fmtRs(m.all_time_sub_comm_unpaid_pkr)}</td>
+          <td style="text-align:right;white-space:nowrap;">
+            ${Number(m.all_time_unpaid_pkr || 0) > 0.01
+              ? `<button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyMyTeamOpenMarkPaidModal(${Number(m.client_id)}, '${zyEsc(m.username)}', ${Number(m.all_time_unpaid_pkr || 0)})">Mark Paid</button>`
+              : '<span class="badge badge-green">Paid</span>'}
+          </td>
+        </tr>`).join('')
+    : `<tr><td colspan="8" style="text-align:center;padding:18px;color:#64748b;">No targetable members (&ge; ${fmtRs(targetPkr)}) for this week.</td></tr>`;
+
+  const holdRowsHtml = holdMembers.length
+    ? holdMembers.map(m => `
+        <tr>
+          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}</td>
+          <td style="text-align:right;">${fmtRs(m.prior_unpaid_pkr)}</td>
+          <td style="text-align:right;">${fmtRs(m.week_earned_pkr)}</td>
+          <td style="text-align:right;font-weight:700;">${fmtRs(m.combined_total_pkr)}</td>
+          <td style="text-align:right;color:#92400e;font-weight:800;">${fmtRs(m.all_time_unpaid_pkr)}</td>
+          <td><span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">Hold (&lt; ${fmtRs(targetPkr)})</span></td>
+        </tr>`).join('')
+    : `<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">No members on hold.</td></tr>`;
+
+  const payTabHtml = tab === 'payouts'
+    ? (myPays.length
+        ? `<table class="zy-pro-table"><thead><tr><th>Date</th><th>Week</th><th>Status</th><th>Method</th><th>Note</th><th style="text-align:right;">Team</th><th style="text-align:right;">Comm.</th><th style="text-align:right;">Total</th></tr></thead><tbody>
+            ${myPays.map(p => {
+              const st = String(p.status || 'paid').toLowerCase();
+              const cls = st === 'paid' || st === 'completed' || st === 'approved' ? 'badge-green' : (st === 'rejected' ? 'badge-red' : 'badge-yellow');
+              return `<tr>
+                <td>${zyEsc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+                <td>${zyEsc(p.week_start || '—')}</td>
+                <td><span class="badge ${cls}">${zyEsc(st)}</span></td>
+                <td>${zyEsc(p.method || '—')}</td>
+                <td>${zyEsc(p.note || '—')}</td>
+                <td style="text-align:right;">${fmtRs(p.team_total_pkr)}</td>
+                <td style="text-align:right;color:#0284c7;font-weight:700;">${fmtRs(p.sub_agent_commission_pkr)}</td>
+                <td style="text-align:right;font-weight:800;color:#059669;">${fmtRs(p.amount_pkr)}</td>
+              </tr>`;
+            }).join('')}
+          </tbody></table>`
+        : `<div style="padding:18px;text-align:center;color:#64748b;">No payout requests or settlements recorded yet.</div>`)
+    : (teamPays.length
+        ? `<table class="zy-pro-table"><thead><tr><th>Date</th><th>Client</th><th>Method</th><th>Status</th><th style="text-align:right;">Amount (PKR)</th></tr></thead><tbody>
+            ${teamPays.map(p => `<tr>
+              <td>${zyEsc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+              <td style="font-weight:700;">${zyEsc(p.client_username || '')}</td>
+              <td>${zyEsc(p.method || '—')}</td>
+              <td><span class="badge ${['paid', 'completed', 'approved'].includes(p.status) ? 'badge-green' : 'badge-blue'}">${zyEsc(p.status)}</span></td>
+              <td style="text-align:right;font-weight:700;">${fmtRs(p.amount_pkr)}</td>
+            </tr>`).join('')}
+          </tbody></table>`
+        : `<div style="padding:18px;text-align:center;color:#64748b;">No payment records for assigned team members yet.</div>`);
+
+  body.innerHTML = `
+    ${commNoticeHtml}
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
+      <div class="apx-card" style="padding:14px;border-left:4px solid #0284c7;">
+        <div style="font-size:11.5px;color:#64748b;font-weight:700;">THIS WEEK MY PROFIT</div>
+        <div style="font-size:20px;font-weight:800;color:#0284c7;margin-top:4px;">${fmtRs(cw.total_sub_agent_profit_pkr)}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:3px;">All-Time Pending: <strong style="color:#b45309;">${fmtRs(s.commission_pending_pkr)}</strong></div>
+      </div>
+      <div class="apx-card" style="padding:14px;border-left:4px solid #059669;">
+        <div style="font-size:11.5px;color:#64748b;font-weight:700;">THIS WEEK AGENT NET PROFIT</div>
+        <div style="font-size:20px;font-weight:800;color:#059669;margin-top:4px;">${fmtRs(cw.total_agent_profit_pkr)}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:3px;">Net after your commission</div>
+      </div>
+      <div class="apx-card" style="padding:14px;border-left:4px solid #4f46e5;">
+        <div style="font-size:11.5px;color:#64748b;font-weight:700;">THIS WEEK CLIENT PROFIT</div>
+        <div style="font-size:20px;font-weight:800;color:#312e81;margin-top:4px;">${fmtRs(cw.total_client_profit_pkr)}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:3px;">${Number(cw.total_sms || 0).toLocaleString()} SMS · Target: ${fmtRs(targetPkr)}</div>
+      </div>
+      <div class="apx-card" style="padding:14px;border-left:4px solid #f59e0b;">
+        <div style="font-size:11.5px;color:#64748b;font-weight:700;">REQUESTABLE (TARGETABLE)</div>
+        <div style="font-size:20px;font-weight:800;color:#047857;margin-top:4px;">${fmtRs(reqCombined)}</div>
+        <div style="font-size:11px;color:#92400e;margin-top:3px;">On Hold: <strong>${fmtRs(s.total_hold_team_pkr)}</strong></div>
+      </div>
+    </div>
+
+    <div class="apx-card" style="margin-bottom:14px;overflow:hidden;">
+      <div class="apx-card-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #cbd5e1;flex-wrap:wrap;gap:8px;">
+        <span style="font-weight:800;font-size:13px;color:#0f172a;">
+          <i class="fas fa-bolt" style="color:#0284c7;margin-right:6px;"></i> Live Working Week (Mon&ndash;Sun UTC): ${zyEsc(cw.week_start || '')} to ${zyEsc(cw.week_end || '')}
+        </span>
+        <span style="font-size:11px;color:#64748b;">Auto-updates every 15s</span>
+      </div>
+      ${dayStripHtml}
+      <div class="zy-pro-table-wrap" style="border:none;border-radius:0;overflow-x:auto;">
+        <table class="zy-pro-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th style="text-align:right;">SMS</th>
+              <th style="text-align:right;">Client Profit</th>
+              <th style="text-align:right;">My Profit</th>
+              <th style="text-align:right;">Agent Net Profit</th>
+              <th>Weekly Target</th>
+            </tr>
+          </thead>
+          <tbody>${cwRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="apx-card" style="margin-bottom:14px;overflow:hidden;">
+      <div class="apx-card-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#ecfdf5;border-bottom:1px solid #a7f3d0;flex-wrap:wrap;gap:8px;">
+        <div>
+          <span style="font-weight:800;font-size:13px;color:#065f46;"><i class="fas fa-check-circle" style="margin-right:5px;"></i> Completed Week &mdash; Targetable / Eligible (&ge; ${fmtRs(targetPkr)})</span>
+          <div style="font-size:11.5px;color:#047857;margin-top:2px;">Week: <strong>${zyEsc(sw.week_start || '')}</strong> to <strong>${zyEsc(sw.week_end || '')}</strong></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${sw.prev_week_start ? `<button type="button" class="btn btn-sm" style="background:#fff;color:#334155;border:1px solid #cbd5e1;font-weight:700;" onclick="zyMyTeamSetWeek('${zyEsc(sw.prev_week_start)}')">&larr; Prev Week</button>` : ''}
+          ${sw.next_week_start ? `<button type="button" class="btn btn-sm" style="background:#fff;color:#334155;border:1px solid #cbd5e1;font-weight:700;" onclick="zyMyTeamSetWeek('${zyEsc(sw.next_week_start)}')">Next Week &rarr;</button>` : ''}
+          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;border:1px solid #047857;font-weight:700;${reqCombined <= 0 ? 'opacity:.5;cursor:not-allowed;' : ''}" ${reqCombined <= 0 ? 'disabled' : ''} onclick="zyMyTeamOpenRequestModal()"><i class="fas fa-paper-plane"></i> Request Targetable Payment (${fmtRs(reqCombined)})</button>
+        </div>
+      </div>
+      <div class="zy-pro-table-wrap" style="border:none;border-radius:0;overflow-x:auto;">
+        <table class="zy-pro-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th style="text-align:right;">Prior Carry</th>
+              <th style="text-align:right;">Week Earned</th>
+              <th style="text-align:right;">Combined</th>
+              <th style="text-align:right;">Paid</th>
+              <th style="text-align:right;">Unpaid Balance</th>
+              <th style="text-align:right;">My Comm.</th>
+              <th style="text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>${targRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="apx-card" style="margin-bottom:14px;overflow:hidden;">
+      <div class="apx-card-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#fffbeb;border-bottom:1px solid #fcd34d;flex-wrap:wrap;gap:8px;">
+        <span style="font-weight:800;font-size:13px;color:#92400e;"><i class="fas fa-pause-circle" style="margin-right:5px;"></i> Non-Targetable / Hold (&lt; ${fmtRs(targetPkr)})</span>
+        <span style="font-size:11.5px;color:#92400e;font-weight:700;">Cannot be requested until target is reached · Total Hold: ${fmtRs(s.total_hold_team_pkr)}</span>
+      </div>
+      <div class="zy-pro-table-wrap" style="border:none;border-radius:0;overflow-x:auto;">
+        <table class="zy-pro-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th style="text-align:right;">Prior Carry</th>
+              <th style="text-align:right;">Week Earned</th>
+              <th style="text-align:right;">Combined</th>
+              <th style="text-align:right;">Hold Balance</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>${holdRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="apx-card" style="overflow:hidden;">
+      <div class="apx-card-header" style="display:flex;gap:8px;align-items:center;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #cbd5e1;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm" style="${tab === 'payments' ? 'background:#2563eb;color:#fff;border:1px solid #2563eb;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zyMyTeamSetTab('payments')">Team Payment Records (${teamPays.length})</button>
+        <button type="button" class="btn btn-sm" style="${tab === 'payouts' ? 'background:#2563eb;color:#fff;border:1px solid #2563eb;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zyMyTeamSetTab('payouts')">My Requests &amp; Payouts (${myPays.length})</button>
+      </div>
+      <div class="zy-pro-table-wrap" style="border:none;border-radius:0;overflow-x:auto;">${payTabHtml}</div>
+    </div>
+  `;
+}
+

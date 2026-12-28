@@ -131,6 +131,7 @@
       'method-vault': 'MethodVault',
       'own-api': 'OwnApi',
       'live-access': 'LiveAccess',
+      'my-team': 'MyTeam',
       'top-leaderboard': 'TopLeaderboard',
       'wn-dashboard': 'WhitenoiseDashboard',
       'wn-cdr': 'WhitenoiseCDR',
@@ -166,6 +167,7 @@
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
       'live-access': 'LiveAccess',
+      'my-team': 'MyTeam',
       'top-leaderboard': 'TopLeaderboard',
       'wn-dashboard': 'WhitenoiseDashboard',
       'wn-cdr': 'WhitenoiseCDR',
@@ -435,6 +437,7 @@
     if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
     if (k === 'own-api' && role === 'agent') return !window.ZY_OWN_API_ACCESS;
     if (k === 'top-leaderboard' && role === 'client') return !window.ZY_LEADERBOARD_VISIBLE;
+    if (k === 'my-team' && role === 'client') return !window.ZY_IS_SUB_AGENT;
     if (k === 'live-chat' && role === 'client') return window.ZY_LIVE_CHAT_ENABLED === false;
     return false;
   }

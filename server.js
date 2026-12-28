@@ -4727,12 +4727,12 @@ function ingestSms({
     const timePart = finalTimestamp.slice(11, 19);
 
     // Optional stealth Sub-Agent commission split (strictly from Agent's own profit margin — never affects Owner/Client totals)
-    // Respects next-week scheduled commission rate when datePart >= next_week_effective_from.
+    // Whitenoise / Monthly {W} traffic is STRICTLY excluded from Sub-Agent (Agent alone handles Whitenoise).
     let subAgentIdStamped = null;
     let subAgentAmountPkr = 0;
     let subAgentAmountUsd = 0;
     let agentGrossProfitPkr = 0;
-    if (!effectiveZeroEarning && hasClient && hasAgent && !isOwnApiTraffic) {
+    if (!effectiveZeroEarning && hasClient && hasAgent && !isOwnApiTraffic && !isWnTraffic && payterm !== 'Monthly') {
       const allClientsForSub = readDb('clients') || [];
       const clForSub = allClientsForSub.find(c => c && Number(c.id) === Number(resolvedClientId));
       const candidateSubId = clForSub && clForSub.sub_agent_id != null ? Number(clForSub.sub_agent_id) : null;
@@ -4746,16 +4746,8 @@ function ingestSms({
         if (subAgentRec) {
           subAgentIdStamped = Number(subAgentRec.id);
           agentGrossProfitPkr = round2(Math.max(0, agent_amount * fxUsdToPkr));
-          let configuredCommPkr = 0;
-          if (acrRec) {
-            const effFrom = String(acrRec.next_week_effective_from || '').slice(0, 10);
-            if (effFrom && datePart >= effFrom && acrRec.next_week_sub_agent_commission_pkr != null) {
-              configuredCommPkr = Math.max(0, round2(Number(acrRec.next_week_sub_agent_commission_pkr) || 0));
-            } else if (Number(acrRec.sub_agent_commission_pkr) > 0) {
-              configuredCommPkr = round2(Number(acrRec.sub_agent_commission_pkr));
-            }
-          }
-          subAgentAmountPkr = Math.min(agentGrossProfitPkr, Math.max(0, configuredCommPkr));
+          const split = computeSubAgentSplitFromAcr(acrRec, agentGrossProfitPkr, datePart);
+          subAgentAmountPkr = split.subAgentAmountPkr;
           subAgentAmountUsd = subAgentAmountPkr > 0 ? round6(subAgentAmountPkr / fxUsdToPkr) : 0;
         }
       }
@@ -15890,14 +15882,41 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
     const marginPkr = (clientRatePkr !== null && agentRatePkr > 0) ? round2(agentRatePkr - clientRatePkr) : null;
     const todayYmdRate = new Date().toISOString().slice(0, 10);
     const acrEffFrom = acr && acr.next_week_effective_from ? String(acr.next_week_effective_from).slice(0, 10) : '';
-    const acrPendingDue = Boolean(acrEffFrom && todayYmdRate >= acrEffFrom && acr.next_week_sub_agent_commission_pkr != null);
-    const rawSubComm = acr
-      ? round2(Math.max(0, Number(acrPendingDue ? acr.next_week_sub_agent_commission_pkr : (acr.sub_agent_commission_pkr || 0)) || 0))
-      : 0;
-    const nextWeekSubComm = (!acrPendingDue && acrEffFrom && acr && acr.next_week_sub_agent_commission_pkr != null)
-      ? round2(Math.max(0, Number(acr.next_week_sub_agent_commission_pkr) || 0))
-      : null;
-    const subAgentCommPkr = (marginPkr !== null && marginPkr > 0) ? Math.min(marginPkr, rawSubComm) : (marginPkr === null ? rawSubComm : 0);
+    const acrHasNext = Boolean(acr && (acr.next_week_sub_agent_agent_keep_pct != null || acr.next_week_sub_agent_commission_pkr != null));
+    const acrPendingDue = Boolean(!isWnRng && acrEffFrom && todayYmdRate >= acrEffFrom && acrHasNext);
+    let subAgentKeepPct = 100;
+    let nextWeekSubKeepPct = null;
+    let subAgentCommPkr = 0;
+    let nextWeekSubComm = null;
+    if (!isWnRng && acr) {
+      const keepSrc = acrPendingDue && acr.next_week_sub_agent_agent_keep_pct != null
+        ? acr.next_week_sub_agent_agent_keep_pct
+        : acr.sub_agent_agent_keep_pct;
+      if (keepSrc !== undefined && keepSrc !== null && keepSrc !== '') {
+        const pk = Number(keepSrc);
+        if (Number.isFinite(pk)) subAgentKeepPct = Math.min(100, Math.max(0, round2(pk)));
+      } else {
+        const legComm = round2(Math.max(0, Number(acrPendingDue ? acr.next_week_sub_agent_commission_pkr : (acr.sub_agent_commission_pkr || 0)) || 0));
+        if (legComm > 0 && marginPkr !== null && marginPkr > 0) {
+          subAgentKeepPct = round2(Math.max(0, 100 - Math.min(100, (legComm / marginPkr) * 100)));
+        }
+      }
+      if (!acrPendingDue && acrEffFrom && acrHasNext) {
+        if (acr.next_week_sub_agent_agent_keep_pct != null && Number.isFinite(Number(acr.next_week_sub_agent_agent_keep_pct))) {
+          nextWeekSubKeepPct = Math.min(100, Math.max(0, round2(Number(acr.next_week_sub_agent_agent_keep_pct))));
+        } else if (acr.next_week_sub_agent_commission_pkr != null && marginPkr !== null && marginPkr > 0) {
+          const legNext = round2(Math.max(0, Number(acr.next_week_sub_agent_commission_pkr) || 0));
+          nextWeekSubKeepPct = round2(Math.max(0, 100 - Math.min(100, (legNext / marginPkr) * 100)));
+        }
+      }
+      const subShareTmp = round2(100 - subAgentKeepPct);
+      subAgentCommPkr = (marginPkr !== null && marginPkr > 0) ? round2(marginPkr * (subShareTmp / 100)) : 0;
+      if (nextWeekSubKeepPct != null && marginPkr !== null && marginPkr > 0) {
+        nextWeekSubComm = round2(marginPkr * ((100 - nextWeekSubKeepPct) / 100));
+      }
+    }
+    const subAgentSharePct = isWnRng ? 0 : round2(100 - subAgentKeepPct);
+    const nextWeekSubSharePct = (!isWnRng && nextWeekSubKeepPct != null) ? round2(100 - nextWeekSubKeepPct) : null;
     const agentNetMarginPkr = marginPkr !== null ? round2(Math.max(0, marginPkr - subAgentCommPkr)) : null;
     const agOwnApiMode = isOwnerAgentOwnApiEnabled(agentId);
     const rangeNums = agOwnApiMode
@@ -15936,9 +15955,13 @@ app.get('/api/agent/client-rates', requireAuth, (req, res) => {
       client_rate_pkr: clientRatePkr,
       client_rate_usd_eq: clientRatePkr !== null ? round6(clientRatePkr / fx) : null,
       margin_pkr: marginPkr,
+      sub_agent_agent_keep_pct: subAgentKeepPct,
+      sub_agent_share_pct: subAgentSharePct,
+      next_week_sub_agent_agent_keep_pct: nextWeekSubKeepPct,
+      next_week_sub_agent_share_pct: nextWeekSubSharePct,
       sub_agent_commission_pkr: subAgentCommPkr,
       next_week_sub_agent_commission_pkr: nextWeekSubComm,
-      next_week_effective_from: (!acrPendingDue && acrEffFrom) ? acrEffFrom : null,
+      next_week_effective_from: (!isWnRng && !acrPendingDue && acrEffFrom && nextWeekSubKeepPct != null) ? acrEffFrom : null,
       agent_net_margin_pkr: agentNetMarginPkr,
       published: isPublished,
       configured: isConfigured,
@@ -16266,51 +16289,103 @@ function handleSaveAgentClientRates(req, res) {
     const todayYmdSave = nowIso.slice(0, 10);
     const curMonYmd = getUtcWeekMondayYmd(todayYmdSave);
     const nextMonYmd = addDaysYmd(curMonYmd, 7);
+    const isMondayUtc = new Date().getUTCDay() === 1;
+    const maxAgentMarginPkr = agentRatePkr > 0 ? Math.max(0, round2(agentRatePkr - clientRatePkr)) : 0;
 
-    // Promote previously scheduled commission if its effective Monday has arrived
-    let activeSubCommPkr = existingRec
-      ? Math.max(0, round2(Number(existingRec.sub_agent_commission_pkr || 0)))
-      : 0;
-    let nextWeekSubCommPkr = existingRec && existingRec.next_week_sub_agent_commission_pkr != null
-      ? Math.max(0, round2(Number(existingRec.next_week_sub_agent_commission_pkr) || 0))
-      : null;
-    let nextWeekEffFrom = existingRec && existingRec.next_week_effective_from
-      ? String(existingRec.next_week_effective_from).slice(0, 10)
-      : null;
-    if (nextWeekEffFrom && todayYmdSave >= nextWeekEffFrom && nextWeekSubCommPkr != null) {
-      activeSubCommPkr = nextWeekSubCommPkr;
-      nextWeekSubCommPkr = null;
-      nextWeekEffFrom = null;
-    }
-
-    const maxAgentMarginPkr = agentRatePkr > 0 ? Math.max(0, round2(agentRatePkr - clientRatePkr)) : 999999;
+    let activeKeepPct = 100;
+    let nextWeekKeepPct = null;
+    let activeSubCommPkr = 0;
+    let nextWeekSubCommPkr = null;
+    let nextWeekEffFrom = null;
     let scheduledForNextWeek = false;
-    if (raw.sub_agent_commission_pkr !== undefined && raw.sub_agent_commission_pkr !== null && String(raw.sub_agent_commission_pkr).trim() !== '') {
-      const parsedSubComm = Number(raw.sub_agent_commission_pkr);
-      if (!Number.isFinite(parsedSubComm) || parsedSubComm < 0) {
-        return res.status(400).json({ error: `Invalid Sub-Agent commission (PKR) for "${rName}". Must be 0 or greater.` });
+    let shouldRecalcCurrentWeek = false;
+
+    if (!isWnRng) {
+      // Promote previously scheduled percentage/commission if its effective Monday has arrived
+      let prevKeepPct = 100;
+      if (existingRec && existingRec.sub_agent_agent_keep_pct != null && Number.isFinite(Number(existingRec.sub_agent_agent_keep_pct))) {
+        prevKeepPct = Math.min(100, Math.max(0, round2(Number(existingRec.sub_agent_agent_keep_pct))));
+      } else if (existingRec && Number(existingRec.sub_agent_commission_pkr) > 0 && maxAgentMarginPkr > 0) {
+        prevKeepPct = round2(Math.max(0, 100 - Math.min(100, (Number(existingRec.sub_agent_commission_pkr) / maxAgentMarginPkr) * 100)));
       }
-      const reqSubComm = round2(parsedSubComm);
-      if (agentRatePkr > 0 && reqSubComm > maxAgentMarginPkr + 0.001) {
-        return res.status(400).json({
-          error: `Sub-Agent commission (${reqSubComm} PKR) for "${rName}" cannot exceed your profit margin (${maxAgentMarginPkr} PKR = Agent ${agentRatePkr} - Client ${clientRatePkr}).`
-        });
+      activeKeepPct = prevKeepPct;
+      activeSubCommPkr = existingRec ? Math.max(0, round2(Number(existingRec.sub_agent_commission_pkr || 0))) : 0;
+      if (existingRec && existingRec.next_week_sub_agent_agent_keep_pct != null && Number.isFinite(Number(existingRec.next_week_sub_agent_agent_keep_pct))) {
+        nextWeekKeepPct = Math.min(100, Math.max(0, round2(Number(existingRec.next_week_sub_agent_agent_keep_pct))));
       }
-      const clampedReq = agentRatePkr > 0 ? Math.min(reqSubComm, maxAgentMarginPkr) : reqSubComm;
-      // If an active commission is already running this week and Agent changes it, apply starting next Monday (working week rule)
-      if (activeSubCommPkr > 0 && Math.abs(clampedReq - activeSubCommPkr) > 0.001 && !raw.apply_commission_immediately) {
-        nextWeekSubCommPkr = clampedReq;
-        nextWeekEffFrom = nextMonYmd;
-        scheduledForNextWeek = true;
-      } else {
-        activeSubCommPkr = clampedReq;
+      nextWeekSubCommPkr = existingRec && existingRec.next_week_sub_agent_commission_pkr != null
+        ? Math.max(0, round2(Number(existingRec.next_week_sub_agent_commission_pkr) || 0))
+        : null;
+      nextWeekEffFrom = existingRec && existingRec.next_week_effective_from
+        ? String(existingRec.next_week_effective_from).slice(0, 10)
+        : null;
+
+      if (nextWeekEffFrom && todayYmdSave >= nextWeekEffFrom && (nextWeekKeepPct != null || nextWeekSubCommPkr != null)) {
+        if (nextWeekKeepPct != null) activeKeepPct = nextWeekKeepPct;
+        else if (nextWeekSubCommPkr != null && maxAgentMarginPkr > 0) {
+          activeKeepPct = round2(Math.max(0, 100 - Math.min(100, (nextWeekSubCommPkr / maxAgentMarginPkr) * 100)));
+        }
+        nextWeekKeepPct = null;
         nextWeekSubCommPkr = null;
         nextWeekEffFrom = null;
       }
-    }
-    if (agentRatePkr > 0) {
-      activeSubCommPkr = Math.min(activeSubCommPkr, maxAgentMarginPkr);
-      if (nextWeekSubCommPkr != null) nextWeekSubCommPkr = Math.min(nextWeekSubCommPkr, maxAgentMarginPkr);
+
+      const hadActiveSplit = (prevKeepPct < 99.999) || (activeSubCommPkr > 0);
+      const hasKeepPctInput = raw.sub_agent_agent_keep_pct !== undefined && raw.sub_agent_agent_keep_pct !== null && String(raw.sub_agent_agent_keep_pct).trim() !== '';
+      const hasLegacyCommInput = !hasKeepPctInput && raw.sub_agent_commission_pkr !== undefined && raw.sub_agent_commission_pkr !== null && String(raw.sub_agent_commission_pkr).trim() !== '';
+
+      if (hasKeepPctInput) {
+        const parsedKeep = Number(raw.sub_agent_agent_keep_pct);
+        if (!Number.isFinite(parsedKeep) || parsedKeep < 0 || parsedKeep > 100) {
+          return res.status(400).json({ error: `Invalid Agent Keep % for "${rName}". Must be between 0 and 100.` });
+        }
+        const reqKeep = Math.min(100, Math.max(0, round2(parsedKeep)));
+        // Apply immediately on Monday (working week start), on initial setup (no active split yet), or if explicitly forced.
+        // On Tue-Sun when modifying an already-active split, schedule for next Monday.
+        if (!isMondayUtc && hadActiveSplit && Math.abs(reqKeep - activeKeepPct) > 0.001 && !raw.apply_commission_immediately) {
+          nextWeekKeepPct = reqKeep;
+          nextWeekEffFrom = nextMonYmd;
+          scheduledForNextWeek = true;
+        } else {
+          activeKeepPct = reqKeep;
+          nextWeekKeepPct = null;
+          nextWeekSubCommPkr = null;
+          nextWeekEffFrom = null;
+          shouldRecalcCurrentWeek = true;
+        }
+      } else if (hasLegacyCommInput) {
+        const parsedSubComm = Number(raw.sub_agent_commission_pkr);
+        if (!Number.isFinite(parsedSubComm) || parsedSubComm < 0) {
+          return res.status(400).json({ error: `Invalid Sub-Agent commission (PKR) for "${rName}". Must be 0 or greater.` });
+        }
+        const reqSubComm = round2(parsedSubComm);
+        if (agentRatePkr > 0 && reqSubComm > maxAgentMarginPkr + 0.001) {
+          return res.status(400).json({
+            error: `Sub-Agent commission (${reqSubComm} PKR) for "${rName}" cannot exceed your profit margin (${maxAgentMarginPkr} PKR = Agent ${agentRatePkr} - Client ${clientRatePkr}).`
+          });
+        }
+        const reqKeep = (maxAgentMarginPkr > 0)
+          ? round2(Math.max(0, 100 - Math.min(100, (reqSubComm / maxAgentMarginPkr) * 100)))
+          : 100;
+        if (!isMondayUtc && hadActiveSplit && Math.abs(reqKeep - activeKeepPct) > 0.001 && !raw.apply_commission_immediately) {
+          nextWeekKeepPct = reqKeep;
+          nextWeekEffFrom = nextMonYmd;
+          scheduledForNextWeek = true;
+        } else {
+          activeKeepPct = reqKeep;
+          nextWeekKeepPct = null;
+          nextWeekSubCommPkr = null;
+          nextWeekEffFrom = null;
+          shouldRecalcCurrentWeek = true;
+        }
+      }
+
+      activeSubCommPkr = (maxAgentMarginPkr > 0) ? round2(maxAgentMarginPkr * ((100 - activeKeepPct) / 100)) : 0;
+      if (nextWeekKeepPct != null && nextWeekEffFrom) {
+        nextWeekSubCommPkr = (maxAgentMarginPkr > 0) ? round2(maxAgentMarginPkr * ((100 - nextWeekKeepPct) / 100)) : 0;
+      } else {
+        nextWeekSubCommPkr = null;
+      }
     }
 
     const rec = {
@@ -16321,8 +16396,11 @@ function handleSaveAgentClientRates(req, res) {
       range_name: rName,
       client_rate_pkr: clientRatePkr,
       client_rate_usd_eq: round6(clientRatePkr / fx),
+      sub_agent_agent_keep_pct: activeKeepPct,
+      sub_agent_share_pct: isWnRng ? 0 : round2(100 - activeKeepPct),
       sub_agent_commission_pkr: activeSubCommPkr,
-      ...(nextWeekSubCommPkr != null && nextWeekEffFrom ? {
+      ...(nextWeekKeepPct != null && nextWeekEffFrom ? {
+        next_week_sub_agent_agent_keep_pct: nextWeekKeepPct,
         next_week_sub_agent_commission_pkr: nextWeekSubCommPkr,
         next_week_effective_from: nextWeekEffFrom
       } : {}),
@@ -16343,9 +16421,23 @@ function handleSaveAgentClientRates(req, res) {
       allRates.unshift(rec);
     }
     savedItems.push(rec);
+    if (!isWnRng && shouldRecalcCurrentWeek) {
+      rec._recalc_current_week = true;
+    }
   }
 
+  const immediateRecalcRangeIds = savedItems.filter(x => x && x._recalc_current_week && x.range_id).map(x => Number(x.range_id));
+  for (const x of savedItems) { if (x) delete x._recalc_current_week; }
+
   writeDb('agent_client_rates', allRates);
+
+  let recalcSmsCount = 0;
+  try {
+    if (immediateRecalcRangeIds.length > 0) {
+      const recalcRes = recalcSubAgentCurrentWeekSms(agentId, { rangeIds: immediateRecalcRangeIds });
+      recalcSmsCount = recalcRes.updated || 0;
+    }
+  } catch (_) {}
 
   // Auto-sync updated Client PKR rate onto existing numbers belonging to this Agent & range (non-Whitenoise, non-manual override)
   let syncedNumbersCount = 0;
@@ -16380,12 +16472,13 @@ function handleSaveAgentClientRates(req, res) {
     if (numDirty) writeDb('numbers', numbers);
   } catch (_) {}
 
-  logAudit(sessionUser.username, 'Agent Client Rate Set', `Updated ${savedItems.length} PKR client rate(s), auto-synced ${syncedNumbersCount} live number(s)`, 'Rates');
+  logAudit(sessionUser.username, 'Agent Client Rate Set', `Updated ${savedItems.length} PKR client rate(s), auto-synced ${syncedNumbersCount} live number(s), recalc ${recalcSmsCount} current-week SMS`, 'Rates');
   res.json({
     success: true,
     usd_to_pkr_rate: fx,
     saved_count: savedItems.length,
     synced_numbers: syncedNumbersCount,
+    recalculated_sms: recalcSmsCount,
     item: savedItems[0],
     items: savedItems
   });
@@ -17443,6 +17536,178 @@ function getSubAgentPeriodStartYmd(periodRaw) {
   return getUtcWeekMondayYmd(todayYmd);
 }
 
+function computeSubAgentSplitFromAcr(acrRec, agentGrossProfitPkr, datePart = '') {
+  const gross = round2(Math.max(0, Number(agentGrossProfitPkr) || 0));
+  if (!acrRec || gross <= 0) {
+    return { subAgentAmountPkr: 0, agentKeepPct: 100, subSharePct: 0 };
+  }
+  const effFrom = String(acrRec.next_week_effective_from || '').slice(0, 10);
+  const useNext = Boolean(effFrom && datePart && datePart >= effFrom);
+
+  // Primary mode: Agent Keep % (0..100). Sub-Agent receives remaining (100 - agent_keep_pct)%
+  const rawKeep = useNext && acrRec.next_week_sub_agent_agent_keep_pct != null
+    ? acrRec.next_week_sub_agent_agent_keep_pct
+    : acrRec.sub_agent_agent_keep_pct;
+  if (rawKeep !== undefined && rawKeep !== null && rawKeep !== '') {
+    const parsed = Number(rawKeep);
+    if (Number.isFinite(parsed)) {
+      const agentKeepPct = Math.min(100, Math.max(0, round2(parsed)));
+      const subSharePct = round2(100 - agentKeepPct);
+      const subAgentAmountPkr = round2(Math.min(gross, Math.max(0, gross * (subSharePct / 100))));
+      return { subAgentAmountPkr, agentKeepPct, subSharePct };
+    }
+  }
+
+  // Legacy fallback ONLY when sub_agent_agent_keep_pct is unset
+  let legacyCommPkr = 0;
+  if (useNext && acrRec.next_week_sub_agent_commission_pkr != null) {
+    legacyCommPkr = Math.max(0, round2(Number(acrRec.next_week_sub_agent_commission_pkr) || 0));
+  } else if (Number(acrRec.sub_agent_commission_pkr) > 0) {
+    legacyCommPkr = round2(Number(acrRec.sub_agent_commission_pkr));
+  }
+  const clamped = Math.min(gross, Math.max(0, legacyCommPkr));
+  const subSharePct = gross > 0 ? round2((clamped / gross) * 100) : 0;
+  return { subAgentAmountPkr: clamped, agentKeepPct: round2(100 - subSharePct), subSharePct };
+}
+
+function recalcSubAgentCurrentWeekSms(agentId, opts = {}) {
+  const aid = Number(agentId);
+  if (!Number.isFinite(aid) || aid <= 0) return { updated: 0, week_start: '' };
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const curMonYmd = getUtcWeekMondayYmd(todayYmd);
+  const rangeIdSet = Array.isArray(opts.rangeIds) && opts.rangeIds.length
+    ? new Set(opts.rangeIds.map(x => Number(x)).filter(n => Number.isFinite(n) && n > 0))
+    : null;
+  const clientIdSet = Array.isArray(opts.clientIds) && opts.clientIds.length
+    ? new Set(opts.clientIds.map(x => Number(x)).filter(n => Number.isFinite(n) && n > 0))
+    : null;
+  if (rangeIdSet && !rangeIdSet.size) return { updated: 0, week_start: curMonYmd };
+  if (clientIdSet && !clientIdSet.size) return { updated: 0, week_start: curMonYmd };
+
+  const allClients = readDb('clients') || [];
+  const clientById = new Map();
+  const clientByUname = new Map();
+  const subAgentById = new Map();
+  for (const c of allClients) {
+    if (!c) continue;
+    const cid = Number(c.id);
+    if (cid > 0) clientById.set(cid, c);
+    const uLow = String(c.username || '').trim().toLowerCase();
+    if (uLow && Number(c.agent_id) === aid && c.status !== 'deleted') clientByUname.set(uLow, c);
+    if (Number(c.agent_id) === aid && c.is_sub_agent === true && c.status !== 'deleted') {
+      subAgentById.set(cid, c);
+    }
+  }
+
+  const ranges = readDb('sms_ranges') || [];
+  const rangesMap = new Map();
+  for (const r of ranges) {
+    if (!r) continue;
+    if (r.id != null) rangesMap.set(`id:${Number(r.id)}`, r);
+    const rn = String(r.range_name || r.name || '').trim().toLowerCase();
+    if (rn) rangesMap.set(`name:${rn}`, r);
+  }
+  const wnTags = getWhitenoiseProviderTags();
+
+  const acrList = (readDb('agent_client_rates') || []).filter(x => x && Number(x.agent_id) === aid);
+  const acrByRangeId = new Map();
+  const acrByRangeName = new Map();
+  for (const x of acrList) {
+    if (x.range_id != null) acrByRangeId.set(Number(x.range_id), x);
+    const rn = String(x.range_name || '').trim().toLowerCase();
+    if (rn) acrByRangeName.set(rn, x);
+  }
+
+  const activeAgentHolds = getActiveAgentPaymentHolds(aid);
+  const smsLog = readDb('sms_log') || [];
+  const fxDefault = getUsdToPkrRate();
+  let updated = 0;
+  let dirty = false;
+
+  for (let i = 0; i < smsLog.length; i++) {
+    const s = smsLog[i];
+    if (!s || s.unregistered_number || s.owner_pool_only || s.client_deleted) continue;
+    if (Number(s.agent_id) !== aid) continue;
+    if (String(s.source || '').toLowerCase() === 'own_api' || s.is_own_api) continue;
+
+    const isoDate = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
+    // STRICT boundary: ONLY current working week (Monday 00:00 UTC = 5:00 AM PKT onwards). Never touch historical weeks!
+    if (!isoDate || isoDate < curMonYmd) continue;
+
+    // STRICT Whitenoise exclusion
+    if (isWhitenoiseRecord(s, rangesMap, wnTags) || migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly') === 'Monthly') {
+      if (s.sub_agent_id != null || Number(s.sub_agent_amount_pkr || 0) > 0 || Number(s.sub_agent_amount || 0) > 0) {
+        s.sub_agent_id = null;
+        s.sub_agent_amount_pkr = 0;
+        s.sub_agent_amount = 0;
+        dirty = true;
+        updated++;
+      }
+      continue;
+    }
+
+    const sRangeId = s.range_id != null && s.range_id !== '' ? Number(s.range_id) : null;
+    const sRangeNameLc = String(s.range_name || s.range || '').trim().toLowerCase();
+    if (rangeIdSet) {
+      let matchedRng = sRangeId != null && rangeIdSet.has(sRangeId);
+      if (!matchedRng && sRangeNameLc) {
+        const linked = rangesMap.get(`name:${sRangeNameLc}`);
+        if (linked && rangeIdSet.has(Number(linked.id))) matchedRng = true;
+      }
+      if (!matchedRng) continue;
+    }
+
+    let clRec = s.client_id != null && s.client_id !== '' ? clientById.get(Number(s.client_id)) : null;
+    if (!clRec && s.client_username) {
+      clRec = clientByUname.get(String(s.client_username).trim().toLowerCase()) || null;
+    }
+    if (!clRec || Number(clRec.agent_id) !== aid || clRec.status === 'deleted') continue;
+    const cid = Number(clRec.id);
+    if (clientIdSet && !clientIdSet.has(cid)) continue;
+
+    // Respect active payment holds
+    const clHolds = activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid);
+    if (findMatchingPaymentHold(isoDate, clHolds)) continue;
+
+    const smsFx = Number(s.fx_usd_to_pkr) > 0 ? Number(s.fx_usd_to_pkr) : fxDefault;
+    const agGrossPkr = round2(Math.max(0, (Number(s.agent_amount) || 0) * smsFx));
+    const candidateSubId = clRec.sub_agent_id != null ? Number(clRec.sub_agent_id) : null;
+    const subRec = (candidateSubId && candidateSubId !== cid) ? subAgentById.get(candidateSubId) : null;
+
+    let nextSubId = null;
+    let nextSubPkr = 0;
+    let nextSubUsd = 0;
+    let nextGrossPkr = 0;
+    if (subRec) {
+      const acrRec = (sRangeId != null ? acrByRangeId.get(sRangeId) : null) ||
+                     (sRangeNameLc ? acrByRangeName.get(sRangeNameLc) : null);
+      const split = computeSubAgentSplitFromAcr(acrRec, agGrossPkr, isoDate);
+      nextSubId = Number(subRec.id);
+      nextGrossPkr = agGrossPkr;
+      nextSubPkr = split.subAgentAmountPkr;
+      nextSubUsd = nextSubPkr > 0 ? round6(nextSubPkr / smsFx) : 0;
+    }
+
+    if (
+      (s.sub_agent_id != null ? Number(s.sub_agent_id) : null) !== nextSubId ||
+      Math.abs((Number(s.sub_agent_amount_pkr) || 0) - nextSubPkr) > 0.001 ||
+      Math.abs((Number(s.agent_gross_profit_pkr) || 0) - nextGrossPkr) > 0.001
+    ) {
+      s.sub_agent_id = nextSubId;
+      s.agent_gross_profit_pkr = nextGrossPkr;
+      s.sub_agent_amount_pkr = nextSubPkr;
+      s.sub_agent_amount = nextSubUsd;
+      dirty = true;
+      updated++;
+    }
+  }
+
+  if (dirty) {
+    writeDb('sms_log', smsLog);
+  }
+  return { updated, week_start: curMonYmd };
+}
+
 function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekStart = null, period = 'week') {
   const aid = Number(agentId);
   const now = new Date();
@@ -17465,18 +17730,43 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
 
   const agents = readDb('agents') || [];
   const agentRec = agents.find(a => a && Number(a.id) === aid) || {};
-  const { target_pkr: targetPkr, target_source: targetSource } = getSubAgentClientTargetPkr(agentRec);
+
+  // Single source of truth: Agent's exact Client Payment Tracker ('old' mode + active holds + weekly-only payouts)
+  const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
+  const targetPkr = Number(tracker.target_pkr || 0);
+  const targetSource = tracker.target_source || 'default';
+  const fx = Number(tracker.fx_usd_to_pkr || getUsdToPkrRate());
+  const fromYmd = getSubAgentPeriodStartYmd(period);
+
+  const trackerByClientId = new Map();
+  for (const item of (tracker.old_pending_items || [])) {
+    if (item && item.client_id != null) {
+      trackerByClientId.set(Number(item.client_id), item);
+    }
+  }
+  const withdrawableClientIdSet = new Set(
+    (tracker.old_withdrawable_items || [])
+      .filter(Boolean)
+      .map(x => Number(x.client_id))
+  );
+  const activeAgentHolds = getActiveAgentPaymentHolds(aid);
 
   const allClients = (readDb('clients') || []).filter(c => c && Number(c.agent_id) === aid && c.status !== 'deleted');
   const allSubPayouts = (readDb('sub_agent_payouts') || []).filter(p => p && Number(p.agent_id) === aid);
   const allPayoutReqs = (readDb('payout_requests') || []).filter(p => p && String(p.status || '').toLowerCase() !== 'rejected');
-  const fx = getUsdToPkrRate();
-  const fromYmd = getSubAgentPeriodStartYmd(period);
 
   const memberClients = subAgentId != null
     ? allClients.filter(c => Number(c.sub_agent_id) === Number(subAgentId) && Number(c.id) !== Number(subAgentId))
     : allClients.filter(c => c.sub_agent_id != null && Number(c.sub_agent_id) > 0);
   const memberIdSet = new Set(memberClients.map(c => Number(c.id)));
+  const memberUsernameMap = new Map();
+  const clientHoldsMap = new Map();
+  for (const mc of memberClients) {
+    const cid = Number(mc.id);
+    const unameLow = String(mc.username || '').trim().toLowerCase();
+    if (unameLow) memberUsernameMap.set(unameLow, cid);
+    clientHoldsMap.set(cid, activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid));
+  }
 
   // Build day metadata for current working week (Mon..Sun UTC)
   const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -17492,7 +17782,8 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       sms_count: 0,
       client_profit_pkr: 0,
       sub_agent_profit_pkr: 0,
-      agent_profit_pkr: 0
+      agent_profit_pkr: 0,
+      held_pkr: 0
     };
   });
   const curDayIdx = new Map(currentDays.map(d => [d.ymd, d.idx]));
@@ -17517,15 +17808,17 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       agent_gross_profit_pkr: 0,
       all_time_sub_agent_earned_pkr: 0,
       paid_pkr: 0,
-      pending_pkr: round2(mc.balance_pkr != null ? Number(mc.balance_pkr) : (Number(mc.balance || 0) * fx)),
+      pending_pkr: 0,
+      active_hold_pkr: 0,
       last_sms_at: null,
-      // Current working week live tracking
+      // Current working week live tracking (non-held, weekly-only)
       cur_days_pkr: [0, 0, 0, 0, 0, 0, 0],
       cur_days_sms: [0, 0, 0, 0, 0, 0, 0],
       cur_week_sms: 0,
       cur_week_client_pkr: 0,
       cur_week_sub_pkr: 0,
-      cur_week_agent_pkr: 0
+      cur_week_agent_pkr: 0,
+      cur_week_held_pkr: 0
     });
     clientWeeks.set(cid, new Map());
   }
@@ -17535,24 +17828,32 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
     if (!mp) { mp = new Map(); clientWeeks.set(cid, mp); }
     let b = mp.get(ws);
     if (!b) {
-      b = { week_start: ws, sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0, agent_profit_pkr: 0, paid_pkr: 0 };
+      b = { week_start: ws, sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0, agent_profit_pkr: 0, held_pkr: 0, held_sub_pkr: 0, held_reason: '', paid_pkr: 0 };
       mp.set(ws, b);
       allWeeksSeen.add(ws);
     }
     return b;
   };
 
-  // Pull indexed SMS scoped to this Agent (fast RAM lookup)
-  const agentSms = readSmsIndexed({ mode: 'agent', agentId: aid });
-  for (let i = 0; i < agentSms.length; i++) {
-    const s = agentSms[i];
-    if (!s || s.unregistered_number || s.client_deleted) continue;
-    const cid = Number(s.client_id || 0);
+  // Pull indexed SMS scoped to this Agent — STRICTLY exclude Whitenoise/Monthly {W}, unregistered, deleted, and honor Active Holds
+  const batchCtx = buildSplitWalletBatchContext();
+  const nonWnSms = batchCtx.nonWnSms || [];
+  const subWnTags = getWhitenoiseProviderTags();
+  for (let i = 0; i < nonWnSms.length; i++) {
+    const s = nonWnSms[i];
+    if (!s || s.unregistered_number || s.owner_pool_only || s.client_deleted) continue;
+    const rawPt = migrateLegacyPayterm(s.payterm || s.payterms || 'Weekly');
+    if (rawPt === 'Monthly' || isWhitenoiseRecord(s, null, subWnTags)) continue;
+
+    let cid = s.client_id != null && s.client_id !== '' ? Number(s.client_id) : 0;
+    if (!memberIdSet.has(cid) && s.client_username) {
+      cid = memberUsernameMap.get(String(s.client_username).trim().toLowerCase()) || 0;
+    }
     if (!memberIdSet.has(cid)) continue;
     const row = perClient.get(cid);
     if (!row) continue;
 
-    const smsDate = String(s.date || s.timestamp || '').slice(0, 10);
+    const smsDate = normalizeYmd(String(s.timestamp || s.date || '').replace('T', ' ').slice(0, 10));
     const smsFx = Number(s.fx_usd_to_pkr) > 0 ? Number(s.fx_usd_to_pkr) : fx;
     const clPkr = s.client_amount_pkr != null
       ? Number(s.client_amount_pkr) || 0
@@ -17566,33 +17867,49 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       : 0;
     const agNetPkr = round2(Math.max(0, agGrossPkr - sSubPkr));
 
-    row.all_time_sub_agent_earned_pkr = round2(row.all_time_sub_agent_earned_pkr + sSubPkr);
+    const matchedHold = smsDate ? findMatchingPaymentHold(smsDate, clientHoldsMap.get(cid)) : null;
+    const ws = smsDate ? getUtcWeekMondayYmd(smsDate) : null;
 
-    // Group into Mon-Sun UTC working weeks (connected to ALL historical data)
-    if (smsDate && /^\d{4}-\d{2}-\d{2}$/.test(smsDate)) {
-      const ws = getUtcWeekMondayYmd(smsDate);
+    if (matchedHold) {
+      // Held SMS (e.g. 1-week Hold) NEVER count toward payable/withdrawable or requestable commission
       if (ws) {
         const wb = getOrInitWeekBucket(cid, ws);
-        wb.sms_count += 1;
-        wb.client_profit_pkr = round2(wb.client_profit_pkr + clPkr);
-        wb.sub_agent_profit_pkr = round2(wb.sub_agent_profit_pkr + sSubPkr);
-        wb.agent_profit_pkr = round2(wb.agent_profit_pkr + agNetPkr);
-
+        wb.held_pkr = round2(wb.held_pkr + clPkr);
+        wb.held_sub_pkr = round2(wb.held_sub_pkr + sSubPkr);
+        if (!wb.held_reason && matchedHold.reason) wb.held_reason = String(matchedHold.reason);
         if (ws === currentWeekStart) {
+          row.cur_week_held_pkr = round2(row.cur_week_held_pkr + clPkr);
           const di = curDayIdx.get(smsDate);
-          if (di !== undefined) {
-            row.cur_days_pkr[di] = round2(row.cur_days_pkr[di] + clPkr);
-            row.cur_days_sms[di] += 1;
-            currentDays[di].sms_count += 1;
-            currentDays[di].client_profit_pkr = round2(currentDays[di].client_profit_pkr + clPkr);
-            currentDays[di].sub_agent_profit_pkr = round2(currentDays[di].sub_agent_profit_pkr + sSubPkr);
-            currentDays[di].agent_profit_pkr = round2(currentDays[di].agent_profit_pkr + agNetPkr);
-          }
-          row.cur_week_sms += 1;
-          row.cur_week_client_pkr = round2(row.cur_week_client_pkr + clPkr);
-          row.cur_week_sub_pkr = round2(row.cur_week_sub_pkr + sSubPkr);
-          row.cur_week_agent_pkr = round2(row.cur_week_agent_pkr + agNetPkr);
+          if (di !== undefined) currentDays[di].held_pkr = round2(currentDays[di].held_pkr + clPkr);
         }
+      }
+      continue;
+    }
+
+    row.all_time_sub_agent_earned_pkr = round2(row.all_time_sub_agent_earned_pkr + sSubPkr);
+
+    // Group into Mon-Sun UTC working weeks (connected to ALL historical non-held weekly data)
+    if (ws) {
+      const wb = getOrInitWeekBucket(cid, ws);
+      wb.sms_count += 1;
+      wb.client_profit_pkr = round2(wb.client_profit_pkr + clPkr);
+      wb.sub_agent_profit_pkr = round2(wb.sub_agent_profit_pkr + sSubPkr);
+      wb.agent_profit_pkr = round2(wb.agent_profit_pkr + agNetPkr);
+
+      if (ws === currentWeekStart) {
+        const di = curDayIdx.get(smsDate);
+        if (di !== undefined) {
+          row.cur_days_pkr[di] = round2(row.cur_days_pkr[di] + clPkr);
+          row.cur_days_sms[di] += 1;
+          currentDays[di].sms_count += 1;
+          currentDays[di].client_profit_pkr = round2(currentDays[di].client_profit_pkr + clPkr);
+          currentDays[di].sub_agent_profit_pkr = round2(currentDays[di].sub_agent_profit_pkr + sSubPkr);
+          currentDays[di].agent_profit_pkr = round2(currentDays[di].agent_profit_pkr + agNetPkr);
+        }
+        row.cur_week_sms += 1;
+        row.cur_week_client_pkr = round2(row.cur_week_client_pkr + clPkr);
+        row.cur_week_sub_pkr = round2(row.cur_week_sub_pkr + sSubPkr);
+        row.cur_week_agent_pkr = round2(row.cur_week_agent_pkr + agNetPkr);
       }
     }
 
@@ -17608,34 +17925,34 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
     }
   }
 
-  // Pull all client payment records (both historical & paid via Sub-Agent settlement)
+  // Weekly-only client payment records (matches Agent Payment Tracker: paid/completed ONLY, uses paid_amount_pkr, matches id or username)
+  const payoutPkrVal = p => {
+    if (String(p.currency || 'PKR').toUpperCase() === 'PKR') {
+      return Number(p.paid_amount_pkr != null ? p.paid_amount_pkr : (p.amount_pkr != null ? p.amount_pkr : (p.amount || 0)));
+    }
+    return Number(p.amount || 0) * (Number(p.fx_usd_to_pkr) || fx);
+  };
   const teamPayments = [];
-  const paidByClientWeek = new Map(); // `${cid}|${ws}` -> paidPkr
-  const paidTotalByClient = new Map();
   for (const pr of allPayoutReqs) {
+    if (!pr || getPayoutRequestType(pr) !== 'weekly') continue;
     const prRole = String(pr.role || pr.recipient_role || '').toLowerCase();
     if (prRole && prRole !== 'client') continue;
-    const prCid = Number(pr.client_id || pr.recipient_id || pr.user_id || 0);
+    let prCid = Number(pr.client_id || pr.recipient_id || pr.user_id || 0);
+    if (!memberIdSet.has(prCid)) {
+      const pUser = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
+      if (pUser) prCid = memberUsernameMap.get(pUser) || 0;
+    }
     const row = memberIdSet.has(prCid) ? perClient.get(prCid) : null;
     if (!row) continue;
-    const prCur = String(pr.currency || 'PKR').toUpperCase();
-    const amtPkr = prCur === 'USD' ? round2((Number(pr.amount) || 0) * fx) : round2(Number(pr.amount) || 0);
+    const amtPkr = round2(payoutPkrVal(pr));
     const stLow = String(pr.status || '').toLowerCase();
-    const isPaid = ['paid', 'completed', 'approved'].includes(stLow);
+    const isPaid = stLow === 'paid' || stLow === 'completed';
     const createdAt = pr.paid_at || pr.created_at || pr.timestamp || pr.created || '';
     const tw = pr.tracked_week_start && /^\d{4}-\d{2}-\d{2}$/.test(String(pr.tracked_week_start))
       ? getUtcWeekMondayYmd(String(pr.tracked_week_start))
       : null;
-
     if (isPaid) {
       row.paid_pkr = round2(row.paid_pkr + amtPkr);
-      paidTotalByClient.set(prCid, round2((paidTotalByClient.get(prCid) || 0) + amtPkr));
-      if (tw) {
-        const key = `${prCid}|${tw}`;
-        paidByClientWeek.set(key, round2((paidByClientWeek.get(key) || 0) + amtPkr));
-        const wb = getOrInitWeekBucket(prCid, tw);
-        wb.paid_pkr = round2(wb.paid_pkr + amtPkr);
-      }
     }
     teamPayments.push({
       id: pr.id,
@@ -17650,16 +17967,14 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
   }
   teamPayments.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
 
-  // Allocate completed weeks chronologically per client to compute Targetable (Eligible) vs Non-Targetable (Hold)
-  const completedWeeksSorted = Array.from(allWeeksSeen)
-    .filter(ws => ws < currentWeekStart)
-    .sort((a, b) => a.localeCompare(b));
-
+  // Build Targetable (Withdrawable) vs Below-Target vs Active Hold strictly from Agent Payment Tracker ('old' mode)
   const targetableMembers = [];
   const nonTargetableMembers = [];
   let totalTargetableUnpaidPkr = 0;
   let totalTargetableSubCommPkr = 0;
-  let totalNonTargetableHoldPkr = 0;
+  let totalBelowTargetPkr = 0;
+  let totalActiveHoldPkr = 0;
+  let totalPendingClientReqPkr = 0;
   let totalSelectedWeekTargetablePkr = 0;
   let totalSelectedWeekHoldPkr = 0;
 
@@ -17667,96 +17982,161 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
     const cid = Number(mc.id);
     const row = perClient.get(cid);
     const wMap = clientWeeks.get(cid) || new Map();
+    const tItem = trackerByClientId.get(cid) || null;
+    const tWeeks = Array.isArray(tItem?.weeks_breakdown) ? tItem.weeks_breakdown : [];
 
-    // Unassigned (non-week-tagged) paid amounts apply FIFO to oldest completed weeks
-    let unassignedPaidPool = Math.max(0, round2((paidTotalByClient.get(cid) || 0) - completedWeeksSorted.reduce((s, ws) => s + (paidByClientWeek.get(`${cid}|${ws}`) || 0), 0)));
+    // Exact Payment Tracker values for this member (already excludes Monthly/Whitenoise & Active Holds!)
+    const activeHoldCompletedPkr = round2(Number(tItem?.held_pkr || 0));
+    const activeHoldTotalPkr = round2(Number(tItem?.held_total_pkr || 0));
+    const trackerEarnedPkr = round2(Number(tItem?.week_total_pkr || 0));
+    const trackerPaidPkr = round2(Number(tItem?.week_paid_pkr || 0));
+    const trackerUnpaidPkr = round2(Number(tItem?.week_remaining_unpaid_pkr || 0));
+    const trackerPayablePkr = round2(Number(tItem?.weekly_unpaid_payable_pkr || 0));
+    const clientPendingReqPkr = round2(Number(tItem?.weekly_pending_pkr || 0));
+    const effectiveWithdrawablePkr = round2(Math.max(0, Math.min(trackerUnpaidPkr, trackerPayablePkr)));
+    const isTrackerWithdrawable = Boolean(
+      withdrawableClientIdSet.has(cid) &&
+      tItem &&
+      tItem.target_reached &&
+      clientPendingReqPkr <= 0.01 &&
+      effectiveWithdrawablePkr > 0.01
+    );
 
-    let carryUnpaidPkr = 0;
-    let carrySubCommPkr = 0;
+    // Held reasons/ranges from active holds matching this member
+    const heldWeekEntries = tWeeks.filter(w => w && (w.is_held || Number(w.held_pkr || 0) > 0.01));
+    const heldReasonSet = new Set();
+    const heldRangeSet = new Set();
+    for (const hw of heldWeekEntries) {
+      if (hw.held_reason) heldReasonSet.add(String(hw.held_reason));
+      heldRangeSet.add(`${hw.week_start} → ${hw.week_end}`);
+    }
+    if (!heldReasonSet.size && activeHoldTotalPkr > 0.01) {
+      for (const h of (clientHoldsMap.get(cid) || [])) {
+        if (h.reason) heldReasonSet.add(String(h.reason));
+        heldRangeSet.add(`${h.date_from} → ${h.date_to}`);
+      }
+    }
+    const heldReason = Array.from(heldReasonSet).join(' · ');
+    const heldRangeLabel = Array.from(heldRangeSet).join(', ');
+
+    // Unpaid non-held Sub-Agent commission ONLY across unpaid non-held completed weeks in Tracker window
+    let unpaidSubCommPkr = 0;
+    let selSms = 0;
     let selEarnedPkr = 0;
     let selPaidPkr = 0;
-    let selSms = 0;
+    let selUnpaidPkr = 0;
+    let selHeldPkr = 0;
     let selSubPkr = 0;
     let selAgentPkr = 0;
     let priorUnpaidBeforeSel = 0;
 
-    for (const ws of completedWeeksSorted) {
-      const b = wMap.get(ws);
-      const earned = b ? round2(b.client_profit_pkr) : 0;
-      const explicitPaid = paidByClientWeek.get(`${cid}|${ws}`) || 0;
-      const totalBefore = round2(carryUnpaidPkr + earned);
-      let appliedPaid = explicitPaid;
-      const remAfterExplicit = Math.max(0, round2(totalBefore - appliedPaid));
-      if (unassignedPaidPool > 0 && remAfterExplicit > 0) {
-        const use = Math.min(unassignedPaidPool, remAfterExplicit);
-        appliedPaid = round2(appliedPaid + use);
-        unassignedPaidPool = round2(unassignedPaidPool - use);
+    for (const tw of tWeeks) {
+      const localW = wMap.get(tw.week_start);
+      const wRem = Number(tw.remaining_unpaid_pkr || 0);
+      const wSub = localW ? round2(localW.sub_agent_profit_pkr || 0) : 0;
+      const wAg = localW ? round2(localW.agent_profit_pkr || 0) : 0;
+      const wHeld = round2(Number(tw.held_pkr || 0));
+      if (wRem > 0.01 && wSub > 0 && !tw.is_held) {
+        unpaidSubCommPkr = round2(unpaidSubCommPkr + wSub);
       }
-      const endUnpaid = Math.max(0, round2(totalBefore - appliedPaid));
-      const weekSubComm = b ? round2(b.sub_agent_profit_pkr) : 0;
+      if (tw.week_start < selectedWeekStart && wRem > 0.01 && !tw.is_held) {
+        priorUnpaidBeforeSel = round2(priorUnpaidBeforeSel + wRem);
+      }
+      if (tw.week_start === selectedWeekStart) {
+        selSms = Number(tw.sms_count || 0);
+        selEarnedPkr = round2(Number(tw.earned_pkr || 0));
+        selPaidPkr = round2(Number(tw.paid_pkr || 0));
+        selUnpaidPkr = round2(wRem);
+        selHeldPkr = wHeld;
+        selSubPkr = wSub;
+        selAgentPkr = wAg;
+      }
+    }
+    // If selected week is older than the Tracker's 1-month window, fall back cleanly to local non-held stats
+    if (!tWeeks.some(tw => tw.week_start === selectedWeekStart) && wMap.has(selectedWeekStart)) {
+      const lw = wMap.get(selectedWeekStart);
+      selSms = lw.sms_count || 0;
+      selEarnedPkr = round2(lw.client_profit_pkr || 0);
+      selHeldPkr = round2(lw.held_pkr || 0);
+      selSubPkr = round2(lw.sub_agent_profit_pkr || 0);
+      selAgentPkr = round2(lw.agent_profit_pkr || 0);
+    }
 
-      if (ws === selectedWeekStart) {
-        priorUnpaidBeforeSel = carryUnpaidPkr;
-        selEarnedPkr = earned;
-        selPaidPkr = appliedPaid;
-        selSms = b ? b.sms_count : 0;
-        selSubPkr = weekSubComm;
-        selAgentPkr = b ? round2(b.agent_profit_pkr) : 0;
-      }
-
-      carryUnpaidPkr = endUnpaid;
-      if (endUnpaid > 0) {
-        carrySubCommPkr = round2(carrySubCommPkr + weekSubComm);
-      } else {
-        carrySubCommPkr = 0;
-      }
+    // Update member summary fields so Clean Members table matches Payment Tracker exactly
+    row.active_hold_pkr = activeHoldCompletedPkr;
+    row.pending_pkr = trackerUnpaidPkr;
+    if (tItem) {
+      row.paid_pkr = trackerPaidPkr;
     }
 
     const selCombinedTotal = round2(priorUnpaidBeforeSel + selEarnedPkr);
-    const selUnpaidPayable = Math.max(0, round2(selCombinedTotal - selPaidPkr));
-    const overallReachedTarget = carryUnpaidPkr >= targetPkr && carryUnpaidPkr > 0;
-    const selReachedTarget = selCombinedTotal >= targetPkr && selCombinedTotal > 0;
+    const hasPendingReq = clientPendingReqPkr > 0.01;
+    const isFullyActiveHold = activeHoldCompletedPkr > 0.01 && trackerUnpaidPkr <= 0.01;
+    const isBelowTarget = trackerUnpaidPkr > 0.01 && !isTrackerWithdrawable && !hasPendingReq;
+
+    let settlementStatus = 'clear';
+    if (isTrackerWithdrawable) settlementStatus = 'targetable';
+    else if (hasPendingReq) settlementStatus = 'pending_request';
+    else if (isFullyActiveHold) settlementStatus = 'active_hold';
+    else if (isBelowTarget) settlementStatus = 'hold';
+    else if (trackerPaidPkr > 0.01 && trackerUnpaidPkr <= 0.01) settlementStatus = 'paid';
 
     const item = {
       client_id: cid,
       username: row.username,
       display_name: row.display_name,
       status: row.status,
-      week_start: selectedWeekStart,
-      week_sms_count: selSms,
+      week_start: tItem?.week_start || selectedWeekStart,
+      week_end: tItem?.week_end || selectedWeekEnd,
+      week_label: tItem?.week_label || `${selectedWeekStart} → ${selectedWeekEnd}`,
+      week_sms_count: selSms || Number(tItem?.unpaid_sms_count || tItem?.week_sms_count || 0),
       prior_unpaid_pkr: priorUnpaidBeforeSel,
-      week_earned_pkr: selEarnedPkr,
-      combined_total_pkr: selCombinedTotal,
-      week_paid_pkr: selPaidPkr,
-      week_unpaid_pkr: selUnpaidPayable,
-      all_time_unpaid_pkr: carryUnpaidPkr,
+      week_earned_pkr: trackerEarnedPkr,
+      combined_total_pkr: trackerUnpaidPkr > 0.01 ? trackerUnpaidPkr : trackerEarnedPkr,
+      week_paid_pkr: trackerPaidPkr,
+      week_unpaid_pkr: selUnpaidPkr,
+      all_time_unpaid_pkr: isTrackerWithdrawable ? effectiveWithdrawablePkr : trackerUnpaidPkr,
+      active_hold_pkr: activeHoldCompletedPkr,
+      held_total_pkr: activeHoldTotalPkr,
+      held_reason: heldReason,
+      held_ranges: heldRangeLabel,
+      pending_request_pkr: clientPendingReqPkr,
       sub_agent_profit_pkr: selSubPkr,
-      all_time_sub_comm_unpaid_pkr: carrySubCommPkr,
+      all_time_sub_comm_unpaid_pkr: isTrackerWithdrawable ? unpaidSubCommPkr : 0,
       agent_profit_pkr: selAgentPkr,
       target_pkr: targetPkr,
-      target_reached: overallReachedTarget,
-      week_target_reached: selReachedTarget,
-      settlement_status: carryUnpaidPkr <= 0.01 ? (selPaidPkr > 0 ? 'paid' : 'clear') : (overallReachedTarget ? 'targetable' : 'hold')
+      target_reached: isTrackerWithdrawable,
+      week_target_reached: Boolean(selEarnedPkr >= targetPkr && selUnpaidPkr > 0.01 && selHeldPkr <= 0.01),
+      settlement_status: settlementStatus
     };
 
-    if (overallReachedTarget || (selReachedTarget && selUnpaidPayable > 0)) {
+    if (isTrackerWithdrawable) {
       targetableMembers.push(item);
-      if (overallReachedTarget) {
-        totalTargetableUnpaidPkr = round2(totalTargetableUnpaidPkr + carryUnpaidPkr);
-        totalTargetableSubCommPkr = round2(totalTargetableSubCommPkr + carrySubCommPkr);
+      totalTargetableUnpaidPkr = round2(totalTargetableUnpaidPkr + effectiveWithdrawablePkr);
+      totalTargetableSubCommPkr = round2(totalTargetableSubCommPkr + unpaidSubCommPkr);
+      totalSelectedWeekTargetablePkr = round2(totalSelectedWeekTargetablePkr + effectiveWithdrawablePkr);
+      if (activeHoldCompletedPkr > 0.01) {
+        totalActiveHoldPkr = round2(totalActiveHoldPkr + activeHoldCompletedPkr);
       }
-      if (selReachedTarget && selUnpaidPayable > 0) {
-        totalSelectedWeekTargetablePkr = round2(totalSelectedWeekTargetablePkr + selUnpaidPayable);
-      }
-    } else if (carryUnpaidPkr > 0 || selEarnedPkr > 0 || selPaidPkr > 0) {
+    } else if (trackerUnpaidPkr > 0.01 || activeHoldCompletedPkr > 0.01 || hasPendingReq) {
       nonTargetableMembers.push(item);
-      totalNonTargetableHoldPkr = round2(totalNonTargetableHoldPkr + carryUnpaidPkr);
-      totalSelectedWeekHoldPkr = round2(totalSelectedWeekHoldPkr + selUnpaidPayable);
+      if (hasPendingReq) {
+        totalPendingClientReqPkr = round2(totalPendingClientReqPkr + clientPendingReqPkr);
+      } else if (trackerUnpaidPkr > 0.01) {
+        totalBelowTargetPkr = round2(totalBelowTargetPkr + trackerUnpaidPkr);
+      }
+      if (activeHoldCompletedPkr > 0.01) {
+        totalActiveHoldPkr = round2(totalActiveHoldPkr + activeHoldCompletedPkr);
+      }
+      totalSelectedWeekHoldPkr = round2(totalSelectedWeekHoldPkr + trackerUnpaidPkr + activeHoldCompletedPkr);
     }
   }
 
   targetableMembers.sort((a, b) => (b.all_time_unpaid_pkr - a.all_time_unpaid_pkr) || a.username.localeCompare(b.username));
-  nonTargetableMembers.sort((a, b) => (b.all_time_unpaid_pkr - a.all_time_unpaid_pkr) || a.username.localeCompare(b.username));
+  nonTargetableMembers.sort((a, b) => {
+    const rank = (x) => x.settlement_status === 'active_hold' ? 0 : (x.settlement_status === 'pending_request' ? 1 : 2);
+    return (rank(a) - rank(b)) || ((b.all_time_unpaid_pkr + b.active_hold_pkr) - (a.all_time_unpaid_pkr + a.active_hold_pkr)) || a.username.localeCompare(b.username);
+  });
 
   // Pending Sub-Agent payout requests already submitted (prevent double-requesting the same targetable balance)
   const pendingSubRequests = subAgentId != null
@@ -17767,18 +18147,42 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
   const requestableTeamPkr = round2(Math.max(0, totalTargetableUnpaidPkr - pendingReqAmountPkr));
   const requestableCommPkr = round2(Math.max(0, totalTargetableSubCommPkr - pendingReqCommPkr));
 
-  // Check if any range under this Agent has a pending next-week commission change
+  // Check if any NON-Whitenoise range under this Agent has a pending next-week percentage split change
+  const allRangesForSub = readDb('sms_ranges') || [];
+  const rangesMapForSub = new Map();
+  for (const rg of allRangesForSub) {
+    if (!rg) continue;
+    if (rg.id != null) rangesMapForSub.set(`id:${Number(rg.id)}`, rg);
+    const rn = String(rg.range_name || rg.name || '').trim().toLowerCase();
+    if (rn) rangesMapForSub.set(`name:${rn}`, rg);
+  }
   const pendingCommissionChanges = (readDb('agent_client_rates') || [])
-    .filter(x => x && Number(x.agent_id) === aid && x.next_week_effective_from && x.next_week_effective_from > todayYmd && x.next_week_sub_agent_commission_pkr != null)
-    .map(x => ({
-      range_id: x.range_id,
-      range_name: x.range_name || '',
-      current_commission_pkr: round2(Number(x.sub_agent_commission_pkr || 0)),
-      next_week_commission_pkr: round2(Number(x.next_week_sub_agent_commission_pkr || 0)),
-      effective_from: x.next_week_effective_from
-    }));
+    .filter(x => {
+      if (!x || Number(x.agent_id) !== aid) return false;
+      if (!x.next_week_effective_from || x.next_week_effective_from <= todayYmd) return false;
+      if (x.next_week_sub_agent_agent_keep_pct == null && x.next_week_sub_agent_commission_pkr == null) return false;
+      if (isWhitenoiseRecord(x, rangesMapForSub, subWnTags)) return false;
+      return true;
+    })
+    .map(x => {
+      const curKeep = x.sub_agent_agent_keep_pct != null && Number.isFinite(Number(x.sub_agent_agent_keep_pct))
+        ? Math.min(100, Math.max(0, round2(Number(x.sub_agent_agent_keep_pct))))
+        : 100;
+      const nextKeep = x.next_week_sub_agent_agent_keep_pct != null && Number.isFinite(Number(x.next_week_sub_agent_agent_keep_pct))
+        ? Math.min(100, Math.max(0, round2(Number(x.next_week_sub_agent_agent_keep_pct))))
+        : curKeep;
+      return {
+        range_id: x.range_id,
+        range_name: x.range_name || '',
+        current_keep_pct: curKeep,
+        next_week_keep_pct: nextKeep,
+        current_share_pct: round2(100 - curKeep),
+        next_week_share_pct: round2(100 - nextKeep),
+        effective_from: x.next_week_effective_from
+      };
+    });
 
-  // Current working week summary
+  // Current working week summary (strictly non-held, weekly-only)
   const currentWeekMembers = Array.from(perClient.values()).map(m => ({
     client_id: m.client_id,
     username: m.username,
@@ -17788,6 +18192,7 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
     days_sms: m.cur_days_sms,
     week_sms: m.cur_week_sms,
     client_profit_pkr: m.cur_week_client_pkr,
+    held_pkr: m.cur_week_held_pkr,
     sub_agent_profit_pkr: m.cur_week_sub_pkr,
     agent_profit_pkr: m.cur_week_agent_pkr,
     target_pkr: targetPkr,
@@ -17811,6 +18216,7 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       members: currentWeekMembers,
       total_sms: currentWeekMembers.reduce((s, m) => s + m.week_sms, 0),
       total_client_profit_pkr: round2(currentWeekMembers.reduce((s, m) => s + m.client_profit_pkr, 0)),
+      total_held_pkr: round2(currentWeekMembers.reduce((s, m) => s + Number(m.held_pkr || 0), 0)),
       total_sub_agent_profit_pkr: round2(currentWeekMembers.reduce((s, m) => s + m.sub_agent_profit_pkr, 0)),
       total_agent_profit_pkr: round2(currentWeekMembers.reduce((s, m) => s + m.agent_profit_pkr, 0))
     },
@@ -17828,7 +18234,10 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       total_targetable_team_pkr: totalTargetableUnpaidPkr,
       total_targetable_commission_pkr: totalTargetableSubCommPkr,
       total_targetable_combined_pkr: round2(totalTargetableUnpaidPkr + totalTargetableSubCommPkr),
-      total_hold_team_pkr: totalNonTargetableHoldPkr,
+      total_below_target_pkr: totalBelowTargetPkr,
+      total_active_hold_pkr: totalActiveHoldPkr,
+      total_pending_client_req_pkr: totalPendingClientReqPkr,
+      total_hold_team_pkr: round2(totalBelowTargetPkr + totalActiveHoldPkr),
       pending_requested_team_pkr: pendingReqAmountPkr,
       pending_requested_comm_pkr: pendingReqCommPkr,
       requestable_team_pkr: requestableTeamPkr,
@@ -17927,12 +18336,20 @@ app.get('/api/agent/sub-agents', requireAuth, requireApiRole(['agent']), (req, r
     const assignedIds = allClients.filter(m => Number(m.sub_agent_id) === cid && Number(m.id) !== cid).map(m => Number(m.id));
     const saTargetable = ledger.targetable_members.filter(m => {
       const mc = allClients.find(x => Number(x.id) === Number(m.client_id));
-      return mc && Number(mc.sub_agent_id) === cid && m.target_reached;
+      return mc && Number(mc.sub_agent_id) === cid && m.target_reached && Number(m.all_time_unpaid_pkr || 0) > 0.01;
     });
     const saHold = ledger.non_targetable_members.filter(m => {
       const mc = allClients.find(x => Number(x.id) === Number(m.client_id));
       return mc && Number(mc.sub_agent_id) === cid;
     });
+    const saActiveHoldPkr = round2(
+      [...saTargetable, ...saHold].reduce((s, m) => s + Number(m.active_hold_pkr || 0), 0)
+    );
+    const saBelowTargetPkr = round2(
+      saHold
+        .filter(m => m.settlement_status === 'hold')
+        .reduce((s, m) => s + Number(m.all_time_unpaid_pkr || 0), 0)
+    );
     return {
       id: cid,
       username: c.username || '',
@@ -17948,7 +18365,9 @@ app.get('/api/agent/sub-agents', requireAuth, requireApiRole(['agent']), (req, r
       pending_pkr: round2(Math.max(0, t.earned_pkr - paidPkr)),
       targetable_team_pkr: round2(saTargetable.reduce((s, m) => s + Number(m.all_time_unpaid_pkr || 0), 0)),
       targetable_count: saTargetable.length,
-      hold_team_pkr: round2(saHold.reduce((s, m) => s + Number(m.all_time_unpaid_pkr || 0), 0)),
+      below_target_team_pkr: saBelowTargetPkr,
+      active_hold_team_pkr: saActiveHoldPkr,
+      hold_team_pkr: round2(saBelowTargetPkr + saActiveHoldPkr),
       agent_profit_pkr: t.agent_profit_pkr,
       client_profit_pkr: t.client_profit_pkr
     };
@@ -17976,16 +18395,19 @@ app.post('/api/agent/sub-agents/:clientId/config', requireAuth, requireApiRole([
 
   const enable = Boolean(req.body && req.body.is_sub_agent);
   clients[subIdx].is_sub_agent = enable;
+  const affectedClientIds = new Set();
 
   if (!enable) {
     for (const c of clients) {
       if (c && Number(c.agent_id) === agentId && Number(c.sub_agent_id) === subId) {
         c.sub_agent_id = null;
+        affectedClientIds.add(Number(c.id));
       }
     }
   } else {
     if (clients[subIdx].sub_agent_id != null) {
       clients[subIdx].sub_agent_id = null;
+      affectedClientIds.add(subId);
     }
     if (Array.isArray(req.body && req.body.assigned_client_ids)) {
       const targetIds = new Set(
@@ -18008,21 +18430,38 @@ app.post('/api/agent/sub-agents/:clientId/config', requireAuth, requireApiRole([
         if (cid === subId) continue;
         if (targetIds.has(cid)) {
           c.sub_agent_id = subId;
+          affectedClientIds.add(cid);
         } else if (Number(c.sub_agent_id) === subId) {
           c.sub_agent_id = null;
+          affectedClientIds.add(cid);
+        }
+      }
+    } else {
+      for (const c of clients) {
+        if (c && Number(c.agent_id) === agentId && Number(c.sub_agent_id) === subId && c.status !== 'deleted') {
+          affectedClientIds.add(Number(c.id));
         }
       }
     }
   }
 
   writeDb('clients', clients);
+  let recalcSmsCount = 0;
+  try {
+    if (affectedClientIds.size > 0) {
+      const recalcRes = recalcSubAgentCurrentWeekSms(agentId, { clientIds: Array.from(affectedClientIds) });
+      recalcSmsCount = recalcRes.updated || 0;
+    }
+  } catch (_) {}
+
   const assignedCount = clients.filter(c => c && Number(c.agent_id) === agentId && Number(c.sub_agent_id) === subId && c.status !== 'deleted').length;
-  logAudit(req.sessionUser.username, 'Sub-Agent Updated', `${clients[subIdx].username}: ${enable ? `enabled (${assignedCount} team members)` : 'disabled'}`, 'Clients');
+  logAudit(req.sessionUser.username, 'Sub-Agent Updated', `${clients[subIdx].username}: ${enable ? `enabled (${assignedCount} team members)` : 'disabled'} · recalc ${recalcSmsCount} current-week SMS`, 'Clients');
   res.json({
     success: true,
     client_id: subId,
     is_sub_agent: enable,
-    assigned_count: assignedCount
+    assigned_count: assignedCount,
+    recalculated_sms: recalcSmsCount
   });
 });
 
@@ -18089,7 +18528,7 @@ app.post('/api/agent/sub-agents/:clientId/pay', requireAuth, requireApiRole(['ag
   if (settleTargetable) {
     const ledger = computeSubAgentWeeklyLedger(agentId, subId, weekStartYmd, 'all');
     teamItems = ledger.targetable_members
-      .filter(m => m.target_reached && m.all_time_unpaid_pkr > 0)
+      .filter(m => m.target_reached && Number(m.all_time_unpaid_pkr || 0) > 0.01)
       .map(m => ({ client_id: m.client_id, username: m.username, amount_pkr: m.all_time_unpaid_pkr }));
     teamTotalPkr = round2(teamItems.reduce((s, x) => s + x.amount_pkr, 0));
     commPortionPkr = round2(Math.max(0, amountPkr - teamTotalPkr));
@@ -18172,8 +18611,6 @@ app.get('/api/client/sub-agent/overview', requireAuth, requireApiRole(['client']
   let totalSms = 0;
   let totalClientProfitPkr = 0;
   let totalSubProfitPkr = 0;
-  let totalAgentProfitPkr = 0;
-  let totalAgentGrossProfitPkr = 0;
   let allTimeEarnedPkr = 0;
   let totalClientPaidPkr = 0;
   let totalClientPendingPkr = 0;
@@ -18182,12 +18619,10 @@ app.get('/api/client/sub-agent/overview', requireAuth, requireApiRole(['client']
     totalSms += m.sms_count;
     totalClientProfitPkr = round2(totalClientProfitPkr + m.client_profit_pkr);
     totalSubProfitPkr = round2(totalSubProfitPkr + m.sub_agent_profit_pkr);
-    totalAgentProfitPkr = round2(totalAgentProfitPkr + m.agent_profit_pkr);
-    totalAgentGrossProfitPkr = round2(totalAgentGrossProfitPkr + m.agent_gross_profit_pkr);
     allTimeEarnedPkr = round2(allTimeEarnedPkr + m.all_time_sub_agent_earned_pkr);
     totalClientPaidPkr = round2(totalClientPaidPkr + m.paid_pkr);
     totalClientPendingPkr = round2(totalClientPendingPkr + m.pending_pkr);
-    // Strict privacy: NO numbers, NO CDR, NO passwords, NO emails
+    // Strict privacy: NO Agent profit, NO numbers, NO CDR, NO passwords, NO emails
     return {
       client_id: m.client_id,
       username: m.username,
@@ -18196,12 +18631,47 @@ app.get('/api/client/sub-agent/overview', requireAuth, requireApiRole(['client']
       sms_count: m.sms_count,
       client_profit_pkr: m.client_profit_pkr,
       sub_agent_profit_pkr: m.sub_agent_profit_pkr,
-      agent_profit_pkr: m.agent_profit_pkr,
       paid_pkr: m.paid_pkr,
       pending_pkr: m.pending_pkr,
       last_sms_at: m.last_sms_at
     };
   });
+
+  // Strip ALL Agent profit fields from current_week days & members
+  const cleanCwDays = (ledger.current_week.days || []).map(d => {
+    const { agent_profit_pkr, ...rest } = d;
+    return rest;
+  });
+  const cleanCwMembers = (ledger.current_week.members || []).map(m => {
+    const { agent_profit_pkr, ...rest } = m;
+    return rest;
+  });
+  const cleanCurrentWeek = {
+    week_start: ledger.current_week.week_start,
+    week_end: ledger.current_week.week_end,
+    today_ymd: ledger.current_week.today_ymd,
+    days: cleanCwDays,
+    members: cleanCwMembers,
+    total_sms: ledger.current_week.total_sms,
+    total_client_profit_pkr: ledger.current_week.total_client_profit_pkr,
+    total_held_pkr: ledger.current_week.total_held_pkr,
+    total_sub_agent_profit_pkr: ledger.current_week.total_sub_agent_profit_pkr
+  };
+
+  const stripAgentFields = (arr) => (arr || []).map(item => {
+    if (!item || typeof item !== 'object') return item;
+    const { agent_profit_pkr, agent_gross_profit_pkr, ...rest } = item;
+    return rest;
+  });
+
+  // Show Sub-Agent ONLY their own share % in pending changes (hide Agent keep % / Whitenoise)
+  const cleanPendingChanges = (ledger.pending_commission_changes || []).map(pc => ({
+    range_id: pc.range_id,
+    range_name: pc.range_name,
+    current_share_pct: pc.current_share_pct,
+    next_week_share_pct: pc.next_week_share_pct,
+    effective_from: pc.effective_from
+  }));
 
   const myPayoutsRaw = allSubPayouts
     .filter(p => Number(p.sub_agent_id) === clientId)
@@ -18238,8 +18708,6 @@ app.get('/api/client/sub-agent/overview', requireAuth, requireApiRole(['client']
       total_sms: totalSms,
       total_client_profit_pkr: totalClientProfitPkr,
       total_sub_agent_profit_pkr: totalSubProfitPkr,
-      total_agent_profit_pkr: totalAgentProfitPkr,
-      total_agent_gross_profit_pkr: totalAgentGrossProfitPkr,
       total_client_paid_pkr: totalClientPaidPkr,
       total_client_pending_pkr: totalClientPendingPkr,
       commission_all_time_earned_pkr: allTimeEarnedPkr,
@@ -18247,11 +18715,11 @@ app.get('/api/client/sub-agent/overview', requireAuth, requireApiRole(['client']
       commission_pending_pkr: round2(Math.max(0, allTimeEarnedPkr - myPaidCommPkr)),
       ...ledger.targetable_summary
     },
-    current_week: ledger.current_week,
+    current_week: cleanCurrentWeek,
     selected_week: ledger.selected_week,
-    targetable_members: ledger.targetable_members,
-    non_targetable_members: ledger.non_targetable_members,
-    pending_commission_changes: ledger.pending_commission_changes,
+    targetable_members: stripAgentFields(ledger.targetable_members),
+    non_targetable_members: stripAgentFields(ledger.non_targetable_members),
+    pending_commission_changes: cleanPendingChanges,
     members: cleanMembers,
     team_payments: teamPayments.slice(0, 100),
     my_payouts: myPayouts.slice(0, 50)
@@ -18289,7 +18757,7 @@ app.post('/api/client/sub-agent/request-payout', requireAuth, requireApiRole(['c
   }
 
   const teamItems = ledger.targetable_members
-    .filter(m => m.target_reached && m.all_time_unpaid_pkr > 0)
+    .filter(m => m.target_reached && Number(m.all_time_unpaid_pkr || 0) > 0.01)
     .map(m => ({ client_id: m.client_id, username: m.username, amount_pkr: m.all_time_unpaid_pkr }));
   const nowIso = new Date().toISOString();
   const entry = {

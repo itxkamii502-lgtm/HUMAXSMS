@@ -3227,9 +3227,9 @@ function zyMyTeamRender(data) {
 
   const commNoticeHtml = pendComm.length
     ? `<div style="margin-bottom:14px;padding:10px 14px;border-radius:10px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;font-size:12.5px;">
-        <div style="font-weight:800;margin-bottom:4px;"><i class="fas fa-calendar-check" style="margin-right:5px;"></i> Scheduled Commission Changes (Next Working Week)</div>
+        <div style="font-weight:800;margin-bottom:4px;"><i class="fas fa-calendar-check" style="margin-right:5px;"></i> Scheduled Share Changes (Next Working Week)</div>
         ${pendComm.map(pc => `<div style="font-size:12px;">
-          <strong>${zyEsc(pc.range_name || 'Range #' + pc.range_id)}</strong>: Current ${fmtRs(pc.current_commission_pkr)} &rarr; Next Week <strong>${fmtRs(pc.next_week_commission_pkr)}</strong> (effective Mon ${zyEsc(pc.effective_from)})
+          <strong>${zyEsc(pc.range_name || 'Range #' + pc.range_id)}</strong>: Current ${Number(pc.current_share_pct ?? 0)}% &rarr; Next Week <strong>${Number(pc.next_week_share_pct ?? 0)}%</strong> (effective Mon ${zyEsc(pc.effective_from)})
         </div>`).join('')}
       </div>`
     : '';
@@ -3254,17 +3254,16 @@ function zyMyTeamRender(data) {
           <td style="text-align:right;font-weight:700;">${Number(m.week_sms || 0).toLocaleString()}</td>
           <td style="text-align:right;font-weight:700;color:#0f172a;">${fmtRs(m.client_profit_pkr)}</td>
           <td style="text-align:right;font-weight:800;color:#0284c7;">${fmtRs(m.sub_agent_profit_pkr)}</td>
-          <td style="text-align:right;font-weight:700;color:#059669;">${fmtRs(m.agent_profit_pkr)}</td>
           <td>${m.target_reached
             ? '<span class="badge badge-green">Target Hit</span>'
             : `<span class="badge badge-yellow">${fmtRs(Math.max(0, targetPkr - Number(m.client_profit_pkr || 0)))} to target</span>`}</td>
         </tr>`).join('')
-    : `<tr><td colspan="6" style="text-align:center;padding:20px;color:#64748b;">No team members assigned yet.</td></tr>`;
+    : `<tr><td colspan="5" style="text-align:center;padding:20px;color:#64748b;">No team members assigned yet.</td></tr>`;
 
   const targRowsHtml = targMembers.length
     ? targMembers.map(m => `
         <tr>
-          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}</td>
+          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}${Number(m.active_hold_pkr || 0) > 0.01 ? `<div style="font-size:10px;color:#b45309;font-weight:700;">Active Hold: ${fmtRs(m.active_hold_pkr)}</div>` : ''}</td>
           <td style="text-align:right;">${fmtRs(m.prior_unpaid_pkr)}</td>
           <td style="text-align:right;">${fmtRs(m.week_earned_pkr)}</td>
           <td style="text-align:right;font-weight:700;">${fmtRs(m.combined_total_pkr)}</td>
@@ -3277,18 +3276,35 @@ function zyMyTeamRender(data) {
               : '<span class="badge badge-green">Paid</span>'}
           </td>
         </tr>`).join('')
-    : `<tr><td colspan="8" style="text-align:center;padding:18px;color:#64748b;">No targetable members (&ge; ${fmtRs(targetPkr)}) for this week.</td></tr>`;
+    : `<tr><td colspan="8" style="text-align:center;padding:18px;color:#64748b;">No withdrawable / targetable members (&ge; ${fmtRs(targetPkr)}) right now.</td></tr>`;
 
   const holdRowsHtml = holdMembers.length
-    ? holdMembers.map(m => `
+    ? holdMembers.map(m => {
+        const st = String(m.settlement_status || 'hold');
+        const activeHoldAmt = Number(m.active_hold_pkr || 0);
+        const unpaidAmt = Number(m.all_time_unpaid_pkr || 0);
+        const pendReqAmt = Number(m.pending_request_pkr || 0);
+        const dispHold = st === 'pending_request' ? pendReqAmt : (st === 'active_hold' ? activeHoldAmt : (unpaidAmt + activeHoldAmt));
+        const badgeHtml = st === 'active_hold'
+          ? `<span class="badge" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;">Active Hold${m.held_reason ? ' · ' + zyEsc(m.held_reason) : ''}</span>`
+          : (st === 'pending_request'
+              ? `<span class="badge" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;">Client Req Pending</span>`
+              : `<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">Below Target (&lt; ${fmtRs(targetPkr)})</span>`);
+        const subNote = (st === 'hold' && activeHoldAmt > 0.01)
+          ? `<div style="font-size:10px;color:#b91c1c;font-weight:700;">Active Hold: ${fmtRs(activeHoldAmt)}</div>`
+          : (m.held_ranges && st === 'active_hold'
+              ? `<div style="font-size:10px;color:#64748b;">${zyEsc(m.held_ranges)}</div>`
+              : '');
+        return `
         <tr>
-          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}</td>
+          <td style="font-weight:700;color:#0f172a;">${zyEsc(m.username)}${subNote}</td>
           <td style="text-align:right;">${fmtRs(m.prior_unpaid_pkr)}</td>
           <td style="text-align:right;">${fmtRs(m.week_earned_pkr)}</td>
           <td style="text-align:right;font-weight:700;">${fmtRs(m.combined_total_pkr)}</td>
-          <td style="text-align:right;color:#92400e;font-weight:800;">${fmtRs(m.all_time_unpaid_pkr)}</td>
-          <td><span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">Hold (&lt; ${fmtRs(targetPkr)})</span></td>
-        </tr>`).join('')
+          <td style="text-align:right;color:${st === 'active_hold' ? '#b91c1c' : '#92400e'};font-weight:800;">${fmtRs(dispHold)}</td>
+          <td>${badgeHtml}</td>
+        </tr>`;
+      }).join('')
     : `<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b;">No members on hold.</td></tr>`;
 
   const payTabHtml = tab === 'payouts'
@@ -3331,20 +3347,15 @@ function zyMyTeamRender(data) {
         <div style="font-size:20px;font-weight:800;color:#0284c7;margin-top:4px;">${fmtRs(cw.total_sub_agent_profit_pkr)}</div>
         <div style="font-size:11px;color:#64748b;margin-top:3px;">All-Time Pending: <strong style="color:#b45309;">${fmtRs(s.commission_pending_pkr)}</strong></div>
       </div>
-      <div class="apx-card" style="padding:14px;border-left:4px solid #059669;">
-        <div style="font-size:11.5px;color:#64748b;font-weight:700;">THIS WEEK AGENT NET PROFIT</div>
-        <div style="font-size:20px;font-weight:800;color:#059669;margin-top:4px;">${fmtRs(cw.total_agent_profit_pkr)}</div>
-        <div style="font-size:11px;color:#64748b;margin-top:3px;">Net after your commission</div>
-      </div>
       <div class="apx-card" style="padding:14px;border-left:4px solid #4f46e5;">
         <div style="font-size:11.5px;color:#64748b;font-weight:700;">THIS WEEK CLIENT PROFIT</div>
         <div style="font-size:20px;font-weight:800;color:#312e81;margin-top:4px;">${fmtRs(cw.total_client_profit_pkr)}</div>
         <div style="font-size:11px;color:#64748b;margin-top:3px;">${Number(cw.total_sms || 0).toLocaleString()} SMS · Target: ${fmtRs(targetPkr)}</div>
       </div>
       <div class="apx-card" style="padding:14px;border-left:4px solid #f59e0b;">
-        <div style="font-size:11.5px;color:#64748b;font-weight:700;">REQUESTABLE (TARGETABLE)</div>
+        <div style="font-size:11.5px;color:#64748b;font-weight:700;">REQUESTABLE (WITHDRAWABLE)</div>
         <div style="font-size:20px;font-weight:800;color:#047857;margin-top:4px;">${fmtRs(reqCombined)}</div>
-        <div style="font-size:11px;color:#92400e;margin-top:3px;">On Hold: <strong>${fmtRs(s.total_hold_team_pkr)}</strong></div>
+        <div style="font-size:11px;color:#92400e;margin-top:3px;">Below Target: <strong>${fmtRs(s.total_below_target_pkr || 0)}</strong> · Active Hold: <strong style="color:#b91c1c;">${fmtRs(s.total_active_hold_pkr || 0)}</strong></div>
       </div>
     </div>
 
@@ -3364,7 +3375,6 @@ function zyMyTeamRender(data) {
               <th style="text-align:right;">SMS</th>
               <th style="text-align:right;">Client Profit</th>
               <th style="text-align:right;">My Profit</th>
-              <th style="text-align:right;">Agent Net Profit</th>
               <th>Weekly Target</th>
             </tr>
           </thead>
@@ -3406,8 +3416,8 @@ function zyMyTeamRender(data) {
 
     <div class="apx-card" style="margin-bottom:14px;overflow:hidden;">
       <div class="apx-card-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#fffbeb;border-bottom:1px solid #fcd34d;flex-wrap:wrap;gap:8px;">
-        <span style="font-weight:800;font-size:13px;color:#92400e;"><i class="fas fa-pause-circle" style="margin-right:5px;"></i> Non-Targetable / Hold (&lt; ${fmtRs(targetPkr)})</span>
-        <span style="font-size:11.5px;color:#92400e;font-weight:700;">Cannot be requested until target is reached · Total Hold: ${fmtRs(s.total_hold_team_pkr)}</span>
+        <span style="font-weight:800;font-size:13px;color:#92400e;"><i class="fas fa-pause-circle" style="margin-right:5px;"></i> Non-Withdrawable / On Hold</span>
+        <span style="font-size:11.5px;color:#92400e;font-weight:700;">Below Target: ${fmtRs(s.total_below_target_pkr || 0)} · Active Hold: <span style="color:#b91c1c;">${fmtRs(s.total_active_hold_pkr || 0)}</span></span>
       </div>
       <div class="zy-pro-table-wrap" style="border:none;border-radius:0;overflow-x:auto;">
         <table class="zy-pro-table">

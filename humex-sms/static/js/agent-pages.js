@@ -687,14 +687,17 @@ function zyCrsGetRowDraft(r) {
   const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 25));
   const baseAllocMode = r.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
   const baseRate = isWnRow ? '2' : (r.client_rate_pkr != null ? String(r.client_rate_pkr) : '');
-  const baseSubComm = r.sub_agent_commission_pkr != null ? String(r.sub_agent_commission_pkr) : '0';
+  const baseKeepPct = isWnRow ? '100' : (r.sub_agent_agent_keep_pct != null ? String(r.sub_agent_agent_keep_pct) : '100');
   if (dirty) {
-    if (isWnRow) dirty.client_rate_pkr = '2';
+    if (isWnRow) {
+      dirty.client_rate_pkr = '2';
+      dirty.sub_agent_agent_keep_pct = '100';
+    }
     return dirty;
   }
   return {
     client_rate_pkr: baseRate,
-    sub_agent_commission_pkr: baseSubComm,
+    sub_agent_agent_keep_pct: baseKeepPct,
     batch_size: baseBatch,
     allowed_quantities: [baseBatch],
     daily_request_limit: baseDaily,
@@ -715,7 +718,7 @@ function zyCrsEnsureDirty(rangeId) {
     const baseAllocMode = base.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     st.dirty[rangeId] = {
       client_rate_pkr: isWnRow ? '2' : (base.client_rate_pkr != null ? String(base.client_rate_pkr) : ''),
-      sub_agent_commission_pkr: base.sub_agent_commission_pkr != null ? String(base.sub_agent_commission_pkr) : '0',
+      sub_agent_agent_keep_pct: isWnRow ? '100' : (base.sub_agent_agent_keep_pct != null ? String(base.sub_agent_agent_keep_pct) : '100'),
       batch_size: baseBatch,
       allowed_quantities: [baseBatch],
       daily_request_limit: baseDaily,
@@ -773,49 +776,54 @@ window.zyCrsOnRateInput = function(rangeId, inpEl) {
   zyCrsSyncSaveAllBtn();
 };
 
-function zyCrsFormatSubCommHintHtml(agentPkr, clientRateStr, subCommStr, isWnRow = false, rangeObj = null) {
-  const cl = isWnRow ? 2 : parseFloat(clientRateStr);
-  const sc = subCommStr === '' ? 0 : parseFloat(subCommStr);
-  const schedHtml = (rangeObj && rangeObj.next_week_sub_agent_commission_pkr != null && rangeObj.next_week_effective_from)
-    ? `<div style="margin-top:2px;font-size:10px;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;display:inline-block;">Next wk (${zyEsc(rangeObj.next_week_effective_from)}): Rs. ${zyFmtMoney(Number(rangeObj.next_week_sub_agent_commission_pkr), 2)}</div>`
+function zyCrsFormatSubCommHintHtml(agentPkr, clientRateStr, keepPctStr, isWnRow = false, rangeObj = null) {
+  if (isWnRow) return '';
+  const cl = parseFloat(clientRateStr);
+  const kp = keepPctStr === '' || keepPctStr == null ? 100 : parseFloat(keepPctStr);
+  const nextKeep = (rangeObj && rangeObj.next_week_sub_agent_agent_keep_pct != null)
+    ? Number(rangeObj.next_week_sub_agent_agent_keep_pct)
+    : null;
+  const schedHtml = (nextKeep != null && Number.isFinite(nextKeep) && rangeObj && rangeObj.next_week_effective_from)
+    ? `<div style="margin-top:2px;font-size:10px;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;display:inline-block;">Next wk (${zyEsc(rangeObj.next_week_effective_from)}): Keep ${nextKeep}% / Sub ${Math.max(0, +(100 - nextKeep).toFixed(2))}%</div>`
     : '';
+  if (isNaN(kp) || kp < 0 || kp > 100) {
+    return `<span style="color:var(--sp-danger);font-size:10.5px;font-weight:700;">Must be 0&ndash;100%</span>${schedHtml}`;
+  }
+  const subPct = Math.max(0, +(100 - kp).toFixed(2));
   if (isNaN(cl) || cl <= 0 || agentPkr <= 0) {
-    return `<span style="color:var(--sp-text-muted);font-size:10.5px;">Set client rate first</span>${schedHtml}`;
+    return `<span style="color:var(--sp-text-muted);font-size:10.5px;">Sub share: ${subPct}%</span>${schedHtml}`;
   }
   const margin = Math.max(0, agentPkr - cl);
-  if (isNaN(sc) || sc < 0) {
-    return `<span style="color:var(--sp-danger);font-size:10.5px;font-weight:700;">Must be &ge; 0</span>${schedHtml}`;
+  const keepAmt = margin * (kp / 100);
+  const subAmt = margin * (subPct / 100);
+  if (subPct <= 0) {
+    return `<span class="zy-crs-num" style="color:var(--sp-text-muted);font-size:10.5px;">Agent 100% · Sub 0%</span>${schedHtml}`;
   }
-  if (sc > margin + 0.001) {
-    return `<span style="color:var(--sp-danger);font-size:10.5px;font-weight:700;">Max Rs. ${zyFmtMoney(margin, 2)}</span>${schedHtml}`;
-  }
-  const net = Math.max(0, margin - sc);
-  if (sc <= 0) {
-    return `<span class="zy-crs-num" style="color:var(--sp-text-muted);font-size:10.5px;">Max: Rs. ${zyFmtMoney(margin, 2)} · Net: Rs. ${zyFmtMoney(net, 2)}</span>${schedHtml}`;
-  }
-  return `<span class="zy-crs-num" style="color:#0369a1;font-size:10.5px;font-weight:700;">Agent Net: Rs. ${zyFmtMoney(net, 2)}</span>${schedHtml}`;
+  return `<span class="zy-crs-num" style="color:#0369a1;font-size:10.5px;font-weight:700;">Keep ${kp}% (Rs. ${zyFmtMoney(keepAmt, 2)}) · Sub ${subPct}% (Rs. ${zyFmtMoney(subAmt, 2)})</span>${schedHtml}`;
 }
 
 function zyCrsRefreshSubCommHint(rangeId) {
   const r = (window._zyCrsState.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
   if (!r) return;
   const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
+  if (isWnRow) return;
   const draft = zyCrsGetRowDraft(r);
   const agentPkr = Number(r.agent_rate_pkr || 0);
-  const cl = isWnRow ? 2 : parseFloat(draft.client_rate_pkr);
-  const sc = draft.sub_agent_commission_pkr === '' ? 0 : parseFloat(draft.sub_agent_commission_pkr);
-  const margin = (!isNaN(cl) && cl > 0 && agentPkr > 0) ? Math.max(0, agentPkr - cl) : 0;
-  const invalid = isNaN(sc) || sc < 0 || (agentPkr > 0 && !isNaN(cl) && cl > 0 && sc > margin + 0.001);
+  const kp = draft.sub_agent_agent_keep_pct === '' || draft.sub_agent_agent_keep_pct == null ? 100 : parseFloat(draft.sub_agent_agent_keep_pct);
+  const invalid = isNaN(kp) || kp < 0 || kp > 100;
   const inp = document.getElementById(`crs-subcomm-${rangeId}`);
   if (inp) inp.classList.toggle('is-invalid', invalid);
   const hint = document.getElementById(`crs-subcomm-hint-${rangeId}`);
-  if (hint) hint.innerHTML = zyCrsFormatSubCommHintHtml(agentPkr, draft.client_rate_pkr, draft.sub_agent_commission_pkr, isWnRow, r);
+  if (hint) hint.innerHTML = zyCrsFormatSubCommHintHtml(agentPkr, draft.client_rate_pkr, draft.sub_agent_agent_keep_pct, false, r);
 }
 
 window.zyCrsOnSubCommInput = function(rangeId, inpEl) {
+  const r = (window._zyCrsState.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
+  const isWnRow = Boolean(r && (r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'));
+  if (isWnRow) return;
   const draft = zyCrsEnsureDirty(rangeId);
   if (!draft) return;
-  draft.sub_agent_commission_pkr = inpEl.value;
+  draft.sub_agent_agent_keep_pct = inpEl.value;
   inpEl.classList.add('is-dirty');
   zyCrsRefreshSubCommHint(rangeId);
   zyCrsSyncSaveAllBtn();
@@ -903,7 +911,7 @@ function zyCrsRenderTable() {
             <th>Range</th>
             <th style="text-align:right;">Agent Payout</th>
             <th>Client Rate (PKR)</th>
-            <th>Sub-Agent Comm. (PKR)</th>
+            <th>Agent Keep % (Sub)</th>
             <th>Batch Size</th>
             <th>Daily Limit</th>
             <th>Max Hold / Client</th>
@@ -953,13 +961,18 @@ function zyCrsRenderTable() {
                   </div>
                 </td>
                 <td>
-                  <input type="number" id="crs-subcomm-${r.range_id}" class="zy-input zy-crs-num ${isDirty ? 'is-dirty' : ''}"
-                         step="0.01" min="0" style="width:94px;height:32px;padding:0 8px;font-weight:700;"
-                         value="${zyEsc(draft.sub_agent_commission_pkr ?? '0')}"
-                         placeholder="0.00"
-                         title="Optional PKR commission per SMS paid to assigned Sub-Agent (0 up to full Agent profit margin). Changes to an active commission take effect next Monday."
-                         oninput="zyCrsOnSubCommInput(${Number(r.range_id)}, this)">
-                  <div id="crs-subcomm-hint-${r.range_id}" style="margin-top:2px;">${zyCrsFormatSubCommHintHtml(agentPkr, rateDisplayStr, draft.sub_agent_commission_pkr ?? '0', isWnRow, r)}</div>
+                  ${isWnRow
+                    ? `<span style="color:var(--sp-text-muted);font-size:12px;">—</span>`
+                    : `<div style="display:flex;align-items:center;gap:4px;">
+                         <input type="number" id="crs-subcomm-${r.range_id}" class="zy-input zy-crs-num ${isDirty ? 'is-dirty' : ''}"
+                                step="1" min="0" max="100" style="width:76px;height:32px;padding:0 8px;font-weight:700;"
+                                value="${zyEsc(draft.sub_agent_agent_keep_pct ?? '100')}"
+                                placeholder="100"
+                                title="Your keep % of Agent profit margin (0-100). Example: 60% means you keep 60% and Sub-Agent gets 40%. Applies from today on Monday."
+                                oninput="zyCrsOnSubCommInput(${Number(r.range_id)}, this)">
+                         <span style="font-size:11.5px;font-weight:700;color:var(--sp-text-muted);">%</span>
+                       </div>
+                       <div id="crs-subcomm-hint-${r.range_id}" style="margin-top:2px;">${zyCrsFormatSubCommHintHtml(agentPkr, rateDisplayStr, draft.sub_agent_agent_keep_pct ?? '100', false, r)}</div>`}
                 </td>
                 <td>
                   <input type="number" id="crs-batch-${r.range_id}" class="zy-input zy-crs-num" min="1" max="1000" style="width:74px;height:32px;padding:0 8px;font-weight:700;"
@@ -1531,20 +1544,9 @@ window.zyCrsSaveRow = async function(rangeId) {
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
   const maxHold = Math.min(5000, Math.max(batchSize, parseInt(draft.max_hold_limit, 10) || batchSize));
   const allocMode = draft.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
-  const subCommRaw = draft.sub_agent_commission_pkr === '' || draft.sub_agent_commission_pkr == null ? 0 : parseFloat(draft.sub_agent_commission_pkr);
-  const maxMargin = Number(r.agent_rate_pkr) > 0 ? Math.max(0, Number(r.agent_rate_pkr) - pkr) : subCommRaw;
-  if (isNaN(subCommRaw) || subCommRaw < 0) {
-    toast(`Invalid Sub-Agent commission for ${r.range_name}`, 'error');
-    return;
-  }
-  if (Number(r.agent_rate_pkr) > 0 && subCommRaw > maxMargin + 0.001) {
-    toast(`Sub-Agent commission (Rs. ${zyFmtMoney(subCommRaw, 2)}) cannot exceed profit margin (Rs. ${zyFmtMoney(maxMargin, 2)})`, 'error');
-    return;
-  }
   const basePayload = {
     range_id: Number(rangeId),
     client_rate_pkr: pkr,
-    sub_agent_commission_pkr: Math.min(subCommRaw, maxMargin),
     batch_size: batchSize,
     allowed_quantities: [batchSize],
     daily_request_limit: dailyLimit,
@@ -1552,6 +1554,14 @@ window.zyCrsSaveRow = async function(rangeId) {
     allocation_mode: allocMode,
     published: true
   };
+  if (!isWnRow) {
+    const keepRaw = draft.sub_agent_agent_keep_pct === '' || draft.sub_agent_agent_keep_pct == null ? 100 : parseFloat(draft.sub_agent_agent_keep_pct);
+    if (isNaN(keepRaw) || keepRaw < 0 || keepRaw > 100) {
+      toast(`Agent Keep % for ${r.range_name} must be between 0 and 100`, 'error');
+      return;
+    }
+    basePayload.sub_agent_agent_keep_pct = keepRaw;
+  }
   const alreadySet = !isWnRow && Boolean(r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0));
   const runSave = async (pinVal, onInlineErr) => {
     const payload = pinVal ? { ...basePayload, rate_pin: pinVal } : basePayload;
@@ -1561,8 +1571,9 @@ window.zyCrsSaveRow = async function(rangeId) {
     const savedItem = res.item || (Array.isArray(res.items) ? res.items[0] : null);
     const extras = [];
     if (Number(res.synced_numbers || 0) > 0) extras.push(`${Number(res.synced_numbers)} live number(s) synced`);
+    if (Number(res.recalculated_sms || 0) > 0) extras.push(`${Number(res.recalculated_sms)} current-week SMS updated`);
     if (savedItem && savedItem.scheduled_for_next_week && savedItem.next_week_effective_from) {
-      extras.push(`Commission scheduled for next week (Mon ${savedItem.next_week_effective_from})`);
+      extras.push(`Split change scheduled for next week (Mon ${savedItem.next_week_effective_from})`);
     }
     const extraTxt = extras.length ? ` · ${extras.join(' · ')}` : '';
     toast(`Saved ${r.range_name} (Mode: ${allocMode === 'self_allocate' ? 'Self-Allocate' : 'Request'}, Batch: ${batchSize}, Daily: ${dailyLimit}x, Max Hold: ${maxHold})${extraTxt}`, 'success');
@@ -1606,27 +1617,25 @@ window.zyCrsSaveAllModified = async function() {
     const dailyLimit = Math.min(50, Math.max(1, parseInt(d.daily_request_limit, 10) || 1));
     const maxHold = Math.min(5000, Math.max(batchSize, parseInt(d.max_hold_limit, 10) || batchSize));
     const allocMode = d.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
-    const subCommRaw = d.sub_agent_commission_pkr === '' || d.sub_agent_commission_pkr == null ? 0 : parseFloat(d.sub_agent_commission_pkr);
-    const maxMargin = Number(r.agent_rate_pkr) > 0 ? Math.max(0, Number(r.agent_rate_pkr) - pkr) : subCommRaw;
-    if (isNaN(subCommRaw) || subCommRaw < 0) {
-      toast(`Invalid Sub-Agent commission on ${r.range_name}`, 'error');
-      return;
-    }
-    if (Number(r.agent_rate_pkr) > 0 && subCommRaw > maxMargin + 0.001) {
-      toast(`${r.range_name}: Sub-Agent comm. (Rs. ${zyFmtMoney(subCommRaw, 2)}) exceeds profit margin (Rs. ${zyFmtMoney(maxMargin, 2)})`, 'error');
-      return;
-    }
-    items.push({
+    const itemPayload = {
       range_id: rid,
       client_rate_pkr: pkr,
-      sub_agent_commission_pkr: Math.min(subCommRaw, maxMargin),
       batch_size: batchSize,
       allowed_quantities: [batchSize],
       daily_request_limit: dailyLimit,
       max_hold_limit: maxHold,
       allocation_mode: allocMode,
       published: true
-    });
+    };
+    if (!isWnRow) {
+      const keepRaw = d.sub_agent_agent_keep_pct === '' || d.sub_agent_agent_keep_pct == null ? 100 : parseFloat(d.sub_agent_agent_keep_pct);
+      if (isNaN(keepRaw) || keepRaw < 0 || keepRaw > 100) {
+        toast(`${r.range_name}: Agent Keep % must be between 0 and 100`, 'error');
+        return;
+      }
+      itemPayload.sub_agent_agent_keep_pct = keepRaw;
+    }
+    items.push(itemPayload);
   }
   const runBulkSave = async (pinVal, onInlineErr) => {
     const payload = pinVal ? { items, rate_pin: pinVal } : { items };
@@ -1637,7 +1646,8 @@ window.zyCrsSaveAllModified = async function() {
     const schedCount = savedList.filter(x => x && x.scheduled_for_next_week).length;
     const extras = [];
     if (Number(res.synced_numbers || 0) > 0) extras.push(`${Number(res.synced_numbers)} live number(s) synced`);
-    if (schedCount > 0) extras.push(`${schedCount} commission change(s) scheduled for next week`);
+    if (Number(res.recalculated_sms || 0) > 0) extras.push(`${Number(res.recalculated_sms)} current-week SMS updated`);
+    if (schedCount > 0) extras.push(`${schedCount} split change(s) scheduled for next week`);
     const extraTxt = extras.length ? ` · ${extras.join(' · ')}` : '';
     toast(`Saved ${res.saved_count || items.length} range configuration(s)${extraTxt}`, 'success');
     await zyCrsReload(true);
@@ -3043,8 +3053,9 @@ window.zyOpenSubAgentManagerModal = async function() {
               Team: <strong>${sa.assigned_count}</strong> · Earned: <strong>Rs. ${zyFmtMoney(sa.earned_pkr, 2)}</strong> · Paid: <strong style="color:#059669;">Rs. ${zyFmtMoney(sa.paid_pkr, 2)}</strong> · Pending: <strong style="color:#d97706;">Rs. ${zyFmtMoney(sa.pending_pkr, 2)}</strong>
             </div>
             <div style="font-size:11.5px;margin-top:3px;display:flex;gap:10px;flex-wrap:wrap;">
-              <span style="color:#047857;font-weight:700;">Targetable Team: Rs. ${zyFmtMoney(sa.targetable_team_pkr || 0, 2)} (${Number(sa.targetable_count || 0)})</span>
-              <span style="color:#92400e;font-weight:700;">Hold: Rs. ${zyFmtMoney(sa.hold_team_pkr || 0, 2)}</span>
+              <span style="color:#047857;font-weight:700;">Withdrawable Team: Rs. ${zyFmtMoney(sa.targetable_team_pkr || 0, 2)} (${Number(sa.targetable_count || 0)})</span>
+              <span style="color:#92400e;font-weight:700;">Below Target: Rs. ${zyFmtMoney(sa.below_target_team_pkr != null ? sa.below_target_team_pkr : (sa.hold_team_pkr || 0), 2)}</span>
+              <span style="color:#b91c1c;font-weight:700;">Active Hold: Rs. ${zyFmtMoney(sa.active_hold_team_pkr || 0, 2)}</span>
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -3059,7 +3070,7 @@ window.zyOpenSubAgentManagerModal = async function() {
 
   zyModal('Sub-Agents &amp; Team Management', `
     <div style="font-size:12px;color:#475569;margin-bottom:10px;line-height:1.45;">
-      Assigned clients and Live Chat <strong>never</strong> see Sub-Agent status. Sub-Agents only see their team&apos;s Mon&ndash;Sun working week, payment records, and live profit split (no CDR or numbers). Weekly target per client: <strong>Rs. ${zyFmtMoney(targetPkr, 2)}</strong>. Changes to active commissions in <strong>Client Ranges Add</strong> apply from next Monday.
+      Assigned clients and Live Chat <strong>never</strong> see Sub-Agent status. Sub-Agents see only their own profit share, their team&apos;s Mon&ndash;Sun working week, and payment records (never your profit, CDR, or numbers). Weekly target per client: <strong>Rs. ${zyFmtMoney(targetPkr, 2)}</strong>. Set your Keep % in <strong>Client Ranges Add</strong> (Sub-Agent gets the remaining %); changes saved on Monday count immediately from Monday&apos;s SMS.
     </div>
     ${pendingHtml}
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap;">

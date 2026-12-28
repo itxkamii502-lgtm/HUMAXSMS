@@ -1401,7 +1401,6 @@ async function renderMySmsLoad(pageOrSummary = 1) {
       body.innerHTML = zyDT2('dt-cdr', {
         cols,
         rows,
-        hiddenCols: { 1: true },
         sortKeys,
         sort: activeSort.col,
         dir: activeSort.dir,

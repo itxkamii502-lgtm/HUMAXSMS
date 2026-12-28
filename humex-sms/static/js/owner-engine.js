@@ -3788,7 +3788,6 @@ function zyOwnerRenderNumbersTable() {
     bodyEl.innerHTML = zyDT2('dt-numbers', {
       cols: ['Date', 'Provider', 'Range', 'Prefix', 'Number', 'Agents', 'Cost', 'Payout', 'Limits', 'Status', 'Action'],
       rows,
-      hiddenCols: { 1: true },
       sortKeys,
       sort: activeSort.col,
       dir: activeSort.dir,

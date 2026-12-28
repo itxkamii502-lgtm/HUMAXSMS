@@ -1583,81 +1583,94 @@ function detectApp(cli, message) {
   return 'General';
 }
 
-function detectCountry(number) {
+const COUNTRY_DIAL_PREFIXES = [
+  ['1', 'United States'],
+  ['44', 'United Kingdom'],
+  ['7', 'Russia'],
+  ['33', 'France'],
+  ['49', 'Germany'],
+  ['91', 'India'],
+  ['92', 'Pakistan'],
+  ['86', 'China'],
+  ['211', 'South Sudan'],
+  ['212', 'Morocco'],
+  ['213', 'Algeria'],
+  ['216', 'Tunisia'],
+  ['218', 'Libya'],
+  ['220', 'Gambia'],
+  ['221', 'Senegal'],
+  ['222', 'Mauritania'],
+  ['223', 'Mali'],
+  ['224', 'Guinea'],
+  ['225', 'Ivory Coast'],
+  ['226', 'Burkina Faso'],
+  ['227', 'Niger'],
+  ['228', 'Togo'],
+  ['229', 'Benin'],
+  ['230', 'Mauritius'],
+  ['231', 'Liberia'],
+  ['232', 'Sierra Leone'],
+  ['233', 'Ghana'],
+  ['234', 'Nigeria'],
+  ['235', 'Chad'],
+  ['236', 'Central African Republic'],
+  ['237', 'Cameroon'],
+  ['240', 'Equatorial Guinea'],
+  ['241', 'Gabon'],
+  ['242', 'Congo'],
+  ['243', 'DR Congo'],
+  ['244', 'Angola'],
+  ['245', 'Guinea-Bissau'],
+  ['249', 'Sudan'],
+  ['250', 'Rwanda'],
+  ['251', 'Ethiopia'],
+  ['252', 'Somalia'],
+  ['253', 'Djibouti'],
+  ['254', 'Kenya'],
+  ['255', 'Tanzania'],
+  ['256', 'Uganda'],
+  ['257', 'Burundi'],
+  ['258', 'Mozambique'],
+  ['260', 'Zambia'],
+  ['261', 'Madagascar'],
+  ['263', 'Zimbabwe'],
+  ['264', 'Namibia'],
+  ['265', 'Malawi'],
+  ['27', 'South Africa'],
+  ['20', 'Egypt'],
+  ['966', 'Saudi Arabia'],
+  ['971', 'UAE'],
+  ['90', 'Turkey'],
+  ['55', 'Brazil'],
+  ['52', 'Mexico'],
+  ['62', 'Indonesia'],
+  ['880', 'Bangladesh'],
+  ['63', 'Philippines'],
+  ['84', 'Vietnam'],
+  ['380', 'Ukraine'],
+  ['31', 'Netherlands'],
+  ['32', 'Belgium'],
+  ['34', 'Spain'],
+  ['39', 'Italy'],
+  ['40', 'Romania'],
+  ['48', 'Poland'],
+  ['351', 'Portugal']
+];
+
+function detectCountryWithCode(number) {
   const digits = String(number || '').replace(/\D/g, '');
-  if (!digits) return '—';
-  if (digits.startsWith('1')) return 'United States';
-  if (digits.startsWith('44')) return 'United Kingdom';
-  if (digits.startsWith('7')) return 'Russia';
-  if (digits.startsWith('33')) return 'France';
-  if (digits.startsWith('49')) return 'Germany';
-  if (digits.startsWith('91')) return 'India';
-  if (digits.startsWith('92')) return 'Pakistan';
-  if (digits.startsWith('86')) return 'China';
-  if (digits.startsWith('211')) return 'South Sudan';
-  if (digits.startsWith('212')) return 'Morocco';
-  if (digits.startsWith('213')) return 'Algeria';
-  if (digits.startsWith('216')) return 'Tunisia';
-  if (digits.startsWith('218')) return 'Libya';
-  if (digits.startsWith('220')) return 'Gambia';
-  if (digits.startsWith('221')) return 'Senegal';
-  if (digits.startsWith('222')) return 'Mauritania';
-  if (digits.startsWith('223')) return 'Mali';
-  if (digits.startsWith('224')) return 'Guinea';
-  if (digits.startsWith('225')) return 'Ivory Coast';
-  if (digits.startsWith('226')) return 'Burkina Faso';
-  if (digits.startsWith('227')) return 'Niger';
-  if (digits.startsWith('228')) return 'Togo';
-  if (digits.startsWith('229')) return 'Benin';
-  if (digits.startsWith('230')) return 'Mauritius';
-  if (digits.startsWith('231')) return 'Liberia';
-  if (digits.startsWith('232')) return 'Sierra Leone';
-  if (digits.startsWith('233')) return 'Ghana';
-  if (digits.startsWith('234')) return 'Nigeria';
-  if (digits.startsWith('235')) return 'Chad';
-  if (digits.startsWith('236')) return 'Central African Republic';
-  if (digits.startsWith('237')) return 'Cameroon';
-  if (digits.startsWith('240')) return 'Equatorial Guinea';
-  if (digits.startsWith('241')) return 'Gabon';
-  if (digits.startsWith('242')) return 'Congo';
-  if (digits.startsWith('243')) return 'DR Congo';
-  if (digits.startsWith('244')) return 'Angola';
-  if (digits.startsWith('245')) return 'Guinea-Bissau';
-  if (digits.startsWith('249')) return 'Sudan';
-  if (digits.startsWith('250')) return 'Rwanda';
-  if (digits.startsWith('251')) return 'Ethiopia';
-  if (digits.startsWith('252')) return 'Somalia';
-  if (digits.startsWith('253')) return 'Djibouti';
-  if (digits.startsWith('254')) return 'Kenya';
-  if (digits.startsWith('255')) return 'Tanzania';
-  if (digits.startsWith('256')) return 'Uganda';
-  if (digits.startsWith('257')) return 'Burundi';
-  if (digits.startsWith('258')) return 'Mozambique';
-  if (digits.startsWith('260')) return 'Zambia';
-  if (digits.startsWith('261')) return 'Madagascar';
-  if (digits.startsWith('263')) return 'Zimbabwe';
-  if (digits.startsWith('264')) return 'Namibia';
-  if (digits.startsWith('265')) return 'Malawi';
-  if (digits.startsWith('27')) return 'South Africa';
-  if (digits.startsWith('20')) return 'Egypt';
-  if (digits.startsWith('966')) return 'Saudi Arabia';
-  if (digits.startsWith('971')) return 'UAE';
-  if (digits.startsWith('90')) return 'Turkey';
-  if (digits.startsWith('55')) return 'Brazil';
-  if (digits.startsWith('52')) return 'Mexico';
-  if (digits.startsWith('62')) return 'Indonesia';
-  if (digits.startsWith('880')) return 'Bangladesh';
-  if (digits.startsWith('63')) return 'Philippines';
-  if (digits.startsWith('84')) return 'Vietnam';
-  if (digits.startsWith('380')) return 'Ukraine';
-  if (digits.startsWith('31')) return 'Netherlands';
-  if (digits.startsWith('32')) return 'Belgium';
-  if (digits.startsWith('34')) return 'Spain';
-  if (digits.startsWith('39')) return 'Italy';
-  if (digits.startsWith('40')) return 'Romania';
-  if (digits.startsWith('48')) return 'Poland';
-  if (digits.startsWith('351')) return 'Portugal';
-  return 'International';
+  if (!digits) return { country: '—', dialCode: '', label: 'Owner Pool' };
+  for (let i = 0; i < COUNTRY_DIAL_PREFIXES.length; i++) {
+    const [dialCode, country] = COUNTRY_DIAL_PREFIXES[i];
+    if (digits.startsWith(dialCode)) {
+      return { country, dialCode, label: `${country} (+${dialCode})` };
+    }
+  }
+  return { country: 'International', dialCode: '', label: 'International' };
+}
+
+function detectCountry(number) {
+  return detectCountryWithCode(number).country;
 }
 
 function extractOtp(text) {
@@ -4510,35 +4523,47 @@ function ingestSms({
     const rateCard = readDb('rate_card') || [];
 
     let rng = null;
-    // 1. Prioritize exact range_id lookup so duplicate legacy range names never cross-predict
-    if (numberRec && numberRec.range_id != null) {
-      rng = ranges.find(r => Number(r.id) === Number(numberRec.range_id));
-    }
-    if (!rng && custom_range_id != null) {
-      rng = ranges.find(r => Number(r.id) === Number(custom_range_id));
-    }
-    // 2. Fallback to range_name
-    if (!rng && numberRec && numberRec.range_name) {
-      const rn = normalizeRangeNameKey(numberRec.range_name);
-      rng = ranges.find(r => normalizeRangeNameKey(r.range_name) === rn || normalizeRangeNameKey(r.name) === rn);
-    }
-    // 3. Fallback to prefix
-    if (!rng && digits) {
-      rng = ranges.find(r => (r.prefix && digits.startsWith(String(r.prefix).replace(/\D/g, ''))) ||
-                             (r.dial_code && digits.startsWith(String(r.dial_code).replace(/\D/g, ''))));
+    // Unregistered numbers must NEVER default to a matching system range — only their country + dial code.
+    if (!isUnregisteredNumber) {
+      // 1. Prioritize exact range_id lookup so duplicate legacy range names never cross-predict
+      if (numberRec && numberRec.range_id != null) {
+        rng = ranges.find(r => Number(r.id) === Number(numberRec.range_id));
+      }
+      if (!rng && custom_range_id != null) {
+        rng = ranges.find(r => Number(r.id) === Number(custom_range_id));
+      }
+      // 2. Fallback to range_name
+      if (!rng && numberRec && numberRec.range_name) {
+        const rn = normalizeRangeNameKey(numberRec.range_name);
+        rng = ranges.find(r => normalizeRangeNameKey(r.range_name) === rn || normalizeRangeNameKey(r.name) === rn);
+      }
+      // 3. Fallback to prefix
+      if (!rng && digits) {
+        rng = ranges.find(r => (r.prefix && digits.startsWith(String(r.prefix).replace(/\D/g, ''))) ||
+                               (r.dial_code && digits.startsWith(String(r.dial_code).replace(/\D/g, ''))));
+      }
     }
 
-    const detectedCountry = detectCountry(cleanTo);
+    const countryCodeInfo = detectCountryWithCode(cleanTo);
+    const detectedCountry = countryCodeInfo.country;
     const cleanCustomCountry = cleanSmsMetaVal(customCountry);
-    const country = (rng && rng.country) || (numberRec && numberRec.country) || (cleanCustomCountry && cleanCustomCountry !== 'International' ? cleanCustomCountry : '') || detectedCountry;
+    const country = isUnregisteredNumber
+      ? ((detectedCountry && detectedCountry !== '—') ? detectedCountry : 'International')
+      : ((rng && rng.country) || (numberRec && numberRec.country) || (cleanCustomCountry && cleanCustomCountry !== 'International' ? cleanCustomCountry : '') || detectedCountry);
     const panelFallbackProvider = (source === 'cr_api' || source === 'login_panel' || source === 'lamix_api') ? (panel_name || company) : '';
-    const rawProvider = (rng && rng.provider) || (numberRec && numberRec.provider) || customProvider || panelFallbackProvider || '';
+    const rawProvider = isUnregisteredNumber
+      ? (customProvider || panelFallbackProvider || '')
+      : ((rng && rng.provider) || (numberRec && numberRec.provider) || customProvider || panelFallbackProvider || '');
     const provider = cleanSmsMetaVal(rawProvider);
-    const rawRange = (rng && (rng.range_name || rng.name)) || (numberRec && (numberRec.range_name || numberRec.range)) || cleanSmsMetaVal(customRange);
+    const rawRange = isUnregisteredNumber
+      ? ''
+      : ((rng && (rng.range_name || rng.name)) || (numberRec && (numberRec.range_name || numberRec.range)) || cleanSmsMetaVal(customRange));
     const fallbackRange = isUnregisteredNumber
-      ? ((detectedCountry && detectedCountry !== 'International') ? detectedCountry : 'Owner Pool')
+      ? countryCodeInfo.label
       : ((country && provider && country !== 'International') ? `${country} ${provider}` : (country || ''));
-    const rangeLabel = rawRange || fallbackRange || (isUnregisteredNumber ? 'Owner Pool' : '');
+    const rangeLabel = isUnregisteredNumber
+      ? (countryCodeInfo.label || 'Owner Pool')
+      : (rawRange || fallbackRange || '');
 
     const isWnTraffic = !isUnregisteredNumber && (source === 'whitenoise' ||
       isWhitenoiseRecord({ provider, source, panel_name, range: rangeLabel }) ||
@@ -37011,35 +37036,53 @@ function buildSmsEnricher() {
     const numDig = numRaw.replace(/\D/g, '');
     const numRec = numByRaw.get(numRaw) || (numDig ? numByDigits.get(numDig) : null) || null;
 
+    const isUnreg = Boolean(
+      item.unregistered_number ||
+      item.owner_pool_only ||
+      (!numRec && String(item.cause || '').toLowerCase().includes('unregistered'))
+    );
+
     const rCandidate = cleanSmsMetaVal(item.range_name || item.range_label || item.range);
-    const rng = (item.range_id && rangeById.get(Number(item.range_id)))
+    const rng = isUnreg ? null : (
+      (item.range_id && rangeById.get(Number(item.range_id)))
       || (rCandidate && rangeByName.get(rCandidate.toLowerCase()))
       || (numRec && numRec.range_id && rangeById.get(Number(numRec.range_id)))
       || (numRec && numRec.range_name && rangeByName.get(String(numRec.range_name).trim().toLowerCase()))
-      || null;
+      || null
+    );
 
-    // Provider (backfill from panel_name/company for CR API & Login Panel records when not matched to an internal range)
-    const panelProviderFallback = (item.source === 'cr_api' || item.source === 'login_panel' || item.panel_name)
+    // Provider (backfill from panel_name/company for CR API, Lamix API & Login Panel records)
+    const panelProviderFallback = (item.source === 'cr_api' || item.source === 'login_panel' || item.source === 'lamix_api' || item.panel_name)
       ? (cleanSmsMetaVal(item.panel_name) || cleanSmsMetaVal(item.company))
       : '';
-    const providerVal = cleanSmsMetaVal(item.provider)
-      || cleanSmsMetaVal(rng && rng.provider)
-      || cleanSmsMetaVal(numRec && numRec.provider)
-      || panelProviderFallback
-      || '';
+    const providerVal = isUnreg
+      ? (panelProviderFallback || cleanSmsMetaVal(item.provider) || '')
+      : (cleanSmsMetaVal(item.provider)
+        || cleanSmsMetaVal(rng && rng.provider)
+        || cleanSmsMetaVal(numRec && numRec.provider)
+        || panelProviderFallback
+        || '');
 
-    // Range (also upgrade generic 'International' if dial code resolves to a real country)
-    const detectedCtry = numDig ? detectCountry(numDig) : '';
-    const rawRangeVal = cleanSmsMetaVal(item.range_name || item.range_label || item.range)
-      || cleanSmsMetaVal(rng && (rng.range_name || rng.name))
-      || cleanSmsMetaVal(numRec && (numRec.range_name || numRec.range_label || numRec.range))
-      || cleanSmsMetaVal(item.country)
-      || cleanSmsMetaVal(rng && rng.country)
-      || cleanSmsMetaVal(numRec && numRec.country)
-      || '';
-    const rangeVal = (rawRangeVal === 'International' && detectedCtry && detectedCtry !== 'International' && detectedCtry !== '—')
-      ? detectedCtry
-      : (rawRangeVal || (detectedCtry !== '—' ? detectedCtry : ''));
+    // Range (unregistered numbers ONLY show country + dial code; never a matched system range)
+    const countryCodeInfo = detectCountryWithCode(numDig);
+    const detectedCtry = numDig ? countryCodeInfo.country : '';
+    let rangeVal = '';
+    if (isUnreg) {
+      rangeVal = countryCodeInfo.label || 'Owner Pool';
+      item.range_id = null;
+      item.country = (detectedCtry && detectedCtry !== '—') ? detectedCtry : 'International';
+    } else {
+      const rawRangeVal = cleanSmsMetaVal(item.range_name || item.range_label || item.range)
+        || cleanSmsMetaVal(rng && (rng.range_name || rng.name))
+        || cleanSmsMetaVal(numRec && (numRec.range_name || numRec.range_label || numRec.range))
+        || cleanSmsMetaVal(item.country)
+        || cleanSmsMetaVal(rng && rng.country)
+        || cleanSmsMetaVal(numRec && numRec.country)
+        || '';
+      rangeVal = (rawRangeVal === 'International' && detectedCtry && detectedCtry !== 'International' && detectedCtry !== '—')
+        ? detectedCtry
+        : (rawRangeVal || (detectedCtry !== '—' ? detectedCtry : ''));
+    }
 
     const smsType = 'General';
 
@@ -47241,6 +47284,207 @@ function runOneTimeOwnerAgentMinRateFloor001() {
   return { skipped: false, rangesUpdated, numbersUpdated };
 }
 
+// Strictly ONE-TIME idempotent migration for VPS/local:
+// ONLY for Agent 1 (special ID: agent_id === 1), starting Monday 2026-12-28 05:00 AM PKT (2026-12-28T00:00:00.000Z UTC):
+// - Raises Agent 1's standard (non-Whitenoise) agent payout rates strictly below 0.01 USD up to 0.01 USD on:
+//   (a) Agent 1's live assigned numbers (agent_rate, payout),
+//   (b) standard ranges actively holding Agent 1 numbers or assigned to Agent 1 (agent_rate, payout, rate, sell_rate, payterms),
+//   (c) Agent 1's SMS from 2026-12-28T00:00:00.000Z UTC onwards (agent_rate, agent_payout, payout_cost, recomputed agent_amount & owner_amount).
+// - Never lowers or modifies rates already >= 0.01 USD.
+// - Never touches Client rates (agent_client_rates.json, clients.json, client_rate, client_rate_pkr, client_amount, client_amount_pkr).
+// - Never touches Whitenoise, unregistered/Owner Pool, own_api_traffic, or unpaid/Zero Earning SMS.
+// - Persists a completion flag in settings.json so subsequent restarts NEVER run it again.
+function runOneTimeAgent1Monday001Floor() {
+  const FLAG_KEY = 'one_time_agent1_monday_001_done';
+  const settings = readDb('settings') || {};
+  if (settings[FLAG_KEY] === true) return { skipped: true, reason: 'already_done' };
+
+  const TARGET_AGENT_ID = 1;
+  const MIN_FLOOR = 0.01;
+  // Monday 2026-12-28 05:00:00 PKT (UTC+5) === 2026-12-28T00:00:00.000Z UTC
+  const START_UTC_ISO = '2026-12-28T00:00:00.000Z';
+
+  const agents = readDb('agents') || [];
+  const agent1Rec = Array.isArray(agents) ? agents.find(a => a && Number(a.id) === TARGET_AGENT_ID) : null;
+  const agent1UsernameLower = agent1Rec && agent1Rec.username ? String(agent1Rec.username).trim().toLowerCase() : '';
+
+  const raisePositiveIfBelow = (obj, key) => {
+    if (!obj || !Object.prototype.hasOwnProperty.call(obj, key)) return false;
+    const raw = obj[key];
+    if (raw === null || raw === undefined || raw === '' || raw === 'NA' || raw === 'N/A') return false;
+    const v = Number(raw);
+    if (Number.isFinite(v) && v > 0 && v < MIN_FLOOR) {
+      obj[key] = MIN_FLOOR;
+      return true;
+    }
+    return false;
+  };
+
+  let rangesUpdated = 0;
+  let numbersUpdated = 0;
+  let smsUpdated = 0;
+
+  const wnRangeIds = new Set();
+  const wnRangeNames = new Set();
+  const ranges = readDb('sms_ranges') || [];
+  if (Array.isArray(ranges)) {
+    for (const r of ranges) {
+      if (!r) continue;
+      if (isWhitenoiseRecord(r)) {
+        if (r.id != null) wnRangeIds.add(Number(r.id));
+        const rn = String(r.range_name || r.name || '').trim().toLowerCase();
+        if (rn) wnRangeNames.add(rn);
+      }
+    }
+  }
+
+  // 1. Agent 1's live standard numbers (agent_rate / payout ONLY; never touch client rates or company cost)
+  const agent1RangeIds = new Set();
+  const numbers = readDb('numbers') || [];
+  let numbersChanged = false;
+  if (Array.isArray(numbers)) {
+    for (const n of numbers) {
+      if (!n) continue;
+      const isAgent1Num = Number(n.agent_id) === TARGET_AGENT_ID ||
+        (n.agent_id == null && agent1UsernameLower && String(n.agent_username || n.agent || '').trim().toLowerCase() === agent1UsernameLower);
+      if (!isAgent1Num) continue;
+      if (n.own_api_traffic === true || (n.owner_agent_id != null && n.owner_agent_id !== '')) continue;
+      const nRName = String(n.range_name || n.range || '').trim().toLowerCase();
+      if (
+        isWhitenoiseRecord(n) ||
+        (n.range_id != null && wnRangeIds.has(Number(n.range_id))) ||
+        (nRName && wnRangeNames.has(nRName))
+      ) {
+        continue;
+      }
+      if (n.range_id != null) agent1RangeIds.add(Number(n.range_id));
+      let touched = false;
+      for (const k of ['agent_rate', 'payout']) {
+        if (raisePositiveIfBelow(n, k)) touched = true;
+      }
+      if (touched) {
+        numbersChanged = true;
+        numbersUpdated++;
+      }
+    }
+    if (numbersChanged) {
+      writeDb('numbers', numbers, { actor: 'System', action: 'one_time_agent1_monday_001' });
+    }
+  }
+
+  // 2. Standard ranges actively used by Agent 1 or explicitly owned by Agent 1 (agent payout fields ONLY, incl. sell_rate)
+  let rangesChanged = false;
+  if (Array.isArray(ranges)) {
+    for (const r of ranges) {
+      if (!r || isWhitenoiseRecord(r)) continue;
+      const belongsToAgent1 = (r.id != null && agent1RangeIds.has(Number(r.id))) || Number(r.agent_id) === TARGET_AGENT_ID;
+      if (!belongsToAgent1) continue;
+      let touched = false;
+      for (const k of ['agent_rate', 'payout', 'rate', 'sell_rate']) {
+        if (raisePositiveIfBelow(r, k)) touched = true;
+      }
+      if (r.payterms && typeof r.payterms === 'object' && !Array.isArray(r.payterms)) {
+        for (const ptKey of Object.keys(r.payterms)) {
+          if (raisePositiveIfBelow(r.payterms, ptKey)) touched = true;
+        }
+      }
+      if (touched) {
+        rangesChanged = true;
+        rangesUpdated++;
+      }
+    }
+    if (rangesChanged) {
+      writeDb('sms_ranges', ranges, { actor: 'System', action: 'one_time_agent1_monday_001' });
+    }
+  }
+
+  // 3. Agent 1's SMS from Monday 2026-12-28 05:00 AM PKT (2026-12-28T00:00:00.000Z UTC) onwards
+  const smsLog = readDb('sms_log') || [];
+  let smsChanged = false;
+  if (Array.isArray(smsLog)) {
+    for (let i = 0; i < smsLog.length; i++) {
+      const s = smsLog[i];
+      if (!s) continue;
+      const isAgent1Sms = Number(s.agent_id) === TARGET_AGENT_ID ||
+        (s.agent_id == null && agent1UsernameLower && String(s.agent_username || s.agent || '').trim().toLowerCase() === agent1UsernameLower);
+      if (!isAgent1Sms) continue;
+
+      if (s.is_whitenoise === true || isWhitenoiseRecord(s)) continue;
+      if (s.unregistered_number === true || s.owner_pool_only === true) continue;
+      if (s.own_api_traffic === true) continue;
+
+      const statusLower = String(s.status || '').toLowerCase();
+      const causeLower = String(s.cause || '').toLowerCase();
+      if (statusLower === 'unpaid' || causeLower.includes('zero earning') || causeLower.includes('unregistered')) continue;
+
+      const isoTs = normalizeIsoTimestamp(s.timestamp || s.date || '');
+      if (!isoTs || isoTs < START_UTC_ISO) continue;
+
+      const rawAgentRate = s.agent_rate != null ? s.agent_rate : (s.agent_payout != null ? s.agent_payout : 0);
+      const curAgentRate = Number(rawAgentRate);
+      if (!Number.isFinite(curAgentRate) || curAgentRate >= MIN_FLOOR || curAgentRate < 0) continue;
+
+      const hasClient = Boolean(s.client_id != null && s.client_id !== '');
+      const clientRate = hasClient ? (Number(s.client_rate) || 0) : 0;
+      const companyRate = Number(s.company_rate != null ? s.company_rate : (s.company_payout != null ? s.company_payout : 0)) || 0;
+
+      const newAgentAmount = hasClient ? Math.max(0, round6(MIN_FLOOR - clientRate)) : MIN_FLOOR;
+      const newOwnerAmount = Math.max(0, round6(companyRate - MIN_FLOOR));
+
+      s.agent_rate = MIN_FLOOR;
+      s.agent_payout = MIN_FLOOR;
+      s.payout_cost = MIN_FLOOR;
+      s.agent_amount = newAgentAmount;
+      if (!hasClient) {
+        s.payout = newAgentAmount;
+      }
+      s.owner_amount = newOwnerAmount;
+      s.profit = newOwnerAmount;
+      s.admin_profit = newOwnerAmount;
+      s.has_rate = true;
+      s.no_rate = false;
+
+      if (s.sub_agent_id != null || s.agent_gross_profit_pkr != null) {
+        const fx = Number(s.fx_usd_to_pkr) > 0 ? Number(s.fx_usd_to_pkr) : 280;
+        s.agent_gross_profit_pkr = round2(Math.max(0, newAgentAmount * fx));
+      }
+
+      smsChanged = true;
+      smsUpdated++;
+    }
+    if (smsChanged) {
+      writeDb('sms_log', smsLog);
+    }
+  }
+
+  // Persist strictly one-time completion flag
+  const latestSettings = readDb('settings') || {};
+  latestSettings[FLAG_KEY] = true;
+  latestSettings.one_time_agent1_monday_001_at = new Date().toISOString();
+  latestSettings.one_time_agent1_monday_001_summary = {
+    agent_id: TARGET_AGENT_ID,
+    start_utc_iso: START_UTC_ISO,
+    floor_usd: MIN_FLOOR,
+    ranges_updated: rangesUpdated,
+    numbers_updated: numbersUpdated,
+    sms_updated: smsUpdated
+  };
+  writeDb('settings', latestSettings);
+
+  if (rangesChanged || numbersChanged || smsChanged) {
+    try { _agentPaymentTrackerCache.clear(); } catch (_) {}
+    try { periodStatsCache.clear(); } catch (_) {}
+    try { dashboardStatsCache.clear(); } catch (_) {}
+    console.log(`[ONE-TIME MIGRATION] Agent #1 Monday 0.01 USD floor applied (from ${START_UTC_ISO}): ${rangesUpdated} range(s), ${numbersUpdated} live number(s), ${smsUpdated} SMS updated. Will not run again.`);
+    try {
+      logAudit('System', 'One-Time Agent #1 Monday 0.01 Floor', `Agent #1 only (from ${START_UTC_ISO} / Mon 5 AM PKT): raised ${rangesUpdated} range(s), ${numbersUpdated} live number(s), ${smsUpdated} SMS below 0.01 USD to 0.01 USD (Client rates & >=0.01 untouched).`, 'Ranges');
+    } catch (_) {}
+  } else {
+    console.log(`[ONE-TIME MIGRATION] Agent #1 Monday 0.01 USD floor checked (from ${START_UTC_ISO}): no eligible records below 0.01 found. Flag saved; will not run again.`);
+  }
+  return { skipped: false, rangesUpdated, numbersUpdated, smsUpdated };
+}
+
 const BIND_HOST = process.env.HOST || '0.0.0.0';
 server.on('error', (err) => {
   console.error(`[HUMEX SMS] Server listen error on ${BIND_HOST}:${PORT}:`, err && err.message ? err.message : err);
@@ -47258,6 +47502,7 @@ server.listen(PORT, BIND_HOST, () => {
     };
     safeBootTask('runPaytermMigration', () => runPaytermMigration());
     safeBootTask('runOneTimeOwnerAgentMinRateFloor001', () => runOneTimeOwnerAgentMinRateFloor001());
+    safeBootTask('runOneTimeAgent1Monday001Floor', () => runOneTimeAgent1Monday001Floor());
     safeBootTask('migrateClearedWeeklyPayouts', () => migrateClearedWeeklyPayouts());
     safeBootTask('seedOwnershipLedgerIfEmpty', () => seedOwnershipLedgerIfEmpty());
     safeBootTask('cleanupOrphanedNumbers', () => cleanupOrphanedNumbers());

@@ -258,8 +258,11 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
     _zySetClientNavVisible(document.getElementById('nav-apps-method'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
     _zySetClientNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
     _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), Boolean(window.ZY_LEADERBOARD_VISIBLE));
-    _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
-    _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
+    if (typeof window.zySyncSubAgentNav === 'function') {
+      window.zySyncSubAgentNav(Boolean(window.ZY_IS_SUB_AGENT));
+    } else {
+      _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
+    }
 
     const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
     if (typeof zySyncAccordionActive === 'function') zySyncAccordionActive(curPage);
@@ -333,12 +336,36 @@ window.zySyncLeaderboardNav = function(visible) {
   _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), window.ZY_LEADERBOARD_VISIBLE);
 };
 window.zySyncSubAgentNav = function(enabled) {
-  window.ZY_IS_SUB_AGENT = Boolean(enabled);
-  _zySetClientNavVisible(document.getElementById('nav-my-team'), window.ZY_IS_SUB_AGENT);
-};
-window.zySyncSubAgentNav = function(enabled) {
-  window.ZY_IS_SUB_AGENT = Boolean(enabled);
-  _zySetClientNavVisible(document.getElementById('nav-my-team'), window.ZY_IS_SUB_AGENT);
+  const isSub = Boolean(enabled);
+  window.ZY_IS_SUB_AGENT = isSub;
+  const isWn = Boolean(window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
+  const teamEl = document.getElementById('nav-my-team');
+  _zySetClientNavVisible(teamEl, isSub);
+  if (teamEl) {
+    const lbl = teamEl.querySelector('.zy-snav-lbl');
+    if (lbl) lbl.textContent = isSub ? 'Payment Tracker' : 'My Team';
+  }
+  ZY_LABELS['my-team'] = isSub ? 'Payment Tracker' : 'My Team';
+  ZY_LABELS['sms-overview'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
+  ZY_LABELS['sms-ranges'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
+  ZY_LABELS['sms-ratecard'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
+  const rngEl = document.getElementById('nav-sms-overview');
+  if (rngEl) {
+    const lbl = rngEl.querySelector('.zy-snav-lbl');
+    if (lbl) lbl.textContent = isSub ? 'Ranges Rate Card' : 'Ranges Add';
+  }
+  // Remove CDR & My Numbers & Whitenoise strictly for Sub-Agent panel (regular clients untouched!)
+  if (!isWn) {
+    _zySetClientNavVisible(document.getElementById('nav-my-numbers'), !isSub);
+    _zySetClientNavVisible(document.getElementById('nav-my-sms'), !isSub);
+    if (isSub) {
+      _zySetClientNavVisible(document.getElementById('nav-wn-workspace-enter'), false);
+    }
+  }
+  const subTitle = document.getElementById('client-name-sub');
+  if (subTitle && !isWn) {
+    subTitle.textContent = isSub ? 'Sub-Agent Panel' : 'Client Panel';
+  }
 };
 window.zySyncLiveChatNav = function(enabled) {
   const on = enabled !== false;
@@ -390,6 +417,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
     (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
     (curPage === 'my-team' && !window.ZY_IS_SUB_AGENT) ||
+    (curPage === 'my-numbers' && window.ZY_IS_SUB_AGENT) ||
+    (curPage === 'my-sms' && window.ZY_IS_SUB_AGENT) ||
     (curPage === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)
   ) {
     try { sessionStorage.setItem('client_current_page', 'dashboard'); } catch (_) {}
@@ -473,6 +502,17 @@ pgDashboard = async function () {
     }
     if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
     const mePromise = bootMePromise || Promise.resolve(CLIENT_USER && CLIENT_USER.id ? CLIENT_USER : null);
+    const mePre = await mePromise;
+    if (mePre && typeof window.zyRefreshWhitenoiseNav === 'function') {
+      window.zyRefreshWhitenoiseNav(mePre);
+    }
+    if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
+    if (mePre && mePre.is_sub_agent) {
+      if (typeof window.pgSubAgentDashboard === 'function') {
+        await window.pgSubAgentDashboard();
+        return;
+      }
+    }
     const [numbersRes, daily, periodStats, rateCardRes, appLinksRes, earnRes, meRes] = await Promise.all([
       apiFetch(CLIENT_ID ? `/api/numbers?client_id=${encodeURIComponent(CLIENT_ID)}&workspace=main&limit=1` : '/api/numbers?workspace=main&limit=1', { silent: true }).catch(() => ({ total: 0, data: [] })),
       apiFetch(`/api/sms/daily-stats?client_id=${CLIENT_ID}&workspace=main`, { silent: true }),

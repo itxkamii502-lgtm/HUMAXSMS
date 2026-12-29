@@ -81,9 +81,9 @@ async function pgSmsRanges(opts) {
       return trimmed;
     };
 
-    // Strict Read-Only Ranges Rate Card for Sub-Agents (zero Add/Return/Edit/Hold, zero Agent profit)
+    // Strict Read-Only Ranges Rate Card for Sub-Agents (zero Add/Return/Edit/Hold, real PKR profit per SMS, zero Agent cost/keep %)
     if (isSubAgent) {
-      if (subEl) subEl.textContent = 'Click any range to inspect its assigned PKR rate and your share %. View-only — no adding, editing, or holds.';
+      if (subEl) subEl.textContent = 'View-only assigned PKR rates showing Client Rate and your real Profit per SMS (PKR).';
       const saList = list.filter(r => !r.is_whitenoise);
       ZY_CLIENT_RANGE_LIST = saList;
       if (!saList.length) {
@@ -95,19 +95,19 @@ async function pgSmsRanges(opts) {
         if (!r) return;
         const rn = r.range_name || r.name || r.country || 'Range';
         const cRate = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
-        const sharePct = Number(r.sub_agent_share_pct ?? 0);
+        const myRate = Number(r.my_rate_pkr ?? r.sub_agent_profit_pkr ?? 0);
         zyModal(`Rate Card — ${zyEsc(rn)}`, `
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-            <div style="padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;">
-              <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">Client Rate (PKR / SMS)</div>
-              <div style="font-size:20px;font-weight:800;color:#0f172a;margin-top:4px;">Rs. ${fmtPkrRate(cRate)}</div>
+            <div style="padding:14px;border-radius:10px;background:#f8fafc;border:1.5px solid #cbd5e1;">
+              <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.4px;">Client Rate (PKR / SMS)</div>
+              <div style="font-size:21px;font-weight:800;color:#0f172a;margin-top:4px;">Rs. ${fmtPkrRate(cRate)}</div>
             </div>
-            <div style="padding:12px;border-radius:10px;background:#f0f9ff;border:1px solid #bae6fd;">
-              <div style="font-size:11px;font-weight:700;color:#0369a1;text-transform:uppercase;">My Share % (of margin)</div>
-              <div style="font-size:20px;font-weight:800;color:#0284c7;margin-top:4px;">${sharePct > 0 ? sharePct + '%' : '0%'}</div>
+            <div style="padding:14px;border-radius:10px;background:#ecfdf5;border:1.5px solid #6ee7b7;">
+              <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:.4px;">My Profit Rate (PKR / SMS)</div>
+              <div style="font-size:21px;font-weight:800;color:#059669;margin-top:4px;">Rs. ${fmtPkrRate(myRate)}</div>
             </div>
           </div>
-          <div style="font-size:12.5px;color:#334155;line-height:1.7;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+          <div style="font-size:12.5px;color:#334155;line-height:1.75;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;">
             <div><strong>Range:</strong> ${zyEsc(rn)}</div>
             <div><strong>Country:</strong> ${zyEsc(r.country || '—')}</div>
             <div><strong>Prefix:</strong> <span class="monospace">${zyEsc(r.prefix || '—')}</span></div>
@@ -125,21 +125,21 @@ async function pgSmsRanges(opts) {
       const saRows = saList.map((r, i) => {
         const rn = r.range_name || r.name || r.country || '—';
         const cRate = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
-        const sharePct = Number(r.sub_agent_share_pct ?? 0);
+        const myRate = Number(r.my_rate_pkr ?? r.sub_agent_profit_pkr ?? 0);
         const countryTxt = r.country || '—';
         const prefixTxt = r.prefix || '—';
         return [
           { v: rn, h: `<span class="zy-cl-rc-rname" style="color:#0284c7;cursor:pointer;font-weight:700;" onclick="zyOpenSubAgentRateModal(${i})">${zyEsc(rn)}</span>` },
           { v: countryTxt, h: `<span>${zyEsc(countryTxt)}</span>` },
           { v: prefixTxt, h: `<span class="monospace">${zyEsc(prefixTxt)}</span>` },
-          { v: cRate, h: `<span class="zy-cl-rate-plain">${fmtPkrRate(cRate)} PKR</span>` },
-          { v: sharePct, h: `<span style="font-weight:800;color:${sharePct > 0 ? '#0284c7' : '#64748b'};">${sharePct}%</span>` },
-          { v: 'View', h: `<button type="button" class="btn btn-outline btn-xs" style="border-color:#0284c7;color:#0284c7;font-weight:700;" onclick="zyOpenSubAgentRateModal(${i})"><i class="fas fa-eye"></i> View Rate</button>` }
+          { v: cRate, h: `<span class="zy-cl-rate-plain" style="font-weight:700;color:#0f172a;">Rs. ${fmtPkrRate(cRate)}</span>` },
+          { v: myRate, h: `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;background:${myRate > 0 ? '#ecfdf5' : '#f1f5f9'};border:1px solid ${myRate > 0 ? '#6ee7b7' : '#cbd5e1'};font-weight:800;color:${myRate > 0 ? '#059669' : '#64748b'};">Rs. ${fmtPkrRate(myRate)}</span>` },
+          { v: 'View', h: `<button type="button" class="btn btn-outline btn-xs" style="border-color:#0284c7;color:#0284c7;font-weight:700;" onclick="zyOpenSubAgentRateModal(${i})"><i class="fas fa-eye"></i> Details</button>` }
         ];
       });
       host.innerHTML = zyDT2('dt-cl-ranges-ro', {
-        cols: ['Range', 'Country', 'Prefix', 'Client Rate (PKR)', 'My Share %', 'Rate Card'],
-        sortKeys: ['range', 'country', 'prefix', 'rate', 'share', null],
+        cols: ['Range', 'Country', 'Prefix', 'Client Rate (PKR)', 'My Profit (PKR / SMS)', 'Rate Card'],
+        sortKeys: ['range', 'country', 'prefix', 'rate', 'my_rate', null],
         perPage: 50,
         showSearch: true,
         searchPlaceholder: 'Search range name...',
@@ -3074,6 +3074,8 @@ async function pgClientWnPayments() {
     'live-access': () => { if (window.zyRenderLiveAccessPage) window.zyRenderLiveAccessPage({ role: 'client' }); },
     'app-links': pgAppLinks,
     'my-team': pgClientMyTeam,
+    'sa-paid-history': () => { if (typeof window.pgSubAgentPaidHistory === 'function') window.pgSubAgentPaidHistory(); },
+    'sa-my-payouts': () => { if (typeof window.pgSubAgentMyPayouts === 'function') window.pgSubAgentMyPayouts(); },
     'top-leaderboard': pgTopLeaderboard,
     'my-profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
     'profile': () => { if (window.HumexProfile) window.HumexProfile.render('page-content', 'details'); },
@@ -3227,7 +3229,11 @@ window.pgSubAgentDashboard = async function() {
   if (!c) return;
   zyCrumb(['Dashboard']);
   c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Sub-Agent Dashboard…</div>`;
-  const data = await apiFetch('/api/client/sub-agent/overview?period=all', { silent: true });
+  const [data, rateCardRes, appLinksRes] = await Promise.all([
+    apiFetch('/api/client/sub-agent/overview?period=all', { silent: true }).catch(() => null),
+    apiFetch('/api/client/rate-card?workspace=main', { silent: true }).catch(() => ({ ranges: [] })),
+    apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] }))
+  ]);
   if (!data || !data.success) {
     c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Sub-Agent dashboard.')}</div>`;
     return;
@@ -3235,194 +3241,247 @@ window.pgSubAgentDashboard = async function() {
   window._zyMyTeamData = data;
   const s = data.summary || {};
   const cw = data.current_week || {};
-  const cwDays = Array.isArray(cw.days) ? cw.days : [];
-  const members = Array.isArray(data.members) ? data.members : [];
-  const holdPendingReqs = Array.isArray(data.hold_pending_requests) ? data.hold_pending_requests : [];
+  const k = data.kpis || {};
+  const kToday = k.today || { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0, active_members: 0 };
+  const kYest = k.yesterday || { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
+  const k7 = k.last_7_days || { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
+  const kMonth = k.this_month || { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
+  const kYear = k.this_year || { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
   const startYmd = data.sub_agent_started_ymd || '';
   const targetPkr = Number(data.target_pkr || 0);
-  const incomingPendCount = (Array.isArray(data.team_payments) ? data.team_payments : []).filter(p => p.status === 'pending' || p.status === 'approved').length;
+  const teamPays = Array.isArray(data.team_payments) ? data.team_payments : [];
+  const holdPendingReqs = Array.isArray(data.hold_pending_requests) ? data.hold_pending_requests : [];
+  const incomingPend = teamPays.filter(p => p.status === 'pending' || p.status === 'approved');
+  const incomingPendSum = incomingPend.reduce((a, x) => a + Number(x.amount_pkr || 0), 0);
+  const reqCombined = Number(s.requestable_combined_pkr || 0);
+  const activeHoldPkr = Number(s.total_active_hold_pkr || 0);
 
-  c.innerHTML = `
-    <div class="zy-cpt-header">
-      <div>
-        <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:19px;font-weight:800;color:#0f172a;">
-          <span><i class="fas fa-gauge-high" style="color:#0284c7;"></i> Sub-Agent Dashboard</span>
-          <span class="zy-cpt-live-chip"><span class="zy-cpt-pulse"></span> Live Team &amp; Earnings</span>
-          ${startYmd ? `<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;">Active Since ${zyEsc(startYmd)}</span>` : ''}
-        </div>
-        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">
-          My Team performance, live working week progress, and payouts — tracked cleanly from ${zyEsc(startYmd || 'start date')}.
-        </div>
-      </div>
-      <div class="zy-cpt-header-controls">
-        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('sms-overview')"><i class="fas fa-tags"></i> Ranges Rate Card</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="loadPage('my-team')"><i class="fas fa-money-check-dollar"></i> Payment Tracker</button>
-      </div>
-    </div>
+  const fmtPkrRate = (val) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return '0.00';
+    const trimmed = n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+    const parts = trimmed.split('.');
+    return (!parts[1] || parts[1].length < 2) ? n.toFixed(2) : trimmed;
+  };
 
-    <div class="zy-cpt-kpi-grid">
-      <div class="zy-cpt-kpi is-blue">
-        <div class="zy-cpt-kpi-lbl">My Team</div>
-        <div class="zy-cpt-kpi-val">${Number(s.total_members || 0)}</div>
-        <div class="zy-cpt-kpi-sub">${Number(cw.total_sms || 0).toLocaleString()} SMS this week</div>
-      </div>
-      <div class="zy-cpt-kpi is-teal">
-        <div class="zy-cpt-kpi-lbl">This Week My Profit</div>
-        <div class="zy-cpt-kpi-val" style="color:#0284c7;">${zySaFmtPkr(cw.total_sub_agent_profit_pkr || 0)}</div>
-        <div class="zy-cpt-kpi-sub">All-Time Pending: <strong>${zySaFmtPkr(s.commission_pending_pkr || 0)}</strong></div>
-      </div>
-      <div class="zy-cpt-kpi is-green">
-        <div class="zy-cpt-kpi-lbl">Withdrawable (Eligible)</div>
-        <div class="zy-cpt-kpi-val" style="color:#059669;">${zySaFmtPkr(s.requestable_combined_pkr || 0)}</div>
-        <div class="zy-cpt-kpi-sub">Team: ${zySaFmtPkr(s.requestable_team_pkr || 0)} · Comm: ${zySaFmtPkr(s.requestable_commission_pkr || 0)}</div>
-      </div>
-      <div class="zy-cpt-kpi is-amber">
-        <div class="zy-cpt-kpi-lbl">Active Hold / Hold Pending</div>
-        <div class="zy-cpt-kpi-val" style="color:#b45309;">${zySaFmtPkr((s.total_active_hold_pkr || 0) + (s.total_below_target_pkr || 0))}</div>
-        <div class="zy-cpt-kpi-sub">${holdPendingReqs.length} Hold Pending req · ${incomingPendCount} Active req</div>
-      </div>
-    </div>
+  const weeklyLabels = Array.isArray(k.weekly_labels) && k.weekly_labels.length === 7
+    ? k.weekly_labels
+    : Array.from({ length: 7 }, (_, i) => {
+        const dt = new Date(Date.now() - (6 - i) * 86400000);
+        return `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getUTCDay()]} ${dt.getUTCDate()}`;
+      });
+  const weeklyTraffic = Array.isArray(k.weekly_traffic) && k.weekly_traffic.length === 7
+    ? k.weekly_traffic
+    : [0, 0, 0, 0, 0, 0, 0];
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px;">
-      <button type="button" class="apx-card" style="padding:14px;text-align:left;border:1px solid #bfdbfe;background:#eff6ff;cursor:pointer;display:flex;align-items:center;gap:11px;" onclick="loadPage('my-team')">
-        <span class="zy-cpt-box-icon is-blue"><i class="fas fa-tower-broadcast"></i></span>
-        <span><strong style="display:block;color:#0f172a;font-size:13px;">Payment Tracker</strong><span style="font-size:11.5px;color:#475569;">Live Week, Withdrawable &amp; Holds</span></span>
-      </button>
-      <button type="button" class="apx-card" style="padding:14px;text-align:left;border:1px solid #a7f3d0;background:#ecfdf5;cursor:pointer;display:flex;align-items:center;gap:11px;" onclick="loadPage('payout-requests')">
-        <span class="zy-cpt-box-icon is-green"><i class="fas fa-money-bill-transfer"></i></span>
-        <span><strong style="display:block;color:#0f172a;font-size:13px;">Payment Requests</strong><span style="font-size:11.5px;color:#475569;">${incomingPendCount} Team pending · My payouts</span></span>
-      </button>
-      <button type="button" class="apx-card" style="padding:14px;text-align:left;border:1px solid #bae6fd;background:#f0f9ff;cursor:pointer;display:flex;align-items:center;gap:11px;" onclick="loadPage('sms-overview')">
-        <span class="zy-cpt-box-icon" style="background:#e0f2fe;color:#0284c7;"><i class="fas fa-tags"></i></span>
-        <span><strong style="display:block;color:#0f172a;font-size:13px;">Ranges Rate Card</strong><span style="font-size:11.5px;color:#475569;">View-only assigned PKR rates</span></span>
-      </button>
-    </div>
+  const wtEarned = Number(cw.total_client_profit_pkr || 0);
+  const wtRawPct = targetPkr > 0 ? Math.round((wtEarned / targetPkr) * 1000) / 10 : (wtEarned > 0 ? 100 : 0);
+  const wtPct = Math.min(100, wtRawPct);
+  const wtReached = targetPkr > 0 ? (wtEarned + 1e-6 >= targetPkr) : (wtEarned > 0);
+  const wtMeta = [
+    `${Number(cw.total_sms || 0).toLocaleString()} OTP`,
+    `My Profit: ${zySaFmtPkr(cw.total_sub_agent_profit_pkr || 0)}`
+  ];
+  if (targetPkr > 0 && !wtReached) {
+    wtMeta.push(`Left: ${zySaFmtPkr(Math.max(0, targetPkr - wtEarned))}`);
+  }
 
-    <div class="zy-cpt-box is-tracking">
-      <div class="zy-cpt-box-head">
-        <div class="zy-cpt-box-title-wrap">
-          <div class="zy-cpt-box-icon is-blue"><i class="fas fa-calendar-week"></i></div>
-          <div>
-            <div class="zy-cpt-box-title">Live Working Week (Mon–Sun UTC): ${zyEsc(cw.week_start || '')} &rarr; ${zyEsc(cw.week_end || '')}</div>
-            <div class="zy-cpt-box-sub">Client Profit: <strong>${zySaFmtPkr(cw.total_client_profit_pkr || 0)}</strong> · My Profit: <strong style="color:#0284c7;">${zySaFmtPkr(cw.total_sub_agent_profit_pkr || 0)}</strong> · Target: ${zySaFmtPkr(targetPkr)}</div>
-          </div>
-        </div>
-        <button type="button" class="btn btn-outline btn-xs" onclick="loadPage('my-team')">Open Full Tracker &rarr;</button>
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(7,minmax(90px,1fr));gap:8px;padding:12px 14px;background:#f8fafc;overflow-x:auto;">
-        ${cwDays.map(d => `
-          <div style="padding:8px;border-radius:8px;border:1px solid ${d.is_today ? '#0284c7' : '#cbd5e1'};background:${d.is_today ? '#f0f9ff' : '#fff'};text-align:center;">
-            <div style="font-size:11px;font-weight:800;color:${d.is_today ? '#0369a1' : '#334155'};">${zyEsc(d.label)}${d.is_today ? ' · Today' : ''}</div>
-            <div style="font-size:10px;color:#64748b;">${zyEsc(d.short_date || '')}</div>
-            <div style="font-size:12px;font-weight:800;color:#0f172a;margin-top:4px;">${zySaFmtPkr(d.client_profit_pkr)}</div>
-            <div style="font-size:10px;color:#0284c7;font-weight:700;">My: ${zySaFmtPkr(d.sub_agent_profit_pkr)}</div>
-            <div style="font-size:10px;color:#64748b;">${Number(d.sms_count || 0)} SMS</div>
-          </div>`).join('')}
-      </div>
-    </div>
+  const holdPeriods = [];
+  if (activeHoldPkr > 0.01) {
+    holdPendingReqs.forEach(hp => {
+      holdPeriods.push({
+        rangeLabel: `${hp.client_username || 'Member'} · ${hp.hold_from || hp.week_start || ''} → ${hp.hold_to || hp.week_end || ''}`,
+        amountText: zySaFmtPkr(hp.amount_pkr || 0),
+        reason: hp.hold_reason || 'Active Payment Hold'
+      });
+    });
+    if (!holdPeriods.length) {
+      holdPeriods.push({ rangeLabel: 'Held Team Balance', amountText: zySaFmtPkr(activeHoldPkr), reason: 'Active Payment Hold' });
+    }
+  }
 
-    <div class="zy-cpt-box">
-      <div class="zy-cpt-box-head">
-        <div class="zy-cpt-box-title-wrap">
-          <div class="zy-cpt-box-icon is-green"><i class="fas fa-users"></i></div>
-          <div>
-            <div class="zy-cpt-box-title">My Team Snapshot <span class="zy-cpt-count-badge is-green">${members.length}</span></div>
-            <div class="zy-cpt-box-sub">Totals reflect earnings strictly from ${zyEsc(startYmd || 'your start date')} onwards</div>
-          </div>
-        </div>
-      </div>
-      <div class="zy-cpt-table-scroll">
-        <table class="zy-cpt-table">
-          <thead>
-            <tr>
-              <th>Member</th>
-              <th style="text-align:right;">SMS</th>
-              <th style="text-align:right;">Client Earned</th>
-              <th style="text-align:right;">My Profit</th>
-              <th style="text-align:right;">Paid</th>
-              <th style="text-align:right;">Unpaid</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${members.length ? members.map(m => `
-              <tr>
-                <td style="font-weight:800;color:#0f172a;">${zyEsc(m.username)}</td>
-                <td style="text-align:right;">${Number(m.sms_count || 0).toLocaleString()}</td>
-                <td style="text-align:right;">${zySaFmtPkr(m.client_profit_pkr)}</td>
-                <td style="text-align:right;font-weight:800;color:#0284c7;">${zySaFmtPkr(m.sub_agent_profit_pkr)}</td>
-                <td style="text-align:right;color:#059669;">${zySaFmtPkr(m.paid_pkr)}</td>
-                <td style="text-align:right;font-weight:700;color:#b45309;">${zySaFmtPkr(m.pending_pkr)}</td>
-              </tr>`).join('')
-              : `<tr><td colspan="6" style="text-align:center;padding:22px;color:#64748b;">No team members assigned yet.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
+  const weeklyTarget = {
+    title: 'Team Working Week (Mon–Sun)',
+    rangeLabel: `${cw.week_start || ''} → ${cw.week_end || ''}${startYmd ? ` · Active Since ${startYmd}` : ''}`,
+    primaryValue: zySaFmtPkr(wtEarned),
+    targetLabel: targetPkr > 0 ? `/ ${zySaFmtPkr(targetPkr)}` : 'Mon–Sun',
+    statusNote: `${Number(s.total_members || 0)} Team Member${Number(s.total_members || 0) === 1 ? '' : 's'}`,
+    badgeText: wtReached ? 'Target Hit' : `${wtRawPct.toFixed(1)}%`,
+    percent: wtPct,
+    displayPercent: wtRawPct,
+    reached: wtReached,
+    metaItems: wtMeta,
+    pendingStrip: reqCombined > 0.01 ? {
+      label: 'Withdrawable Old Pending',
+      amountText: zySaFmtPkr(reqCombined),
+      tone: 'ready',
+      tagText: 'Eligible',
+      action: { label: 'Open Tracker', onclick: "loadPage('my-team')" }
+    } : (incomingPend.length > 0 ? {
+      label: 'Incoming Client Requests',
+      amountText: zySaFmtPkr(incomingPendSum),
+      tone: 'amber',
+      tagText: `${incomingPend.length} Pending`,
+      action: { label: 'Review', onclick: "loadPage('payout-requests')" }
+    } : null),
+    holdStrip: holdPeriods.length ? { totalText: zySaFmtPkr(activeHoldPkr), periods: holdPeriods } : null
+  };
+
+  const rawRanges = Array.isArray(rateCardRes?.ranges) ? rateCardRes.ranges : [];
+  const latestRanges = rawRanges
+    .filter(r => !r.is_whitenoise)
+    .slice()
+    .sort((a, b) => Number(b.my_rate_pkr ?? b.sub_agent_profit_pkr ?? 0) - Number(a.my_rate_pkr ?? a.sub_agent_profit_pkr ?? 0))
+    .slice(0, 5)
+    .map(r => {
+      const cRate = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
+      const myRate = Number(r.my_rate_pkr ?? r.sub_agent_profit_pkr ?? 0);
+      return {
+        name: r.range_name || r.name || r.country || '—',
+        rateFormatted: `Client: Rs. ${fmtPkrRate(cRate)}`,
+        dateAdded: `My Profit: Rs. ${fmtPkrRate(myRate)}`,
+        isWn: false
+      };
+    });
+
+  const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
+  const shortcuts = [
+    { label: 'Payment Tracker', page: 'my-team', icon: 'fa-tower-broadcast', tone: 'blue' },
+    { label: 'Client Requests', page: 'payout-requests', icon: 'fa-clock', tone: 'green' },
+    { label: 'Paid History', page: 'sa-paid-history', icon: 'fa-circle-check', tone: 'blue' },
+    { label: 'My Payouts', page: 'sa-my-payouts', icon: 'fa-wallet', tone: 'green' },
+    { label: 'Ranges Rate Card', page: 'sms-overview', icon: 'fa-tags', tone: 'blue' },
+    ...(window.ZY_APP_LINKS_ACCESS ? [{ label: 'Apps Links', page: 'app-links', icon: 'fa-link', tone: 'green' }] : [])
+  ];
+
+  if (typeof window.zyRenderUnifiedDashboard === 'function') {
+    window.zyRenderUnifiedDashboard({
+      containerId: 'page-content',
+      roleLabel: 'Sub-Agent',
+      showQuickAccess: true,
+      showLiveAccess: false,
+      weeklyTarget,
+      rangesRoute: 'sms-overview',
+      reportsRoute: 'my-team',
+      notificationsRoute: 'news',
+      chartId: 'zy-subagent-week-chart',
+      chartTodayTotal: Number(kToday.sms_count || 0),
+      weeklyLabels,
+      weeklyTraffic,
+      hero: {
+        label: 'Today Team OTP',
+        value: Number(kToday.sms_count || 0),
+        yesterday: Number(kYest.sms_count || 0),
+        subtitle: `Team Earned: ${zySaFmtPkr(kToday.client_profit_pkr)} · Yesterday: ${Number(kYest.sms_count || 0).toLocaleString()} OTP`,
+        icon: 'fa-bolt',
+        page: 'my-team'
+      },
+      moneyCards: [
+        {
+          label: 'Today My Profit',
+          value: zySaFmtPkr(kToday.sub_agent_profit_pkr || 0),
+          sub: `Yesterday: ${zySaFmtPkr(kYest.sub_agent_profit_pkr || 0)} · Month: ${zySaFmtPkr(kMonth.sub_agent_profit_pkr || 0)}`,
+          icon: 'fa-chart-line'
+        },
+        {
+          label: 'Withdrawable (Eligible)',
+          value: zySaFmtPkr(reqCombined),
+          sub: `Pending Profit: ${zySaFmtPkr(s.commission_pending_pkr || 0)} · Hold: ${zySaFmtPkr(activeHoldPkr)}`,
+          icon: 'fa-wallet'
+        }
+      ],
+      shortcuts,
+      volumes: [
+        { label: 'Yesterday OTP', value: Number(kYest.sms_count || 0), page: 'my-team' },
+        { label: 'Last 7 Days OTP', value: Number(k7.sms_count || 0), page: 'my-team' },
+        { label: 'Monthly OTP', value: Number(kMonth.sms_count || 0), page: 'my-team' },
+        { label: 'Yearly OTP', value: Number(kYear.sms_count || 0), page: 'my-team' }
+      ],
+      summaryTitle: 'Sub-Agent Snapshot (PKR)',
+      summaryRows: [
+        { label: 'Today My Profit', value: zySaFmtPkr(kToday.sub_agent_profit_pkr || 0), icon: 'fa-bolt', page: 'my-team' },
+        { label: 'Yesterday My Profit', value: zySaFmtPkr(kYest.sub_agent_profit_pkr || 0), icon: 'fa-calendar-day', page: 'my-team' },
+        { label: 'Monthly My Profit', value: zySaFmtPkr(kMonth.sub_agent_profit_pkr || 0), icon: 'fa-calendar-days', page: 'sa-my-payouts' },
+        { label: 'Team Pending Requests', value: `${incomingPend.length} (${zySaFmtPkr(incomingPendSum)})`, icon: 'fa-money-bill-transfer', page: 'payout-requests' }
+      ],
+      latestRanges,
+      appLinks
+    });
+  }
 };
 
+window.zySaMarkReqPaid = function(memberId, reqId, username, amtPkr) {
+  zyModal(`Mark Request #${Number(reqId)} Paid — ${zyEsc(username)}`, `
+    <div style="font-size:12.5px;color:#334155;margin-bottom:10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;">
+      Marking this request <strong>Paid</strong> automatically updates it to <strong>Paid</strong> in your Agent's panel too (two-way sync).<br>
+      Amount: <strong style="color:#047857;">${zySaFmtPkr(amtPkr)}</strong>
+    </div>
+    <label class="zy-lbl">Method</label>
+    <input class="zy-input" id="zy-sa-mp-method" value="Direct Transfer">
+    <label class="zy-lbl" style="margin-top:8px;">Transaction Reference / TXID (optional)</label>
+    <input class="zy-input" id="zy-sa-mp-txid" placeholder="Reference / TXID">
+    <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
+    <input class="zy-input" id="zy-sa-mp-note" placeholder="Settled via Sub-Agent">
+  `, `<button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+      <button class="zy-btn-blue" onclick="zySaConfirmMarkReqPaid(${Number(memberId)}, ${Number(reqId)}, ${Number(amtPkr)})"><i class="fas fa-check"></i> Confirm Paid</button>`);
+};
+
+window.zySaConfirmMarkReqPaid = async function(memberId, reqId, amtPkr) {
+  const method = (document.getElementById('zy-sa-mp-method')?.value || '').trim();
+  const txid = (document.getElementById('zy-sa-mp-txid')?.value || '').trim();
+  const note = (document.getElementById('zy-sa-mp-note')?.value || '').trim();
+  const res = await apiFetch(`/api/client/sub-agent/team-member/${memberId}/mark-paid`, {
+    method: 'POST',
+    body: JSON.stringify({ payout_request_id: reqId, amount_pkr: amtPkr, method, txid, note })
+  });
+  if (res && res.success) {
+    closeModal();
+    toast(`Request #${reqId} marked Paid (synced with Agent)!`, 'success');
+    const cur = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || '');
+    if (cur === 'sa-paid-history' && typeof window.pgSubAgentPaidHistory === 'function') window.pgSubAgentPaidHistory();
+    else if (typeof window.pgSubAgentPayments === 'function') window.pgSubAgentPayments();
+  } else {
+    toast(res?.error || 'Could not mark request paid.', 'error');
+  }
+};
+
+window.zySaPrintTeamReceipt = function(id) {
+  const list = Array.isArray(window._zyMyTeamData?.team_payments) ? window._zyMyTeamData.team_payments : [];
+  const r = list.find(x => Number(x.id) === Number(id));
+  if (!r) return;
+  const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
+  const html = `<html><head><title>Receipt #${Number(r.id)}</title><style>body{font-family:Arial,sans-serif;padding:28px;max-width:620px;margin:0 auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}th{background:#f8fafc;color:#475569}</style></head><body><h2>${zyEsc(siteName)} — Client Payout Receipt</h2><p>Receipt #${Number(r.id)} · Status: <strong>PAID</strong> · Paid By: <strong>${zyEsc(r.paid_by_role || 'Agent')}</strong></p><table><tr><th>Client</th><th>Week</th><th>Method</th><th>Account / Wallet</th><th>TXID</th></tr><tr><td>${zyEsc(r.client_username || '—')}</td><td>${zyEsc(r.week_start || '—')}${r.week_end ? ` → ${zyEsc(r.week_end)}` : ''}</td><td>${zyEsc(r.method || '—')}</td><td>${zyEsc(r.wallet || '—')}</td><td>${zyEsc(r.txid || 'Paid')}</td></tr></table><h3 style="text-align:right;color:#059669;margin-top:18px;">Paid: ${zySaFmtPkr(r.amount_pkr)}</h3></body></html>`;
+  if (typeof zyPrintHtml === 'function') zyPrintHtml(html);
+};
+
+// Dedicated Sidebar Page: Client Payment Requests (Pending & Hold Pending ONLY)
 window.pgSubAgentPayments = async function() {
   zySaEnsureTrackerStyles();
   const c = document.getElementById('page-content');
   if (!c) return;
-  zyCrumb(['PAYMENTS', 'Payment Requests']);
-  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Payment Requests…</div>`;
+  zyCrumb(['PAYMENTS', 'Client Requests']);
+  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Client Requests…</div>`;
   const data = await apiFetch('/api/client/sub-agent/overview?period=all', { silent: true });
   if (!data || !data.success) {
-    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Payment Requests.')}</div>`;
+    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Client Requests.')}</div>`;
     return;
   }
   window._zyMyTeamData = data;
   const s = data.summary || {};
   const teamPays = Array.isArray(data.team_payments) ? data.team_payments : [];
   const holdPendingReqs = Array.isArray(data.hold_pending_requests) ? data.hold_pending_requests : [];
-  const myPays = Array.isArray(data.my_payouts) ? data.my_payouts : [];
   const activePendTeam = teamPays.filter(p => p.status === 'pending' || p.status === 'approved');
-  const paidTeam = teamPays.filter(p => p.status === 'paid' || p.status === 'completed');
-  const reqCombined = Number(s.requestable_combined_pkr || 0);
-  const tab = window._zySaPayTab || 'team_pending';
+  const paidTeamCount = teamPays.filter(p => p.status === 'paid' || p.status === 'completed').length;
+  const tab = window._zySaPayTab === 'hold_pending' ? 'hold_pending' : 'team_pending';
 
   window.zySaSetPayTab = function(t) {
-    window._zySaPayTab = t;
+    window._zySaPayTab = t === 'hold_pending' ? 'hold_pending' : 'team_pending';
     window.pgSubAgentPayments();
   };
 
-  window.zySaMarkReqPaid = function(memberId, reqId, username, amtPkr) {
-    zyModal(`Mark Request #${Number(reqId)} Paid — ${zyEsc(username)}`, `
-      <div style="font-size:12.5px;color:#334155;margin-bottom:10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;">
-        Marking this request <strong>Paid</strong> automatically updates it to <strong>Paid</strong> in your Agent's panel too (two-way sync).<br>
-        Amount: <strong style="color:#047857;">${zySaFmtPkr(amtPkr)}</strong>
-      </div>
-      <label class="zy-lbl">Method</label>
-      <input class="zy-input" id="zy-sa-mp-method" value="Direct Transfer">
-      <label class="zy-lbl" style="margin-top:8px;">Transaction Reference / TXID (optional)</label>
-      <input class="zy-input" id="zy-sa-mp-txid" placeholder="Reference / TXID">
-      <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
-      <input class="zy-input" id="zy-sa-mp-note" placeholder="Settled via Sub-Agent">
-    `, `<button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-        <button class="zy-btn-blue" onclick="zySaConfirmMarkReqPaid(${Number(memberId)}, ${Number(reqId)}, ${Number(amtPkr)})"><i class="fas fa-check"></i> Confirm Paid</button>`);
-  };
-
-  window.zySaConfirmMarkReqPaid = async function(memberId, reqId, amtPkr) {
-    const method = (document.getElementById('zy-sa-mp-method')?.value || '').trim();
-    const txid = (document.getElementById('zy-sa-mp-txid')?.value || '').trim();
-    const note = (document.getElementById('zy-sa-mp-note')?.value || '').trim();
-    const res = await apiFetch(`/api/client/sub-agent/team-member/${memberId}/mark-paid`, {
-      method: 'POST',
-      body: JSON.stringify({ payout_request_id: reqId, amount_pkr: amtPkr, method, txid, note })
-    });
-    if (res && res.success) {
-      closeModal();
-      toast(`Request #${reqId} marked Paid (synced with Agent)!`, 'success');
-      window.pgSubAgentPayments();
-    } else {
-      toast(res?.error || 'Could not mark request paid.', 'error');
-    }
-  };
-
-  const renderReqTable = (list, isHold, isPaidList) => {
+  const renderReqTable = (list, isHold) => {
     if (!list.length) {
-      return `<div class="zy-cpt-empty"><i class="fas fa-circle-check"></i><div><strong>No records in this queue</strong><span>${isHold ? 'No held requests right now.' : 'Incoming team requests will appear here automatically.'}</span></div></div>`;
+      return `<div class="zy-cpt-empty"><i class="fas fa-circle-check"></i><div><strong>${isHold ? 'No Hold Pending requests' : 'No pending client requests'}</strong><span>${isHold ? 'Held weeks stay locked here until released by your Agent.' : 'Incoming client payout requests will appear here automatically.'}</span></div></div>`;
     }
     return `<div class="zy-cpt-table-scroll"><table class="zy-cpt-table"><thead><tr>
       <th>ID</th><th>Client</th><th>Week</th><th>Method &amp; Account</th><th style="text-align:right;">Amount</th><th>Status</th><th style="text-align:right;">Action</th>
@@ -3431,16 +3490,14 @@ window.pgSubAgentPayments = async function() {
         <td>#${Number(p.id)}</td>
         <td style="font-weight:800;color:#0f172a;">${zyEsc(p.client_username || '')}</td>
         <td style="white-space:nowrap;font-size:11.5px;">${zyEsc(p.week_start || '—')}${p.week_end ? ` → ${zyEsc(p.week_end)}` : ''}</td>
-        <td style="font-size:11.5px;"><strong>${zyEsc(p.method || '—')}</strong>${p.wallet ? `<div class="monospace" style="color:#64748b;">${zyEsc(p.wallet)}</div>` : ''}</td>
-        <td style="text-align:right;font-weight:800;color:${isPaidList ? '#059669' : '#0f172a'};">${zySaFmtPkr(p.amount_pkr)}</td>
-        <td>${isPaidList
-          ? `<span class="zy-cpt-badge is-ready"><i class="fas fa-check"></i> PAID${p.paid_by_role ? ` (${zyEsc(p.paid_by_role)})` : ''}</span>`
-          : (isHold
-              ? `<span class="zy-cpt-badge" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;"><i class="fas fa-pause-circle"></i> Hold Pending</span>${p.hold_reason ? `<div style="font-size:10px;color:#b91c1c;margin-top:2px;">${zyEsc(p.hold_reason)}</div>` : ''}`
-              : `<span class="zy-cpt-badge is-pending"><i class="fas fa-clock"></i> Pending</span>`)}</td>
-        <td style="text-align:right;white-space:nowrap;">${(!isPaidList && !isHold)
+        <td style="font-size:11.5px;"><strong>${zyEsc(p.method || '—')}</strong>${p.account_owner ? `<div>${zyEsc(p.account_owner)}</div>` : ''}${p.wallet ? `<div class="monospace" style="color:#64748b;">${zyEsc(p.wallet)}</div>` : ''}</td>
+        <td style="text-align:right;font-weight:800;color:#0f172a;">${zySaFmtPkr(p.amount_pkr)}</td>
+        <td>${isHold
+          ? `<span class="zy-cpt-badge" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;"><i class="fas fa-lock"></i> Hold Pending</span>${(p.hold_from || p.hold_to) ? `<div style="font-size:10px;color:#b91c1c;margin-top:2px;">${zyEsc(p.hold_from || '')}→${zyEsc(p.hold_to || '')}</div>` : ''}${p.hold_reason ? `<div style="font-size:10px;color:#92400e;">${zyEsc(p.hold_reason)}</div>` : ''}`
+          : `<span class="zy-cpt-badge is-pending"><i class="fas fa-clock"></i> Pending</span>`}</td>
+        <td style="text-align:right;white-space:nowrap;">${!isHold
           ? `<button type="button" class="btn btn-success btn-xs" onclick="zySaMarkReqPaid(${Number(p.client_id)}, ${Number(p.id)}, '${zyEsc(p.client_username || '')}', ${Number(p.amount_pkr || 0)})"><i class="fas fa-check"></i> Mark Paid</button>`
-          : (isHold ? `<span style="font-size:11px;color:#92400e;font-weight:700;">On Hold</span>` : `<span style="font-size:11px;color:#059669;font-weight:700;">Synced</span>`)}</td>
+          : `<span style="font-size:11px;color:#92400e;font-weight:700;">Locked</span>`}</td>
       </tr>`).join('')}</tbody></table></div>`;
   };
 
@@ -3448,26 +3505,22 @@ window.pgSubAgentPayments = async function() {
     <div class="zy-cpt-header">
       <div>
         <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:19px;font-weight:800;color:#0f172a;">
-          <span><i class="fas fa-money-bill-transfer" style="color:#059669;"></i> Payment Requests &amp; Records</span>
+          <span><i class="fas fa-clock" style="color:#d97706;"></i> Client Payment Requests</span>
         </div>
         <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">
-          Two-way synced with your Agent — marking a team request Paid updates both panels instantly. Held weeks stay in Hold Pending.
+          Two-way synced with your Agent — marking any request Paid updates both panels instantly. Held weeks stay locked in Hold Pending.
         </div>
       </div>
       <div class="zy-cpt-header-controls">
-        <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;border:1px solid #047857;font-weight:700;${reqCombined <= 0 ? 'opacity:.5;cursor:not-allowed;' : ''}" ${reqCombined <= 0 ? 'disabled' : ''} onclick="zyMyTeamOpenRequestModal()"><i class="fas fa-paper-plane"></i> Request Eligible (${zySaFmtPkr(reqCombined)})</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="pgSubAgentPayments()"><i class="fas fa-rotate"></i> Refresh</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('sa-paid-history')"><i class="fas fa-circle-check"></i> Paid History (${paidTeamCount})</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('sa-my-payouts')"><i class="fas fa-wallet"></i> My Payouts</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="pgSubAgentPayments()"><i class="fas fa-rotate"></i> Refresh</button>
       </div>
     </div>
 
     <div class="zy-cpt-kpi-grid">
-      <div class="zy-cpt-kpi is-green">
-        <div class="zy-cpt-kpi-lbl">Withdrawable (Requestable)</div>
-        <div class="zy-cpt-kpi-val" style="color:#059669;">${zySaFmtPkr(reqCombined)}</div>
-        <div class="zy-cpt-kpi-sub">Team ${zySaFmtPkr(s.requestable_team_pkr || 0)} + Comm ${zySaFmtPkr(s.requestable_commission_pkr || 0)}</div>
-      </div>
       <div class="zy-cpt-kpi is-blue">
-        <div class="zy-cpt-kpi-lbl">Active Team Requests</div>
+        <div class="zy-cpt-kpi-lbl">Payable Pending Requests</div>
         <div class="zy-cpt-kpi-val">${activePendTeam.length}</div>
         <div class="zy-cpt-kpi-sub">Total: ${zySaFmtPkr(activePendTeam.reduce((a, x) => a + Number(x.amount_pkr || 0), 0))}</div>
       </div>
@@ -3476,42 +3529,244 @@ window.pgSubAgentPayments = async function() {
         <div class="zy-cpt-kpi-val" style="color:#b91c1c;">${holdPendingReqs.length}</div>
         <div class="zy-cpt-kpi-sub">Total: ${zySaFmtPkr(holdPendingReqs.reduce((a, x) => a + Number(x.amount_pkr || 0), 0))}</div>
       </div>
+      <div class="zy-cpt-kpi is-green">
+        <div class="zy-cpt-kpi-lbl">Withdrawable (Old Pending)</div>
+        <div class="zy-cpt-kpi-val" style="color:#059669;">${zySaFmtPkr(s.total_targetable_team_pkr || 0)}</div>
+        <div class="zy-cpt-kpi-sub">Free non-held balance</div>
+      </div>
       <div class="zy-cpt-kpi is-teal">
-        <div class="zy-cpt-kpi-lbl">Paid Team Requests</div>
-        <div class="zy-cpt-kpi-val" style="color:#0284c7;">${paidTeam.length}</div>
-        <div class="zy-cpt-kpi-sub">My Payouts: ${myPays.length}</div>
+        <div class="zy-cpt-kpi-lbl">Cleared (Paid History)</div>
+        <div class="zy-cpt-kpi-val" style="color:#0284c7;">${paidTeamCount}</div>
+        <div class="zy-cpt-kpi-sub"><a href="javascript:void(0)" onclick="loadPage('sa-paid-history')" style="color:#0284c7;font-weight:700;">Open Paid History &rarr;</a></div>
       </div>
     </div>
 
     <div class="zy-cpt-box">
-      <div class="zy-cpt-box-head" style="justify-content:flex-start;gap:6px;">
+      <div class="zy-cpt-box-head" style="justify-content:flex-start;gap:8px;">
         <button type="button" class="btn btn-sm" style="${tab === 'team_pending' ? 'background:#0f172a;color:#fff;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zySaSetPayTab('team_pending')">Incoming Pending (${activePendTeam.length})</button>
         <button type="button" class="btn btn-sm" style="${tab === 'hold_pending' ? 'background:#b91c1c;color:#fff;' : 'background:#fff;color:#b91c1c;border:1px solid #fca5a5;'}font-weight:700;" onclick="zySaSetPayTab('hold_pending')">Hold Pending (${holdPendingReqs.length})</button>
-        <button type="button" class="btn btn-sm" style="${tab === 'team_paid' ? 'background:#059669;color:#fff;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zySaSetPayTab('team_paid')">Team Paid (${paidTeam.length})</button>
-        <button type="button" class="btn btn-sm" style="${tab === 'my_payouts' ? 'background:#0284c7;color:#fff;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zySaSetPayTab('my_payouts')">My Payouts (${myPays.length})</button>
       </div>
+      ${tab === 'team_pending' ? renderReqTable(activePendTeam, false) : renderReqTable(holdPendingReqs, true)}
+    </div>
+  `;
+};
+
+// Dedicated Sidebar Page: Paid History (mirrors Agent Panel Paid records!)
+window.pgSubAgentPaidHistory = async function() {
+  zySaEnsureTrackerStyles();
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  zyCrumb(['PAYMENTS', 'Paid History']);
+  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Paid History…</div>`;
+  const data = await apiFetch('/api/client/sub-agent/overview?period=all', { silent: true });
+  if (!data || !data.success) {
+    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Paid History.')}</div>`;
+    return;
+  }
+  window._zyMyTeamData = data;
+  const teamPays = (Array.isArray(data.team_payments) ? data.team_payments : []).filter(p => p.status === 'paid' || p.status === 'completed');
+  const members = Array.isArray(data.members) ? data.members : [];
+  const cw = data.current_week || {};
+  const wkFrom = cw.week_start || '';
+  const wkTo = cw.week_end || '';
+  const paidThisWk = teamPays.filter(p => {
+    const py = String(p.paid_at || p.created_at || '').slice(0, 10);
+    return wkFrom && wkTo && py >= wkFrom && py <= wkTo;
+  });
+  const paidThisWkSum = paidThisWk.reduce((a, x) => a + Number(x.amount_pkr || 0), 0);
+  const paidAllSum = teamPays.reduce((a, x) => a + Number(x.amount_pkr || 0), 0);
+  const byMeCount = teamPays.filter(p => String(p.paid_by_role || '').toLowerCase() === 'sub-agent').length;
+  const byAgentCount = teamPays.length - byMeCount;
+
+  const clientOpts = Array.from(new Set([...members.map(m => m.username), ...teamPays.map(p => p.client_username)].filter(Boolean))).sort();
+
+  window.zySaRenderPaidHistoryRows = function() {
+    const host = document.getElementById('zy-sa-paid-tbody');
+    if (!host) return;
+    const cf = String(document.getElementById('zy-sa-paid-client')?.value || '').toLowerCase();
+    const q = String(document.getElementById('zy-sa-paid-search')?.value || '').trim().toLowerCase();
+    const filtered = teamPays.filter(p => {
+      if (cf && String(p.client_username || '').toLowerCase() !== cf) return false;
+      if (q) {
+        const hay = `${p.id} ${p.client_username} ${p.method} ${p.wallet} ${p.txid} ${p.paid_by_role}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (!filtered.length) {
+      host.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:24px;color:#64748b;">No paid client records match this filter.</td></tr>`;
+      return;
+    }
+    host.innerHTML = filtered.map(p => {
+      const paidDate = String(p.paid_at || p.created_at || '').replace('T', ' ').slice(0, 16);
+      const isByMe = String(p.paid_by_role || '').toLowerCase() === 'sub-agent';
+      return `
+        <tr>
+          <td>#${Number(p.id)}</td>
+          <td style="font-weight:800;color:#0f172a;">${zyEsc(p.client_username || '—')}</td>
+          <td style="white-space:nowrap;font-size:11.5px;">${zyEsc(p.week_start || '—')}${p.week_end ? ` → ${zyEsc(p.week_end)}` : ''}</td>
+          <td style="font-size:11.5px;"><strong>${zyEsc(p.method || '—')}</strong>${p.account_owner ? `<div>${zyEsc(p.account_owner)}</div>` : ''}${p.wallet ? `<div class="monospace" style="color:#64748b;">${zyEsc(p.wallet)}</div>` : ''}</td>
+          <td style="text-align:right;font-weight:800;color:#059669;">${zySaFmtPkr(p.amount_pkr)}</td>
+          <td class="monospace" style="font-size:11.5px;">${zyEsc(p.txid || '—')}</td>
+          <td><span class="zy-cpt-badge ${isByMe ? 'is-pending' : 'is-ready'}">${zyEsc(p.paid_by_role || 'Agent')}</span></td>
+          <td style="white-space:nowrap;font-size:11.5px;color:#475569;">${zyEsc(paidDate || '—')}</td>
+          <td style="text-align:right;"><button type="button" class="btn btn-outline btn-xs" onclick="zySaPrintTeamReceipt(${Number(p.id)})"><i class="fas fa-file-invoice"></i> Receipt</button></td>
+        </tr>`;
+    }).join('');
+  };
+
+  c.innerHTML = `
+    <div class="zy-cpt-header">
       <div>
-        ${tab === 'team_pending' ? renderReqTable(activePendTeam, false, false) : ''}
-        ${tab === 'hold_pending' ? renderReqTable(holdPendingReqs, true, false) : ''}
-        ${tab === 'team_paid' ? renderReqTable(paidTeam, false, true) : ''}
-        ${tab === 'my_payouts' ? (myPays.length
-          ? `<div class="zy-cpt-table-scroll"><table class="zy-cpt-table"><thead><tr><th>Date</th><th>Week</th><th>Status</th><th>Method</th><th>Note</th><th style="text-align:right;">Team</th><th style="text-align:right;">My Comm</th><th style="text-align:right;">Total</th></tr></thead><tbody>
-              ${myPays.map(p => {
-                const st = String(p.status || 'paid').toLowerCase();
-                const cls = ['paid', 'completed', 'approved'].includes(st) ? 'is-ready' : 'is-pending';
-                return `<tr>
-                  <td>${zyEsc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</td>
-                  <td>${zyEsc(p.week_start || '—')}</td>
-                  <td><span class="zy-cpt-badge ${cls}">${zyEsc(st.toUpperCase())}</span></td>
-                  <td>${zyEsc(p.method || '—')}</td>
-                  <td>${zyEsc(p.note || '—')}</td>
-                  <td style="text-align:right;">${zySaFmtPkr(p.team_total_pkr)}</td>
-                  <td style="text-align:right;color:#0284c7;font-weight:700;">${zySaFmtPkr(p.sub_agent_commission_pkr)}</td>
-                  <td style="text-align:right;font-weight:800;color:#059669;">${zySaFmtPkr(p.amount_pkr)}</td>
-                </tr>`;
-              }).join('')}</tbody></table></div>`
-          : `<div class="zy-cpt-empty"><i class="fas fa-wallet"></i><div><strong>No Sub-Agent payouts yet</strong><span>Submit a request from Eligible Withdrawable balances anytime.</span></div></div>`) : ''}
+        <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:19px;font-weight:800;color:#0f172a;">
+          <span><i class="fas fa-circle-check" style="color:#059669;"></i> Paid History (Client Payouts)</span>
+        </div>
+        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">
+          Complete record of all cleared payouts for your team — synced two-way with your Agent.
+        </div>
       </div>
+      <div class="zy-cpt-header-controls">
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadPage('payout-requests')"><i class="fas fa-clock"></i> Pending Requests</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="pgSubAgentPaidHistory()"><i class="fas fa-rotate"></i> Refresh</button>
+      </div>
+    </div>
+
+    <div class="zy-cpt-kpi-grid">
+      <div class="zy-cpt-kpi is-green">
+        <div class="zy-cpt-kpi-lbl">Paid This Week</div>
+        <div class="zy-cpt-kpi-val" style="color:#059669;">${zySaFmtPkr(paidThisWkSum)}</div>
+        <div class="zy-cpt-kpi-sub">${paidThisWk.length} payout(s) (${zyEsc(wkFrom)}→${zyEsc(wkTo)})</div>
+      </div>
+      <div class="zy-cpt-kpi is-teal">
+        <div class="zy-cpt-kpi-lbl">Total Paid (Since Start)</div>
+        <div class="zy-cpt-kpi-val" style="color:#0284c7;">${zySaFmtPkr(paidAllSum)}</div>
+        <div class="zy-cpt-kpi-sub">${teamPays.length} total cleared payout(s)</div>
+      </div>
+      <div class="zy-cpt-kpi is-blue">
+        <div class="zy-cpt-kpi-lbl">Paid By Me (Sub-Agent)</div>
+        <div class="zy-cpt-kpi-val">${byMeCount}</div>
+        <div class="zy-cpt-kpi-sub">Synced instantly to Agent</div>
+      </div>
+      <div class="zy-cpt-kpi is-amber">
+        <div class="zy-cpt-kpi-lbl">Paid By Agent</div>
+        <div class="zy-cpt-kpi-val">${byAgentCount}</div>
+        <div class="zy-cpt-kpi-sub">Synced instantly here</div>
+      </div>
+    </div>
+
+    <div class="zy-cpt-box is-reached">
+      <div class="zy-cpt-box-head">
+        <div class="zy-cpt-box-title-wrap">
+          <div class="zy-cpt-box-icon is-green"><i class="fas fa-receipt"></i></div>
+          <div>
+            <div class="zy-cpt-box-title">Cleared Client Payouts <span class="zy-cpt-count-badge is-green">${teamPays.length}</span></div>
+            <div class="zy-cpt-box-sub">Filter by client or search TXID / account number</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select id="zy-sa-paid-client" class="zy-input" style="height:32px;width:155px;" onchange="zySaRenderPaidHistoryRows()">
+            <option value="">All Clients</option>
+            ${clientOpts.map(u => `<option value="${zyEsc(u)}">${zyEsc(u)}</option>`).join('')}
+          </select>
+          <input id="zy-sa-paid-search" class="zy-input" style="height:32px;width:185px;" placeholder="Search TXID, client..." oninput="zySaRenderPaidHistoryRows()">
+        </div>
+      </div>
+      <div class="zy-cpt-table-scroll">
+        <table class="zy-cpt-table">
+          <thead><tr>
+            <th>ID</th><th>Client</th><th>Week</th><th>Method &amp; Account</th><th style="text-align:right;">Paid (PKR)</th><th>TXID</th><th>Paid By</th><th>Paid Date</th><th style="text-align:right;">Receipt</th>
+          </tr></thead>
+          <tbody id="zy-sa-paid-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  window.zySaRenderPaidHistoryRows();
+};
+
+// Dedicated Sidebar Page: My Payouts (Sub-Agent's own payouts with Agent)
+window.pgSubAgentMyPayouts = async function() {
+  zySaEnsureTrackerStyles();
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  zyCrumb(['PAYMENTS', 'My Payouts']);
+  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading My Payouts…</div>`;
+  const data = await apiFetch('/api/client/sub-agent/overview?period=all', { silent: true });
+  if (!data || !data.success) {
+    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load My Payouts.')}</div>`;
+    return;
+  }
+  window._zyMyTeamData = data;
+  const s = data.summary || {};
+  const myPays = Array.isArray(data.my_payouts) ? data.my_payouts : [];
+  const reqCombined = Number(s.requestable_combined_pkr || 0);
+
+  c.innerHTML = `
+    <div class="zy-cpt-header">
+      <div>
+        <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:19px;font-weight:800;color:#0f172a;">
+          <span><i class="fas fa-wallet" style="color:#4f46e5;"></i> My Payouts (Sub-Agent Settlement)</span>
+        </div>
+        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">
+          Track your own profit settlements and submit eligible payout requests directly to your Agent.
+        </div>
+      </div>
+      <div class="zy-cpt-header-controls">
+        <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;border:1px solid #047857;font-weight:700;${reqCombined <= 0 ? 'opacity:.5;cursor:not-allowed;' : ''}" ${reqCombined <= 0 ? 'disabled' : ''} onclick="zyMyTeamOpenRequestModal()"><i class="fas fa-paper-plane"></i> Request Eligible (${zySaFmtPkr(reqCombined)})</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="pgSubAgentMyPayouts()"><i class="fas fa-rotate"></i> Refresh</button>
+      </div>
+    </div>
+
+    <div class="zy-cpt-kpi-grid">
+      <div class="zy-cpt-kpi is-green">
+        <div class="zy-cpt-kpi-lbl">Withdrawable (Eligible)</div>
+        <div class="zy-cpt-kpi-val" style="color:#059669;">${zySaFmtPkr(reqCombined)}</div>
+        <div class="zy-cpt-kpi-sub">Team ${zySaFmtPkr(s.requestable_team_pkr || 0)} + Profit ${zySaFmtPkr(s.requestable_commission_pkr || 0)}</div>
+      </div>
+      <div class="zy-cpt-kpi is-teal">
+        <div class="zy-cpt-kpi-lbl">All-Time My Profit</div>
+        <div class="zy-cpt-kpi-val" style="color:#0284c7;">${zySaFmtPkr(s.commission_all_time_earned_pkr || 0)}</div>
+        <div class="zy-cpt-kpi-sub">Since ${zyEsc(data.sub_agent_started_ymd || 'start date')}</div>
+      </div>
+      <div class="zy-cpt-kpi is-blue">
+        <div class="zy-cpt-kpi-lbl">Paid to Me</div>
+        <div class="zy-cpt-kpi-val">${zySaFmtPkr(s.commission_paid_pkr || 0)}</div>
+        <div class="zy-cpt-kpi-sub">${myPays.filter(p => ['paid', 'completed', 'approved'].includes(p.status)).length} settled record(s)</div>
+      </div>
+      <div class="zy-cpt-kpi is-amber">
+        <div class="zy-cpt-kpi-lbl">Pending My Profit</div>
+        <div class="zy-cpt-kpi-val" style="color:#b45309;">${zySaFmtPkr(s.commission_pending_pkr || 0)}</div>
+        <div class="zy-cpt-kpi-sub">${myPays.filter(p => p.status === 'pending').length} pending request(s)</div>
+      </div>
+    </div>
+
+    <div class="zy-cpt-box">
+      <div class="zy-cpt-box-head">
+        <div class="zy-cpt-box-title-wrap">
+          <div class="zy-cpt-box-icon is-blue"><i class="fas fa-file-invoice-dollar"></i></div>
+          <div>
+            <div class="zy-cpt-box-title">My Payout Records <span class="zy-cpt-count-badge is-blue">${myPays.length}</span></div>
+            <div class="zy-cpt-box-sub">Includes team settlements and your own profit payouts</div>
+          </div>
+        </div>
+      </div>
+      ${myPays.length
+        ? `<div class="zy-cpt-table-scroll"><table class="zy-cpt-table"><thead><tr><th>Date</th><th>Week</th><th>Status</th><th>Method</th><th>Note</th><th style="text-align:right;">Team Total</th><th style="text-align:right;">My Profit</th><th style="text-align:right;">Total</th></tr></thead><tbody>
+            ${myPays.map(p => {
+              const st = String(p.status || 'paid').toLowerCase();
+              const cls = ['paid', 'completed', 'approved'].includes(st) ? 'is-ready' : 'is-pending';
+              return `<tr>
+                <td style="white-space:nowrap;">${zyEsc(String(p.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+                <td style="white-space:nowrap;">${zyEsc(p.week_start || '—')}</td>
+                <td><span class="zy-cpt-badge ${cls}">${zyEsc(st.toUpperCase())}</span></td>
+                <td>${zyEsc(p.method || '—')}</td>
+                <td>${zyEsc(p.note || '—')}</td>
+                <td style="text-align:right;">${zySaFmtPkr(p.team_total_pkr)}</td>
+                <td style="text-align:right;color:#0284c7;font-weight:700;">${zySaFmtPkr(p.sub_agent_commission_pkr)}</td>
+                <td style="text-align:right;font-weight:800;color:#059669;">${zySaFmtPkr(p.amount_pkr)}</td>
+              </tr>`;
+            }).join('')}</tbody></table></div>`
+        : `<div class="zy-cpt-empty"><i class="fas fa-wallet"></i><div><strong>No Sub-Agent payouts yet</strong><span>Submit a request from Eligible Withdrawable balances anytime.</span></div></div>`}
     </div>
   `;
 };

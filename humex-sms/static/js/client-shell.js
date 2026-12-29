@@ -107,6 +107,14 @@ ZY_CLIENT_ICONS['wn-portal'] = `<svg viewBox="0 0 24 24" fill="none" aria-hidden
 </svg>`;
 ZY_CLIENT_ICONS['wn-payments'] = ZY_CLIENT_ICONS['payout-requests'];
 ZY_CLIENT_ICONS['wn-credit-notes'] = ZY_CLIENT_ICONS['my-earnings'];
+ZY_CLIENT_ICONS['sa-paid-history'] = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <circle cx="12" cy="12" r="9" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+  <path d="m8.5 12.4 2.4 2.4 4.8-5.1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+ZY_CLIENT_ICONS['sa-my-payouts'] = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <rect x="3" y="5.5" width="18" height="13" rx="3" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+  <path d="M12 9v6m-2.5-2.5L12 9l2.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
 
 const ZY_CLIENT_MENU = [
   { label: 'Dashboard', page: 'dashboard', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)' },
@@ -144,6 +152,19 @@ const ZY_CLIENT_WN_MENU = [
   { label: 'HUMAX Panel', page: 'ws-switch-main', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)', isSwitchBtn: true }
 ];
 
+const ZY_SUB_AGENT_MENU = [
+  { label: 'Dashboard', page: 'dashboard', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)' },
+  { label: 'Ranges Rate Card', page: 'sms-overview', color: '#10b981', tint: 'rgba(16, 185, 129, 0.14)' },
+  { label: 'Payment Tracker', page: 'my-team', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)' },
+  { label: 'Client Requests', page: 'payout-requests', color: '#d97706', tint: 'rgba(217, 119, 6, 0.14)' },
+  { label: 'Paid History', page: 'sa-paid-history', color: '#059669', tint: 'rgba(5, 150, 105, 0.14)' },
+  { label: 'My Payouts', page: 'sa-my-payouts', color: '#4f46e5', tint: 'rgba(79, 70, 229, 0.14)' },
+  { label: 'Apps Links', page: 'app-links', color: '#0284c7', tint: 'rgba(2, 132, 199, 0.14)', hiddenByDefault: true },
+  { label: 'Apps Method', page: 'apps-method', color: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', hiddenByDefault: true },
+  { label: 'Notifications', page: 'news', color: '#f59e0b', tint: 'rgba(245, 158, 11, 0.15)' },
+  { label: 'My Profile', page: 'my-profile', color: '#2563eb', tint: 'rgba(37, 99, 235, 0.14)' }
+];
+
 const ZY_LABELS = {
   'dashboard': 'Dashboard',
   'live-chat': 'Live Chat',
@@ -151,6 +172,8 @@ const ZY_LABELS = {
   'apps-method': 'Apps Method',
   'live-access': 'Live Access',
   'my-team': 'My Team',
+  'sa-paid-history': 'Paid History',
+  'sa-my-payouts': 'My Payouts',
   'top-leaderboard': 'Top 5 Leaderboard',
   'my-numbers': 'My Numbers',
   'sms-overview': 'Ranges Add',
@@ -207,7 +230,8 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
     const side = document.getElementById('zy-sidenav');
     if (!side) return;
     const isWn = Boolean(window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
-    const activeMenu = isWn ? ZY_CLIENT_WN_MENU : ZY_CLIENT_MENU;
+    const isSub = Boolean(!isWn && window.ZY_IS_SUB_AGENT);
+    const activeMenu = isWn ? ZY_CLIENT_WN_MENU : (isSub ? ZY_SUB_AGENT_MENU : ZY_CLIENT_MENU);
     side.classList.add('zy-sidenav-flat');
     side.innerHTML = activeMenu.map((item) => {
       if (Array.isArray(item.children) && item.children.length) {
@@ -251,17 +275,15 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
     }).join('');
 
     const sub = document.getElementById('client-name-sub');
-    if (sub) sub.textContent = isWn ? 'Whitenoise Workspace' : 'Client Panel';
+    if (sub) sub.textContent = isWn ? 'Whitenoise Workspace' : (isSub ? 'Sub-Agent Panel' : 'Client Panel');
 
-    _zySetClientNavVisible(document.getElementById('nav-wn-workspace-enter'), Boolean(window.ZY_WHITENOISE_ACCESS));
+    _zySetClientNavVisible(document.getElementById('nav-wn-workspace-enter'), !isSub && Boolean(window.ZY_WHITENOISE_ACCESS));
     _zySetClientNavVisible(document.getElementById('nav-app-links'), Boolean(window.ZY_APP_LINKS_ACCESS));
     _zySetClientNavVisible(document.getElementById('nav-apps-method'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
-    _zySetClientNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
-    _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), Boolean(window.ZY_LEADERBOARD_VISIBLE));
-    if (typeof window.zySyncSubAgentNav === 'function') {
-      window.zySyncSubAgentNav(Boolean(window.ZY_IS_SUB_AGENT));
-    } else {
-      _zySetClientNavVisible(document.getElementById('nav-my-team'), Boolean(window.ZY_IS_SUB_AGENT));
+    _zySetClientNavVisible(document.getElementById('nav-live-access'), !isSub && Boolean(window.ZY_LIVE_ACCESS_ENABLED));
+    _zySetClientNavVisible(document.getElementById('nav-top-leaderboard'), !isSub && Boolean(window.ZY_LEADERBOARD_VISIBLE));
+    if (!isSub) {
+      _zySetClientNavVisible(document.getElementById('nav-my-team'), false);
     }
 
     const curPage = String(document.body?.dataset?.zyPage || sessionStorage.getItem('client_current_page') || (isWn ? 'wn-dashboard' : 'dashboard'));
@@ -337,31 +359,20 @@ window.zySyncLeaderboardNav = function(visible) {
 };
 window.zySyncSubAgentNav = function(enabled) {
   const isSub = Boolean(enabled);
+  const changed = window.ZY_IS_SUB_AGENT !== isSub;
   window.ZY_IS_SUB_AGENT = isSub;
   const isWn = Boolean(window.ZyWorkspace && window.ZyWorkspace.isWhitenoise());
-  const teamEl = document.getElementById('nav-my-team');
-  _zySetClientNavVisible(teamEl, isSub);
-  if (teamEl) {
-    const lbl = teamEl.querySelector('.zy-snav-lbl');
-    if (lbl) lbl.textContent = isSub ? 'Payment Tracker' : 'My Team';
-  }
   ZY_LABELS['my-team'] = isSub ? 'Payment Tracker' : 'My Team';
+  ZY_LABELS['payout-requests'] = isSub ? 'Client Requests' : 'Payment Requests';
   ZY_LABELS['sms-overview'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
   ZY_LABELS['sms-ranges'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
   ZY_LABELS['sms-ratecard'] = isSub ? 'Ranges Rate Card' : 'Ranges Add';
-  const rngEl = document.getElementById('nav-sms-overview');
-  if (rngEl) {
-    const lbl = rngEl.querySelector('.zy-snav-lbl');
-    if (lbl) lbl.textContent = isSub ? 'Ranges Rate Card' : 'Ranges Add';
+  if (changed && typeof window.zyRebuildSidebarMenu === 'function') {
+    window.zyRebuildSidebarMenu();
+    return;
   }
-  // Remove CDR & My Numbers & Whitenoise strictly for Sub-Agent panel (regular clients untouched!)
-  if (!isWn) {
-    _zySetClientNavVisible(document.getElementById('nav-my-numbers'), !isSub);
-    _zySetClientNavVisible(document.getElementById('nav-my-sms'), !isSub);
-    if (isSub) {
-      _zySetClientNavVisible(document.getElementById('nav-wn-workspace-enter'), false);
-    }
-  }
+  const teamEl = document.getElementById('nav-my-team');
+  _zySetClientNavVisible(teamEl, isSub);
   const subTitle = document.getElementById('client-name-sub');
   if (subTitle && !isWn) {
     subTitle.textContent = isSub ? 'Sub-Agent Panel' : 'Client Panel';
@@ -417,6 +428,8 @@ window.zyRefreshWhitenoiseNav = function(me) {
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED) ||
     (curPage === 'top-leaderboard' && !window.ZY_LEADERBOARD_VISIBLE) ||
     (curPage === 'my-team' && !window.ZY_IS_SUB_AGENT) ||
+    (curPage === 'sa-paid-history' && !window.ZY_IS_SUB_AGENT) ||
+    (curPage === 'sa-my-payouts' && !window.ZY_IS_SUB_AGENT) ||
     (curPage === 'my-numbers' && window.ZY_IS_SUB_AGENT) ||
     (curPage === 'my-sms' && window.ZY_IS_SUB_AGENT) ||
     (curPage === 'live-chat' && window.ZY_LIVE_CHAT_ENABLED === false)

@@ -4874,22 +4874,23 @@ function zyAgtPayoutWeekBoundsForRow(r) {
 }
 
 async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
-  const safeTab = (activeTab === 'paid' || activeTab === 'hold_pending') ? activeTab : 'pending';
+  const safeTab = (activeTab === 'paid' || activeTab === 'hold_pending' || activeTab === 'duplicate') ? activeTab : 'pending';
   const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
   const isWnWs = ws === 'whitenoise';
   window._zyAgtCprWorkspace = ws;
-  window._zyAgtCprTab = safeTab;
+  window._zyAgtCprTab = safeTab === 'duplicate' && isWnWs ? 'pending' : safeTab;
   window._zyAgtCprCustomDate = false;
   const c = document.getElementById('page-content');
   zyCrumb([isWnWs ? 'CLIENT USERS' : 'PAYMENTS', isWnWs ? 'Client Payments' : 'Client Payment Requests']);
 
   try {
-    const [payoutRes, settings, ratesRes, clientsRes, holdsRes] = await Promise.all([
+    const [payoutRes, settings, ratesRes, clientsRes, holdsRes, dupRes] = await Promise.all([
       apiFetch(`/api/payout-requests?workspace=${encodeURIComponent(ws)}&limit=1000`),
       apiFetch('/api/settings').catch(() => ({})),
       zyFetchAgentClientRates(true, ws).catch(() => ({})),
       apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=300`).catch(() => ({ data: [] })),
-      isWnWs ? Promise.resolve(null) : apiFetch('/api/agent/payment-holds', { silent: true }).catch(() => null)
+      isWnWs ? Promise.resolve(null) : apiFetch('/api/agent/payment-holds', { silent: true }).catch(() => null),
+      isWnWs ? Promise.resolve(null) : apiFetch('/api/agent/duplicate-payments', { silent: true }).catch(() => null)
     ]);
 
     const fx = Number(ratesRes?.usd_to_pkr_rate || settings?.usd_to_pkr_rate || 280);
@@ -4907,6 +4908,9 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
 
     const activeHolds = (!isWnWs && Array.isArray(holdsRes?.active_holds)) ? holdsRes.active_holds : [];
     window._zyAgtActiveHoldsCache = activeHolds;
+    const dupList = (!isWnWs && Array.isArray(dupRes?.duplicates)) ? dupRes.duplicates : [];
+    window._zyAgtDupPaymentsCache = dupList;
+    window._zyAgtDupSummaryCache = dupRes || { total_cases: 0, total_overpaid_pkr: 0, total_duplicate_records: 0 };
 
     const allPayouts = zyList(payoutRes);
     const clientRequests = allPayouts.filter(r => String(r.role || r.recipient_role || '').toLowerCase() === 'client');
@@ -4917,7 +4921,7 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
       return isPkr ? Number(r.amount_pkr != null ? r.amount_pkr : (r.amount || 0)) : (Number(r.amount || 0) * (Number(r.fx_usd_to_pkr) || fx));
     };
     const wkBounds = zyAgtCprWorkingWeekBounds();
-    const isReqHoldPending = r => !isWnWs && (String(r.status || '').toLowerCase() === 'hold_pending' || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
+    const isReqHoldPending = r => !isWnWs && (String(r.status || '').toLowerCase() === 'hold_pending' || Boolean(r.is_hold_pending) || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
     const allUnpaidList = clientRequests.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const heldPendingList = isWnWs ? [] : allUnpaidList.filter(r => isReqHoldPending(r));
     const pendingList = allUnpaidList.filter(r => !isReqHoldPending(r));
@@ -4937,20 +4941,34 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
       <div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#fffbeb;border:1.5px solid #f59e0b;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div style="font-size:12.5px;color:#92400e;">
           <div style="font-weight:800;margin-bottom:2px;">
-            <i class="fas fa-pause-circle"></i> ${heldPendingList.length} Submitted Request${heldPendingList.length > 1 ? 's are' : ' is'} in Hold Pending (Rs. ${heldPendingSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })})
+            <i class="fas fa-pause-circle"></i> ${heldPendingList.length} Hold Request${heldPendingList.length > 1 ? 's' : ''} Parked (Rs. ${heldPendingSumPkr.toLocaleString(undefined, { maximumFractionDigits: 2 })})
           </div>
           <div style="color:#78350f;font-size:12px;">
-            These requests overlap an active Payment Hold and were automatically moved to <strong>Hold Pending</strong>. Free weeks remain payable while held weeks stay locked until you release the hold.
+            These requests are hidden from <strong>Pending</strong> and from the client&apos;s Pending list while on Hold.
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyAgtFilterClientPayouts('hold_pending')">
-            <i class="fas fa-eye"></i> View Hold Pending (${heldPendingList.length})
+            <i class="fas fa-eye"></i> View Hold (${heldPendingList.length})
           </button>
-          <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="loadPage('client-payment-tracker')">
-            <i class="fas fa-hand"></i> Manage Holds
+          <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="pgClientPaymentTracker('hold')">
+            <i class="fas fa-users-slash"></i> Hold Clients
           </button>
         </div>
+      </div>` : '';
+    const dupAlertBannerHtml = (!isWnWs && dupList.length > 0) ? `
+      <div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1.5px solid #ef4444;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="font-size:12.5px;color:#991b1b;">
+          <div style="font-weight:800;margin-bottom:2px;">
+            <i class="fas fa-triangle-exclamation"></i> ${dupList.length} Duplicate / Double Payment Case${dupList.length > 1 ? 's' : ''} Detected (Overpaid: Rs. ${Number(dupRes?.total_overpaid_pkr || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })})
+          </div>
+          <div style="color:#7f1d1d;font-size:12px;">
+            Agent-only audit across all old &amp; new members. No notification is sent to clients.
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm" style="background:#dc2626;color:#fff;border:none;font-weight:700;white-space:nowrap;" onclick="zyAgtFilterClientPayouts('duplicate')">
+          <i class="fas fa-magnifying-glass"></i> View Duplicate (${dupList.length})
+        </button>
       </div>` : '';
 
     const weeklyCapCardHtml = isWnWs ? '' : `
@@ -5015,6 +5033,7 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
         </div>
       </div>
 
+      ${dupAlertBannerHtml}
       ${heldQueueBannerHtml}
       ${weeklyCapCardHtml}
 
@@ -5050,8 +5069,9 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
             <span>${isWnWs ? 'Downline Client Requests (Monthly {W})' : 'Downline Client PKR Requests'}</span>
             <div style="display:inline-flex;background:var(--sp-bg-surface);border:1px solid var(--sp-border);border-radius:8px;padding:2px;" id="cpr-agt-tabs">
               <button type="button" data-tab="pending" class="zy-crs-tab ${safeTab==='pending'?'active':''}" onclick="zyAgtFilterClientPayouts('pending')">Pending (${pendingList.length})</button>
-              ${!isWnWs ? `<button type="button" data-tab="hold_pending" class="zy-crs-tab ${safeTab==='hold_pending'?'active':''}" onclick="zyAgtFilterClientPayouts('hold_pending')" style="${heldPendingList.length ? 'color:#b45309;font-weight:700;' : ''}">Hold Pending (${heldPendingList.length})</button>` : ''}
+              ${!isWnWs ? `<button type="button" data-tab="hold_pending" class="zy-crs-tab ${safeTab==='hold_pending'?'active':''}" onclick="zyAgtFilterClientPayouts('hold_pending')" style="${heldPendingList.length ? 'color:#b45309;font-weight:700;' : ''}">Hold (${heldPendingList.length})</button>` : ''}
               <button type="button" data-tab="paid" class="zy-crs-tab ${safeTab==='paid'?'active':''}" onclick="zyAgtFilterClientPayouts('paid')">Paid (${curWeekPaidList.length})</button>
+              ${!isWnWs ? `<button type="button" data-tab="duplicate" class="zy-crs-tab ${safeTab==='duplicate'?'active':''}" onclick="zyAgtFilterClientPayouts('duplicate')" style="${dupList.length ? 'color:#dc2626;font-weight:700;' : ''}">Duplicate (${dupList.length})</button>` : ''}
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -5086,9 +5106,9 @@ window.zyAgtResetClientPayoutDates = function() {
 };
 
 window.zyAgtFilterClientPayouts = function(tab) {
-  window._zyAgtCprTab = (tab === 'paid' || tab === 'hold_pending') ? tab : 'pending';
+  window._zyAgtCprTab = (tab === 'paid' || tab === 'hold_pending' || tab === 'duplicate') ? tab : 'pending';
   document.querySelectorAll('#cpr-agt-tabs button').forEach(b => {
-    const bt = b.getAttribute('data-tab') || (b.textContent.trim().toLowerCase().startsWith('paid') ? 'paid' : (b.textContent.trim().toLowerCase().startsWith('hold') ? 'hold_pending' : 'pending'));
+    const bt = b.getAttribute('data-tab') || 'pending';
     b.classList.toggle('active', bt === window._zyAgtCprTab);
   });
   zyAgtRenderClientPayoutTable();
@@ -5135,16 +5155,73 @@ window.zyAgtReleaseHoldFromQueue = async function(holdId) {
 window.zyAgtRenderClientPayoutTable = function() {
   const body = document.getElementById('cpr-agt-body');
   if (!body) return;
-  const tab = (window._zyAgtCprTab === 'paid' || window._zyAgtCprTab === 'hold_pending') ? window._zyAgtCprTab : 'pending';
+  const tab = (window._zyAgtCprTab === 'paid' || window._zyAgtCprTab === 'hold_pending' || window._zyAgtCprTab === 'duplicate') ? window._zyAgtCprTab : 'pending';
   const customDate = Boolean(window._zyAgtCprCustomDate);
   const wk = zyAgtCprWorkingWeekBounds();
   const isWnWs = window._zyAgtCprWorkspace === 'whitenoise';
   const activeHolds = Array.isArray(window._zyAgtActiveHoldsCache) ? window._zyAgtActiveHoldsCache : [];
   const clientFilter = String(document.getElementById('cpr-agt-client-filter')?.value || '').trim().toLowerCase();
+
+  if (tab === 'duplicate' && !isWnWs) {
+    const dupAll = Array.isArray(window._zyAgtDupPaymentsCache) ? window._zyAgtDupPaymentsCache : [];
+    const dupSum = window._zyAgtDupSummaryCache || {};
+    const filteredDups = dupAll.filter(d => !clientFilter || String(d.username || '').toLowerCase() === clientFilter);
+    if (!filteredDups.length) {
+      body.innerHTML = `
+        <div style="padding:36px 20px;text-align:center;color:#059669;">
+          <i class="fas fa-circle-check" style="font-size:32px;margin-bottom:8px;"></i>
+          <div style="font-size:15px;font-weight:800;color:#0f172a;">No Duplicate / Double Payments Found</div>
+          <div style="font-size:12.5px;color:#64748b;margin-top:4px;">Scanned all old &amp; new members automatically. Agent-only view — no client notification sent.</div>
+        </div>`;
+      return;
+    }
+    const fmt = v => `Rs. ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
+    const cardsHtml = filteredDups.map(d => {
+      const recRows = (Array.isArray(d.records) ? d.records : []).map(rec => `
+        <tr>
+          <td class="monospace" style="font-weight:700;">#${Number(rec.id)}</td>
+          <td class="monospace" style="font-size:11.5px;">${zyEsc(rec.week_start)} &rarr; ${zyEsc(rec.week_end)}</td>
+          <td class="zy-crs-num" style="font-weight:700;color:#dc2626;">${fmt(rec.amount_pkr)}</td>
+          <td>${zyEsc(rec.method || '—')}</td>
+          <td class="monospace" style="font-size:11.5px;">${zyEsc(rec.txid || '—')}</td>
+          <td><span class="badge badge-blue">${zyEsc(rec.paid_by_role || 'Agent')}</span></td>
+          <td style="font-size:11.5px;color:#475569;">${zyEsc(String(rec.paid_at || '').replace('T', ' ').slice(0, 19) || '—')}</td>
+        </tr>`).join('');
+      return `
+        <div style="border:1.5px solid #fca5a5;border-radius:10px;background:#fff;margin-bottom:12px;overflow:hidden;">
+          <div style="padding:10px 14px;background:#fef2f2;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;border-bottom:1px solid #fecaca;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:14px;color:#0f172a;"><i class="fas fa-user" style="color:#dc2626;"></i> ${zyEsc(d.username)}</strong>
+              <span class="badge" style="background:#dc2626;color:#fff;font-weight:700;">${zyEsc(d.reason)}</span>
+              <span class="monospace" style="font-size:11.5px;color:#7f1d1d;background:#fee2e2;padding:2px 7px;border-radius:5px;">Week: ${zyEsc(d.week_start)} &rarr; ${zyEsc(d.week_end)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;">
+              <span>Earned: <strong>${fmt(d.earned_pkr)}</strong></span>
+              <span>Paid (${Number(d.paid_count)}&times;): <strong style="color:#dc2626;">${fmt(d.total_paid_pkr)}</strong></span>
+              <span style="padding:2px 8px;border-radius:6px;background:#991b1b;color:#fff;font-weight:800;">Overpaid: ${fmt(d.overpaid_pkr)}</span>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="zy-cpt-table" style="width:100%;font-size:12px;">
+              <thead><tr><th>Req ID</th><th>Week Covered</th><th>Paid Amount</th><th>Method</th><th>TXID</th><th>Paid By</th><th>Paid At</th></tr></thead>
+              <tbody>${recRows}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }).join('');
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:12px;">
+        <div><strong><i class="fas fa-shield-halved" style="color:#dc2626;"></i> Agent-Only Duplicate Audit:</strong> ${filteredDups.length} case(s) · ${Number(dupSum.total_duplicate_records || 0)} paid record(s) · Total Overpaid: <strong style="color:#dc2626;">${fmt(dupSum.total_overpaid_pkr || 0)}</strong></div>
+        <span style="color:#64748b;"><i class="fas fa-bell-slash"></i> No notification sent to members</span>
+      </div>
+      ${cardsHtml}`;
+    return;
+  }
+
   const list = (window._zyAgtClientPayoutsCache || []).filter(r => {
     const st = String(r.status || 'pending').toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
-    const isHoldPending = !isPaid && !isWnWs && (st === 'hold_pending' || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
+    const isHoldPending = !isPaid && !isWnWs && (st === 'hold_pending' || Boolean(r.is_hold_pending) || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
     if (tab === 'pending' && (isPaid || isHoldPending)) return false;
     if (tab === 'hold_pending' && !isHoldPending) return false;
     if (tab === 'paid' && !isPaid) return false;
@@ -5428,7 +5505,7 @@ async function pgClientPaymentTracker(initialMode = 'live') {
   zyCrumb(['PAYMENTS', 'Client Payment Tracker']);
   window.zyCptStopLiveTimer();
   window._zyCptState.loading = false;
-  window._zyCptState.mode = (initialMode === 'old') ? 'old' : 'live';
+  window._zyCptState.mode = (initialMode === 'old' || initialMode === 'hold') ? initialMode : 'live';
   c.innerHTML = `<div id="zy-cpt-root" class="zy-cpt-root"><div class="zy-loading">Loading live API payment tracker…</div></div>`;
   await zyCptFetchAndRender(window._zyCptState.mode, false);
   window.zyCptStartLiveTimer();
@@ -5438,7 +5515,7 @@ async function zyCptFetchAndRender(mode = 'live', silent = false) {
   const root = document.getElementById('zy-cpt-root');
   if (!root) return;
   if (silent && window._zyCptState.loading) return;
-  const safeMode = (mode === 'old') ? 'old' : 'live';
+  const safeMode = (mode === 'old' || mode === 'hold') ? mode : 'live';
   const mySeq = ++window._zyCptState.reqSeq;
   window._zyCptState.loading = true;
   try {
@@ -5473,7 +5550,7 @@ async function zyCptFetchAndRender(mode = 'live', silent = false) {
       return;
     }
     window._zyCptState.data = data;
-    window._zyCptState.mode = data.mode === 'old' ? 'old' : 'live';
+    window._zyCptState.mode = (data.mode === 'old' || data.mode === 'hold') ? data.mode : 'live';
     zyCptRender(silent);
   } catch (err) {
     if (mySeq !== window._zyCptState.reqSeq) return;
@@ -5566,8 +5643,10 @@ function zyCptRender(preserveFocus = false) {
     prevScrolls[idx] = el.scrollLeft;
   });
 
-  const isOldMode = (d.mode === 'old' || window._zyCptState.mode === 'old');
+  const isHoldMode = (d.mode === 'hold' || window._zyCptState.mode === 'hold');
+  const isOldMode = !isHoldMode && (d.mode === 'old' || window._zyCptState.mode === 'old');
   const target = Number(d.target_pkr || 0);
+  const heldClientsCount = Number(d.total_held_clients ?? (Array.isArray(d.held_clients) ? d.held_clients.length : 0));
   const searchQ = String(window._zyCptState.search || '').trim().toLowerCase();
   const hideZero = Boolean(window._zyCptState.hideZero);
   const showPaidArchive = Boolean(window._zyCptState.showPaidArchive);
@@ -5576,11 +5655,14 @@ function zyCptRender(preserveFocus = false) {
 
   const modeTabsHtml = `
     <div class="zy-cpt-mode-tabs" role="tablist" aria-label="Payment Tracker Mode">
-      <button type="button" class="zy-cpt-mode-btn ${!isOldMode ? 'active' : ''}" onclick="zyCptSwitchMode('live')">
+      <button type="button" class="zy-cpt-mode-btn ${(!isOldMode && !isHoldMode) ? 'active' : ''}" onclick="zyCptSwitchMode('live')">
         <i class="fas fa-tower-broadcast"></i> Live Tracker (Current Week)
       </button>
       <button type="button" class="zy-cpt-mode-btn ${isOldMode ? 'active' : ''}" onclick="zyCptSwitchMode('old')">
         <i class="fas fa-clock-rotate-left"></i> Old Pending (Last 1 Month)
+      </button>
+      <button type="button" class="zy-cpt-mode-btn ${isHoldMode ? 'active' : ''}" onclick="zyCptSwitchMode('hold')" style="${heldClientsCount > 0 && !isHoldMode ? 'color:#b91c1c;font-weight:700;' : ''}">
+        <i class="fas fa-pause-circle"></i> Hold Clients (${heldClientsCount})
       </button>
     </div>`;
 
@@ -5592,6 +5674,142 @@ function zyCptRender(preserveFocus = false) {
     if (Number(r.week_remaining_unpaid_pkr || 0) <= 0.01 && !hasPending) return false;
     return true;
   };
+
+  if (isHoldMode) {
+    const heldAll = Array.isArray(d.held_clients) ? d.held_clients : [];
+    const heldVisible = heldAll.filter(r => matchSearch(r));
+    const heldTotalPkr = Math.round(heldVisible.reduce((a, x) => a + Number(x.total_held_pkr || 0), 0) * 100) / 100;
+    const heldTotalSms = heldVisible.reduce((a, x) => a + Number(x.total_held_sms || 0), 0);
+    const heldPendPkr = Math.round(heldVisible.reduce((a, x) => a + Number(x.hold_pending_pkr || 0), 0) * 100) / 100;
+    const heldPendCnt = heldVisible.reduce((a, x) => a + (Array.isArray(x.hold_pending_requests) ? x.hold_pending_requests.length : 0), 0);
+
+    const rowsHtml = heldVisible.map(hc => {
+      const initials = String(hc.username || 'C').slice(0, 2).toUpperCase();
+      const periodsHtml = (Array.isArray(hc.hold_periods) ? hc.hold_periods : []).map(hp => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;margin-bottom:4px;font-size:11.5px;">
+          <div>
+            <strong style="color:#b91c1c;" class="monospace">${zyEsc(hp.date_from)} &rarr; ${zyEsc(hp.date_to)}</strong>
+            <span style="margin-left:6px;font-weight:700;color:#991b1b;">${zyCptFmtPkr(hp.held_amount_pkr || 0)}</span>
+            <span style="color:#7f1d1d;font-size:10.5px;">(${Number(hp.held_sms || 0)} SMS)</span>
+            ${hp.reason ? `<div style="font-size:10.5px;color:#78350f;margin-top:2px;">Note: ${zyEsc(hp.reason)}</div>` : ''}
+            ${hp.created_at ? `<div style="font-size:10px;color:#64748b;">Held since: ${zyEsc(String(hp.created_at).slice(0, 10))}</div>` : ''}
+          </div>
+          <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${Number(hp.hold_id)})">
+            <i class="fas fa-play"></i> Unhold / Release
+          </button>
+        </div>`).join('') || '<span style="color:#64748b;font-size:11.5px;">—</span>';
+      const parkedReqsHtml = (Array.isArray(hc.hold_pending_requests) ? hc.hold_pending_requests : []).map(pr => `
+        <div style="font-size:11px;padding:2px 6px;border-radius:5px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;margin-bottom:3px;display:inline-block;">
+          Req #${Number(pr.id)} &middot; <strong>${zyCptFmtPkr(pr.amount_pkr)}</strong> (${zyEsc(pr.week_start || '')})
+        </div>`).join(' ') || '<span style="color:#94a3b8;font-size:11.5px;">None</span>';
+
+      return `
+        <tr class="zy-cpt-row">
+          <td class="zy-cpt-td-client">
+            <div class="zy-cpt-client-cell">
+              <div class="zy-cpt-avatar" style="background:#fee2e2;color:#b91c1c;">${zyEsc(initials)}</div>
+              <div class="zy-cpt-client-meta">
+                <div class="zy-cpt-client-name">${zyEsc(hc.username)}</div>
+                <div class="zy-cpt-client-sub">${hc.full_name ? zyEsc(hc.full_name) + ' · ' : ''}${Number(hc.total_held_sms || 0).toLocaleString()} SMS held</div>
+              </div>
+            </div>
+          </td>
+          <td style="min-width:290px;">${periodsHtml}</td>
+          <td style="max-width:200px;">${parkedReqsHtml}</td>
+          <td class="zy-cpt-td-total">
+            <div class="zy-cpt-total-amt" style="color:#b91c1c;">${zyCptFmtPkr(hc.total_held_pkr || 0)}</div>
+            <div class="zy-cpt-day-sms">${Number(hc.total_held_sms || 0).toLocaleString()} SMS</div>
+          </td>
+          <td class="zy-cpt-td-status">
+            <span class="zy-cpt-badge" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;"><i class="fas fa-lock"></i> On Hold</span>
+            ${hc.oldest_hold_from ? `<div class="zy-cpt-sub-note">From ${zyEsc(hc.oldest_hold_from)}</div>` : ''}
+          </td>
+        </tr>`;
+    }).join('');
+
+    root.innerHTML = `
+      <div class="zy-cpt-header">
+        <div class="zy-cpt-header-left">
+          <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span><i class="fas fa-pause-circle" style="color:#b91c1c;"></i> Hold Clients (Isolated Storage)</span>
+            <span class="zy-cpt-live-chip" style="background:#fee2e2;color:#b91c1c;border-color:#fca5a5;">${heldVisible.length} Held</span>
+          </div>
+          <div class="page-subtitle">
+            Held balances stay strictly isolated here (even for months or years) and do NOT appear in <strong>Old Pending</strong> until you release them.
+          </div>
+        </div>
+        <div class="zy-cpt-header-controls">
+          ${modeTabsHtml}
+          <button type="button" class="btn btn-primary btn-sm" onclick="zyCptFetchAndRender('hold', false)">
+            <i class="fas fa-rotate"></i> Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="zy-cpt-toolbar-card">
+        <div class="zy-cpt-search-group" style="width:100%;justify-content:space-between;flex-wrap:wrap;">
+          <div class="zy-cpt-search-wrap">
+            <i class="fas fa-magnifying-glass"></i>
+            <input type="text" id="cpt-search-input" class="zy-input" value="${zyEsc(window._zyCptState.search)}" placeholder="Search held client…" oninput="zyCptOnSearch(this.value)">
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;border:none;font-weight:700;" onclick="zyCptOpenHoldModal()">
+              <i class="fas fa-plus"></i> Hold Week / Dates
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="zyCptSwitchMode('old')">
+              <i class="fas fa-clock-rotate-left"></i> Back to Old Pending
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="zy-cpt-kpi-grid">
+        <div class="zy-cpt-kpi is-amber">
+          <div class="zy-cpt-kpi-lbl">Held Clients</div>
+          <div class="zy-cpt-kpi-val" style="color:#b91c1c;">${heldVisible.length}</div>
+          <div class="zy-cpt-kpi-sub">Hidden from Old Pending</div>
+        </div>
+        <div class="zy-cpt-kpi is-amber">
+          <div class="zy-cpt-kpi-lbl">Total Held Balance</div>
+          <div class="zy-cpt-kpi-val" style="color:#b91c1c;">${zyCptFmtPkr(heldTotalPkr)}</div>
+          <div class="zy-cpt-kpi-sub">${heldTotalSms.toLocaleString()} SMS paused</div>
+        </div>
+        <div class="zy-cpt-kpi is-blue">
+          <div class="zy-cpt-kpi-lbl">Parked Requests</div>
+          <div class="zy-cpt-kpi-val" style="color:#92400e;">${heldPendCnt}</div>
+          <div class="zy-cpt-kpi-sub">${zyCptFmtPkr(heldPendPkr)} hidden from Pending</div>
+        </div>
+      </div>
+
+      <div class="zy-cpt-box">
+        <div class="zy-cpt-box-head">
+          <div class="zy-cpt-box-title-wrap">
+            <div class="zy-cpt-box-icon" style="background:#fee2e2;color:#b91c1c;"><i class="fas fa-users-slash"></i></div>
+            <div>
+              <div class="zy-cpt-box-title">All Clients Currently On Hold <span class="zy-cpt-count-badge" style="background:#fee2e2;color:#b91c1c;">${heldVisible.length}</span></div>
+              <div class="zy-cpt-box-sub">When you click Unhold / Release, the client&apos;s balance returns directly to Old Pending for payout</div>
+            </div>
+          </div>
+        </div>
+        <div class="zy-cpt-box-body">
+          ${heldVisible.length ? `
+            <div class="zy-cpt-table-scroll">
+              <table class="zy-cpt-table">
+                <thead><tr><th>Client</th><th>Held Period(s) &amp; Release</th><th>Parked Requests</th><th class="zy-cpt-th-total">Total Held</th><th>Status</th></tr></thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>` : `
+            <div class="zy-cpt-empty">
+              <i class="fas fa-circle-check"></i>
+              <div>
+                <strong>No clients are currently on Hold</strong>
+                <span>Use &ldquo;Hold Week / Dates&rdquo; to pause a specific client&apos;s payment period safely.</span>
+              </div>
+            </div>`}
+        </div>
+      </div>`;
+    return;
+  }
 
   if (isOldMode) {
     const rawWithdrawable = Array.isArray(d.old_withdrawable_items)
@@ -5633,18 +5851,12 @@ function zyCptRender(preserveFocus = false) {
       const payAnchorWs = String(r.pay_week_start || r.week_start || '');
       const neededMorePkr = target > 0 ? Math.max(0, Math.round((target - selfUnpaid) * 100) / 100) : 0;
 
-      const heldWksList = allWksList.filter(wb => wb.is_held && Number(wb.held_pkr || 0) > 0.01);
-      const breakdownHtml = (unpaidWksList.length > 0 || heldWksList.length > 0) ? `
+      const breakdownHtml = unpaidWksList.length > 0 ? `
         <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;max-width:210px;">
           ${unpaidWksList.map(wb => {
             const shortMon = String(wb.week_start || '').slice(5);
             const valShown = Number(wb.remaining_unpaid_pkr || 0);
             return `<span title="${zyEsc(wb.week_start)} to ${zyEsc(wb.week_end)}: Unpaid ${zyCptFmtPkr(valShown)}" style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">${zyEsc(shortMon)}: ${zyCptFmtPkr(valShown)}</span>`;
-          }).join('')}
-          ${heldWksList.map(wb => {
-            const shortMon = String(wb.week_start || '').slice(5);
-            const hVal = Number(wb.held_pkr || 0);
-            return `<span title="${zyEsc(wb.week_start)} to ${zyEsc(wb.week_end)}: On Hold${wb.held_reason ? ' — ' + zyEsc(wb.held_reason) : ''}" style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;"><i class="fas fa-pause-circle"></i> ${zyEsc(shortMon)}: ${zyCptFmtPkr(hVal)}</span>`;
           }).join('')}
         </div>` : '';
 
@@ -5750,7 +5962,13 @@ function zyCptRender(preserveFocus = false) {
         </div>
       </div>
 
-      ${zyCptRenderActiveHoldsPanel(d)}
+      ${heldClientsCount > 0 ? `
+        <div style="margin-bottom:14px;padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fca5a5;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:#991b1b;">
+          <div><i class="fas fa-pause-circle"></i> <strong>${heldClientsCount} Hold Client${heldClientsCount > 1 ? 's' : ''}</strong> (${zyCptFmtPkr(d.total_held_pkr || 0)}) hidden from Old Pending until released.</div>
+          <button type="button" class="btn btn-outline btn-xs" style="border-color:#dc2626;color:#b91c1c;background:#fff;font-weight:700;" onclick="zyCptSwitchMode('hold')">
+            <i class="fas fa-users-slash"></i> Open Hold Clients (${heldClientsCount})
+          </button>
+        </div>` : ''}
 
       <div class="zy-cpt-kpi-grid">
         <div class="zy-cpt-kpi is-green">
@@ -6140,7 +6358,7 @@ function zyCptRender(preserveFocus = false) {
 }
 
 window.zyCptSwitchMode = function(mode) {
-  window._zyCptState.mode = (mode === 'old') ? 'old' : 'live';
+  window._zyCptState.mode = (mode === 'old' || mode === 'hold') ? mode : 'live';
   zyCptFetchAndRender(window._zyCptState.mode, false);
 };
 
@@ -6358,11 +6576,17 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const payWeekStart = String(r.pay_week_start || weekStart || r.week_start || d.week_start || '').trim();
   const rangeStart = String(r.week_start || payWeekStart || '').trim();
   const rangeEnd = String(r.week_end || d.week_end || '').trim();
-  const pendingReqs = Array.isArray(r.pending_requests) ? r.pending_requests : [];
+  const pendingReqs = (Array.isArray(r.pending_requests) ? r.pending_requests : [])
+    .filter(pr => pr && String(pr.status || '').toLowerCase() !== 'hold_pending' && !pr.hold_id);
   const firstPending = pendingReqs[0] || null;
   const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
-  const maxDirect = Number(r.weekly_unpaid_payable_pkr != null ? r.weekly_unpaid_payable_pkr : weekUnpaid);
-  const defaultAmt = maxDirect > 0.01 ? maxDirect : weekUnpaid;
+  const maxDirect = Math.max(0, Number(r.weekly_unpaid_payable_pkr != null ? r.weekly_unpaid_payable_pkr : (firstPending ? Math.max(0, weekUnpaid - Number(firstPending.amount_pkr || 0)) : weekUnpaid)));
+  const defaultAmt = maxDirect > 0.01 ? maxDirect : 0;
+
+  if (!firstPending && maxDirect <= 0.01) {
+    toast('No non-held payable balance available for this client. Held weeks stay in Hold Clients until released.', 'warning');
+    return;
+  }
 
   const methods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay', 'Cash / Direct'];
   const savedMethod = methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)';
@@ -6370,7 +6594,7 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const pendingWallet = String(firstPending?.wallet || '').trim();
 
   const wksList = Array.isArray(r.weeks_breakdown) ? r.weeks_breakdown : [];
-  const unpaidWks = wksList.filter(w => Number(w.remaining_unpaid_pkr || 0) > 0.01);
+  const unpaidWks = wksList.filter(w => !w.is_held && Number(w.remaining_unpaid_pkr || 0) > 0.01);
   const wksDetailHtml = unpaidWks.length > 1 ? `
     <div style="margin-bottom:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;">
       <div style="font-weight:700;color:#334155;margin-bottom:4px;">Combined Unpaid Weeks (${unpaidWks.length}):</div>
@@ -6418,8 +6642,8 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
         <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>Remaining Unpaid</span>
-        <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect > 0 ? maxDirect : weekUnpaid)}</strong>
+        <span>Remaining Unpaid (Non-Held)</span>
+        <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect)}</strong>
       </div>
     </div>
     ${wksDetailHtml}

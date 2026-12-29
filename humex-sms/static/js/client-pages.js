@@ -2284,14 +2284,18 @@ window.zyClRenderPayoutHistory = function() {
     return eff >= wk.from;
   };
 
-  const pendingList = allList.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
+  const isHeldReq = (r) => {
+    const stLow = String(r?.status || '').trim().toLowerCase();
+    return stLow === 'hold_pending' || Boolean(r?.is_hold_pending);
+  };
+  const pendingList = allList.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()) && !isHeldReq(r));
   const paidAllList = allList.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
   const curWeekPaidList = paidAllList.filter(matchesDefaultPaidWeek);
 
   const filtered = allList.filter(r => {
     const st = String(r.status || 'pending').toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
-    if (tab === 'pending' && isPaid) return false;
+    if (tab === 'pending' && (isPaid || isHeldReq(r))) return false;
     if (tab === 'paid' && !isPaid) return false;
     const effTs = (isPaid && r.paid_at) ? r.paid_at : (r.timestamp || r.created || r.created_at || r.date);
     if (customDate) {

@@ -2278,9 +2278,11 @@ window.zyClRenderPayoutHistory = function() {
   const curToVal = document.getElementById('cpr-cl-to')?.value || `${wk.to} 23:59:59`;
 
   const matchesDefaultPaidWeek = (r) => {
+    const paidYmd = String(r.paid_at || r.updated_at || '').replace('T', ' ').slice(0, 10);
+    if (paidYmd && paidYmd >= wk.from && paidYmd <= wk.to) return true;
     const rowWk = zyClPayoutWeekBoundsForRow(r);
     if (rowWk) return rowWk.from >= wk.from && rowWk.from <= wk.to;
-    const eff = String(r.paid_at || r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
+    const eff = String(r.timestamp || r.created || '').replace('T', ' ').slice(0, 10);
     return eff >= wk.from;
   };
 
@@ -2288,11 +2290,12 @@ window.zyClRenderPayoutHistory = function() {
     const stLow = String(r?.status || '').trim().toLowerCase();
     return stLow === 'hold_pending' || Boolean(r?.is_hold_pending);
   };
-  const pendingList = allList.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()) && !isHeldReq(r));
-  const paidAllList = allList.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
+  const visibleAll = allList.filter(r => !r.merged_into_payout_id);
+  const pendingList = visibleAll.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()) && !isHeldReq(r));
+  const paidAllList = visibleAll.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
   const curWeekPaidList = paidAllList.filter(matchesDefaultPaidWeek);
 
-  const filtered = allList.filter(r => {
+  const filtered = visibleAll.filter(r => {
     const st = String(r.status || 'pending').toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
     if (tab === 'pending' && (isPaid || isHeldReq(r))) return false;
@@ -2328,10 +2331,17 @@ window.zyClRenderPayoutHistory = function() {
     const statusLabel = isPaid ? 'PAID' : (r.status || 'Pending').toUpperCase();
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
     const rowWk = zyClPayoutWeekBoundsForRow(r);
-    const wkNote = rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '';
-    const dateCellHtml = rowWk
-      ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
-      : zyEsc(reqTsStr || '—');
+    const covLabel = String(r.covered_weeks_label || '').trim();
+    const skippedHolds = Array.isArray(r.held_weeks_skipped) ? r.held_weeks_skipped : [];
+    const wkNote = covLabel
+      ? `<div style="font-size:10px;color:#0f766e;margin-top:2px;font-weight:600;">${zyEsc(covLabel)}</div>`
+      : (rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '');
+    const holdSkipNote = skippedHolds.length > 0
+      ? `<div style="font-size:10px;color:#b45309;margin-top:2px;"><i class="fas fa-pause-circle"></i> On Hold (skipped): ${skippedHolds.map(h => `${zyEsc(h.date_from)}→${zyEsc(h.date_to)}`).join(', ')}</div>`
+      : '';
+    const dateCellHtml = covLabel
+      ? `<div><strong>${zyEsc(covLabel)}</strong></div>${holdSkipNote}${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
+      : (rowWk ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}` : zyEsc(reqTsStr || '—'));
     const cycleHtml = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;

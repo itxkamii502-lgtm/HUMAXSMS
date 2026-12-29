@@ -17880,7 +17880,7 @@ app.get('/api/agent/duplicate-payments', requireAuth, (req, res) => {
   const payoutsByClient = new Map();
   const globalTxidMap = new Map(); // normalized txid -> array of paid records across all clients of this agent
   for (const p of allPayouts) {
-    if (!p || getPayoutRequestType(p) !== 'weekly') continue;
+    if (!p || p.merged_into_payout_id || getPayoutRequestType(p) !== 'weekly') continue;
     const st = String(p.status || '').trim().toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
     const isPending = !isPaid && (st === 'pending' || st === 'approved');
@@ -20389,14 +20389,55 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
   let rangeStartYmd = weekStartYmd;
   let rangeEndYmd = weekEndYmd;
 
+  const settleAllOldPending = isCombinedOldScope && req.body?.settle_all_pending === true;
+  const activeHoldsForPay = getActiveAgentPaymentHolds(agentId, clientId);
+  let nonHeldPendingReqs = [];
+  let nonHeldUnpaidWeeks = [];
+  let heldWeeksSkipped = [];
+
   if (isCombinedOldScope) {
     const oldSnap = computeAgentClientPaymentTracker(agentId, null, 'old');
     const oldRow = (oldSnap?.old_pending_items || []).find(x => Number(x.client_id) === clientId);
+    if (settleAllOldPending) {
+      nonHeldPendingReqs = payouts.filter(p => {
+        if (!p || p.merged_into_payout_id || getPayoutRequestType(p) !== 'weekly') return false;
+        const st = String(p.status || '').toLowerCase();
+        if (st !== 'pending' && st !== 'approved') return false;
+        const prRole = String(p.role || p.recipient_role || '').toLowerCase();
+        if (prRole && prRole !== 'client') return false;
+        const match = Number(p.client_id || p.user_id) === clientId
+          || String(p.username || p.user || '').trim().toLowerCase() === String(clientRec.username || '').trim().toLowerCase();
+        if (!match) return false;
+        if (findOverlappingActiveHoldForRequest(p, activeHoldsForPay)) return false;
+        return true;
+      }).sort((a, b) => String(a.tracked_week_start || a.created_at || a.timestamp || '').localeCompare(String(b.tracked_week_start || b.created_at || b.timestamp || '')) || Number(a.id) - Number(b.id));
+    }
     if (oldRow) {
-      maxWeeklyApiPayablePkr = Math.max(0, round2(Math.min(prevWeeksFreeCap, Number(oldRow.weekly_unpaid_payable_pkr ?? oldRow.week_remaining_unpaid_pkr ?? 0))));
+      nonHeldUnpaidWeeks = (Array.isArray(oldRow.weeks_breakdown) ? oldRow.weeks_breakdown : [])
+        .filter(w => !w.is_held && Number(w.remaining_unpaid_pkr || 0) > 0.01)
+        .sort((a, b) => String(a.week_start || '').localeCompare(String(b.week_start || '')));
+      const nonHeldPendingSum = round2(nonHeldPendingReqs.reduce((s, r) => {
+        const cur = String(r.currency || 'PKR').toUpperCase();
+        const rFx = Number(r.fx_usd_to_pkr) || fx;
+        const raw = Number(r.amount_pkr != null ? r.amount_pkr : (r.amount || 0));
+        return s + (cur === 'PKR' ? raw : raw * rFx);
+      }, 0));
+      const oldCap = settleAllOldPending
+        ? Math.max(0, round2(Math.min(
+            currentBalPkr,
+            Math.max(0, Number(ww.prev_weeks_unpaid_pkr || 0)) + nonHeldPendingSum,
+            Number(oldRow.week_remaining_unpaid_pkr || 0)
+          )))
+        : Math.max(0, round2(Math.min(prevWeeksFreeCap, Number(oldRow.weekly_unpaid_payable_pkr ?? oldRow.week_remaining_unpaid_pkr ?? 0))));
+      maxWeeklyApiPayablePkr = oldCap;
       anchorStartYmd = String(oldRow.pay_week_start || oldRow.week_start || weekStartYmd);
       rangeStartYmd = String(oldRow.week_start || rangeStartYmd);
       rangeEndYmd = String(oldRow.week_end || rangeEndYmd);
+      heldWeeksSkipped = activeHoldsForPay.map(h => ({
+        date_from: h.date_from,
+        date_to: h.date_to,
+        reason: String(h.reason || '')
+      }));
     }
   } else {
     const liveTrackerSnap = computeAgentClientPaymentTracker(agentId, weekStartYmd);
@@ -20416,7 +20457,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     }
     return res.status(409).json({
       error: Number(ww.pending_pkr || 0) > 0
-        ? `No extra unpaid Weekly (API) balance available — Rs. ${cleanMoneyStr(ww.pending_pkr, 2)} PKR is already reserved in a pending request. Settle the pending request instead.`
+        ? `No extra unpaid Weekly (API) balance available — Rs. ${cleanMoneyStr(ww.pending_pkr, 2)} PKR is already reserved in a pending request.`
         : `${isCombinedOldScope ? `${rangeStartYmd} to ${rangeEndYmd}` : `Week ${weekStartYmd} to ${weekEndYmd}`} is already settled (Rs. 0 unpaid remaining).`
     });
   }
@@ -20441,72 +20482,227 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     return res.status(subPrepWd.status || 400).json({ error: subPrepWd.error });
   }
 
+  // Compute exact non-held weeks covered by this payment (oldest-first, strictly skipping held weeks!)
+  const coveredWeeks = [];
+  if (nonHeldUnpaidWeeks.length > 0) {
+    let remAlloc = finalPkrAmt;
+    for (const w of nonHeldUnpaidWeeks) {
+      if (remAlloc <= 0.01) break;
+      const wRem = round2(Number(w.remaining_unpaid_pkr || 0));
+      if (wRem <= 0.01) continue;
+      const take = round2(Math.min(remAlloc, wRem));
+      if (take > 0.01) {
+        coveredWeeks.push({
+          week_start: String(w.week_start || ''),
+          week_end: String(w.week_end || addDaysYmd(String(w.week_start || ''), 6)),
+          amount_pkr: take
+        });
+        remAlloc = round2(remAlloc - take);
+      }
+    }
+  }
+  const coveredWeeksLabel = coveredWeeks.length > 0
+    ? coveredWeeks.map(w => `${w.week_start} → ${w.week_end}`).join(' + ')
+    : `${rangeStartYmd} → ${rangeEndYmd}`;
+  if (coveredWeeks.length > 0) {
+    rangeStartYmd = coveredWeeks[0].week_start;
+    rangeEndYmd = coveredWeeks[coveredWeeks.length - 1].week_end;
+    anchorStartYmd = coveredWeeks[coveredWeeks.length - 1].week_start;
+  }
+
+  // Auto-clear all non-held pending requests covered by this combined payment into ONE single paid receipt
+  const clearedPendingReqs = [];
+  if (settleAllOldPending && nonHeldPendingReqs.length > 0) {
+    let remToClear = finalPkrAmt;
+    for (const pr of nonHeldPendingReqs) {
+      const prCur = String(pr.currency || 'PKR').toUpperCase();
+      const prFx = Number(pr.fx_usd_to_pkr) || fx;
+      const prAmtPkr = round2(prCur === 'PKR' ? Number(pr.amount_pkr != null ? pr.amount_pkr : (pr.amount || 0)) : Number(pr.amount || 0) * prFx);
+      if (prAmtPkr <= remToClear + 0.01) {
+        clearedPendingReqs.push({ rec: pr, origAmtPkr: prAmtPkr });
+        remToClear = Math.max(0, round2(remToClear - prAmtPkr));
+      }
+    }
+  }
+  const clearedReqIds = clearedPendingReqs.map(x => Number(x.rec.id));
+  const heldSkipMeta = heldWeeksSkipped.length > 0 ? { held_weeks_skipped: heldWeeksSkipped } : {};
+  const coveredMeta = coveredWeeks.length > 0 ? { covered_weeks: coveredWeeks, covered_weeks_label: coveredWeeksLabel } : { covered_weeks_label: coveredWeeksLabel };
+
   clients[cIdx].balance_pkr = Math.max(0, round2(currentBalPkr - finalPkrAmt));
   clients[cIdx].balance = Math.max(0, Math.round((currentBal - finalUsdAmt) * 1000000) / 1000000);
   writeDb('clients', clients);
 
-  const newWeeklyId = nextId(payouts, 'payout_requests');
-  const newPayout = {
-    id: newWeeklyId,
-    user_id: clientId,
-    client_id: clientId,
-    agent_id: agentId,
-    username: clientRec.username,
-    user: clientRec.username,
-    recipient_username: clientRec.username,
-    role: 'Client',
-    recipient_role: 'client',
-    payout_type: 'weekly',
-    payterm: 'Weekly',
-    schedule: 'Weekly (API)',
-    source: 'agent_weekly_tracker',
-    tracked_week_start: anchorStartYmd,
-    tracked_range_start: rangeStartYmd,
-    tracked_week_end: rangeEndYmd,
-    settled_prior_weeks: isCombinedOldScope,
-    currency: 'PKR',
-    amount: finalPkrAmt,
-    amount_pkr: finalPkrAmt,
-    paid_amount_pkr: subPrepWd.netPkr,
-    ...(subPrepWd.totalDeductionPkr > 0 ? {
-      gross_amount_pkr: finalPkrAmt,
-      subscription_deduction_total_pkr: subPrepWd.totalDeductionPkr,
-      subscription_deductions: subPrepWd.items,
-      net_paid_amount_pkr: subPrepWd.netPkr
-    } : {}),
-    amount_usd: finalUsdAmt,
-    fx_usd_to_pkr: fx,
-    method,
-    mode: method,
-    account_owner: String(clientRec.account_owner || clientRec.account_title || '').trim(),
-    wallet: wallet || String(clientRec.wallet || clientRec.iban || 'Direct Agent Payout').trim(),
-    txid: txid || '',
-    notes: notes || `Direct Weekly (API) Settlement (${rangeStartYmd} to ${rangeEndYmd})`,
-    status: 'paid',
-    timestamp: nowIso,
-    created: nowIso,
-    paid_at: nowIso,
-    paid_by_username: sessionUser.username,
-    paid_by_role: 'Agent',
-    receipt_seen: false,
-    receipt_created_at: nowIso
-  };
-  if (subPrepWd.items.length > 0) {
-    commitAgentSubscriptionDeductions({
-      prepared: subPrepWd,
-      payoutRequestId: newWeeklyId,
-      payoutSource: 'weekly_tracker_direct',
-      actorUsername: sessionUser.username,
-      payoutRecord: newPayout
-    });
+  let finalPayoutObj = null;
+  let resultMode = 'direct_payout';
+
+  if (clearedPendingReqs.length > 0) {
+    resultMode = 'combined_settled_with_requests';
+    const primaryReq = clearedPendingReqs[0].rec;
+    const primaryIdx = payouts.findIndex(p => p && Number(p.id) === Number(primaryReq.id));
+    if (primaryIdx !== -1) {
+      payouts[primaryIdx] = {
+        ...primaryReq,
+        source: 'agent_weekly_tracker',
+        tracked_week_start: anchorStartYmd,
+        tracked_range_start: rangeStartYmd,
+        tracked_week_end: rangeEndYmd,
+        settled_prior_weeks: isCombinedOldScope,
+        ...coveredMeta,
+        ...heldSkipMeta,
+        settled_request_ids: clearedReqIds,
+        requested_amount_pkr: clearedPendingReqs[0].origAmtPkr,
+        currency: 'PKR',
+        amount: finalPkrAmt,
+        amount_pkr: finalPkrAmt,
+        paid_amount_pkr: subPrepWd.netPkr,
+        ...(subPrepWd.totalDeductionPkr > 0 ? {
+          gross_amount_pkr: finalPkrAmt,
+          subscription_deduction_total_pkr: subPrepWd.totalDeductionPkr,
+          subscription_deductions: subPrepWd.items,
+          net_paid_amount_pkr: subPrepWd.netPkr
+        } : {}),
+        amount_usd: finalUsdAmt,
+        fx_usd_to_pkr: fx,
+        method: method || primaryReq.method || 'Bank Transfer (IBAN)',
+        mode: method || primaryReq.mode || 'Bank Transfer (IBAN)',
+        wallet: wallet || primaryReq.wallet || String(clientRec.wallet || clientRec.iban || 'Direct Agent Payout').trim(),
+        txid: txid || primaryReq.txid || '',
+        notes: notes || primaryReq.notes || `Combined Old Pending Settlement (${coveredWeeksLabel})`,
+        status: 'paid',
+        paid_at: nowIso,
+        paid_by_username: sessionUser.username,
+        paid_by_role: 'Agent',
+        receipt_seen: false,
+        receipt_created_at: nowIso
+      };
+      finalPayoutObj = payouts[primaryIdx];
+    }
+
+    // Secondary covered requests are merged into primaryReq so there are ZERO double sums & ZERO duplicate notifications
+    for (let si = 1; si < clearedPendingReqs.length; si++) {
+      const sec = clearedPendingReqs[si];
+      const secIdx = payouts.findIndex(p => p && Number(p.id) === Number(sec.rec.id));
+      if (secIdx !== -1) {
+        payouts[secIdx] = {
+          ...sec.rec,
+          status: 'completed',
+          merged_into_payout_id: Number(primaryReq.id),
+          original_amount_pkr: sec.origAmtPkr,
+          amount: 0,
+          amount_pkr: 0,
+          paid_amount_pkr: 0,
+          paid_at: nowIso,
+          paid_by_username: sessionUser.username,
+          paid_by_role: 'Agent',
+          txid: txid || sec.rec.txid || '',
+          notes: `Auto-settled in combined payout #${Number(primaryReq.id)} (${coveredWeeksLabel})`,
+          receipt_seen: true
+        };
+      }
+    }
+
+    if (subPrepWd.items.length > 0 && finalPayoutObj) {
+      commitAgentSubscriptionDeductions({
+        prepared: subPrepWd,
+        payoutRequestId: finalPayoutObj.id,
+        payoutSource: 'weekly_tracker_combined',
+        actorUsername: sessionUser.username,
+        payoutRecord: finalPayoutObj
+      });
+    }
+  } else {
+    const newWeeklyId = nextId(payouts, 'payout_requests');
+    finalPayoutObj = {
+      id: newWeeklyId,
+      user_id: clientId,
+      client_id: clientId,
+      agent_id: agentId,
+      username: clientRec.username,
+      user: clientRec.username,
+      recipient_username: clientRec.username,
+      role: 'Client',
+      recipient_role: 'client',
+      payout_type: 'weekly',
+      payterm: 'Weekly',
+      schedule: 'Weekly (API)',
+      source: 'agent_weekly_tracker',
+      tracked_week_start: anchorStartYmd,
+      tracked_range_start: rangeStartYmd,
+      tracked_week_end: rangeEndYmd,
+      settled_prior_weeks: isCombinedOldScope,
+      ...coveredMeta,
+      ...heldSkipMeta,
+      currency: 'PKR',
+      amount: finalPkrAmt,
+      amount_pkr: finalPkrAmt,
+      paid_amount_pkr: subPrepWd.netPkr,
+      ...(subPrepWd.totalDeductionPkr > 0 ? {
+        gross_amount_pkr: finalPkrAmt,
+        subscription_deduction_total_pkr: subPrepWd.totalDeductionPkr,
+        subscription_deductions: subPrepWd.items,
+        net_paid_amount_pkr: subPrepWd.netPkr
+      } : {}),
+      amount_usd: finalUsdAmt,
+      fx_usd_to_pkr: fx,
+      method,
+      mode: method,
+      account_owner: String(clientRec.account_owner || clientRec.account_title || '').trim(),
+      wallet: wallet || String(clientRec.wallet || clientRec.iban || 'Direct Agent Payout').trim(),
+      txid: txid || '',
+      notes: notes || `Direct Weekly (API) Settlement (${coveredWeeksLabel})`,
+      status: 'paid',
+      timestamp: nowIso,
+      created: nowIso,
+      paid_at: nowIso,
+      paid_by_username: sessionUser.username,
+      paid_by_role: 'Agent',
+      receipt_seen: false,
+      receipt_created_at: nowIso
+    };
+    if (subPrepWd.items.length > 0) {
+      commitAgentSubscriptionDeductions({
+        prepared: subPrepWd,
+        payoutRequestId: newWeeklyId,
+        payoutSource: 'weekly_tracker_direct',
+        actorUsername: sessionUser.username,
+        payoutRecord: finalPayoutObj
+      });
+    }
+    payouts.unshift(finalPayoutObj);
   }
 
-  payouts.unshift(newPayout);
   writeDb('payout_requests', payouts);
   periodStatsCache.clear();
   try {
-    emitPayoutPaidNotifications(newPayout, sessionUser);
+    emitPayoutPaidNotifications(finalPayoutObj, sessionUser);
   } catch (_) {}
+
+  const dedSuffixWd = formatSubscriptionDeductionSuffix(subPrepWd.totalDeductionPkr, finalPkrAmt, subPrepWd.netPkr);
+  for (const cr of clearedPendingReqs) {
+    try {
+      updateInlineChatRequestCard({
+        cardType: 'payment_request',
+        requestId: Number(cr.rec.id),
+        status: 'approved',
+        extraMeta: {
+          payout_id: finalPayoutObj.id,
+          amount: subPrepWd.netPkr,
+          gross_amount_pkr: finalPkrAmt,
+          subscription_deduction_total_pkr: subPrepWd.totalDeductionPkr || 0,
+          currency: 'PKR',
+          txid: txid || '',
+          paid_at: nowIso
+        },
+        systemText: `Payment request #${Number(cr.rec.id)} auto-settled in combined payout #${finalPayoutObj.id} — Rs. ${cleanMoneyStr(subPrepWd.netPkr, 2)} PKR (${coveredWeeksLabel})${dedSuffixWd}`,
+        actor: {
+          key: `agent:${Number(sessionUser.id)}`,
+          role: 'agent',
+          username: sessionUser.username
+        },
+        fallbackTarget: { isClientReq: true, clientId, agentId }
+      });
+    } catch (_) {}
+  }
 
   try {
     const creditNotes = readDb('credit_notes') || [];
@@ -20519,7 +20715,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       user_id: clientId,
       username: clientRec.username,
       role: 'Client',
-      payout_request_id: newPayout.id,
+      payout_request_id: finalPayoutObj.id,
       amount: finalPkrAmt,
       net_amount_pkr: subPrepWd.netPkr,
       subscription_deduction_total_pkr: subPrepWd.totalDeductionPkr || 0,
@@ -20527,7 +20723,7 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
       currency: 'PKR',
       fx_usd_to_pkr: fx,
       term: 'Weekly',
-      reason: `Direct Weekly (API) Payout #${newPayout.id} (${weekStartYmd} to ${weekEndYmd})${formatSubscriptionDeductionSuffix(subPrepWd.totalDeductionPkr, finalPkrAmt, subPrepWd.netPkr)}`,
+      reason: `Weekly (API) Payout #${finalPayoutObj.id} (${coveredWeeksLabel})${clearedReqIds.length > 0 ? ` · Auto-cleared req #${clearedReqIds.join(', #')}` : ''}${dedSuffixWd}`,
       status: 'settled'
     });
     writeDb('credit_notes', creditNotes);
@@ -20535,12 +20731,16 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     console.error('Failed to log direct tracker credit note:', cnErr);
   }
 
-  logAudit(sessionUser.username || 'Agent', 'Direct Weekly Client Payout', `Directly paid ${clientRec.username} Gross Rs. ${finalPkrAmt} PKR, Net Rs. ${subPrepWd.netPkr} PKR for week ${weekStartYmd}..${weekEndYmd} via ${method}${subPrepWd.totalDeductionPkr > 0 ? ` (Sub -Rs. ${subPrepWd.totalDeductionPkr})` : ''}`, 'payout_requests');
+  logAudit(sessionUser.username || 'Agent', clearedReqIds.length > 0 ? 'Combined Settle Client Payout' : 'Direct Weekly Client Payout', `Paid ${clientRec.username} Gross Rs. ${finalPkrAmt} PKR, Net Rs. ${subPrepWd.netPkr} PKR (${coveredWeeksLabel})${clearedReqIds.length > 0 ? ` · Cleared Req #${clearedReqIds.join(', #')}` : ''} via ${method}${subPrepWd.totalDeductionPkr > 0 ? ` (Sub -Rs. ${subPrepWd.totalDeductionPkr})` : ''}`, 'payout_requests');
 
   res.json({
     success: true,
-    mode: 'direct_payout',
-    payout: newPayout,
+    mode: resultMode,
+    payout: finalPayoutObj,
+    cleared_request_ids: clearedReqIds,
+    covered_weeks: coveredWeeks,
+    covered_weeks_label: coveredWeeksLabel,
+    held_weeks_skipped: heldWeeksSkipped,
     remaining_balance_pkr: clients[cIdx].balance_pkr
   });
 });
@@ -34340,8 +34540,12 @@ function buildPayoutReceiptPayload(payoutRec) {
     ? (payoutRec.client_id || payoutRec.user_id || null)
     : (recRole === 'agent' ? (payoutRec.agent_id || payoutRec.user_id || null) : (payoutRec.user_id || null));
 
-  let dFrom = String(payoutRec.tracked_range_start || payoutRec.tracked_week_start || payoutRec.period_start || payoutRec.week_start || payoutRec.cycle_start || payoutRec.date_from || '').trim().slice(0, 10);
+  const twStartR = String(payoutRec.tracked_week_start || payoutRec.week_start || '').trim().slice(0, 10);
+  let dFrom = String(payoutRec.tracked_range_start || twStartR || payoutRec.period_start || payoutRec.cycle_start || payoutRec.date_from || '').trim().slice(0, 10);
   let dTo = String(payoutRec.tracked_week_end || payoutRec.period_end || payoutRec.week_end || payoutRec.cycle_end || payoutRec.date_to || '').trim().slice(0, 10);
+  if (dFrom && dTo && dFrom > dTo && twStartR && twStartR <= dTo) {
+    dFrom = twStartR;
+  }
   if ((!dFrom || !dTo) && getPayoutRequestType(payoutRec) === 'monthly') {
     const mc = getMonthlyCycleConfig();
     if (mc && mc.start_date && mc.end_date) {
@@ -34362,7 +34566,11 @@ function buildPayoutReceiptPayload(payoutRec) {
       dTo = dTo || fallbackDay;
     }
   }
-  const dateRange = (dFrom && dTo) ? `${dFrom} to ${dTo}` : (dFrom || dTo || '');
+  const coveredWeeksArr = Array.isArray(payoutRec.covered_weeks) ? payoutRec.covered_weeks : [];
+  const heldSkippedArr = Array.isArray(payoutRec.held_weeks_skipped) ? payoutRec.held_weeks_skipped : [];
+  const dateRange = String(payoutRec.covered_weeks_label || '').trim()
+    || (coveredWeeksArr.length > 0 ? coveredWeeksArr.map(w => `${w.week_start} → ${w.week_end}`).join(' + ') : '')
+    || ((dFrom && dTo) ? `${dFrom} to ${dTo}` : (dFrom || dTo || ''));
 
   const subDedTotalPkr = round2(Number(payoutRec.subscription_deduction_total_pkr || 0));
   const subDeductions = Array.isArray(payoutRec.subscription_deductions) ? payoutRec.subscription_deductions : [];
@@ -34385,6 +34593,9 @@ function buildPayoutReceiptPayload(payoutRec) {
     date_from: dFrom,
     date_to: dTo,
     date_range: dateRange,
+    covered_weeks: coveredWeeksArr,
+    held_weeks_skipped: heldSkippedArr,
+    settled_request_ids: Array.isArray(payoutRec.settled_request_ids) ? payoutRec.settled_request_ids : [],
     method: String(payoutRec.method || payoutRec.mode || 'Direct Transfer').trim(),
     account_owner: String(payoutRec.account_owner || payoutRec.account_title || '').trim(),
     wallet: String(payoutRec.wallet || payoutRec.account || payoutRec.address || '').trim(),
@@ -34421,11 +34632,17 @@ function emitPayoutPaidNotifications(payoutRec, actorUser, prebuiltReceipt = nul
       ? `${cleanMoneyStr(receiptObj.amount_pkr, 2)} pkr`
       : receiptObj.amount_display;
     const brandFooter = receiptObj.brand_name === 'HUMAX SMS' ? 'HUMAXSMS' : (receiptObj.brand_name || 'HUMAXSMS');
+    const wkLabel = (Array.isArray(receiptObj.covered_weeks) && receiptObj.covered_weeks.length > 1)
+      ? `Weeks Covered (${receiptObj.covered_weeks.length}): ${receiptObj.date_range}`
+      : `Date to Date: ${receiptObj.date_range || '—'}`;
+    const holdNote = (Array.isArray(receiptObj.held_weeks_skipped) && receiptObj.held_weeks_skipped.length > 0)
+      ? `\n⏸ On Hold (skipped): ${receiptObj.held_weeks_skipped.map(h => `${h.date_from} → ${h.date_to}`).join(', ')}`
+      : '';
     const title = recRole === 'client'
       ? `💸 Payout Sent Successfully (${amtLine})`
       : `Payout Approved & Paid (${receiptObj.amount_display})`;
     const message = recRole === 'client'
-      ? `Hi ${uname}, your payout is on its way! 🎉\n📅 Date to Date: ${receiptObj.date_range || '—'}\n💵 Amount: ${amtLine}\n👛 Wallet: ${receiptObj.wallet || receiptObj.method || '—'}\nThank you for working with ${brandFooter}! 💙`
+      ? `Hi ${uname}, your payout is on its way! 🎉\n📅 ${wkLabel}${holdNote}\n💵 Amount: ${amtLine}\n👛 Wallet: ${receiptObj.wallet || receiptObj.method || '—'}\nThank you for working with ${brandFooter}! 💙`
       : `Your payout request #${receiptObj.payout_id} for ${receiptObj.amount_display} has been approved and paid by ${actorName}.`;
 
     sendInstantNotification({

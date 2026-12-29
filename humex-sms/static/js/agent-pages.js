@@ -5230,6 +5230,7 @@ window.zyAgtRenderClientPayoutTable = function() {
   }
 
   const list = (window._zyAgtClientPayoutsCache || []).filter(r => {
+    if (r.merged_into_payout_id) return false;
     const st = String(r.status || 'pending').toLowerCase();
     const isPaid = st === 'paid' || st === 'completed';
     const isHoldPending = !isPaid && !isWnWs && (st === 'hold_pending' || Boolean(r.is_hold_pending) || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
@@ -5272,10 +5273,17 @@ window.zyAgtRenderClientPayoutTable = function() {
 
     const isMonthlyReq = String(r.payout_type || '').toLowerCase() === 'monthly' || String(r.schedule || r.payterm || '').toLowerCase().includes('monthly');
     const rowWk = zyAgtPayoutWeekBoundsForRow(r);
-    const wkNote = rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '';
-    const reqDateHtml = rowWk
-      ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
-      : zyEsc(reqTsStr || '—');
+    const covLabel = String(r.covered_weeks_label || '').trim();
+    const skippedHolds = Array.isArray(r.held_weeks_skipped) ? r.held_weeks_skipped : [];
+    const wkNote = covLabel
+      ? `<div style="font-size:10px;color:#0f766e;margin-top:2px;font-weight:600;">${zyEsc(covLabel)}</div>`
+      : (rowWk ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Wk: ${zyEsc(rowWk.from)}→${zyEsc(rowWk.to)}</div>` : '');
+    const holdSkipNote = skippedHolds.length > 0
+      ? `<div style="font-size:10px;color:#b45309;margin-top:2px;"><i class="fas fa-pause-circle"></i> Held skipped: ${skippedHolds.map(h => `${zyEsc(h.date_from)}→${zyEsc(h.date_to)}`).join(', ')}</div>`
+      : '';
+    const reqDateHtml = covLabel
+      ? `<div><strong>${zyEsc(covLabel)}</strong></div>${holdSkipNote}${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}`
+      : (rowWk ? `<div><strong>${zyEsc(rowWk.from)} → ${zyEsc(rowWk.to)}</strong></div>${reqTsStr ? `<div style="font-size:10.5px;color:#64748b;">Req: ${zyEsc(reqTsStr)}</div>` : ''}` : zyEsc(reqTsStr || '—'));
     const cycleBadge = (isMonthlyReq
       ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:700;">Monthly {W}</span>`
       : `<span class="badge badge-blue" style="font-weight:700;">Weekly (API)</span>`) + wkNote;
@@ -5882,7 +5890,7 @@ function zyCptRender(preserveFocus = false) {
 
       const actionHtml = canPay
         ? `<button type="button" class="btn btn-success btn-xs zy-cpt-pay-btn" onclick="zyCptOpenPayModal(${Number(r.client_id)}, '${zyEsc(payAnchorWs)}')">
-             <i class="fas fa-money-bill-wave"></i> ${hasPendingReq ? 'Settle / Pay' : 'Pay Now'}
+             <i class="fas fa-money-bill-wave"></i> Pay Now
            </button>`
         : `<span class="zy-cpt-badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;" title="Saved in member's Old Pending record until accumulated unpaid reaches target"><i class="fas fa-lock"></i> Held in Record</span>`;
 
@@ -6590,81 +6598,68 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
   const pendingReqs = (Array.isArray(r.pending_requests) ? r.pending_requests : [])
     .filter(pr => pr && String(pr.status || '').toLowerCase() !== 'hold_pending' && !pr.hold_id);
   const firstPending = pendingReqs[0] || null;
-  const weekUnpaid = Number(r.week_remaining_unpaid_pkr || 0);
-  const maxDirect = Math.max(0, Number(r.weekly_unpaid_payable_pkr != null ? r.weekly_unpaid_payable_pkr : (firstPending ? Math.max(0, weekUnpaid - Number(firstPending.amount_pkr || 0)) : weekUnpaid)));
-  const defaultAmt = maxDirect > 0.01 ? maxDirect : 0;
+  const totalNonHeldUnpaid = Math.max(0, Math.round(Number(r.week_remaining_unpaid_pkr || 0) * 100) / 100);
+  const defaultAmt = totalNonHeldUnpaid;
 
-  if (!firstPending && maxDirect <= 0.01) {
+  if (totalNonHeldUnpaid <= 0.01) {
     toast('No non-held payable balance available for this client. Held weeks stay in Hold Clients until released.', 'warning');
     return;
   }
 
   const methods = ['Bank Transfer (IBAN)', 'JazzCash', 'Easypaisa', 'SadaPay / NayaPay', 'Cash / Direct'];
-  const savedMethod = methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)';
-  const pendingOwner = String(firstPending?.account_owner || r.saved_account_owner || '').trim();
-  const pendingWallet = String(firstPending?.wallet || '').trim();
+  const savedMethod = methods.includes(firstPending?.method) ? firstPending.method : (methods.includes(r.saved_method) ? r.saved_method : 'Bank Transfer (IBAN)');
+  const savedOwner = String(firstPending?.account_owner || r.saved_account_owner || '').trim();
+  const savedWallet = String(firstPending?.wallet || r.saved_wallet || '').trim();
 
   const wksList = Array.isArray(r.weeks_breakdown) ? r.weeks_breakdown : [];
   const unpaidWks = wksList.filter(w => !w.is_held && Number(w.remaining_unpaid_pkr || 0) > 0.01);
-  const wksDetailHtml = unpaidWks.length > 1 ? `
-    <div style="margin-bottom:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;">
-      <div style="font-weight:700;color:#334155;margin-bottom:4px;">Combined Unpaid Weeks (${unpaidWks.length}):</div>
+  const wksSummaryText = unpaidWks.length > 0
+    ? unpaidWks.map(w => `${w.week_start} → ${w.week_end}`).join(' + ')
+    : `${rangeStart} → ${rangeEnd}`;
+  const wksDetailHtml = unpaidWks.length > 0 ? `
+    <div style="margin-bottom:10px;padding:8px 10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:11.5px;">
+      <div style="font-weight:700;color:#166534;margin-bottom:4px;"><i class="fas fa-calendar-check"></i> Non-Held Week${unpaidWks.length > 1 ? 's' : ''} Included (${unpaidWks.length}):</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">
-        ${unpaidWks.map(w => `<span style="padding:2px 7px;background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:5px;font-weight:600;">${zyEsc(w.week_start)} → ${zyEsc(w.week_end)}: ${zyCptFmtPkr(w.remaining_unpaid_pkr)}</span>`).join('')}
+        ${unpaidWks.map(w => `<span style="padding:2px 7px;background:#dcfce7;color:#14532d;border:1px solid #86efac;border-radius:5px;font-weight:700;">${zyEsc(w.week_start)} → ${zyEsc(w.week_end)}: ${zyCptFmtPkr(w.remaining_unpaid_pkr)}</span>`).join('')}
       </div>
+      ${r.has_separate_hold ? `<div style="margin-top:6px;font-size:11px;color:#92400e;"><i class="fas fa-pause-circle"></i> This client also has separate Held week(s) — they are <strong>NOT included</strong> here and stay safe in <strong>Hold Clients</strong>.</div>` : ''}
     </div>` : '';
 
-  const pendingBlock = firstPending ? `
-    <div class="zy-cpt-modal-pending">
-      <div style="font-weight:700;color:#b45309;margin-bottom:6px;">
-        <i class="fas fa-clock"></i> Client already submitted Pending Request #${Number(firstPending.id)} (${zyCptFmtPkr(firstPending.amount_pkr)})
+  const pendingAutoNote = pendingReqs.length > 0 ? `
+    <div style="margin-bottom:10px;padding:9px 11px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;font-size:12px;color:#1e3a8a;">
+      <div style="font-weight:800;margin-bottom:3px;">
+        <i class="fas fa-circle-check" style="color:#2563eb;"></i> Auto-Settle Enabled (${pendingReqs.length} Pending Request${pendingReqs.length > 1 ? 's' : ''})
       </div>
-      <div style="font-size:12px;color:#78350f;margin-bottom:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>Method: <strong>${zyEsc(firstPending.method)}</strong>${pendingOwner ? ` · Owner: <strong>${zyEsc(pendingOwner)}</strong>` : ''}${pendingWallet ? ` · Account: <span class="monospace">${zyEsc(pendingWallet)}</span>` : ''}</span>
-        ${pendingOwner ? `<button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(pendingOwner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account Owner"><i class="far fa-copy"></i> Copy Owner</button>` : ''}
-        ${pendingWallet ? `<button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(pendingWallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)" title="Copy Account / Wallet"><i class="far fa-copy"></i> Copy</button>` : ''}
-      </div>
-      <label class="zy-cpt-radio-opt">
-        <input type="radio" name="cpt-pay-mode" value="settle_request" checked onchange="zyCptTogglePayMode()">
-        <span>Settle Pending Request #${Number(firstPending.id)} (${zyCptFmtPkr(firstPending.amount_pkr)})</span>
-      </label>
-      ${maxDirect > 0.01 ? `
-        <label class="zy-cpt-radio-opt">
-          <input type="radio" name="cpt-pay-mode" value="direct" onchange="zyCptTogglePayMode()">
-          <span>Direct Agent Payout (from remaining unpaid balance: ${zyCptFmtPkr(maxDirect)})</span>
-        </label>` : ''}
-      <input type="hidden" id="cpt-settle-req-id" value="${Number(firstPending.id)}">
+      <div>Paying here will <strong>automatically clear &amp; mark PAID</strong>: ${pendingReqs.map(pr => `<strong>#${Number(pr.id)}</strong> (${zyCptFmtPkr(pr.amount_pkr)})`).join(', ')} and send <strong>1 combined receipt</strong> listing all covered week${unpaidWks.length > 1 ? 's' : ''}.</div>
     </div>` : '';
 
-  const hideDirectInitially = Boolean(firstPending);
-
-  zyModal(`Settle Old Pending Payout — ${zyEsc(r.username)}`, `
+  zyModal(`Pay Old Pending — ${zyEsc(r.username)}`, `
     <input type="hidden" id="cpt-pay-week-start" value="${zyEsc(payWeekStart)}">
     <input type="hidden" id="cpt-pay-scope" value="${isCombinedOld ? 'old_combined' : 'week'}">
     <input type="hidden" id="cpt-pay-range-start" value="${zyEsc(rangeStart)}">
     <input type="hidden" id="cpt-pay-range-end" value="${zyEsc(rangeEnd)}">
     <div class="zy-cpt-modal-summary">
       <div class="zy-cpt-ms-item">
-        <span>${unpaidWks.length > 1 ? 'Combined Period' : 'Completed Week'}</span>
-        <strong>${zyEsc(rangeStart)} → ${zyEsc(rangeEnd)}</strong>
+        <span>${unpaidWks.length > 1 ? `Combined (${unpaidWks.length} Weeks)` : 'Completed Week'}</span>
+        <strong style="font-size:11.5px;">${zyEsc(wksSummaryText)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>1-Mo Earned (API)</span>
-        <strong style="color:#059669;">${zyCptFmtPkr(r.week_total_pkr)}</strong>
+        <span>Withdrawable (Non-Held)</span>
+        <strong style="color:#059669;">${zyCptFmtPkr(totalNonHeldUnpaid)}</strong>
       </div>
       <div class="zy-cpt-ms-item">
-        <span>Remaining Unpaid (Non-Held)</span>
-        <strong style="color:#1d4ed8;">${zyCptFmtPkr(maxDirect)}</strong>
+        <span>Pending Auto-Clear</span>
+        <strong style="color:#1d4ed8;">${pendingReqs.length > 0 ? `${pendingReqs.length} Req` : 'None'}</strong>
       </div>
     </div>
     ${wksDetailHtml}
-    ${pendingBlock}
-    <div id="cpt-direct-fields" style="${hideDirectInitially ? 'display:none;' : ''}">
+    ${pendingAutoNote}
+    <div id="cpt-direct-fields">
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
-        <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${maxDirect}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;" oninput="window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">
+        <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${totalNonHeldUnpaid}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;" oninput="window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">
         <div class="zy-cpt-quick-fills">
-          ${maxDirect > 0.01 ? `<button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${maxDirect}';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">Settle Full Unpaid (${zyCptFmtPkr(maxDirect)})</button>` : ''}
+          <button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${totalNonHeldUnpaid}';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">Pay Full Non-Held (${zyCptFmtPkr(totalNonHeldUnpaid)})</button>
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">
@@ -6673,19 +6668,19 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
           ${methods.map(m => `<option value="${zyEsc(m)}" ${m === savedMethod ? 'selected' : ''}>${zyEsc(m)}</option>`).join('')}
         </select>
       </div>
-      ${r.saved_account_owner ? `
+      ${savedOwner ? `
       <div class="form-group" style="margin-bottom:8px;">
-        <label class="zy-lbl" style="font-weight:600;">Saved Account Owner</label>
+        <label class="zy-lbl" style="font-weight:600;">Account Owner</label>
         <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;">
-          <strong style="flex:1;">${zyEsc(r.saved_account_owner)}</strong>
-          <button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(r.saved_account_owner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>
+          <strong style="flex:1;">${zyEsc(savedOwner)}</strong>
+          <button type="button" class="zy-copy-mini-btn" data-copy="${zyEsc(savedOwner)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>
         </div>
       </div>` : ''}
       <div class="form-group" style="margin-bottom:10px;">
         <label class="zy-lbl" style="font-weight:600;">Client Account / IBAN / Number</label>
         <div style="display:flex;gap:6px;align-items:center;">
-          <input type="text" id="cpt-pay-wallet" class="zy-input" style="flex:1;height:38px;" value="${zyEsc(r.saved_wallet || '')}" placeholder="JazzCash / Easypaisa / Bank Account / IBAN">
-          ${r.saved_wallet ? `<button type="button" class="zy-copy-mini-btn" style="height:36px;" data-copy="${zyEsc(r.saved_wallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>` : ''}
+          <input type="text" id="cpt-pay-wallet" class="zy-input" style="flex:1;height:38px;" value="${zyEsc(savedWallet)}" placeholder="JazzCash / Easypaisa / Bank Account / IBAN">
+          ${savedWallet ? `<button type="button" class="zy-copy-mini-btn" style="height:36px;" data-copy="${zyEsc(savedWallet)}" onclick="window.zyCopyAccountBtn && window.zyCopyAccountBtn(this)"><i class="far fa-copy"></i> Copy</button>` : ''}
         </div>
       </div>
     </div>
@@ -6699,7 +6694,7 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
       <input type="text" id="cpt-pay-notes" class="zy-input" style="width:100%;height:36px;" placeholder="Weekly API settlement note">
     </div>
     <div style="font-size:11.5px;color:#64748b;margin-top:8px;">
-      <i class="fas fa-shield-halved" style="color:#059669;"></i> Settles completed unpaid weeks (${zyEsc(rangeStart)} to ${zyEsc(rangeEnd)}) only. Current live week &amp; Whitenoise funds remain untouched.
+      <i class="fas fa-shield-halved" style="color:#059669;"></i> Pays all non-held unpaid weeks listed above in <strong>1 single receipt</strong>. Held weeks, live week &amp; Whitenoise funds remain untouched.
     </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
@@ -6707,63 +6702,49 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
       <i class="fas fa-check"></i> Confirm &amp; Mark Paid
     </button>
   `);
-  const firstPendingAmt = firstPending ? Number(firstPending.amount_pkr || 0) : 0;
   if (typeof window.zyPayModalMountSubscriptions === 'function') {
     window.zyPayModalMountSubscriptions({
       clientId: Number(r.client_id),
       containerId: 'cpt-pay-sub-box',
       confirmBtnId: 'btn-cpt-confirm-pay',
-      getGrossAmount: () => {
-        const mode = document.querySelector('input[name="cpt-pay-mode"]:checked')?.value || 'direct';
-        if (mode === 'settle_request' && firstPending) return firstPendingAmt;
-        return Math.max(0, parseFloat(document.getElementById('cpt-pay-amount')?.value || '0') || 0);
-      }
+      getGrossAmount: () => Math.max(0, parseFloat(document.getElementById('cpt-pay-amount')?.value || '0') || 0)
     });
   }
 };
 
 window.zyCptTogglePayMode = function() {
-  const mode = document.querySelector('input[name="cpt-pay-mode"]:checked')?.value || 'direct';
-  const box = document.getElementById('cpt-direct-fields');
-  if (box) box.style.display = mode === 'settle_request' ? 'none' : '';
   if (typeof window.zyPayModalRecalcSubs === 'function') window.zyPayModalRecalcSubs('cpt-pay-sub-box');
 };
 
 window.zyCptSubmitPay = async function(clientId) {
-  const modeEl = document.querySelector('input[name="cpt-pay-mode"]:checked');
-  const mode = modeEl ? modeEl.value : 'direct';
   const weekStart = String(document.getElementById('cpt-pay-week-start')?.value || '').trim();
   const payScope = String(document.getElementById('cpt-pay-scope')?.value || '').trim();
   const rangeStart = String(document.getElementById('cpt-pay-range-start')?.value || '').trim();
   const rangeEnd = String(document.getElementById('cpt-pay-range-end')?.value || '').trim();
   const txid = String(document.getElementById('cpt-pay-txid')?.value || '').trim();
   const notes = String(document.getElementById('cpt-pay-notes')?.value || '').trim();
+  const amt = parseFloat(document.getElementById('cpt-pay-amount')?.value || '0');
+  if (!Number.isFinite(amt) || amt <= 0) {
+    toast('Enter a valid positive PKR payout amount', 'error');
+    return;
+  }
   const subIds = typeof window.zyPayModalGetSelectedSubIds === 'function'
     ? window.zyPayModalGetSelectedSubIds('cpt-pay-sub-box')
     : [];
   const payload = {
     client_id: Number(clientId),
     week_start: weekStart,
-    scope: payScope || 'week',
+    scope: payScope || 'old_combined',
+    settle_all_pending: (payScope || 'old_combined') === 'old_combined',
     range_start: rangeStart,
     range_end: rangeEnd,
+    amount_pkr: amt,
+    method: String(document.getElementById('cpt-pay-method')?.value || 'Bank Transfer (IBAN)').trim(),
+    wallet: String(document.getElementById('cpt-pay-wallet')?.value || '').trim(),
     txid,
     notes,
     ...(subIds.length > 0 ? { subscription_card_ids: subIds } : {})
   };
-
-  if (mode === 'settle_request') {
-    payload.settle_request_id = Number(document.getElementById('cpt-settle-req-id')?.value || 0);
-  } else {
-    const amt = parseFloat(document.getElementById('cpt-pay-amount')?.value || '0');
-    if (!Number.isFinite(amt) || amt <= 0) {
-      toast('Enter a valid positive PKR payout amount', 'error');
-      return;
-    }
-    payload.amount_pkr = amt;
-    payload.method = String(document.getElementById('cpt-pay-method')?.value || 'Bank Transfer (IBAN)').trim();
-    payload.wallet = String(document.getElementById('cpt-pay-wallet')?.value || '').trim();
-  }
 
   const btn = document.getElementById('btn-cpt-confirm-pay');
   if (btn) { btn.disabled = true; btn.textContent = 'Processing…'; }
@@ -6776,7 +6757,9 @@ window.zyCptSubmitPay = async function(clientId) {
       closeModal();
       const paidAmt = Number(res.payout?.paid_amount_pkr ?? res.payout?.amount_pkr ?? res.payout?.amount ?? payload.amount_pkr ?? 0);
       const ded = Number(res.payout?.subscription_deduction_total_pkr || 0);
-      toast(ded > 0 ? `Net paid ${zyCptFmtPkr(paidAmt)} (Sub -${zyCptFmtPkr(ded)})` : `Client paid ${zyCptFmtPkr(paidAmt)} successfully`, 'success');
+      const clearedIds = Array.isArray(res.cleared_request_ids) ? res.cleared_request_ids : [];
+      const clearedTxt = clearedIds.length > 0 ? ` · Cleared Req #${clearedIds.join(', #')}` : '';
+      toast(ded > 0 ? `Net paid ${zyCptFmtPkr(paidAmt)} (Sub -${zyCptFmtPkr(ded)})${clearedTxt}` : `Client paid ${zyCptFmtPkr(paidAmt)}${clearedTxt}`, 'success');
       await zyCptFetchAndRender(window._zyCptState.mode, false);
     } else {
       toast(res?.error || 'Failed to settle client payout', 'error');

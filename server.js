@@ -17874,13 +17874,19 @@ app.get('/api/agent/duplicate-payments', requireAuth, (req, res) => {
     return Number(p.amount || 0) * (Number(p.fx_usd_to_pkr) || fx);
   };
 
+  const allHolds = (readDb('client_payment_holds') || []).filter(h => h && h.status === 'active' && Number(h.agent_id) === aid);
   const allPayouts = readDb('payout_requests') || [];
-  // Group paid weekly payouts per client
-  const paidByClient = new Map();
+  // Group weekly client payout records (PAID + active non-hold PENDING) per client
+  const payoutsByClient = new Map();
+  const globalTxidMap = new Map(); // normalized txid -> array of paid records across all clients of this agent
   for (const p of allPayouts) {
     if (!p || getPayoutRequestType(p) !== 'weekly') continue;
     const st = String(p.status || '').trim().toLowerCase();
-    if (st !== 'paid' && st !== 'completed') continue;
+    const isPaid = st === 'paid' || st === 'completed';
+    const isPending = !isPaid && (st === 'pending' || st === 'approved');
+    if (!isPaid && !isPending) continue;
+    // Skip held pending requests — they are parked on Hold
+    if (isPending && findOverlappingActiveHoldForRequest(p, allHolds)) continue;
     const pRole = String(p.role || p.recipient_role || '').toLowerCase();
     if (pRole && pRole !== 'client') continue;
     let cl = (p.client_id || p.recipient_id || p.user_id) ? clientById.get(Number(p.client_id || p.recipient_id || p.user_id)) : null;
@@ -17892,12 +17898,12 @@ app.get('/api/agent/duplicate-payments', requireAuth, (req, res) => {
     const bounds = getWeeklyPayoutRequestBounds(p);
     if (!bounds || !bounds.from || !bounds.to) continue;
     const cid = Number(cl.id);
-    if (!paidByClient.has(cid)) paidByClient.set(cid, []);
-    paidByClient.get(cid).push({
+    const rec = {
       id: Number(p.id),
       client_id: cid,
       username: String(cl.username || p.username || ''),
       full_name: String(cl.name || cl.full_name || ''),
+      record_status: isPaid ? 'paid' : 'pending',
       week_start: bounds.from,
       week_end: bounds.to,
       amount_pkr: round2(payoutPkrVal(p)),
@@ -17905,16 +17911,28 @@ app.get('/api/agent/duplicate-payments', requireAuth, (req, res) => {
       method: String(p.method || p.mode || 'Direct Transfer'),
       wallet: String(p.wallet || p.address || ''),
       account_owner: String(p.account_owner || p.account_title || ''),
-      txid: String(p.txid || p.transaction_id || ''),
-      paid_by_role: String(p.paid_by_role || 'Agent'),
-      paid_by_username: String(p.paid_by_username || ''),
-      paid_at: String(p.paid_at || p.updated_at || p.timestamp || p.created || '')
-    });
+      txid: String(p.txid || p.transaction_id || '').trim(),
+      paid_by_role: isPaid ? String(p.paid_by_role || 'Agent') : 'Pending',
+      paid_by_username: isPaid ? String(p.paid_by_username || '') : '',
+      paid_at: String(isPaid ? (p.paid_at || p.updated_at || p.timestamp || p.created || '') : (p.timestamp || p.created || p.created_at || ''))
+    };
+    if (!payoutsByClient.has(cid)) payoutsByClient.set(cid, []);
+    payoutsByClient.get(cid).push(rec);
+
+    if (isPaid) {
+      const txNorm = rec.txid.toLowerCase();
+      if (txNorm && txNorm.length >= 4 && !['n/a', 'none', 'manual', 'cash', 'test', 'null', 'undefined'].includes(txNorm)) {
+        if (!globalTxidMap.has(txNorm)) globalTxidMap.set(txNorm, []);
+        globalTxidMap.get(txNorm).push(rec);
+      }
+    }
   }
 
-  // Merge overlapping paid date spans per client (connected components) to detect BOTH exact-week doubles & cross-span overlaps!
+  // Track record pairs already covered in overlapping clusters so TXID-only check catches non-overlapping dup TXIDs too
   const duplicates = [];
-  for (const [cid, recs] of paidByClient.entries()) {
+  const reportedTxidKeys = new Set();
+
+  for (const [cid, recs] of payoutsByClient.entries()) {
     recs.sort((a, b) => a.week_start.localeCompare(b.week_start) || a.week_end.localeCompare(b.week_end) || a.id - b.id);
     const clusters = [];
     for (const r of recs) {
@@ -17935,73 +17953,151 @@ app.get('/api/agent/duplicate-payments', requireAuth, (req, res) => {
     }
 
     for (const clu of clusters) {
-      const paidTotal = round2(clu.records.reduce((s, r) => s + Number(r.amount_pkr || 0), 0));
-      const { earnedPkr, smsCount } = sumEarnedInSpan(cid, clu.span_start, clu.span_end);
-      const overpaidPkr = round2(Math.max(0, paidTotal - earnedPkr));
+      const paidRecs = clu.records.filter(r => r.record_status === 'paid');
+      const pendRecs = clu.records.filter(r => r.record_status === 'pending');
 
-      // Check for duplicate same-amount payouts or duplicate TXID in the exact same week
-      const sameWeekAmtCounts = new Map();
+      // Need at least 1 PAID record and at least 2 total records in the overlapping span!
+      // Single paid records are NEVER flagged as duplicates.
+      if (paidRecs.length === 0 || clu.records.length < 2) continue;
+
+      const paidTotal = round2(paidRecs.reduce((s, r) => s + Number(r.amount_pkr || 0), 0));
+      const pendingTotal = round2(pendRecs.reduce((s, r) => s + Number(r.amount_pkr || 0), 0));
+      const { earnedPkr, smsCount } = sumEarnedInSpan(cid, clu.span_start, clu.span_end);
+      const paidOverEarned = earnedPkr > 0 ? round2(Math.max(0, paidTotal - earnedPkr)) : 0;
+      const combinedOverEarned = earnedPkr > 0 ? round2(Math.max(0, paidTotal + pendingTotal - earnedPkr)) : 0;
+
+      // Check 1: Duplicate non-placeholder TXID among PAID records in this cluster
       const txidCounts = new Map();
-      let hasSameWeekSameAmt = false;
       let hasDuplicateTxid = false;
-      for (const r of clu.records) {
+      for (const r of paidRecs) {
+        const txNorm = String(r.txid || '').trim().toLowerCase();
+        if (txNorm && txNorm.length >= 4 && !['n/a', 'none', 'manual', 'cash', 'test', 'null', 'undefined'].includes(txNorm)) {
+          const tv = (txidCounts.get(txNorm) || 0) + 1;
+          txidCounts.set(txNorm, tv);
+          if (tv >= 2) {
+            hasDuplicateTxid = true;
+            reportedTxidKeys.add(txNorm);
+          }
+        }
+      }
+
+      // Check 2: Same Week + Same Amount Paid Twice (PAID + PAID)
+      const sameWeekAmtCounts = new Map();
+      let hasPaidSameAmtTwice = false;
+      let sameAmtVal = 0;
+      for (const r of paidRecs) {
         if (r.amount_pkr > 0) {
           const k = `${r.week_start}|${r.week_end}|${r.amount_pkr.toFixed(2)}`;
           const nv = (sameWeekAmtCounts.get(k) || 0) + 1;
           sameWeekAmtCounts.set(k, nv);
-          if (nv >= 2) hasSameWeekSameAmt = true;
-        }
-        const txNorm = String(r.txid || '').trim().toLowerCase();
-        if (txNorm && txNorm !== '-' && txNorm !== 'n/a' && txNorm !== 'manual') {
-          const tv = (txidCounts.get(txNorm) || 0) + 1;
-          txidCounts.set(txNorm, tv);
-          if (tv >= 2) hasDuplicateTxid = true;
+          if (nv >= 2) {
+            hasPaidSameAmtTwice = true;
+            sameAmtVal = Math.max(sameAmtVal, r.amount_pkr);
+          }
         }
       }
 
+      // Check 3: PAID + PENDING clash (same week already paid AND pending request overlaps)
+      const paidExactAmts = new Set(paidRecs.filter(r => r.amount_pkr > 0).map(r => `${r.week_start}|${r.week_end}|${r.amount_pkr.toFixed(2)}`));
+      const hasPaidPendingSameAmt = pendRecs.some(r => r.amount_pkr > 0 && paidExactAmts.has(`${r.week_start}|${r.week_end}|${r.amount_pkr.toFixed(2)}`));
+      const hasPaidPendingClash = pendRecs.length > 0 && (hasPaidPendingSameAmt || (earnedPkr > 0 && combinedOverEarned > 1));
+
       const reasons = [];
-      if (clu.records.length >= 2 && overpaidPkr > 1) {
-        reasons.push('Double Payout / Overpaid');
+      let dupKind = 'paid_paid';
+      let riskAmountPkr = 0;
+
+      // Real PAID + PAID duplicate checks
+      if (paidRecs.length >= 2 && earnedPkr > 0 && paidOverEarned > 1) {
+        reasons.push('Double Paid (Overpaid)');
+        riskAmountPkr = Math.max(riskAmountPkr, paidOverEarned);
       }
-      if (hasSameWeekSameAmt && (overpaidPkr > 1 || hasDuplicateTxid)) {
+      if (hasPaidSameAmtTwice && (earnedPkr === 0 || paidOverEarned > 1 || hasDuplicateTxid)) {
         reasons.push('Same Amount Paid Twice');
+        riskAmountPkr = Math.max(riskAmountPkr, paidOverEarned > 0 ? paidOverEarned : sameAmtVal);
       }
       if (hasDuplicateTxid) {
         reasons.push('Duplicate TXID');
       }
-      if (!reasons.length && clu.records.length === 1 && earnedPkr > 0 && overpaidPkr > 5) {
-        reasons.push('Overpaid vs Earned');
+
+      // Real PAID + PENDING clash (only when it isn't just a remaining partial balance)
+      if (hasPaidPendingClash) {
+        reasons.push('Already Paid + Pending Request');
+        if (paidRecs.length < 2 || !reasons.some(x => x !== 'Already Paid + Pending Request')) {
+          dupKind = 'paid_pending';
+        }
+        riskAmountPkr = Math.max(riskAmountPkr, combinedOverEarned > 0 ? combinedOverEarned : pendingTotal);
       }
+
       if (!reasons.length) continue;
 
-      const sortedRecs = clu.records.slice().sort((a, b) => String(b.paid_at || '').localeCompare(String(a.paid_at || '')) || b.id - a.id);
+      const sortedRecs = clu.records.slice().sort((a, b) => {
+        if (a.record_status !== b.record_status) return a.record_status === 'paid' ? -1 : 1;
+        return String(b.paid_at || '').localeCompare(String(a.paid_at || '')) || b.id - a.id;
+      });
       duplicates.push({
         client_id: cid,
         username: clu.username,
         full_name: clu.full_name,
         week_start: clu.span_start,
         week_end: clu.span_end,
+        dup_kind: dupKind,
         reason: reasons.join(' · '),
-        severity: overpaidPkr > 1 ? 'high' : 'warning',
-        paid_count: sortedRecs.length,
+        severity: (paidRecs.length >= 2 && (paidOverEarned > 1 || hasPaidSameAmtTwice || hasDuplicateTxid)) ? 'high' : 'warning',
+        paid_count: paidRecs.length,
+        pending_count: pendRecs.length,
         sms_count: smsCount,
         earned_pkr: earnedPkr,
         total_paid_pkr: paidTotal,
-        overpaid_pkr: overpaidPkr,
-        latest_paid_at: sortedRecs[0]?.paid_at || '',
+        total_pending_pkr: pendingTotal,
+        overpaid_pkr: round2(riskAmountPkr),
+        latest_paid_at: sortedRecs.find(x => x.record_status === 'paid')?.paid_at || sortedRecs[0]?.paid_at || '',
         records: sortedRecs
       });
     }
   }
 
-  duplicates.sort((a, b) => (b.overpaid_pkr - a.overpaid_pkr) || String(b.latest_paid_at || '').localeCompare(String(a.latest_paid_at || '')));
+  // Also catch identical non-placeholder TXIDs reused across NON-overlapping weeks or different clients!
+  for (const [txNorm, list] of globalTxidMap.entries()) {
+    if (list.length < 2 || reportedTxidKeys.has(txNorm)) continue;
+    const sortedRecs = list.slice().sort((a, b) => String(b.paid_at || '').localeCompare(String(a.paid_at || '')) || b.id - a.id);
+    const totalPaid = round2(sortedRecs.reduce((s, r) => s + Number(r.amount_pkr || 0), 0));
+    const dupExtra = round2(Math.max(0, totalPaid - Number(sortedRecs[0]?.amount_pkr || 0)));
+    const first = sortedRecs[0];
+    const minFrom = sortedRecs.map(r => r.week_start).sort()[0] || first.week_start;
+    const maxTo = sortedRecs.map(r => r.week_end).sort().slice(-1)[0] || first.week_end;
+    duplicates.push({
+      client_id: first.client_id,
+      username: [...new Set(sortedRecs.map(r => r.username))].join(', '),
+      full_name: first.full_name,
+      week_start: minFrom,
+      week_end: maxTo,
+      dup_kind: 'paid_paid',
+      reason: 'Duplicate TXID Reused',
+      severity: 'high',
+      paid_count: sortedRecs.length,
+      pending_count: 0,
+      sms_count: 0,
+      earned_pkr: 0,
+      total_paid_pkr: totalPaid,
+      total_pending_pkr: 0,
+      overpaid_pkr: dupExtra,
+      latest_paid_at: first.paid_at || '',
+      records: sortedRecs
+    });
+  }
+
+  duplicates.sort((a, b) => (a.severity === b.severity ? 0 : (a.severity === 'high' ? -1 : 1)) || (b.overpaid_pkr - a.overpaid_pkr) || String(b.latest_paid_at || '').localeCompare(String(a.latest_paid_at || '')));
   const totalOverpaidPkr = round2(duplicates.reduce((s, d) => s + Number(d.overpaid_pkr || 0), 0));
-  const totalDupRecords = duplicates.reduce((s, d) => s + Number(d.paid_count || 0), 0);
+  const totalDupRecords = duplicates.reduce((s, d) => s + Number(d.paid_count || 0) + Number(d.pending_count || 0), 0);
+  const totalPaidPaidCases = duplicates.filter(d => d.dup_kind === 'paid_paid').length;
+  const totalPaidPendingCases = duplicates.filter(d => d.dup_kind === 'paid_pending').length;
 
   res.json({
     success: true,
     checked_at: new Date().toISOString(),
     total_cases: duplicates.length,
+    total_paid_paid_cases: totalPaidPaidCases,
+    total_paid_pending_cases: totalPaidPendingCases,
     total_overpaid_pkr: totalOverpaidPkr,
     total_duplicate_records: totalDupRecords,
     duplicates

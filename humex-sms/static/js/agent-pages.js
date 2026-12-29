@@ -4960,10 +4960,10 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
       <div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1.5px solid #ef4444;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div style="font-size:12.5px;color:#991b1b;">
           <div style="font-weight:800;margin-bottom:2px;">
-            <i class="fas fa-triangle-exclamation"></i> ${dupList.length} Duplicate / Double Payment Case${dupList.length > 1 ? 's' : ''} Detected (Overpaid: Rs. ${Number(dupRes?.total_overpaid_pkr || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })})
+            <i class="fas fa-triangle-exclamation"></i> ${dupList.length} Real Duplicate / Clash Case${dupList.length > 1 ? 's' : ''} (${Number(dupRes?.total_paid_paid_cases || 0)} Double Paid · ${Number(dupRes?.total_paid_pending_cases || 0)} Paid+Pending)
           </div>
           <div style="color:#7f1d1d;font-size:12px;">
-            Agent-only audit across all old &amp; new members. No notification is sent to clients.
+            Checks only Paid+Paid doubles, reused TXIDs &amp; Paid+Pending week clashes. Single paid records are never flagged. Agent-only — no client notification sent.
           </div>
         </div>
         <button type="button" class="btn btn-sm" style="background:#dc2626;color:#fff;border:none;font-weight:700;white-space:nowrap;" onclick="zyAgtFilterClientPayouts('duplicate')">
@@ -5170,40 +5170,51 @@ window.zyAgtRenderClientPayoutTable = function() {
       body.innerHTML = `
         <div style="padding:36px 20px;text-align:center;color:#059669;">
           <i class="fas fa-circle-check" style="font-size:32px;margin-bottom:8px;"></i>
-          <div style="font-size:15px;font-weight:800;color:#0f172a;">No Duplicate / Double Payments Found</div>
-          <div style="font-size:12.5px;color:#64748b;margin-top:4px;">Scanned all old &amp; new members automatically. Agent-only view — no client notification sent.</div>
+          <div style="font-size:15px;font-weight:800;color:#0f172a;">No Real Duplicate Payments Found</div>
+          <div style="font-size:12.5px;color:#64748b;margin-top:4px;">Checked all Paid+Paid doubles, reused TXIDs &amp; Already-Paid + Pending clashes. Single paid records are ignored. Agent-only — no client notification sent.</div>
         </div>`;
       return;
     }
     const fmt = v => `Rs. ${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} PKR`;
     const cardsHtml = filteredDups.map(d => {
-      const recRows = (Array.isArray(d.records) ? d.records : []).map(rec => `
+      const isClashOnly = d.dup_kind === 'paid_pending';
+      const borderCol = isClashOnly ? '#f59e0b' : '#fca5a5';
+      const headBg = isClashOnly ? '#fffbeb' : '#fef2f2';
+      const headBorder = isClashOnly ? '#fde68a' : '#fecaca';
+      const badgeBg = isClashOnly ? '#d97706' : '#dc2626';
+      const recRows = (Array.isArray(d.records) ? d.records : []).map(rec => {
+        const isRecPaid = String(rec.record_status || 'paid').toLowerCase() === 'paid';
+        const stBadge = isRecPaid
+          ? `<span class="badge status-active" style="font-weight:700;">PAID</span>`
+          : `<span class="badge status-pending" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-weight:700;">PENDING</span>`;
+        return `
         <tr>
           <td class="monospace" style="font-weight:700;">#${Number(rec.id)}</td>
+          <td>${stBadge}</td>
           <td class="monospace" style="font-size:11.5px;">${zyEsc(rec.week_start)} &rarr; ${zyEsc(rec.week_end)}</td>
-          <td class="zy-crs-num" style="font-weight:700;color:#dc2626;">${fmt(rec.amount_pkr)}</td>
+          <td class="zy-crs-num" style="font-weight:700;color:${isRecPaid ? '#dc2626' : '#b45309'};">${fmt(rec.amount_pkr)}</td>
           <td>${zyEsc(rec.method || '—')}</td>
           <td class="monospace" style="font-size:11.5px;">${zyEsc(rec.txid || '—')}</td>
-          <td><span class="badge badge-blue">${zyEsc(rec.paid_by_role || 'Agent')}</span></td>
           <td style="font-size:11.5px;color:#475569;">${zyEsc(String(rec.paid_at || '').replace('T', ' ').slice(0, 19) || '—')}</td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
       return `
-        <div style="border:1.5px solid #fca5a5;border-radius:10px;background:#fff;margin-bottom:12px;overflow:hidden;">
-          <div style="padding:10px 14px;background:#fef2f2;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;border-bottom:1px solid #fecaca;">
+        <div style="border:1.5px solid ${borderCol};border-radius:10px;background:#fff;margin-bottom:12px;overflow:hidden;">
+          <div style="padding:10px 14px;background:${headBg};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;border-bottom:1px solid ${headBorder};">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-size:14px;color:#0f172a;"><i class="fas fa-user" style="color:#dc2626;"></i> ${zyEsc(d.username)}</strong>
-              <span class="badge" style="background:#dc2626;color:#fff;font-weight:700;">${zyEsc(d.reason)}</span>
-              <span class="monospace" style="font-size:11.5px;color:#7f1d1d;background:#fee2e2;padding:2px 7px;border-radius:5px;">Week: ${zyEsc(d.week_start)} &rarr; ${zyEsc(d.week_end)}</span>
+              <strong style="font-size:14px;color:#0f172a;"><i class="fas fa-user" style="color:${badgeBg};"></i> ${zyEsc(d.username)}</strong>
+              <span class="badge" style="background:${badgeBg};color:#fff;font-weight:700;">${zyEsc(d.reason)}</span>
+              <span class="monospace" style="font-size:11.5px;color:#334155;background:rgba(255,255,255,0.75);padding:2px 7px;border-radius:5px;">Week: ${zyEsc(d.week_start)} &rarr; ${zyEsc(d.week_end)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;">
-              <span>Earned: <strong>${fmt(d.earned_pkr)}</strong></span>
-              <span>Paid (${Number(d.paid_count)}&times;): <strong style="color:#dc2626;">${fmt(d.total_paid_pkr)}</strong></span>
-              <span style="padding:2px 8px;border-radius:6px;background:#991b1b;color:#fff;font-weight:800;">Overpaid: ${fmt(d.overpaid_pkr)}</span>
+              <span>Paid (${Number(d.paid_count || 0)}&times;): <strong style="color:#dc2626;">${fmt(d.total_paid_pkr)}</strong></span>
+              ${Number(d.pending_count || 0) > 0 ? `<span>Pending (${Number(d.pending_count)}&times;): <strong style="color:#b45309;">${fmt(d.total_pending_pkr || 0)}</strong></span>` : ''}
+              ${Number(d.overpaid_pkr || 0) > 0 ? `<span style="padding:2px 8px;border-radius:6px;background:${isClashOnly ? '#b45309' : '#991b1b'};color:#fff;font-weight:800;">${isClashOnly ? 'Duplicate Risk' : 'Overpaid'}: ${fmt(d.overpaid_pkr)}</span>` : ''}
             </div>
           </div>
           <div style="overflow-x:auto;">
             <table class="zy-cpt-table" style="width:100%;font-size:12px;">
-              <thead><tr><th>Req ID</th><th>Week Covered</th><th>Paid Amount</th><th>Method</th><th>TXID</th><th>Paid By</th><th>Paid At</th></tr></thead>
+              <thead><tr><th>Req ID</th><th>Status</th><th>Week Covered</th><th>Amount</th><th>Method</th><th>TXID</th><th>Date / Time</th></tr></thead>
               <tbody>${recRows}</tbody>
             </table>
           </div>
@@ -5211,7 +5222,7 @@ window.zyAgtRenderClientPayoutTable = function() {
     }).join('');
     body.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:12px;">
-        <div><strong><i class="fas fa-shield-halved" style="color:#dc2626;"></i> Agent-Only Duplicate Audit:</strong> ${filteredDups.length} case(s) · ${Number(dupSum.total_duplicate_records || 0)} paid record(s) · Total Overpaid: <strong style="color:#dc2626;">${fmt(dupSum.total_overpaid_pkr || 0)}</strong></div>
+        <div><strong><i class="fas fa-shield-halved" style="color:#dc2626;"></i> Agent-Only Duplicate Audit:</strong> ${filteredDups.length} case(s) · <strong>${Number(dupSum.total_paid_paid_cases || 0)}</strong> Double Paid · <strong>${Number(dupSum.total_paid_pending_cases || 0)}</strong> Paid+Pending · Single paid records ignored</div>
         <span style="color:#64748b;"><i class="fas fa-bell-slash"></i> No notification sent to members</span>
       </div>
       ${cardsHtml}`;

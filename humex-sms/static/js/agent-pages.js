@@ -74,13 +74,10 @@ async function pgSmsRanges(opts = {}) {
     let hasAnyMonthly = false;
 
     const fmtAgentRate = (val) => {
+      if (typeof zyFmtMoney === 'function') return zyFmtMoney(val, 6);
       const n = Number(val);
-      if (!Number.isFinite(n)) return '0.00';
-      const fixed4 = n.toFixed(4);
-      const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
-      const parts = trimmed.split('.');
-      if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
-      return trimmed;
+      if (!Number.isFinite(n) || n === 0) return '0';
+      return n.toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
     };
 
     const rows = list.map((r, i) => {
@@ -968,7 +965,7 @@ function zyCrsRenderTable() {
                                 step="1" min="0" max="100" style="width:76px;height:32px;padding:0 8px;font-weight:700;"
                                 value="${zyEsc(draft.sub_agent_agent_keep_pct ?? '100')}"
                                 placeholder="100"
-                                title="Your keep % of Agent profit margin (0-100). Example: 60% means you keep 60% and Sub-Agent gets 40%. Applies from today on Monday."
+                                title="Your keep % of Agent profit margin (0-100). Example: 60% means you keep 60% and Sub-Client gets 40%. Applies from today on Monday."
                                 oninput="zyCrsOnSubCommInput(${Number(r.range_id)}, this)">
                          <span style="font-size:11.5px;font-weight:700;color:var(--sp-text-muted);">%</span>
                        </div>
@@ -2470,44 +2467,40 @@ async function zySaveNews() {
 }
 
 /* ═══ MY CLIENTS ════════════════════════════════════════════ */
-async function pgMyClients() {
-  const c = document.getElementById('page-content');
-  window._zyRevealedClientPass = new Set();
-  zyCrumb(['Users Master', 'Clients']);
-  c.innerHTML = `
-    <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-      <div>
-        <div class="page-title" style="font-size:18px;font-weight:800;color:#0f172a;">
-          <i class="fas fa-users" style="color:#2563eb;margin-right:6px;"></i> Downline Clients Directory
-        </div>
-        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">Create clients, manage their credentials, control active status, and allocate number pools.</div>
-      </div>
-      <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        ${window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `<button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyOpenClientLiveAccessManager()"><i class="fas fa-tower-broadcast"></i> Client Live Access</button>` : ''}
-        <button type="button" class="btn btn-sm" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="zyOpenSubAgentManagerModal()"><i class="fas fa-sitemap"></i> Sub-Agents &amp; Team</button>
-        <button type="button" id="zy-clients-toggle-all-pass" class="zy-pass-header-btn" onclick="zyToggleAllClientPass(this)" title="Show or hide all client passwords">
-          <i class="fas fa-eye"></i> <span>Show All Passwords</span>
-        </button>
-        <button class="btn btn-primary btn-sm" onclick="zyAddClientModal()"><i class="fas fa-user-plus"></i> Add Client</button>
-      </div>
-    </div>
-    <div class="apx-card" style="border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.04);overflow:hidden;">
-      <div class="apx-card-header" style="height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#f8fafc;border-bottom:1px solid #cbd5e1;">
-        <span style="font-weight:700;font-size:13px;color:#1e293b;">
-          <i class="fas fa-users" style="color:#2563eb;margin-right:6px;"></i> Downline Clients Directory
-        </span>
-        <span id="dt-my-clients-count" class="badge badge-blue" style="font-size:11px;">Loading…</span>
-      </div>
-      <div class="apx-card-body" id="agt-clients-table-host" style="padding:14px;"><div class="zy-loading">Loading clients…</div></div>
-    </div>`;
+function zyRenderMyClientsTable() {
+  const all = Array.isArray(ZY_CLIENTS) ? ZY_CLIENTS : [];
+  const searchEl = document.getElementById('agt-clients-search');
+  const clearBtn = document.getElementById('agt-clients-search-clear');
+  const statusEl = document.getElementById('agt-clients-status-filter');
+  const q = String(searchEl ? searchEl.value : '').trim().toLowerCase();
+  const stFilter = String(statusEl ? statusEl.value : 'all').trim().toLowerCase();
+  if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
 
-  const list = zyList(await apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=500`));
-  ZY_CLIENTS = list;
+  const filtered = all.filter(x => {
+    const rawSt = String(x.status || 'active').trim().toLowerCase();
+    const isAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt);
+    if (stFilter === 'active' && !isAct) return false;
+    if (stFilter === 'inactive' && isAct) return false;
+    if (stFilter === 'sub' && !x.is_sub_agent) return false;
+    if (!q) return true;
+    const hay = [
+      x.username, x.full_name, x.email, x.phone, x.contact_no, x.skype_id, x.chat_id, x.id
+    ].map(v => String(v || '').toLowerCase()).join(' ');
+    return hay.includes(q);
+  }).slice().sort((a, b) =>
+    String(a.username || a.full_name || '').localeCompare(
+      String(b.username || b.full_name || ''), undefined, { sensitivity: 'base', numeric: true }
+    )
+  );
 
   const countBadge = document.getElementById('dt-my-clients-count');
-  if (countBadge) countBadge.textContent = `${list.length} Client(s)`;
+  if (countBadge) {
+    countBadge.textContent = (q || stFilter !== 'all')
+      ? `${filtered.length} / ${all.length} Client(s)`
+      : `${all.length} Client(s)`;
+  }
 
-  const rows = list.map(x => {
+  const rows = filtered.map(x => {
     const rawSt = String(x.status || 'active').trim().toLowerCase();
     const isAct = !['inactive', 'deactivated', 'suspended', 'disabled', 'deleted'].includes(rawSt);
     const effClientWn = Boolean(window.ZY_WHITENOISE_ACCESS && (x.effective_whitenoise_access !== undefined ? x.effective_whitenoise_access : x.whitenoise_access));
@@ -2515,7 +2508,7 @@ async function pgMyClients() {
     const hasWnBadge = effClientWn ? ` <span class="badge" style="background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:10px;">M30</span>` : '';
     const hasAppLinksBadge = x.app_links_access ? ` <span class="badge" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:10px;">APPS</span>` : '';
     const hasLiveBadge = effClientLive ? ` <span class="badge" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:10px;">LIVE</span>` : '';
-    const hasSubBadge = x.is_sub_agent ? ` <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;" title="Sub-Agent (hidden from clients &amp; Live Chat)">SUB</span>` : '';
+    const hasSubBadge = x.is_sub_agent ? ` <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;" title="Sub-Client (hidden from clients &amp; Live Chat)">SUB</span>` : '';
     const actionHtml = `
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="apx-btn apx-btn-icon apx-btn-small" onclick="zyViewClientDetails(${x.id})" title="View Details" style="color:#0284c7;border-color:#bae6fd;background:#f0f9ff;"><i class="fas fa-eye"></i></button>
@@ -2531,7 +2524,7 @@ async function pgMyClients() {
       ? `<span class="monospace" style="font-weight:700;color:#2563eb;background:rgba(37,99,235,0.08);border:1px solid rgba(37,99,235,0.22);padding:2px 7px;border-radius:6px;font-size:11.5px;">${zyEsc(x.chat_id)}</span>`
       : '<span style="color:#94a3b8;">Auto</span>';
     const r = [
-      `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasSubBadge}${hasWnBadge}${hasAppLinksBadge}${hasLiveBadge}</span>`,
+      { v: String(x.username || x.full_name || ''), h: `<span class="zy-col-username"><b>${zyEsc(x.username || '')}</b>${hasSubBadge}${hasWnBadge}${hasAppLinksBadge}${hasLiveBadge}</span>` },
       { v: x.chat_id || '', h: chatIdHtml },
       { v: '', h: zyBuildClientPassCellHtml(x) },
       zyEsc(x.full_name || '—'),
@@ -2544,17 +2537,90 @@ async function pgMyClients() {
     r.__id = x.id;
     return r;
   });
+
   const host = document.getElementById('agt-clients-table-host');
   if (host) {
     host.innerHTML = zyDT2('dt-clients', {
       cols: ['Username', 'Chat ID', 'Password', 'Name', 'Email', 'Contact', 'Skype', 'Status', 'Actions'],
       sortKeys: ['username', 'chat_id', null, 'full_name', 'email', 'phone', 'skype_id', 'status', null],
       rows,
-      check: true
+      sort: 0,
+      dir: 1,
+      check: true,
+      showSearch: false
     });
     zy2Render('dt-clients');
     zySyncShowAllPassBtn();
   }
+}
+
+function zyClearMyClientsSearch() {
+  const searchEl = document.getElementById('agt-clients-search');
+  if (searchEl) {
+    searchEl.value = '';
+    searchEl.focus();
+  }
+  zyRenderMyClientsTable();
+}
+
+async function pgMyClients() {
+  const c = document.getElementById('page-content');
+  window._zyRevealedClientPass = new Set();
+  zyCrumb(['Users Master', 'Clients']);
+  c.innerHTML = `
+    <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <div class="page-title" style="font-size:18px;font-weight:800;color:#0f172a;">
+          <i class="fas fa-users" style="color:#2563eb;margin-right:6px;"></i> Downline Clients Directory
+        </div>
+        <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">Create clients, manage their credentials, control active status, and allocate number pools.</div>
+      </div>
+      <div class="page-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `<button type="button" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;" onclick="zyOpenClientLiveAccessManager()"><i class="fas fa-tower-broadcast"></i> Client Live Access</button>` : ''}
+        <button type="button" class="btn btn-sm" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="zyOpenSubAgentManagerModal()"><i class="fas fa-sitemap"></i> Sub-Clients &amp; Team</button>
+        <button type="button" id="zy-clients-toggle-all-pass" class="zy-pass-header-btn" onclick="zyToggleAllClientPass(this)" title="Show or hide all client passwords">
+          <i class="fas fa-eye"></i> <span>Show All Passwords</span>
+        </button>
+        <button class="btn btn-primary btn-sm" onclick="zyAddClientModal()"><i class="fas fa-user-plus"></i> Add Client</button>
+      </div>
+    </div>
+    <div class="apx-card" style="border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.04);overflow:hidden;">
+      <div class="apx-card-header" style="min-height:44px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:8px 14px;background:#f8fafc;border-bottom:1px solid #cbd5e1;">
+        <span style="font-weight:700;font-size:13px;color:#1e293b;">
+          <i class="fas fa-users" style="color:#2563eb;margin-right:6px;"></i> Downline Clients Directory
+        </span>
+        <span id="dt-my-clients-count" class="badge badge-blue" style="font-size:11px;">Loading…</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px 4px;background:#ffffff;">
+        <div style="position:relative;flex:1;min-width:240px;max-width:440px;">
+          <i class="fas fa-magnifying-glass" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:#64748b;font-size:12.5px;pointer-events:none;"></i>
+          <input type="text" id="agt-clients-search" placeholder="Search username, name, email, contact, Chat ID, Skype…" oninput="zyRenderMyClientsTable()" autocomplete="off"
+                 style="width:100%;height:36px;padding:0 32px 0 34px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;color:#0f172a;background:#f8fafc;outline:none;box-sizing:border-box;">
+          <button type="button" id="agt-clients-search-clear" onclick="zyClearMyClientsSearch()" title="Clear search" aria-label="Clear search"
+                  style="display:none;position:absolute;right:7px;top:50%;transform:translateY(-50%);width:22px;height:22px;border:none;border-radius:50%;background:#e2e8f0;color:#475569;cursor:pointer;align-items:center;justify-content:center;font-size:12px;line-height:1;">
+            &times;
+          </button>
+        </div>
+        <select id="agt-clients-status-filter" onchange="zyRenderMyClientsTable()"
+                style="height:36px;padding:0 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;font-weight:600;color:#1e293b;background:#f8fafc;cursor:pointer;">
+          <option value="all">All Status</option>
+          <option value="active">Active Only</option>
+          <option value="inactive">Inactive Only</option>
+          <option value="sub">Sub-Clients Only</option>
+        </select>
+        <span style="font-size:11.5px;color:#64748b;font-weight:600;margin-left:auto;"><i class="fas fa-arrow-down-a-z" style="color:#2563eb;margin-right:4px;"></i> Sorted A–Z</span>
+      </div>
+      <div class="apx-card-body" id="agt-clients-table-host" style="padding:10px 14px 14px;"><div class="zy-loading">Loading clients…</div></div>
+    </div>`;
+
+  const list = zyList(await apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=500`));
+  list.sort((a, b) =>
+    String(a.username || a.full_name || '').localeCompare(
+      String(b.username || b.full_name || ''), undefined, { sensitivity: 'base', numeric: true }
+    )
+  );
+  ZY_CLIENTS = list;
+  zyRenderMyClientsTable();
 }
 
 function zyGetClientPasswordValue(id) {
@@ -2999,11 +3065,11 @@ window.zySaveEditClient = async function(id) {
 };
 
 window.zyOpenSubAgentManagerModal = async function() {
-  zyModal('Sub-Agents &amp; Team Management', `<div class="zy-loading" style="padding:20px;">Loading Sub-Agents…</div>`,
+  zyModal('Sub-Clients &amp; Team Management', `<div class="zy-loading" style="padding:20px;">Loading Sub-Clients…</div>`,
     `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
   const data = await apiFetch('/api/agent/sub-agents', { silent: true });
   if (!data || !data.success) {
-    zyModal('Sub-Agents &amp; Team Management', `<div style="padding:14px;color:#dc2626;font-weight:600;">Failed to load Sub-Agents.</div>`,
+    zyModal('Sub-Clients &amp; Team Management', `<div style="padding:14px;color:#dc2626;font-weight:600;">Failed to load Sub-Clients.</div>`,
       `<button class="zy-btn-grey" onclick="closeModal()">Close</button>`);
     return;
   }
@@ -3025,7 +3091,7 @@ window.zyOpenSubAgentManagerModal = async function() {
             return `<div style="border:1px solid #fcd34d;border-radius:10px;padding:10px 12px;background:#fffbeb;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
               <div>
                 <div style="font-weight:800;font-size:13px;color:#0f172a;">
-                  ${zyEsc(pr.sub_agent_username || 'Sub-Agent')} · <span style="color:#047857;">Rs. ${zyFmtMoney(pr.amount_pkr, 2)}</span>
+                  ${zyEsc(pr.sub_agent_username || 'Sub-Client')} · <span style="color:#047857;">Rs. ${zyFmtMoney(pr.amount_pkr, 2)}</span>
                 </div>
                 <div style="font-size:11.5px;color:#475569;margin-top:2px;">
                   Week: <strong>${zyEsc(pr.week_start || '—')}</strong> · Team: <strong>Rs. ${zyFmtMoney(pr.team_total_pkr, 2)}</strong> (${memberCount} member(s)) · Comm.: <strong>Rs. ${zyFmtMoney(pr.sub_agent_commission_pkr, 2)}</strong>
@@ -3047,7 +3113,7 @@ window.zyOpenSubAgentManagerModal = async function() {
         <div style="border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <div>
             <div style="font-weight:800;font-size:13.5px;color:#0f172a;">
-              ${zyEsc(sa.username)} <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;">SUB-AGENT</span>
+              ${zyEsc(sa.username)} <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;">SUB-CLIENT</span>
             </div>
             <div style="font-size:11.5px;color:#475569;margin-top:3px;">
               Team: <strong>${sa.assigned_count}</strong> · Earned: <strong>Rs. ${zyFmtMoney(sa.earned_pkr, 2)}</strong> · Paid: <strong style="color:#059669;">Rs. ${zyFmtMoney(sa.paid_pkr, 2)}</strong> · Pending: <strong style="color:#d97706;">Rs. ${zyFmtMoney(sa.pending_pkr, 2)}</strong>
@@ -3064,21 +3130,21 @@ window.zyOpenSubAgentManagerModal = async function() {
             <button type="button" class="btn btn-sm" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-weight:700;" onclick="zyDisableSubAgent(${sa.id}, '${zyEsc(sa.username)}')">Remove</button>
           </div>
         </div>`).join('')
-    : `<div style="padding:14px;text-align:center;color:#64748b;font-size:12.5px;border:1px dashed #cbd5e1;border-radius:10px;">No Sub-Agents configured yet. Promote a client below.</div>`;
+    : `<div style="padding:14px;text-align:center;color:#64748b;font-size:12.5px;border:1px dashed #cbd5e1;border-radius:10px;">No Sub-Clients configured yet. Promote a client below.</div>`;
 
   const promoteOpts = nonSubClients.map(c => `<option value="${c.id}">${zyEsc(c.username)}${c.full_name ? ' — ' + zyEsc(c.full_name) : ''}</option>`).join('');
 
-  zyModal('Sub-Agents &amp; Team Management', `
+  zyModal('Sub-Clients &amp; Team Management', `
     <div style="font-size:12px;color:#475569;margin-bottom:10px;line-height:1.45;">
-      Assigned clients and Live Chat <strong>never</strong> see Sub-Agent status. Sub-Agents see only their own profit share, their team&apos;s Mon&ndash;Sun working week, and payment records (never your profit, CDR, or numbers). Weekly target per client: <strong>Rs. ${zyFmtMoney(targetPkr, 2)}</strong>. Set your Keep % in <strong>Client Ranges Add</strong> (Sub-Agent gets the remaining %); changes saved on Monday count immediately from Monday&apos;s SMS.
+      Assigned clients and Live Chat <strong>never</strong> see Sub-Client status. Sub-Clients see only their own profit share, their team&apos;s Mon&ndash;Sun working week, and payment records (never your profit, CDR, or numbers). Weekly target per client: <strong>Rs. ${zyFmtMoney(targetPkr, 2)}</strong>. Set your Keep % in <strong>Client Ranges Add</strong> (Sub-Client gets the remaining %); changes saved on Monday count immediately from Monday&apos;s SMS.
     </div>
     ${pendingHtml}
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap;">
       <select class="zy-input" id="zy-sa-promote-sel" style="flex:1;min-width:180px;">
-        <option value="">Select client to make Sub-Agent…</option>
+        <option value="">Select client to make Sub-Client…</option>
         ${promoteOpts}
       </select>
-      <button type="button" class="zy-btn-blue" onclick="zyPromoteSubAgent()"><i class="fas fa-user-shield"></i> Make Sub-Agent</button>
+      <button type="button" class="zy-btn-blue" onclick="zyPromoteSubAgent()"><i class="fas fa-user-shield"></i> Make Sub-Client</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:8px;max-height:320px;overflow-y:auto;">
       ${subRowsHtml}
@@ -3106,7 +3172,7 @@ window.zyApproveSubAgentRequest = async function(subId, reqId, amt) {
 
 window.zyRejectSubAgentRequest = async function(subId, reqId) {
   const ok = typeof window.zyConfirm === 'function'
-    ? await window.zyConfirm('Reject Payout Request', `Reject Sub-Agent payout request #${reqId}? Balances will stay unpaid.`)
+    ? await window.zyConfirm('Reject Payout Request', `Reject Sub-Client payout request #${reqId}? Balances will stay unpaid.`)
     : true;
   if (!ok) return;
   const res = await apiFetch(`/api/agent/sub-agents/${subId}/requests/${reqId}/reject`, {
@@ -3130,17 +3196,17 @@ window.zyPromoteSubAgent = async function() {
     body: JSON.stringify({ is_sub_agent: true, assigned_client_ids: [] })
   });
   if (res && res.success) {
-    toast('Client promoted to Sub-Agent!', 'success');
+    toast('Client promoted to Sub-Client!', 'success');
     await zyOpenSubAgentManagerModal();
     if (document.getElementById('agt-clients-table-host')) loadPage('my-clients');
   } else {
-    toast(res?.error || 'Could not enable Sub-Agent.', 'error');
+    toast(res?.error || 'Could not enable Sub-Client.', 'error');
   }
 };
 
 window.zyDisableSubAgent = async function(cid, uname) {
   const ok = typeof window.zyConfirm === 'function'
-    ? await window.zyConfirm('Remove Sub-Agent', `Remove Sub-Agent status from ${uname}? Assigned clients will remain active under your account.`)
+    ? await window.zyConfirm('Remove Sub-Client', `Remove Sub-Client status from ${uname}? Assigned clients will remain active under your account.`)
     : true;
   if (!ok) return;
   const res = await apiFetch(`/api/agent/sub-agents/${cid}/config`, {
@@ -3148,7 +3214,7 @@ window.zyDisableSubAgent = async function(cid, uname) {
     body: JSON.stringify({ is_sub_agent: false })
   });
   if (res && res.success) {
-    toast('Sub-Agent removed.', 'success');
+    toast('Sub-Client removed.', 'success');
     await zyOpenSubAgentManagerModal();
     if (document.getElementById('agt-clients-table-host')) loadPage('my-clients');
   } else {
@@ -3351,7 +3417,7 @@ async function zyCdrPage(defaultGroup = null) {
     { id: 'date', label: 'Date', val: 'date' },
     { id: 'month', label: 'Month', val: 'month' },
     { id: 'range', label: 'Range', val: 'range' },
-    { id: 'sub_agent', label: 'Sub-Agent', val: 'sub_agent' },
+    { id: 'sub_agent', label: 'Sub-Client', val: 'sub_agent' },
     { id: 'client', label: 'Client', val: 'client' },
     { id: 'number', label: 'Number', val: 'number' },
     { id: 'cli', label: 'CLI', val: 'cli' }
@@ -3547,7 +3613,7 @@ async function zyCdrLoad(page = 1) {
         daily: 'Date',
         month: 'Month',
         range: 'Range',
-        sub_agent: 'Sub-Agent',
+        sub_agent: 'Sub-Client',
         client: 'Client',
         number: 'Number',
         cli: 'CLI'
@@ -3573,9 +3639,9 @@ async function zyCdrLoad(page = 1) {
         ...checkedBoxes.map(k => {
           if (k === 'client') return renderGroupedClientCell(g);
           if (k === 'sub_agent') {
-            const name = String(g.sub_agent || 'Direct / No Sub-Agent').trim();
+            const name = String(g.sub_agent || 'Direct / No Sub-Client').trim();
             if (g.sub_agent_id) {
-              return { v: name, h: `${zyEsc(name)} <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;margin-left:4px;">Sub-Agent</span>` };
+              return { v: name, h: `${zyEsc(name)} <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10px;margin-left:4px;">Sub-Client</span>` };
             }
             return { v: name, h: `<span style="color:var(--sp-text-muted,#64748b);font-size:12px;">${zyEsc(name)}</span>` };
           }
@@ -4926,7 +4992,10 @@ async function pgClientPaymentRequests(activeTab = 'pending', opts = {}) {
     };
     const wkBounds = zyAgtCprWorkingWeekBounds();
     const isReqHoldPending = r => !isWnWs && (String(r.status || '').toLowerCase() === 'hold_pending' || Boolean(r.is_hold_pending) || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
-    const allUnpaidList = clientRequests.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
+    const allUnpaidList = clientRequests.filter(r => {
+      const stLow = String(r.status || '').toLowerCase();
+      return !['paid', 'completed', 'reverted', 'rejected', 'cancelled'].includes(stLow);
+    });
     const heldPendingList = isWnWs ? [] : allUnpaidList.filter(r => isReqHoldPending(r));
     const pendingList = allUnpaidList.filter(r => !isReqHoldPending(r));
     const allPaidList = clientRequests.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
@@ -5243,6 +5312,7 @@ window.zyAgtRenderClientPayoutTable = function() {
   const list = (window._zyAgtClientPayoutsCache || []).filter(r => {
     if (r.merged_into_payout_id) return false;
     const st = String(r.status || 'pending').toLowerCase();
+    if (st === 'reverted' || st === 'rejected' || st === 'cancelled') return false;
     const isPaid = st === 'paid' || st === 'completed';
     const isHoldPending = !isPaid && !isWnWs && (st === 'hold_pending' || Boolean(r.is_hold_pending) || Boolean(zyAgtFindOverlappingHold(r, activeHolds)));
     if (tab === 'pending' && (isPaid || isHoldPending)) return false;
@@ -5332,10 +5402,17 @@ window.zyAgtRenderClientPayoutTable = function() {
                    <button type="button" class="btn btn-success btn-xs" onclick="zyAgtManageClientPayout(${Number(r.id)}, 'paid')"><i class="fas fa-check"></i> Pay</button>
                    <button type="button" class="btn btn-warning btn-xs" onclick="zyAgtMarkClientPayoutPending(${Number(r.id)})" title="Keep Pending &amp; notify client"><i class="fas fa-clock"></i> Pending</button>
                  </div>`)
-          : `<div style="display:inline-flex;gap:4px;justify-content:center;align-items:center;">
-               ${r.proof_url ? `<button type="button" class="btn btn-outline btn-xs" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Client Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}
-               <button type="button" class="btn btn-outline btn-xs" onclick="zyAgtPrintClientPayoutReceipt(${Number(r.id)})"><i class="fas fa-file-invoice"></i> Receipt</button>
-             </div>`
+          : (() => {
+              const paidMsRow = Date.parse(r.paid_at || r.receipt_created_at || r.updated_at || r.timestamp || r.created || '');
+              const remainMs = Number.isFinite(paidMsRow) ? (36 * 3600 * 1000 - (Date.now() - paidMsRow)) : -1;
+              const canRevert36h = remainMs > 0;
+              const hrsLeft = canRevert36h ? Math.max(1, Math.ceil(remainMs / 3600000)) : 0;
+              return `<div style="display:inline-flex;gap:4px;justify-content:center;align-items:center;flex-wrap:wrap;">
+                ${r.proof_url ? `<button type="button" class="btn btn-outline btn-xs" onclick="window.zyPreviewPayoutProof && window.zyPreviewPayoutProof('${zyEsc(r.proof_url)}', 'Client Payout #${Number(r.id)} Proof')"><i class="fas fa-image"></i> Proof</button>` : ''}
+                <button type="button" class="btn btn-outline btn-xs" onclick="zyAgtPrintClientPayoutReceipt(${Number(r.id)})"><i class="fas fa-file-invoice"></i> Receipt</button>
+                ${canRevert36h ? `<button type="button" class="btn btn-outline btn-xs" style="border-color:#dc2626;color:#dc2626;background:#fef2f2;font-weight:700;" onclick="zyAgtOpenRevertPaidModal(${Number(r.id)})" title="Undo mistaken payment and return to unpaid (${hrsLeft}h left in 36h window)"><i class="fas fa-rotate-left"></i> Undo Paid (${hrsLeft}h)</button>` : ''}
+              </div>`;
+            })()
       }
     ];
   });
@@ -5347,6 +5424,57 @@ window.zyAgtRenderClientPayoutTable = function() {
     dir: -1
   });
   zy2Render('dt-client-payreq');
+};
+
+window.zyAgtOpenRevertPaidModal = function(id) {
+  const r = (window._zyAgtClientPayoutsCache || []).find(x => Number(x.id) === Number(id));
+  if (!r) return;
+  const paidMs = Date.parse(r.paid_at || r.receipt_created_at || r.updated_at || r.timestamp || r.created || '');
+  const remainMs = Number.isFinite(paidMs) ? (36 * 3600 * 1000 - (Date.now() - paidMs)) : -1;
+  if (remainMs <= 0) {
+    toast('Undo window expired (36 hours limit).', 'error');
+    return;
+  }
+  const hrsLeft = Math.max(1, Math.ceil(remainMs / 3600000));
+  const grossAmt = Number(r.gross_amount_pkr != null ? r.gross_amount_pkr : (r.amount_pkr != null ? r.amount_pkr : (r.amount || 0)));
+  const dedTotal = Number(r.subscription_deduction_total_pkr || 0);
+  const uname = zyEsc(r.username || r.user || 'Client');
+  zyModal('Undo Paid Payment (Revert to Unpaid)', `
+    <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:12.5px;color:#7f1d1d;">
+      <div style="font-weight:800;margin-bottom:4px;"><i class="fas fa-rotate-left"></i> Revert Payout #${Number(r.id)} for ${uname}</div>
+      <div><strong>Rs. ${zyFmtMoney(grossAmt, 2)} PKR</strong> will be restored directly back to <strong>${uname}</strong>&apos;s unpaid balance.</div>
+      <div style="margin-top:4px;font-size:12px;">Client&apos;s paid notification and voucher for this payout will be removed automatically${dedTotal > 0 ? ', and linked subscription deduction(s) will be revoked' : ''}.</div>
+      <div style="margin-top:6px;font-size:11.5px;font-weight:700;color:#b91c1c;"><i class="far fa-clock"></i> Time left in 36-hour undo window: ~${hrsLeft} hour(s)</div>
+    </div>
+    <label class="zy-lbl" for="zy-revert-reason">Reason / Note (optional, Agent audit only)</label>
+    <input type="text" class="zy-input" id="zy-revert-reason" maxlength="240" placeholder="e.g. Marked paid by mistake">
+  `, `
+    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-sm" id="zy-revert-confirm-btn" style="background:#dc2626;color:#fff;border:none;font-weight:700;" onclick="zyAgtConfirmRevertPaid(${Number(r.id)})"><i class="fas fa-rotate-left"></i> Confirm Revert to Unpaid</button>
+  `);
+};
+
+window.zyAgtConfirmRevertPaid = async function(id) {
+  const btn = document.getElementById('zy-revert-confirm-btn');
+  const reason = String(document.getElementById('zy-revert-reason')?.value || '').trim();
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Reverting…'; }
+  try {
+    const res = await apiFetch(`/api/payout-requests/${Number(id)}/revert`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    });
+    if (res && res.success) {
+      closeModal();
+      toast(`Payment #${id} reverted to Unpaid! Rs. ${zyFmtMoney(res.restored_pkr || 0, 2)} PKR restored & client notifications cleared.`, 'success');
+      await pgClientPaymentRequests(window._zyAgtCprTab || 'paid', { workspace: window._zyAgtCprWorkspace || 'main' });
+    } else {
+      toast(res?.error || 'Could not revert payout.', 'error');
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate-left"></i> Confirm Revert to Unpaid'; }
+    }
+  } catch (err) {
+    toast(err?.message || 'Could not revert payout.', 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate-left"></i> Confirm Revert to Unpaid'; }
+  }
 };
 
 window.zyAgtPrintClientPayoutReceipt = function(id) {

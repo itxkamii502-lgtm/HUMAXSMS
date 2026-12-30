@@ -7400,6 +7400,34 @@ async function syncLamixExtendedInventory(connId, options = {}) {
       }
     }
 
+    // Step 4b: Auto-remove Lamix numbers that have stayed in Blocked status for 3+ hours (SMS logs & payout history remain 100% intact)
+    let numbersBlockedExpiredRemoved = 0;
+    const THREE_HOURS_MS = 3 * 3600 * 1000;
+    if (completedFullSync) {
+      const nowMsCheck = Date.now();
+      for (const n of numbers) {
+        if (!n) continue;
+        if (idsToAutoRemove.has(Number(n.id))) continue;
+        const belongsToConn = n.lamix_conn_id != null && Number(n.lamix_conn_id) === Number(conn.id);
+        if (!belongsToConn) continue;
+        if (connOwnerAgentId != null) {
+          if (!isAgentOwnNumber(n) || Number(n.owner_agent_id || n.agent_id) !== connOwnerAgentId) continue;
+        } else if (isAgentOwnNumber(n)) {
+          continue;
+        }
+        const stLow = String(n.status || '').toLowerCase();
+        if (stLow !== 'blocked' || (!n.reclaimed_by_lamix && !n.lamix_blocked)) continue;
+        const blockedAtMs = Date.parse(n.blocked_at || n.reclaimed_at || '');
+        if (!Number.isFinite(blockedAtMs) || (nowMsCheck - blockedAtMs) < THREE_HOURS_MS) continue;
+        idsToAutoRemove.add(Number(n.id));
+        const dgExp = normalizePhoneDigits(n.number);
+        if (dgExp && updatedMissTracker[dgExp]) delete updatedMissTracker[dgExp];
+        numbersRemoved++;
+        numbersBlockedExpiredRemoved++;
+        numbersMutated = true;
+      }
+    }
+
     const finalNumbers = idsToAutoRemove.size > 0
       ? numbers.filter(n => n && !idsToAutoRemove.has(Number(n.id)))
       : numbers;
@@ -7410,10 +7438,15 @@ async function syncLamixExtendedInventory(connId, options = {}) {
         const removedObjs = numbers.filter(n => n && idsToAutoRemove.has(Number(n.id)));
         resetQuotasForOwnerRemovedNumbers(removedObjs, {
           mode: 'delete',
-          reason: 'Numbers auto-removed (missing on Lamix API)',
+          reason: numbersBlockedExpiredRemoved > 0
+            ? 'Numbers auto-removed (blocked on Lamix for 3+ hours or missing on Lamix API)'
+            : 'Numbers auto-removed (missing on Lamix API)',
           remainingNumbers: finalNumbers
         });
       }
+    }
+    if (numbersBlockedExpiredRemoved > 0) {
+      logAudit('System', 'Lamix Blocked Auto-Remove', `Auto-removed ${numbersBlockedExpiredRemoved} Lamix number(s) after staying Blocked for 3+ hours (SMS & payout history preserved).`, 'Lamix API');
     }
 
     if (numbersReclaimed > 0) {
@@ -13244,7 +13277,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/numbers\/(sms-ranges|rate-card)(\/.*)?$/, roles: ['owner'] },
   { m: WRITE_METHODS, p: /^\/number-transfers(\/|$)/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/notifications$/, roles: ['owner'] },
-  { m: new Set(['POST']), p: /^\/payout-requests\/\d+\/proof$/, roles: ['owner', 'agent'] },
+  { m: new Set(['POST']), p: /^\/payout-requests\/\d+\/(proof|revert)$/, roles: ['owner', 'agent'] },
   { m: new Set(['PATCH', 'DELETE']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['POST']), p: /^\/payout-requests(\/|$)/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/payments(\/|$)/, roles: ['owner', 'agent'] },
@@ -18210,7 +18243,7 @@ app.get('/api/agent/client-payment-ledger', requireAuth, (req, res) => {
     if (!row) continue;
 
     const st = String(p.status || 'pending').toLowerCase();
-    if (st === 'rejected' || st === 'cancelled') continue;
+    if (st === 'rejected' || st === 'cancelled' || st === 'reverted') continue;
     const amt = payoutPkrVal(p);
     if (st === 'paid' || st === 'completed') {
       row.total_paid_pkr += amt;
@@ -20913,6 +20946,188 @@ app.post('/api/agent/client-payment-tracker/pay', requireAuth, (req, res) => {
     covered_weeks_label: coveredWeeksLabel,
     held_weeks_skipped: heldWeeksSkipped,
     remaining_balance_pkr: clients[cIdx].balance_pkr
+  });
+});
+
+// ── Revert / Undo a Mistakenly Paid Client Payout (Strict 36-Hour Window) ──
+const PAYOUT_REVERT_WINDOW_MS = 36 * 3600 * 1000;
+
+app.post('/api/payout-requests/:id/revert', requireAuth, (req, res) => {
+  const sessionUser = req.sessionUser;
+  const sRole = normRole(sessionUser.role);
+  if (sRole !== 'agent' && sRole !== 'owner') {
+    return res.status(403).json({ error: 'Forbidden. Only the Agent or Owner can revert a paid payout.' });
+  }
+  const payoutId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(payoutId) || payoutId <= 0) {
+    return res.status(400).json({ error: 'Invalid payout ID.' });
+  }
+
+  const payouts = readDb('payout_requests') || [];
+  const pIdx = payouts.findIndex(p => p && Number(p.id) === payoutId);
+  if (pIdx === -1) {
+    return res.status(404).json({ error: 'Payout record not found.' });
+  }
+  const p = payouts[pIdx];
+  const st = String(p.status || '').toLowerCase();
+  if (st !== 'paid' && st !== 'completed') {
+    return res.status(409).json({ error: `Payout #${payoutId} is not in Paid status (current: ${st || 'pending'}).` });
+  }
+
+  const pRole = normRole(p.role || p.recipient_role || (p.client_id != null ? 'client' : ''));
+  if (pRole !== 'client') {
+    return res.status(400).json({ error: 'Only client payouts can be reverted to unpaid from this screen.' });
+  }
+
+  const clients = readDb('clients') || [];
+  let cIdx = -1;
+  if (p.client_id != null && p.client_id !== '') {
+    cIdx = clients.findIndex(c => c && Number(c.id) === Number(p.client_id));
+  }
+  if (cIdx === -1 && (p.user_id != null && p.user_id !== '')) {
+    cIdx = clients.findIndex(c => c && Number(c.id) === Number(p.user_id));
+  }
+  if (cIdx === -1 && (p.username || p.user)) {
+    const uLow = String(p.username || p.user).trim().toLowerCase();
+    cIdx = clients.findIndex(c => c && String(c.username || '').trim().toLowerCase() === uLow);
+  }
+  if (cIdx === -1) {
+    return res.status(404).json({ error: 'Associated client record not found.' });
+  }
+  const clientRec = clients[cIdx];
+  if (sRole === 'agent' && Number(clientRec.agent_id) !== Number(sessionUser.id)) {
+    return res.status(403).json({ error: 'Forbidden. This client does not belong to your account.' });
+  }
+
+  // Enforce strict 36-hour undo window using the payment timestamp
+  const paidAtIso = p.paid_at || p.receipt_created_at || p.updated_at || p.timestamp || p.created || '';
+  const paidMs = Date.parse(paidAtIso);
+  const nowMs = Date.now();
+  if (!Number.isFinite(paidMs) || (nowMs - paidMs) > PAYOUT_REVERT_WINDOW_MS) {
+    return res.status(409).json({
+      error: 'Undo window expired. Paid payments can only be reverted to unpaid within 36 hours.'
+    });
+  }
+
+  const fx = Number(p.fx_usd_to_pkr) || getUsdToPkrRate();
+  const reqCur = String(p.currency || 'PKR').toUpperCase();
+  const rawGross = Number(p.gross_amount_pkr != null ? p.gross_amount_pkr : (p.amount_pkr != null ? p.amount_pkr : (p.amount || 0)));
+  const restorePkr = reqCur === 'PKR' ? round2(rawGross) : round2(rawGross * fx);
+  const restoreUsd = p.amount_usd != null && Number.isFinite(Number(p.amount_usd))
+    ? round6(Number(p.amount_usd))
+    : (reqCur === 'PKR' ? round6(restorePkr / fx) : round6(rawGross));
+
+  const nowIso = new Date().toISOString();
+  const revertReason = String(req.body?.reason || '').trim().slice(0, 240);
+
+  // 1. Restore client balance cleanly
+  const curBal = Number(clients[cIdx].balance || 0);
+  const curBalPkr = clients[cIdx].balance_pkr != null ? Number(clients[cIdx].balance_pkr) : round2(curBal * fx);
+  clients[cIdx].balance_pkr = round2(curBalPkr + restorePkr);
+  clients[cIdx].balance = Math.round((curBal + restoreUsd) * 1000000) / 1000000;
+  writeDb('clients', clients);
+
+  // 2. Mark payout record as reverted (keeps audit trail, excluded from Paid totals, Client dashboard & Duplicate checks)
+  payouts[pIdx] = {
+    ...p,
+    previous_status: p.status,
+    status: 'reverted',
+    reverted_at: nowIso,
+    reverted_by_username: sessionUser.username || 'Agent',
+    reverted_by_role: sRole === 'owner' ? 'Owner' : 'Agent',
+    revert_reason: revertReason || 'Marked unpaid within 36-hour undo window',
+    receipt_seen: true
+  };
+  writeDb('payout_requests', payouts);
+
+  // 3. Revoke any one-time subscription deductions created by this payout
+  let revokedSubsCount = 0;
+  try {
+    const subs = readDb('client_subscriptions') || [];
+    let subsChanged = false;
+    for (const s of subs) {
+      if (s && Number(s.payout_request_id) === payoutId && String(s.status || '').toLowerCase() !== 'revoked') {
+        s.status = 'revoked';
+        s.revoked_at = nowIso;
+        s.revoked_by = sessionUser.username || 'Agent';
+        s.revoked_reason = 'Payout reverted to unpaid';
+        revokedSubsCount++;
+        subsChanged = true;
+      }
+    }
+    if (subsChanged) writeDb('client_subscriptions', subs);
+  } catch (_) {}
+
+  // 4. Remove linked credit note / voucher so client doesn't see a reverted paid voucher
+  let removedCreditNotes = 0;
+  try {
+    const cns = readDb('credit_notes') || [];
+    const keptCns = cns.filter(cn => {
+      if (cn && Number(cn.payout_request_id) === payoutId) {
+        removedCreditNotes++;
+        return false;
+      }
+      return true;
+    });
+    if (removedCreditNotes > 0) writeDb('credit_notes', keptCns);
+  } catch (_) {}
+
+  // 5. Remove client-facing notifications linked to this payout (including subscription activation notice)
+  let removedNotifications = 0;
+  try {
+    const notifs = readDb('notifications') || [];
+    const keptNotifs = notifs.filter(n => {
+      if (!n) return false;
+      if (normRole(n.recipient_role) !== 'client') return true;
+      const metaPid = Number(n.metadata?.payout_id || n.metadata?.receipt?.payout_id || n.payout_id || 0);
+      if (metaPid === payoutId) {
+        removedNotifications++;
+        return false;
+      }
+      return true;
+    });
+    if (removedNotifications > 0) writeDb('notifications', keptNotifs);
+  } catch (_) {}
+
+  // 6. Quietly update inline chat card if one exists (do not post a new alert message to client)
+  try {
+    const chatMsgs = readDb('chat_messages') || [];
+    let chatChanged = false;
+    for (const m of chatMsgs) {
+      if (m && m.card_meta && m.card_meta.card_type === 'payment_request' && Number(m.card_meta.payout_id || m.card_meta.request_id) === payoutId) {
+        m.card_meta.status = 'reverted';
+        chatChanged = true;
+      }
+    }
+    if (chatChanged) writeDb('chat_messages', chatMsgs);
+  } catch (_) {}
+
+  periodStatsCache.clear();
+
+  // 7. Silent WebSocket refresh for client dashboard (no toast/popup notification)
+  broadcastWs({
+    type: 'payout_reverted',
+    recipient_role: 'client',
+    recipient_id: Number(clientRec.id),
+    recipient_username: clientRec.username,
+    payout_id: payoutId
+  });
+
+  logAudit(
+    sessionUser.username || 'Agent',
+    'Revert Paid Client Payout',
+    `Reverted payout #${payoutId} for ${clientRec.username} back to unpaid (+Rs. ${cleanMoneyStr(restorePkr, 2)} PKR restored, ${removedNotifications} client notification(s) removed, ${removedCreditNotes} voucher(s) removed${revokedSubsCount ? `, ${revokedSubsCount} subscription(s) revoked` : ''}).${revertReason ? ` Reason: ${revertReason}` : ''}`,
+    'payout_requests'
+  );
+
+  return res.json({
+    success: true,
+    payout: payouts[pIdx],
+    restored_pkr: restorePkr,
+    new_balance_pkr: clients[cIdx].balance_pkr,
+    removed_notifications: removedNotifications,
+    removed_credit_notes: removedCreditNotes,
+    revoked_subscriptions: revokedSubsCount
   });
 });
 
@@ -27323,7 +27538,8 @@ app.post('/api/payments', requireAuth, (req, res) => {
   const nowMs = Date.now();
   const recentDup = payouts.find(p => {
     if (!p) return false;
-    if (String(p.status || '').toLowerCase() === 'rejected') return false;
+    const pStLow = String(p.status || '').toLowerCase();
+    if (pStLow === 'rejected' || pStLow === 'reverted') return false;
     if (String(p.paid_by_username || '').trim().toLowerCase() !== actorUserLow) return false;
     if (String(p.recipient_username || p.username || p.user || '').trim().toLowerCase() !== targetUserLow) return false;
     if (String(p.currency || 'USD').toUpperCase() !== payCurrency) return false;
@@ -29021,6 +29237,7 @@ function registerPaginatedCrud(routePath, tableName) {
       } else if (isClient) {
         const myU = String(sessionUser.username || '').toLowerCase();
         data = data.filter(p => {
+          if (String(p.status || '').toLowerCase() === 'reverted') return false;
           const u = String(p.username || p.user || '').toLowerCase();
           return u === myU || Number(p.client_id) === Number(sessionUser.id) || Number(p.user_id) === Number(sessionUser.id);
         });
@@ -29207,6 +29424,12 @@ function registerPaginatedCrud(routePath, tableName) {
         if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * sortDir;
         return String(va ?? '').localeCompare(String(vb ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
       });
+    } else if (tableName === 'clients' || tableName === 'agents') {
+      data = data.slice().sort((a, b) => {
+        const na = String(a?.username || a?.full_name || a?.name || '').trim();
+        const nb = String(b?.username || b?.full_name || b?.name || '').trim();
+        return na.localeCompare(nb, undefined, { sensitivity: 'base', numeric: true });
+      });
     }
 
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -29324,7 +29547,7 @@ function registerPaginatedCrud(routePath, tableName) {
       const maps = buildClientToAgentLookup();
       slice = slice.map(item => sanitizeTransferLogForOwner(item, maps));
     } else if (tableName === 'agents') {
-      slice = [...slice].sort((a, b) => Number(a?.id || 0) - Number(b?.id || 0));
+      // Preserve A-Z order sorted above before pagination slicing
       // Compute live Clients, Numbers, and Today/WN OTP counts for every Agent row
       const allClients = readDb('clients') || [];
       const allNumbers = readDb('numbers') || [];
@@ -29795,7 +30018,8 @@ function registerPaginatedCrud(routePath, tableName) {
           const weekClientPayoutsPkr = data.reduce((acc, p) => {
             if (!p || String(p.role || p.recipient_role || '').toLowerCase() !== 'client') return acc;
             if (Number(p.agent_id) !== Number(item.agent_id)) return acc;
-            if (String(p.status || '').toLowerCase() === 'rejected') return acc;
+            const pStCap = String(p.status || '').toLowerCase();
+            if (pStCap === 'rejected' || pStCap === 'reverted') return acc;
             if (getPayoutRequestType(p) === 'monthly') return acc;
             const tsStr = String(p.timestamp || p.created || '').slice(0, 10);
             if (tsStr && tsStr < agTarget.week_start) return acc;

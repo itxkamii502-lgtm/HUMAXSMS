@@ -1666,17 +1666,17 @@ async function openLamixCombineModal(id) {
                 <div class="fs-11 text-muted">Prefix: <code>${escapeHtml(lr.prefix || '—')}</code> · ${lr.active === false ? '<span style="color:#dc2626;">Inactive</span>' : '<span style="color:#16a34a;">Active</span>'}</div>
               </td>
               <td class="monospace">${Number(lr.numbers || 0).toLocaleString()}</td>
-              <td class="monospace" style="color:#0f766e;font-weight:700;">$${ownerUsd.toFixed(4)} <span class="fs-10 text-muted">(Owner)</span></td>
+              <td class="monospace" style="color:#0f766e;font-weight:700;">$${zyFmtMoney(ownerUsd, 6)} <span class="fs-10 text-muted">(Owner)</span></td>
               <td>${mappedRng ? `<span class="badge badge-blue">${escapeHtml(mappedRng.range_name || mappedRng.name)}</span>` : `<span class="badge badge-gray">Unmapped</span>`}</td>
             </tr>
           `;
         }).join('')
       : `<tr><td colspan="5" style="text-align:center;padding:24px;color:#64748b;">No cached Lamix ranges yet. Click <b>"Fetch Ranges from Lamix"</b> below first (requires Extended API enabled).</td></tr>`;
 
-    const existingRangeOpts = humexRanges.map(r => {
+    const existingRangeOpts = humexRanges.slice().sort((a, b) => String(a.range_name || a.name || '').localeCompare(String(b.range_name || b.name || ''), undefined, { sensitivity: 'base', numeric: true })).map(r => {
       const rName = r.range_name || r.name || `Range #${r.id}`;
       const agRate = Number(r.payout ?? r.rate ?? 0);
-      return `<option value="${Number(r.id)}">${escapeHtml(rName)} (${escapeHtml(r.country || '—')} · Agent Rate $${agRate.toFixed(4)})</option>`;
+      return `<option value="${Number(r.id)}">${escapeHtml(rName)} (${escapeHtml(r.country || '—')} · Agent Rate $${zyFmtMoney(agRate, 6)})</option>`;
     }).join('');
 
     openModal(`Combine & Map Lamix Ranges — ${escapeHtml(conn.panel_name || '')}`, `
@@ -1834,7 +1834,7 @@ function zyLamixOnCombSelectionChange() {
   const costs = chks.map(c => Number(c.getAttribute('data-cost') || 0)).filter(v => v > 0);
   const costEl = document.getElementById('lamix-comb-owner-cost-val');
   if (costEl) {
-    costEl.textContent = costs.length ? `$${Math.min(...costs).toFixed(4)} – $${Math.max(...costs).toFixed(4)}` : '—';
+    costEl.textContent = costs.length ? (Math.min(...costs) === Math.max(...costs) ? `$${zyFmtMoney(Math.min(...costs), 6)}` : `$${zyFmtMoney(Math.min(...costs), 6)} – $${zyFmtMoney(Math.max(...costs), 6)}`) : '—';
   }
   const pfxEl = document.getElementById('lamix-comb-new-prefix');
   if (pfxEl && !pfxEl.value.trim() && chks.length) {
@@ -2293,22 +2293,38 @@ async function renderLamixRanges(preferredConnId = null) {
 
     const activeConn = conns.find(x => Number(x.id) === Number(st.connId)) || conns[0];
     const humexById = new Map(humexRanges.map(r => [Number(r.id), r]));
-    const cached = zyLamixGetEffectiveCachedRanges(activeConn, humexRanges);
+    const cached = zyLamixGetEffectiveCachedRanges(activeConn, humexRanges).slice().sort((a, b) =>
+      String(a?.name || a?.id || '').localeCompare(String(b?.name || b?.id || ''), undefined, { sensitivity: 'base', numeric: true })
+    );
+    const nowMs = Date.now();
+    const FOURTEEN_DAYS_MS = 14 * 86400000;
 
-    let newCount = 0, mappedCount = 0, skippedCount = 0, endedLinkedCount = 0;
+    let newCount = 0, mappedCount = 0, skippedCount = 0, unboundCount = 0, endedLinkedCount = 0;
     const enriched = cached.map(lr => {
       const info = zyLamixResolveRangeStatus(activeConn, lr, humexById);
+      const lastSeenMs = lr.last_seen_at ? Date.parse(lr.last_seen_at) : NaN;
+      const missing14d = Boolean(lr.upstream_missing && Number.isFinite(lastSeenMs) && (nowMs - lastSeenMs) >= FOURTEEN_DAYS_MS);
       if (info.state === 'mapped') {
         mappedCount++;
         if (lr.upstream_missing) endedLinkedCount++;
       } else if (info.state === 'skipped') skippedCount++;
+      else if (info.isUnbound) unboundCount++;
       else newCount++;
-      return { lr, info };
+      return { lr, info, missing14d };
     });
 
     const q = String(st.search || '').trim().toLowerCase();
     const visible = enriched.filter(({ lr, info }) => {
-      if (st.filter !== 'all' && info.state !== st.filter) return false;
+      if (st.filter === 'unbound') {
+        if (!info.isUnbound) return false;
+      } else if (st.filter === 'all') {
+        // Keep unbound ranges out of All so All stays clean; they live under Unbound tab
+        if (info.isUnbound) return false;
+      } else if (st.filter === 'new') {
+        if (info.state !== 'new' || info.isUnbound) return false;
+      } else if (info.state !== st.filter) {
+        return false;
+      }
       if (q) {
         const hay = `${lr.name || ''} ${lr.prefix || ''} ${info.mappedRng?.range_name || ''} ${lr.bound_range_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -2334,31 +2350,31 @@ async function renderLamixRanges(preferredConnId = null) {
       `;
     }).join('');
 
-    const humexOptionsHtml = humexRanges.map(r => {
+    const humexOptionsHtml = humexRanges.slice().sort((a, b) => String(a.range_name || a.name || '').localeCompare(String(b.range_name || b.name || ''), undefined, { sensitivity: 'base', numeric: true })).map(r => {
       const srcCnt = Array.isArray(r.lamix_source_ranges) ? r.lamix_source_ranges.length : 0;
       const combTag = srcCnt > 0 ? ` · [${srcCnt} Lamix src]` : '';
       const rName = r.range_name || r.name || ('Range #' + r.id);
-      return `<option value="${Number(r.id)}">#${Number(r.id)} — ${escapeHtml(rName)} (Agent $${Number(r.payout || 0).toFixed(4)} · ${escapeHtml(r.payterm || 'Weekly')}${escapeHtml(combTag)})</option>`;
+      return `<option value="${Number(r.id)}">#${Number(r.id)} — ${escapeHtml(rName)} (Agent $${zyFmtMoney(r.payout || 0, 6)} · ${escapeHtml(r.payterm || 'Weekly')}${escapeHtml(combTag)})</option>`;
     }).join('');
 
     const selectedList = enriched.filter(x => st.selectedKeys.has(x.info.key));
     const selCosts = selectedList.map(x => Number(x.lr.owner_payout_usd || 0)).filter(v => v > 0);
     const selCostText = selCosts.length
       ? (Math.min(...selCosts) === Math.max(...selCosts)
-          ? `$${Math.min(...selCosts).toFixed(4)}`
-          : `$${Math.min(...selCosts).toFixed(4)} – $${Math.max(...selCosts).toFixed(4)}`)
+          ? `$${zyFmtMoney(Math.min(...selCosts), 6)}`
+          : `$${zyFmtMoney(Math.min(...selCosts), 6)} – $${zyFmtMoney(Math.max(...selCosts), 6)}`)
       : '—';
     const autoPrefix = selectedList.map(x => String(x.lr.prefix || '').trim()).find(Boolean) || '';
 
     const rowsHtml = visible.length
-      ? visible.map(({ lr, info }) => {
+      ? visible.map(({ lr, info, missing14d }) => {
           const checked = st.selectedKeys.has(info.key) ? 'checked' : '';
           const costStr = Number(lr.owner_payout_usd || 0) > 0
-            ? `$${Number(lr.owner_payout_usd).toFixed(4)}`
+            ? `$${zyFmtMoney(lr.owner_payout_usd, 6)}`
             : '<span class="text-muted">—</span>';
           const numFree = lr.unassignedNumbers != null ? `${Number(lr.unassignedNumbers).toLocaleString()} free` : '';
           const numText = lr.upstream_missing
-            ? `<span style="color:#b45309;font-weight:700;">0</span><div class="fs-11" style="color:#b45309;">Upstream ended</div>`
+            ? `<span style="color:#b45309;font-weight:700;">0</span><div class="fs-11" style="color:#b45309;">${missing14d ? 'Missing 14d+' : 'Upstream ended'}</div>`
             : `${Number(lr.numbers || 0).toLocaleString()}${numFree ? `<div class="fs-11 text-muted">${numFree}</div>` : ''}`;
 
           const boundRngObj = info.mappedRng || (lr.bound_range_id ? humexById.get(Number(lr.bound_range_id)) : null);
@@ -2368,16 +2384,18 @@ async function renderLamixRanges(preferredConnId = null) {
             const srcApis = new Set((boundRngObj.lamix_source_ranges || []).map(s => s.conn_name || s.conn_id).filter(Boolean));
             const origName = boundRngObj.range_name || boundRngObj.name || `Range #${boundRngObj.id}`;
             statusHtml = `
-              <span class="badge badge-green" title="Mapped to HUMAX Range #${boundRngObj.id}">
-                <i class="fas fa-link"></i> #${Number(boundRngObj.id)} · ${escapeHtml(origName)}
+              <span class="badge badge-green" title="Bound to HUMAX Range #${boundRngObj.id}">
+                <i class="fas fa-link"></i> Bound · #${Number(boundRngObj.id)} ${escapeHtml(origName)}
               </span>
               <div class="fs-11 text-muted" style="margin-top:2px;">
-                Linked: <b>${escapeHtml(lr.name || lr.id || '—')}</b>${lr.upstream_missing ? ' · <span style="color:#b45309;font-weight:700;">Kept (0 upstream)</span>' : ''}
+                Linked: <b>${escapeHtml(lr.name || lr.id || '—')}</b>${lr.upstream_missing ? ` · <span style="color:#b45309;font-weight:700;">${missing14d ? 'Missing 14d+' : 'Kept (0 upstream)'}</span>` : ''}
               </div>
               ${srcCount > 1 ? `<div class="fs-11 text-muted" style="margin-top:1px;">Combined (${srcCount} ranges${srcApis.size > 1 ? ` · ${srcApis.size} APIs` : ''})</div>` : ''}
             `;
           } else if (info.state === 'skipped') {
             statusHtml = `<span class="badge badge-gray"><i class="fas fa-ban"></i> Skipped</span>`;
+          } else if (info.isUnbound) {
+            statusHtml = `<span class="badge badge-amber"><i class="fas fa-unlink"></i> Unbound</span>`;
           }
 
           const safeKeyAttr = escapeHtml(info.key);
@@ -2473,9 +2491,10 @@ async function renderLamixRanges(preferredConnId = null) {
           <div style="padding:10px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${[
-                ['all', `All (${cached.length})`],
+                ['all', `All (${newCount + mappedCount + skippedCount})`],
                 ['new', `New (${newCount})`],
-                ['mapped', `Added / Combined (${mappedCount})`],
+                ['mapped', `Bound (${mappedCount})`],
+                ['unbound', `Unbound (${unboundCount})`],
                 ['skipped', `Skipped (${skippedCount})`]
               ].map(([fk, flbl]) => `<button type="button" class="btn ${st.filter === fk ? 'btn-primary' : 'btn-outline'} btn-xs" onclick="zyLamixStudioSetFilter('${fk}')">${flbl}</button>`).join('')}
             </div>
@@ -2564,7 +2583,7 @@ async function renderLamixRanges(preferredConnId = null) {
                 </div>
                 <div class="form-group" style="margin-bottom:8px;">
                   <label class="form-label">Owner's Custom Agent Rate ($) *</label>
-                  <input id="zy-lmx-st-payout" type="number" step="0.0001" min="0" value="0.0100" style="height:32px;font-size:12px;" required>
+                  <input id="zy-lmx-st-payout" type="number" step="any" min="0" value="0.01" style="height:32px;font-size:12px;" required>
                 </div>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
@@ -2648,8 +2667,8 @@ function zyLamixStudioUpdateSelMeta() {
   if (costEl) {
     costEl.textContent = costs.length
       ? (Math.min(...costs) === Math.max(...costs)
-          ? `$${Math.min(...costs).toFixed(4)}`
-          : `$${Math.min(...costs).toFixed(4)} – $${Math.max(...costs).toFixed(4)}`)
+          ? `$${zyFmtMoney(Math.min(...costs), 6)}`
+          : `$${zyFmtMoney(Math.min(...costs), 6)} – $${zyFmtMoney(Math.max(...costs), 6)}`)
       : '—';
   }
   const pfxEl = document.getElementById('zy-lmx-st-prefix');
@@ -3029,7 +3048,7 @@ async function renderWhitenoisePanels() {
               `<span class="monospace">${escapeHtml(cy.start_date)} → ${escapeHtml(cy.end_date)}</span>`,
               stBadge,
               `<strong>${Number(cy.sms_count || 0).toLocaleString()}</strong>`,
-              `<span class="monospace" style="color:#059669;font-weight:700;">$${Number(cy.earned_usd || 0).toFixed(4)}</span>`,
+              `<span class="monospace" style="color:#059669;font-weight:700;">$${zyFmtMoney(Number(cy.earned_usd || 0), 6)}</span>`,
               `<span class="monospace">${escapeHtml(cy.clear_date)}</span>`
             ];
           })

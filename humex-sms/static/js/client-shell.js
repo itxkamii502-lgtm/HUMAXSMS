@@ -275,7 +275,7 @@ window.CLIENT_ROUTE_PARENT = CLIENT_ROUTE_PARENT;
     }).join('');
 
     const sub = document.getElementById('client-name-sub');
-    if (sub) sub.textContent = isWn ? 'Whitenoise Workspace' : (isSub ? 'Sub-Agent Panel' : 'Client Panel');
+    if (sub) sub.textContent = isWn ? 'Whitenoise Workspace' : (isSub ? 'Sub-Client Panel' : 'Client Panel');
 
     _zySetClientNavVisible(document.getElementById('nav-wn-workspace-enter'), !isSub && Boolean(window.ZY_WHITENOISE_ACCESS));
     _zySetClientNavVisible(document.getElementById('nav-app-links'), Boolean(window.ZY_APP_LINKS_ACCESS));
@@ -375,7 +375,7 @@ window.zySyncSubAgentNav = function(enabled) {
   _zySetClientNavVisible(teamEl, isSub);
   const subTitle = document.getElementById('client-name-sub');
   if (subTitle && !isWn) {
-    subTitle.textContent = isSub ? 'Sub-Agent Panel' : 'Client Panel';
+    subTitle.textContent = isSub ? 'Sub-Client Panel' : 'Client Panel';
   }
 };
 window.zySyncLiveChatNav = function(enabled) {

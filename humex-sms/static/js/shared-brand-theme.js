@@ -1668,6 +1668,15 @@
             window.ZyPayoutReceiptModal.enqueue(rec);
           }
         }
+        if (payload.type === 'payout_reverted') {
+          if (window.HumexNotifications && typeof window.HumexNotifications.refresh === 'function') {
+            safeRun(() => window.HumexNotifications.refresh(true));
+          }
+          const curPage = typeof window.getCurrentPage === 'function' ? window.getCurrentPage() : (window.CURRENT_PAGE || '');
+          if (['dashboard', 'payout-requests', 'my-balance', 'my-earnings'].includes(curPage) && typeof window.loadPage === 'function') {
+            safeRun(() => window.loadPage(curPage));
+          }
+        }
         if (payload.type === 'app_links_access_updated') {
           const p = String(window.location.pathname || '').toLowerCase();
           const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);

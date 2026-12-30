@@ -72,16 +72,13 @@ async function pgSmsRanges(opts) {
     let hasAnyMonthly = false;
 
     const fmtPkrRate = (val) => {
+      if (typeof zyFmtMoney === 'function') return zyFmtMoney(val, 6);
       const n = Number(val);
-      if (!Number.isFinite(n)) return '0.00';
-      const fixed4 = n.toFixed(4);
-      const trimmed = fixed4.replace(/0+$/, '').replace(/\.$/, '');
-      const parts = trimmed.split('.');
-      if (!parts[1] || parts[1].length < 2) return n.toFixed(2);
-      return trimmed;
+      if (!Number.isFinite(n) || n === 0) return '0';
+      return n.toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
     };
 
-    // Strict Read-Only Ranges Rate Card for Sub-Agents (zero Add/Return/Edit/Hold, real PKR profit per SMS, zero Agent cost/keep %)
+    // Strict Read-Only Ranges Rate Card for Sub-Clients (zero Add/Return/Edit/Hold, real PKR profit per SMS, zero Agent cost/keep %)
     if (isSubAgent) {
       if (subEl) subEl.textContent = 'View-only assigned PKR rates showing Client Rate and your real Profit per SMS (PKR).';
       const saList = list.filter(r => !r.is_whitenoise);
@@ -2290,7 +2287,7 @@ window.zyClRenderPayoutHistory = function() {
     const stLow = String(r?.status || '').trim().toLowerCase();
     return stLow === 'hold_pending' || Boolean(r?.is_hold_pending);
   };
-  const visibleAll = allList.filter(r => !r.merged_into_payout_id);
+  const visibleAll = allList.filter(r => !r.merged_into_payout_id && String(r.status || '').toLowerCase() !== 'reverted');
   const pendingList = visibleAll.filter(r => !['paid', 'completed'].includes(String(r.status || '').toLowerCase()) && !isHeldReq(r));
   const paidAllList = visibleAll.filter(r => ['paid', 'completed'].includes(String(r.status || '').toLowerCase()));
   const curWeekPaidList = paidAllList.filter(matchesDefaultPaidWeek);
@@ -3165,7 +3162,7 @@ window._zyMyTeamPeriod = window._zyMyTeamPeriod || 'week';
 window._zyMyTeamTab = window._zyMyTeamTab || 'payments';
 window._zyMyTeamWeekStart = window._zyMyTeamWeekStart || '';
 
-/* ═══ SUB-AGENT PANEL: DASHBOARD, AGENT-STYLE PAYMENT TRACKER & PAYMENT REQUESTS ═══ */
+/* ═══ SUB-CLIENT PANEL: DASHBOARD, AGENT-STYLE PAYMENT TRACKER & PAYMENT REQUESTS ═══ */
 function zySaFmtPkr(val) {
   const n = Number(val || 0);
   if (!Number.isFinite(n)) return 'Rs. 0';
@@ -3248,14 +3245,14 @@ window.pgSubAgentDashboard = async function() {
   const c = document.getElementById('page-content');
   if (!c) return;
   zyCrumb(['Dashboard']);
-  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Sub-Agent Dashboard…</div>`;
+  c.innerHTML = `<div class="zy-loading" style="padding:28px;">Loading Sub-Client Dashboard…</div>`;
   const [data, rateCardRes, appLinksRes] = await Promise.all([
     apiFetch('/api/client/sub-agent/overview?period=all', { silent: true }).catch(() => null),
     apiFetch('/api/client/rate-card?workspace=main', { silent: true }).catch(() => ({ ranges: [] })),
     apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] }))
   ]);
   if (!data || !data.success) {
-    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Sub-Agent dashboard.')}</div>`;
+    c.innerHTML = `<div class="apx-card" style="padding:24px;color:#dc2626;font-weight:700;">${zyEsc(data?.error || 'Could not load Sub-Client dashboard.')}</div>`;
     return;
   }
   window._zyMyTeamData = data;
@@ -3277,11 +3274,10 @@ window.pgSubAgentDashboard = async function() {
   const activeHoldPkr = Number(s.total_active_hold_pkr || 0);
 
   const fmtPkrRate = (val) => {
+    if (typeof zyFmtMoney === 'function') return zyFmtMoney(val, 6);
     const n = Number(val);
-    if (!Number.isFinite(n)) return '0.00';
-    const trimmed = n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
-    const parts = trimmed.split('.');
-    return (!parts[1] || parts[1].length < 2) ? n.toFixed(2) : trimmed;
+    if (!Number.isFinite(n) || n === 0) return '0';
+    return n.toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
   };
 
   const weeklyLabels = Array.isArray(k.weekly_labels) && k.weekly_labels.length === 7
@@ -3377,7 +3373,7 @@ window.pgSubAgentDashboard = async function() {
   if (typeof window.zyRenderUnifiedDashboard === 'function') {
     window.zyRenderUnifiedDashboard({
       containerId: 'page-content',
-      roleLabel: 'Sub-Agent',
+      roleLabel: 'Sub-Client',
       showQuickAccess: true,
       showLiveAccess: false,
       weeklyTarget,
@@ -3417,7 +3413,7 @@ window.pgSubAgentDashboard = async function() {
         { label: 'Monthly OTP', value: Number(kMonth.sms_count || 0), page: 'my-team' },
         { label: 'Yearly OTP', value: Number(kYear.sms_count || 0), page: 'my-team' }
       ],
-      summaryTitle: 'Sub-Agent Snapshot (PKR)',
+      summaryTitle: 'Sub-Client Snapshot (PKR)',
       summaryRows: [
         { label: 'Today My Profit', value: zySaFmtPkr(kToday.sub_agent_profit_pkr || 0), icon: 'fa-bolt', page: 'my-team' },
         { label: 'Yesterday My Profit', value: zySaFmtPkr(kYest.sub_agent_profit_pkr || 0), icon: 'fa-calendar-day', page: 'my-team' },
@@ -3441,7 +3437,7 @@ window.zySaMarkReqPaid = function(memberId, reqId, username, amtPkr) {
     <label class="zy-lbl" style="margin-top:8px;">Transaction Reference / TXID (optional)</label>
     <input class="zy-input" id="zy-sa-mp-txid" placeholder="Reference / TXID">
     <label class="zy-lbl" style="margin-top:8px;">Note (optional)</label>
-    <input class="zy-input" id="zy-sa-mp-note" placeholder="Settled via Sub-Agent">
+    <input class="zy-input" id="zy-sa-mp-note" placeholder="Settled via Sub-Client">
   `, `<button class="zy-btn-grey" onclick="closeModal()">Cancel</button>
       <button class="zy-btn-blue" onclick="zySaConfirmMarkReqPaid(${Number(memberId)}, ${Number(reqId)}, ${Number(amtPkr)})"><i class="fas fa-check"></i> Confirm Paid</button>`);
 };
@@ -3663,7 +3659,7 @@ window.pgSubAgentPaidHistory = async function() {
         <div class="zy-cpt-kpi-sub">${teamPays.length} total cleared payout(s)</div>
       </div>
       <div class="zy-cpt-kpi is-blue">
-        <div class="zy-cpt-kpi-lbl">Paid By Me (Sub-Agent)</div>
+        <div class="zy-cpt-kpi-lbl">Paid By Me (Sub-Client)</div>
         <div class="zy-cpt-kpi-val">${byMeCount}</div>
         <div class="zy-cpt-kpi-sub">Synced instantly to Agent</div>
       </div>
@@ -3725,7 +3721,7 @@ window.pgSubAgentMyPayouts = async function() {
     <div class="zy-cpt-header">
       <div>
         <div class="page-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:19px;font-weight:800;color:#0f172a;">
-          <span><i class="fas fa-wallet" style="color:#4f46e5;"></i> My Payouts (Sub-Agent Settlement)</span>
+          <span><i class="fas fa-wallet" style="color:#4f46e5;"></i> My Payouts (Sub-Client Settlement)</span>
         </div>
         <div class="page-subtitle" style="font-size:12.5px;color:#64748b;">
           Track your own profit settlements and submit eligible payout requests directly to your Agent.
@@ -3786,7 +3782,7 @@ window.pgSubAgentMyPayouts = async function() {
                 <td style="text-align:right;font-weight:800;color:#059669;">${zySaFmtPkr(p.amount_pkr)}</td>
               </tr>`;
             }).join('')}</tbody></table></div>`
-        : `<div class="zy-cpt-empty"><i class="fas fa-wallet"></i><div><strong>No Sub-Agent payouts yet</strong><span>Submit a request from Eligible Withdrawable balances anytime.</span></div></div>`}
+        : `<div class="zy-cpt-empty"><i class="fas fa-wallet"></i><div><strong>No Sub-Client payouts yet</strong><span>Submit a request from Eligible Withdrawable balances anytime.</span></div></div>`}
     </div>
   `;
 };

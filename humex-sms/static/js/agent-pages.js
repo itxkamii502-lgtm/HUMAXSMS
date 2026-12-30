@@ -2986,7 +2986,18 @@ window.zyEditClientModal = async function(id) {
         <span>Allow Live Access (Show Live Access in Client Sidebar &amp; Dashboard)</span>
       </label>
     </div>` : '';
+  const prevList = Array.isArray(c.previous_usernames) && c.previous_usernames.length
+    ? `<div style="margin-top:4px;font-size:11px;color:#64748b;">Previous: ${c.previous_usernames.slice(0, 3).map(h => `<b>${zyEsc(h.old_username || '')}</b>`).join(', ')}</div>`
+    : '';
   zyModal(`Edit Client — ${zyEsc(c.username)}`, `
+    <div style="margin-bottom:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;">
+      <label class="zy-lbl" style="margin-bottom:4px;">Client Username (changing updates all old SMS, CDR, numbers, payments &amp; history)</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input class="zy-input monospace" id="ec-username" value="${zyEsc(c.username || '')}" data-orig-username="${zyEsc(c.username || '')}" placeholder="6–40 characters (no spaces)" maxlength="40" autocomplete="off" oninput="zyCheckEditClientUsername(${id})" style="flex:1;font-weight:700;">
+      </div>
+      <div id="ec-username-status" style="margin-top:4px;font-size:11.5px;color:#64748b;">Leave unchanged to keep current username. Letters, numbers, . _ - @ # allowed.</div>
+      ${prevList}
+    </div>
     <div style="margin-bottom:10px;">
       <label class="zy-lbl">Group Chat ID (6–8 Digits — shown to peers in Group Chat)</label>
       <div style="display:flex;gap:8px;align-items:center;">
@@ -3016,7 +3027,62 @@ window.zyEditClientModal = async function(id) {
    <button class="zy-btn-blue" onclick="zySaveEditClient(${id})">Save Changes</button>`);
 };
 
+let _zyEditClientUserTimer = null;
+window.zyCheckEditClientUsername = function(id) {
+  clearTimeout(_zyEditClientUserTimer);
+  const inp = document.getElementById('ec-username');
+  const st = document.getElementById('ec-username-status');
+  if (!inp || !st) return;
+  const orig = String(inp.getAttribute('data-orig-username') || '').trim();
+  const val = String(inp.value || '').trim();
+  if (!val) {
+    st.style.color = '#dc2626';
+    st.textContent = 'Username cannot be empty.';
+    return;
+  }
+  if (val === orig) {
+    st.style.color = '#64748b';
+    st.textContent = 'Unchanged — current username will be kept.';
+    return;
+  }
+  if (!/^[A-Za-z0-9._@#-]{6,40}$/.test(val)) {
+    st.style.color = '#dc2626';
+    st.textContent = 'Use 6–40 characters: letters, numbers, . _ - @ # (no spaces).';
+    return;
+  }
+  st.style.color = '#64748b';
+  st.textContent = 'Checking availability…';
+  _zyEditClientUserTimer = setTimeout(async () => {
+    try {
+      const res = await apiFetch(`/api/check-username?username=${encodeURIComponent(val)}&exclude_id=${encodeURIComponent(id)}&table=clients`, { silent: true });
+      const cur = String(document.getElementById('ec-username')?.value || '').trim();
+      if (cur !== val) return;
+      if (res && res.available) {
+        st.style.color = '#059669';
+        st.textContent = `Available! All old data for "${orig}" will move to "${val}".`;
+      } else {
+        st.style.color = '#dc2626';
+        st.textContent = res?.error || 'This username is already taken.';
+      }
+    } catch (_) {
+      st.style.color = '#64748b';
+      st.textContent = 'Could not check availability right now.';
+    }
+  }, 300);
+};
+
 window.zySaveEditClient = async function(id) {
+  const userInp = document.getElementById('ec-username');
+  const origUsername = String(userInp?.getAttribute('data-orig-username') || '').trim();
+  const newUsername = String(userInp?.value || '').trim();
+  const isRenaming = Boolean(userInp && newUsername !== origUsername);
+  if (isRenaming) {
+    if (!newUsername) { toast('Username cannot be empty.', 'error'); return; }
+    if (!/^[A-Za-z0-9._@#-]{6,40}$/.test(newUsername)) {
+      toast('Username must be 6–40 characters (letters, numbers, . _ - @ #, no spaces).', 'error');
+      return;
+    }
+  }
   const chatIdVal = (document.getElementById('ec-chat-id')?.value || '').trim();
   if (chatIdVal && !/^\d{6,8}$/.test(chatIdVal)) {
     toast('Group Chat ID must be 6 to 8 digits (numbers only).', 'error');
@@ -3029,6 +3095,9 @@ window.zySaveEditClient = async function(id) {
     phone: document.getElementById('ec-phone').value.trim(),
     chat_id: chatIdVal
   };
+  if (isRenaming) {
+    p.username = newUsername;
+  }
   const pass = document.getElementById('ec-pass').value;
   if (pass) {
     if (pass.length < 6) { toast('Password must be 6+ characters', 'error'); return; }
@@ -3054,10 +3123,22 @@ window.zySaveEditClient = async function(id) {
     p.alloc_daily_limit = dRaw !== '' && dRaw !== undefined ? Math.max(0, parseInt(dRaw, 10) || 0) : null;
     p.alloc_total_limit = tRaw !== '' && tRaw !== undefined ? Math.max(0, parseInt(tRaw, 10) || 0) : null;
   }
+  if (isRenaming) {
+    const ok = await zyConfirm(
+      `Change client username from "${origUsername}" to "${newUsername}"?\n\n• All old SMS/CDR logs, numbers, payments, holds, chat & history will automatically update to "${newUsername}".\n• The client stays logged in now and should use "${newUsername}" on their next login.`,
+      { title: 'Change Client Username', confirmLabel: 'Change Username' }
+    );
+    if (!ok) return;
+  }
   const r = await apiFetch(`/api/clients/${id}`, { method: 'PATCH', body: JSON.stringify(p) });
   if (r && (r.id || r.success)) {
     closeModal();
-    toast('Client updated successfully', 'success');
+    if (isRenaming) {
+      const synced = Number(r.rename_summary?.total || 0);
+      toast(`Username changed to "${r.username || newUsername}" — ${synced} related record(s) synced!`, 'success');
+    } else {
+      toast('Client updated successfully', 'success');
+    }
     loadPage('my-clients');
   } else {
     toast(r?.error || 'Failed to update client', 'error');

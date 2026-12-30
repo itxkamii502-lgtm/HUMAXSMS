@@ -5196,7 +5196,12 @@ function solveMathExprText(text) {
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
-  let cleaned = decodeHtmlEntities(withoutScripts.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  let cleaned = decodeHtmlEntities(withoutScripts.replace(/<[^>]+>/g, ' '))
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/[\u00d7\u00b7]/g, '*')
+    .replace(/\u00f7/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
   const wordNums = {
     zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
     eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
@@ -5207,17 +5212,21 @@ function solveMathExprText(text) {
     .replace(/\bminus\b/gi, '-')
     .replace(/\b(?:times|multiplied\s+by)\b/gi, '*')
     .replace(/\bdivided\s+by\b/gi, '/');
-  // Avoid dates like 2026-12-06 or 12/06/2026 by ensuring operands are not chained with / or - or .
-  const m = cleaned.match(/(?<![\d./-])(\d{1,3})\s*([+\-*×x÷/])\s*(\d{1,3})(?![\d./-])\s*(?:=|\?|$|\s)/);
-  if (!m) return null;
-  const a = parseInt(m[1], 10);
-  const op = m[2];
-  const b = parseInt(m[3], 10);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-  if (op === '+') return String(a + b);
-  if (op === '-') return String(a - b);
-  if (op === '*' || op === '×' || op.toLowerCase() === 'x') return String(a * b);
-  if ((op === '/' || op === '÷') && b !== 0) return String(Math.floor(a / b));
+  // Avoid dates like 2026-12-06 or 12/06/2026 and phone/time strings
+  const re = /(?<![\d./:-])(\d{1,3})\s*([+\-*x/])\s*(\d{1,3})(?![\d./:-])\s*(?:=|\?|:|$|\s)/gi;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    const a = parseInt(m[1], 10);
+    const op = m[2];
+    const b = parseInt(m[3], 10);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    // Skip obvious year-like expressions with "-" or "/"
+    if ((op === '-' || op === '/') && a > 1900 && a < 2100) continue;
+    if (op === '+') return String(a + b);
+    if (op === '-') return String(a - b);
+    if (op === '*' || op.toLowerCase() === 'x') return String(a * b);
+    if (op === '/' && b !== 0) return String(Math.floor(a / b));
+  }
   return null;
 }
 
@@ -5288,6 +5297,20 @@ function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
   let submitValue = '';
   const textCandidates = [];
 
+  // Map <label for="id"> text so math captcha labels linked by `for` are always resolved
+  const labelByFor = new Map();
+  const labelRe = /<label\b([^>]*)>([\s\S]*?)<\/label>/gi;
+  let lm;
+  while ((lm = labelRe.exec(chosenForm)) !== null) {
+    const lAttrs = parseHtmlTagAttrs(`<label ${lm[1]}>`);
+    const forId = String(lAttrs.for || '').trim().toLowerCase();
+    const lTxt = decodeHtmlEntities(lm[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    if (forId && lTxt) labelByFor.set(forId, lTxt);
+  }
+
+  let captchaLabelText = '';
+  const extraCaptchaCandidates = [];
+
   const inputRe = /<input\b[^>]*>/gi;
   let im;
   while ((im = inputRe.exec(chosenForm)) !== null) {
@@ -5296,6 +5319,8 @@ function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
     const name = String(attrs.name || '').trim();
     const idAttr = String(attrs.id || '').trim();
     const placeholder = String(attrs.placeholder || '').trim();
+    const ariaLabel = String(attrs['aria-label'] || '').trim();
+    const linkedLabel = idAttr ? (labelByFor.get(idAttr.toLowerCase()) || '') : '';
     const val = attrs.value != null ? String(attrs.value) : '';
     if (!name) continue;
     if (type === 'hidden') {
@@ -5308,17 +5333,28 @@ function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
     } else if (type === 'password' && !passField) {
       passField = name;
     } else if (type === 'email' || type === 'text' || type === 'tel' || type === 'number') {
-      const hint = `${name} ${idAttr} ${placeholder}`;
-      if (!captchaField && /captcha|capt|math|verify|security|answer|robot|human|sum/i.test(hint) && !/email|user|login/i.test(name)) {
+      const hint = `${name} ${idAttr} ${placeholder} ${ariaLabel} ${linkedLabel}`;
+      const isUserOrAuth = /\b(email|e-mail|user|username|uname|login|account|usr|ident|mail|csrf|token|remember|otp|2fa)\b/i.test(name);
+      const isCaptchaByName = !isUserOrAuth && /(?:captcha|capt|\bcap\b|math|verify|security|sec_code|answer|\bans\b|robot|human|\bsum\b|\bchal\b|check_code|\bcode\b|\bresult\b|\bres\b)/i.test(hint);
+      const startCtx = Math.max(0, im.index - 800);
+      const endCtx = Math.min(chosenForm.length, im.index + im[0].length + 220);
+      const ctxSlice = chosenForm.slice(startCtx, endCtx);
+      const hasMathHint = Boolean(solveMathExprText(linkedLabel) || solveMathExprText(placeholder) || solveMathExprText(ariaLabel));
+
+      if (!captchaField && (isCaptchaByName || (hasMathHint && !isUserOrAuth))) {
         captchaField = name;
         captchaPlaceholder = placeholder;
-        const startCtx = Math.max(0, im.index - 280);
-        const endCtx = Math.min(chosenForm.length, im.index + im[0].length + 140);
-        captchaContextSnippet = chosenForm.slice(startCtx, endCtx);
-      } else if (!userField && (type === 'email' || /email|e-mail|user|uname|login|account|usr|ident|mail|phone|mobile/i.test(hint))) {
+        captchaLabelText = `${linkedLabel} ${ariaLabel}`.trim();
+        captchaContextSnippet = ctxSlice;
+      } else if (!userField && (type === 'email' || /email|e-mail|user|uname|login|account|usr|ident|mail|phone|mobile/i.test(`${name} ${idAttr} ${placeholder}`))) {
         userField = name;
-      } else if (type !== 'number') {
-        textCandidates.push(name);
+      } else {
+        if (!isUserOrAuth) {
+          extraCaptchaCandidates.push({ name, type, placeholder, linkedLabel, ctxSlice });
+        }
+        if (type !== 'number') {
+          textCandidates.push(name);
+        }
       }
     }
   }
@@ -5342,6 +5378,19 @@ function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
   if (!userField) userField = /whitenoise\.one/i.test(fallbackLoginUrl) ? 'email' : 'username';
   if (!passField) passField = 'password';
 
+  // Fallback: if form contains a math expression and a leftover text/number field (not username/password), use it as captchaField
+  const formMathAnswer = solveMathExprText(chosenForm);
+  if (!captchaField && formMathAnswer != null) {
+    const cand = extraCaptchaCandidates.find(c => c.name !== userField && c.type === 'number')
+      || extraCaptchaCandidates.find(c => c.name !== userField);
+    if (cand) {
+      captchaField = cand.name;
+      captchaPlaceholder = cand.placeholder;
+      captchaLabelText = cand.linkedLabel;
+      captchaContextSnippet = cand.ctxSlice;
+    }
+  }
+
   // Extract Laravel/Symfony/Express meta CSRF token if form doesn't already have _token/csrf
   const metaCsrf = rawHtml.match(/<meta\b[^>]*name\s*=\s*["'](?:csrf-token|_token)["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]
     || rawHtml.match(/<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["'](?:csrf-token|_token)["']/i)?.[1]
@@ -5364,9 +5413,10 @@ function extractLoginFormDetails(html, pageUrl, fallbackLoginUrl) {
 
   let captchaAnswer = null;
   if (captchaField) {
-    captchaAnswer = solveMathExprText(captchaContextSnippet)
+    captchaAnswer = solveMathExprText(captchaLabelText)
       || solveMathExprText(captchaPlaceholder)
-      || solveMathExprText(chosenForm);
+      || solveMathExprText(captchaContextSnippet)
+      || formMathAnswer;
   }
 
   return {
@@ -5575,6 +5625,58 @@ function discoverSameOriginAjaxDataUrl(html, pageUrl) {
   return cfg ? cfg.url : '';
 }
 
+function discoverSameOriginCdrUrl(html, pageUrl) {
+  const s = String(html || '');
+  const base = (() => { try { return new URL(pageUrl); } catch (_) { return null; } })();
+  if (!base) return '';
+  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  const scored = [];
+  let m;
+  while ((m = linkRe.exec(s)) !== null) {
+    const attrs = parseHtmlTagAttrs(`<a ${m[1]}>`);
+    const href = String(attrs.href || '').trim();
+    if (!href || href.startsWith('#') || /^javascript:/i.test(href)) continue;
+    const text = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toLowerCase();
+    const hay = `${href.toLowerCase()} ${text}`;
+    if (/(?:logout|signout|export|download|delete|csv|excel|pdf|stats|chart|graph)/i.test(hay)) continue;
+    let score = 0;
+    if (/smscdr|sms_cdr|sms-cdr|cdr[_\s-]*sms|sms[_\s-]*cdr/i.test(hay)) score += 10;
+    else if (/\bcdr\b/i.test(hay)) score += 8;
+    else if (/sms[_\s/-]*(?:list|logs?|report|history|messages?)/i.test(hay)) score += 5;
+    if (score === 0) continue;
+    try {
+      const resolved = new URL(decodeHtmlEntities(href), pageUrl);
+      if (resolved.origin !== base.origin || resolved.href === base.href) continue;
+      const safe = assertSafeExternalUrl(resolved.toString(), 'CDR Link URL');
+      scored.push({ url: safe, score });
+    } catch (_) {}
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.length ? scored[0].url : '';
+}
+
+function extractPageCsrfHeaders(html, cookieJar) {
+  const h = {};
+  const rawHtml = String(html || '');
+  const metaToken = rawHtml.match(/<meta\b[^>]*name\s*=\s*["'](?:csrf-token|_token)["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]
+    || rawHtml.match(/<meta\b[^>]*content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["'](?:csrf-token|_token)["']/i)?.[1]
+    || rawHtml.match(/<input\b[^>]*name\s*=\s*["'](?:_token|csrf_token|csrfmiddlewaretoken)["'][^>]*value\s*=\s*["']([^"']+)["']/i)?.[1]
+    || '';
+  if (metaToken) {
+    h['X-CSRF-TOKEN'] = decodeHtmlEntities(metaToken);
+  }
+  const ck = String(cookieJar || '');
+  const xsrfMatch = ck.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/i);
+  if (xsrfMatch && xsrfMatch[1]) {
+    try {
+      h['X-XSRF-TOKEN'] = decodeURIComponent(xsrfMatch[1].trim());
+    } catch (_) {
+      h['X-XSRF-TOKEN'] = xsrfMatch[1].trim();
+    }
+  }
+  return h;
+}
+
 async function runNodeLoginPanelScraper(panel) {
   const loginUrl = String(panel.panel_url || '').trim();
   const dataUrl = String(panel.data_url || '').trim();
@@ -5631,7 +5733,15 @@ async function runNodeLoginPanelScraper(panel) {
     return `${msg} Automatic Username/Password login was blocked by this remote site's bot verification.`;
   };
 
-  const performLogin = async (fromExpiredCookie = false) => {
+  const diag = {
+    math_captcha_solved: false,
+    captcha_field: '',
+    auto_navigated_cdr: '',
+    used_ajax_url: '',
+    final_url: dataUrl
+  };
+
+  const performLoginAttempt = async (fromExpiredCookie = false) => {
     if (!panel.password && savedSessionCookie && fromExpiredCookie) {
       throw new Error('Saved Session Cookie expired and no password is saved for automatic re-login.');
     }
@@ -5641,6 +5751,10 @@ async function runNodeLoginPanelScraper(panel) {
 
     const antiBotInitial = detectAntiBotChallenge(html);
     const formInfo = extractLoginFormDetails(html, getPage.url || loginUrl, loginUrl);
+    if (formInfo.captchaField) {
+      diag.captcha_field = formInfo.captchaField;
+      diag.math_captcha_solved = formInfo.captchaAnswer != null;
+    }
 
     // JSON API login fallback if the login URL returns JSON or has no HTML form and looks like an API endpoint
     if (!formInfo.hasPasswordInput && (/\/api\//i.test(loginUrl) || html.trim().startsWith('{'))) {
@@ -5682,8 +5796,10 @@ async function runNodeLoginPanelScraper(panel) {
       formBody.append(formInfo.submitField, formInfo.submitValue || 'Login');
     }
 
+    const csrfFromPage = extractPageCsrfHeaders(html, cookies);
     const postHeaders = {
       ...baseHeaders,
+      ...csrfFromPage,
       'Content-Type': 'application/x-www-form-urlencoded',
       'Referer': getPage.url || loginUrl,
       'Origin': new URL(formInfo.postUrl).origin
@@ -5744,12 +5860,16 @@ async function runNodeLoginPanelScraper(panel) {
 
     const antiBotAfter = detectAntiBotChallenge(postText);
     const badCreds = /incorrect username or password|invalid (?:username|email|password|credentials)|wrong password|authentication failed/i.test(postText);
-    const badCaptcha = /invalid captcha|wrong captcha|captcha failed|captcha mismatch/i.test(postText);
+    const badCaptcha = /invalid captcha|wrong captcha|captcha failed|captcha mismatch|incorrect captcha|math answer/i.test(postText);
     if (badCreds) {
       throw new Error('Login failed: Incorrect username/email or password on remote panel.');
     }
     if (badCaptcha) {
-      throw new Error(formatAntiBotTip('Remote panel rejected captcha verification (image/dynamic captcha cannot be solved automatically).', fromExpiredCookie));
+      const capErr = new Error(formInfo.captchaField && formInfo.captchaAnswer == null
+        ? 'Math captcha field detected, but the expression could not be read automatically.'
+        : formatAntiBotTip('Remote panel rejected captcha verification.', fromExpiredCookie));
+      capErr.isRetryableCaptcha = Boolean(formInfo.captchaField && formInfo.captchaAnswer != null);
+      throw capErr;
     }
     if (postRes.status >= 400) {
       if (antiBotAfter) throw new Error(formatAntiBotTip(antiBotAfter, fromExpiredCookie));
@@ -5764,7 +5884,26 @@ async function runNodeLoginPanelScraper(panel) {
       throw new Error('Login rejected by remote panel — please check Email/Username and Password.');
     }
     loginPanelCookieCache.set(panelKey, cookies);
-    return cookies;
+    return { cookies, landingHtml: postText, landingUrl: postRes.url || targetSubmitUrl };
+  };
+
+  let lastLandingHtml = '';
+  let lastLandingUrl = '';
+  const performLogin = async (fromExpiredCookie = false) => {
+    try {
+      const out = await performLoginAttempt(fromExpiredCookie);
+      lastLandingHtml = out.landingHtml || '';
+      lastLandingUrl = out.landingUrl || '';
+      return out.cookies;
+    } catch (err) {
+      if (err && err.isRetryableCaptcha) {
+        const retryOut = await performLoginAttempt(fromExpiredCookie);
+        lastLandingHtml = retryOut.landingHtml || '';
+        lastLandingUrl = retryOut.landingUrl || '';
+        return retryOut.cookies;
+      }
+      throw err;
+    }
   };
 
   let usedCookieSeed = false;
@@ -5836,16 +5975,41 @@ async function runNodeLoginPanelScraper(panel) {
     }
   }
 
-  // If HTML page had an empty table shell, try discovering a same-origin DataTables / AJAX JSON feed
+  // If user entered Dashboard as SMS Data URL (or page returned 0 rows), auto-discover & follow the CDR navigation link
+  if (rows.length === 0 && !dataRes.html.trim().startsWith('{') && !dataRes.html.trim().startsWith('[')) {
+    const cdrLink = discoverSameOriginCdrUrl(dataRes.html, dataRes.url || dataUrl)
+      || (lastLandingHtml ? discoverSameOriginCdrUrl(lastLandingHtml, lastLandingUrl || loginUrl) : '');
+    if (cdrLink && cdrLink !== (dataRes.url || dataUrl) && cdrLink !== targetFetchUrl) {
+      try {
+        const cdrRes = await fetchSmsPage(cdrLink, cookies);
+        if (cdrRes.status >= 200 && cdrRes.status < 300 && !isPanelLoginPageHtml(cdrRes.html, 0)) {
+          cookies = cdrRes.cookies || cookies;
+          dataRes = cdrRes;
+          diag.auto_navigated_cdr = cdrLink;
+          rows = parseBody(dataRes.html);
+        }
+      } catch (_) {}
+    }
+  }
+  diag.final_url = dataRes.url || targetFetchUrl;
+
+  // If HTML page had an empty table shell, try discovering a same-origin DataTables / AJAX JSON feed (with CSRF/XSRF + today's date range)
   if (rows.length === 0 && !dataRes.html.trim().startsWith('{') && !dataRes.html.trim().startsWith('[')) {
     const ajaxCfg = discoverSameOriginAjaxConfig(dataRes.html, dataRes.url || dataUrl);
     if (ajaxCfg && ajaxCfg.url) {
+      diag.used_ajax_url = ajaxCfg.url;
+      const pageCsrfHeaders = extractPageCsrfHeaders(dataRes.html, cookies);
       const ajaxHeaders = {
+        ...pageCsrfHeaders,
         'X-Requested-With': 'XMLHttpRequest',
         'Accept': 'application/json, text/javascript, */*; q=0.01',
         'Referer': dataRes.url || dataUrl
       };
+      if (ajaxCfg.method === 'POST') {
+        try { ajaxHeaders.Origin = new URL(ajaxCfg.url).origin; } catch (_) {}
+      }
       try {
+        const todayYmd = new Date().toISOString().slice(0, 10);
         const dtParamObj = {
           sEcho: '1',
           iColumns: '9',
@@ -5860,20 +6024,32 @@ async function runNodeLoginPanelScraper(panel) {
           start: '0',
           length: '200'
         };
-        // Forward any date-range inputs present on the page (e.g. Ints fdate1 / fdate2)
-        for (const fieldName of ['fdate1', 'fdate2', 'start_date', 'end_date']) {
+        if (pageCsrfHeaders['X-CSRF-TOKEN']) {
+          dtParamObj._token = pageCsrfHeaders['X-CSRF-TOKEN'];
+        }
+        // Forward date-range inputs present on the CDR page, auto-filling today's UTC window if empty
+        const dateStartFields = ['fdate1', 'start_date', 'from_date', 'date_from', 'from'];
+        const dateEndFields = ['fdate2', 'end_date', 'to_date', 'date_to', 'to'];
+        for (const fieldName of [...dateStartFields, ...dateEndFields]) {
           const inpRe = new RegExp(`<input\\b[^>]*name\\s*=\\s*["']${fieldName}["'][^>]*>`, 'i');
           const m = dataRes.html.match(inpRe);
           if (m) {
             const attrs = parseHtmlTagAttrs(m[0]);
-            if (attrs.value) dtParamObj[fieldName] = attrs.value;
+            const isDateOnly = String(attrs.type || '').toLowerCase() === 'date';
+            if (attrs.value) {
+              dtParamObj[fieldName] = attrs.value;
+            } else if (dateStartFields.includes(fieldName)) {
+              dtParamObj[fieldName] = isDateOnly ? todayYmd : `${todayYmd} 00:00:00`;
+            } else {
+              dtParamObj[fieldName] = isDateOnly ? todayYmd : `${todayYmd} 23:59:59`;
+            }
           }
         }
         const dtParams = new URLSearchParams(dtParamObj).toString();
         let ajaxRes = await fetchSmsPage(
           ajaxCfg.url,
           cookies,
-          ajaxCfg.method === 'POST' ? { ...ajaxHeaders, 'Content-Type': 'application/x-www-form-urlencoded' } : ajaxHeaders,
+          ajaxCfg.method === 'POST' ? { ...ajaxHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } : ajaxHeaders,
           ajaxCfg.method,
           ajaxCfg.method === 'POST' ? dtParams : undefined
         );
@@ -5887,6 +6063,21 @@ async function runNodeLoginPanelScraper(panel) {
             rows = parseBody(dtRes.html);
           }
         }
+        // Fallback: if configured method failed (405/419/0 rows), try alternate method once
+        if (rows.length === 0 && [404, 405, 419].includes(ajaxRes.status)) {
+          const altMethod = ajaxCfg.method === 'POST' ? 'GET' : 'POST';
+          const sep = ajaxCfg.url.includes('?') ? '&' : '?';
+          const altRes = await fetchSmsPage(
+            altMethod === 'GET' ? `${ajaxCfg.url}${sep}${dtParams}` : ajaxCfg.url,
+            cookies,
+            altMethod === 'POST' ? { ...ajaxHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } : ajaxHeaders,
+            altMethod,
+            altMethod === 'POST' ? dtParams : undefined
+          );
+          if (altRes.status >= 200 && altRes.status < 300) {
+            rows = parseBody(altRes.html);
+          }
+        }
       } catch (_) {}
     }
   }
@@ -5894,7 +6085,7 @@ async function runNodeLoginPanelScraper(panel) {
   const maxRows = Math.max(50, Math.min(2000, parseInt(panel.rows, 10) || 200));
   if (rows.length > maxRows) rows = rows.slice(0, maxRows);
 
-  return { success: true, rows };
+  return { success: true, rows, diagnostics: diag };
 }
 
 function assertSafeExternalUrl(rawUrl, label = 'URL') {
@@ -29094,6 +29285,377 @@ function cleanupDeletedAccountData(tableName, target, opts = {}) {
   } catch (e) { console.error('[CLEANUP] ownership_ledger error:', e.message); }
 }
 
+const CLIENT_USERNAME_CHANGE_RE = /^[A-Za-z0-9._@#-]{6,40}$/;
+
+function cascadeRenameClientUsername(clientId, agentId, oldUsername, newUsername, actorUsername = 'Agent') {
+  const cid = Number(clientId);
+  const aid = Number(agentId || 0);
+  const oldStr = String(oldUsername || '').trim();
+  const newStr = String(newUsername || '').trim();
+  const oldLc = oldStr.toLowerCase();
+  const nowIso = new Date().toISOString();
+  const counts = {};
+  if (!cid || !oldStr || !newStr || oldStr === newStr) return { total: 0, counts };
+
+  const bump = (tbl, n = 1) => {
+    counts[tbl] = (counts[tbl] || 0) + n;
+  };
+  const sameOld = (v) => Boolean(oldLc && String(v || '').trim().toLowerCase() === oldLc);
+  const matchesAgentIfPresent = (rec) => {
+    if (!aid) return true;
+    return rec.agent_id == null || rec.agent_id === '' || Number(rec.agent_id) === aid;
+  };
+  const matchesClientStrict = (rec, idKeys = ['client_id']) => {
+    if (!rec) return false;
+    for (const k of idKeys) {
+      if (rec[k] != null && rec[k] !== '' && Number(rec[k]) === cid) return true;
+    }
+    return false;
+  };
+
+  // Helper to update simple array DB tables safely
+  const updateTable = (dbName, fn) => {
+    try {
+      const rows = readDb(dbName);
+      if (!Array.isArray(rows) || !rows.length) return;
+      let changed = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!row) continue;
+        if (fn(row)) changed++;
+      }
+      if (changed > 0) {
+        writeDb(dbName, rows);
+        bump(dbName, changed);
+      }
+    } catch (e) {
+      console.error(`[RENAME] ${dbName} error:`, e.message);
+    }
+  };
+
+  // 1. numbers
+  updateTable('numbers', (n) => {
+    let hit = false;
+    const isCl = matchesClientStrict(n, ['client_id']) ||
+      ((n.client_id == null || n.client_id === '') && matchesAgentIfPresent(n) && (sameOld(n.client_username) || sameOld(n.client_name) || sameOld(n.user)));
+    if (isCl) {
+      if (n.client_username !== undefined && n.client_username !== newStr) { n.client_username = newStr; hit = true; }
+      if (n.client_name !== undefined && n.client_name !== '' && n.client_name !== newStr) { n.client_name = newStr; hit = true; }
+      if (n.user !== undefined && n.user !== '' && n.user !== newStr) { n.user = newStr; hit = true; }
+      if ((n.client_id == null || n.client_id === '') && hit) n.client_id = cid;
+    }
+    if (matchesAgentIfPresent(n) && sameOld(n.reclaimed_from_client_username)) {
+      n.reclaimed_from_client_username = newStr;
+      hit = true;
+    }
+    if (matchesAgentIfPresent(n) && sameOld(n.blocked_from_client_username)) {
+      n.blocked_from_client_username = newStr;
+      hit = true;
+    }
+    if (hit) n.updated_at = nowIso;
+    return hit;
+  });
+
+  // 2. sms_log (never merge deleted client rows!)
+  updateTable('sms_log', (s) => {
+    if (s.client_deleted === true) return false;
+    const isCl = matchesClientStrict(s, ['client_id']) ||
+      ((s.client_id == null || s.client_id === '') && matchesAgentIfPresent(s) && (sameOld(s.client_username) || sameOld(s.client_name) || sameOld(s.client) || sameOld(s.user)));
+    if (!isCl) return false;
+    let hit = false;
+    if (s.client_id == null || s.client_id === '') { s.client_id = cid; hit = true; }
+    if (s.client_username !== newStr) { s.client_username = newStr; hit = true; }
+    if (s.client_name !== undefined && s.client_name !== '' && s.client_name !== newStr) { s.client_name = newStr; hit = true; }
+    if (s.client !== undefined && s.client !== '' && s.client !== newStr) { s.client = newStr; hit = true; }
+    if (s.user !== undefined && s.user !== '' && s.user !== newStr) { s.user = newStr; hit = true; }
+    return hit;
+  });
+
+  // 3. whitenoise_daily_stats (never merge deleted client rows!)
+  updateTable('whitenoise_daily_stats', (st) => {
+    if (st.client_deleted === true) return false;
+    const isCl = matchesClientStrict(st, ['client_id']) ||
+      ((st.client_id == null || st.client_id === '') && matchesAgentIfPresent(st) && (sameOld(st.client_username) || sameOld(st.client_name) || sameOld(st.client)));
+    if (!isCl) return false;
+    let hit = false;
+    if (st.client_id == null || st.client_id === '') { st.client_id = cid; hit = true; }
+    if (st.client_username !== newStr) { st.client_username = newStr; hit = true; }
+    if (st.client_name !== newStr) { st.client_name = newStr; hit = true; }
+    if (st.client !== undefined && st.client !== '' && st.client !== newStr) { st.client = newStr; hit = true; }
+    return hit;
+  });
+
+  // 4. payout_requests (client role only — never touch bank account_owner!)
+  updateTable('payout_requests', (p) => {
+    const pRole = String(p.role || p.recipient_role || '').trim().toLowerCase();
+    if (pRole && pRole !== 'client') return false;
+    const isCl = matchesClientStrict(p, ['client_id', 'user_id']) ||
+      (pRole === 'client' && matchesAgentIfPresent(p) && (sameOld(p.username) || sameOld(p.user) || sameOld(p.client_username)));
+    if (!isCl) return false;
+    let hit = false;
+    if (p.username !== undefined && p.username !== newStr) { p.username = newStr; hit = true; }
+    if (p.user !== undefined && p.user !== '' && p.user !== newStr) { p.user = newStr; hit = true; }
+    if (p.client_username !== undefined && p.client_username !== newStr) { p.client_username = newStr; hit = true; }
+    if (p.client_name !== undefined && p.client_name !== '' && p.client_name !== newStr) { p.client_name = newStr; hit = true; }
+    return hit;
+  });
+
+  // 5. credit_notes
+  updateTable('credit_notes', (c) => {
+    const cRole = String(c.role || '').trim().toLowerCase();
+    if (cRole && cRole !== 'client') return false;
+    const isCl = matchesClientStrict(c, ['client_id', 'user_id']) ||
+      (cRole === 'client' && matchesAgentIfPresent(c) && (sameOld(c.username) || sameOld(c.client_username)));
+    if (!isCl) return false;
+    let hit = false;
+    if (c.username !== undefined && c.username !== newStr) { c.username = newStr; hit = true; }
+    if (c.client_username !== undefined && c.client_username !== newStr) { c.client_username = newStr; hit = true; }
+    if (c.client_name !== undefined && c.client_name !== '' && c.client_name !== newStr) { c.client_name = newStr; hit = true; }
+    return hit;
+  });
+
+  // 6. sub_agent_payouts (both sub_agent itself and nested team_client_payouts[])
+  updateTable('sub_agent_payouts', (p) => {
+    if (!matchesAgentIfPresent(p)) return false;
+    let hit = false;
+    if (Number(p.sub_agent_id) === cid && p.sub_agent_username !== newStr) {
+      p.sub_agent_username = newStr;
+      hit = true;
+    }
+    if (Array.isArray(p.team_client_payouts)) {
+      for (const m of p.team_client_payouts) {
+        if (m && Number(m.client_id) === cid && m.username !== newStr) {
+          m.username = newStr;
+          hit = true;
+        }
+      }
+    }
+    return hit;
+  });
+
+  // 7. client_payment_holds
+  updateTable('client_payment_holds', (h) => {
+    if (!matchesAgentIfPresent(h)) return false;
+    const isCl = matchesClientStrict(h, ['client_id']) ||
+      ((h.client_id == null || h.client_id === '') && sameOld(h.client_username));
+    if (!isCl || h.client_username === newStr) return false;
+    h.client_username = newStr;
+    return true;
+  });
+
+  // 8. client_subscriptions
+  updateTable('client_subscriptions', (s) => {
+    if (!matchesAgentIfPresent(s)) return false;
+    const isCl = matchesClientStrict(s, ['client_id']) ||
+      ((s.client_id == null || s.client_id === '') && sameOld(s.client_username));
+    if (!isCl || s.client_username === newStr) return false;
+    s.client_username = newStr;
+    return true;
+  });
+
+  // 9. number_requests
+  updateTable('number_requests', (r) => {
+    let hit = false;
+    const isTarget = matchesClientStrict(r, ['client_id']) ||
+      ((r.client_id == null || r.client_id === '') && matchesAgentIfPresent(r) && sameOld(r.client_username));
+    if (isTarget) {
+      if (r.client_username !== undefined && r.client_username !== newStr) { r.client_username = newStr; hit = true; }
+      if (r.client_name !== undefined && r.client_name !== '' && r.client_name !== newStr) { r.client_name = newStr; hit = true; }
+    }
+    const reqRole = String(r.requester_role || '').trim().toLowerCase();
+    if (reqRole === 'client' && (Number(r.requester_id) === cid || (matchesAgentIfPresent(r) && sameOld(r.requester_username)))) {
+      if (r.requester_username !== newStr) { r.requester_username = newStr; hit = true; }
+    }
+    return hit;
+  });
+
+  // 10. return_requests
+  updateTable('return_requests', (r) => {
+    let hit = false;
+    if (matchesClientStrict(r, ['client_id']) || ((r.client_id == null || r.client_id === '') && matchesAgentIfPresent(r) && sameOld(r.client_username))) {
+      if (r.client_username !== undefined && r.client_username !== newStr) { r.client_username = newStr; hit = true; }
+      if (r.client_name !== undefined && r.client_name !== '' && r.client_name !== newStr) { r.client_name = newStr; hit = true; }
+    }
+    if (String(r.requester_role || '').trim().toLowerCase() === 'client' && (Number(r.requester_id) === cid || sameOld(r.requester_username))) {
+      if (r.requester_username !== newStr) { r.requester_username = newStr; hit = true; }
+    }
+    if (Number(r.vault_client_id) === cid && r.vault_client_username !== newStr) {
+      r.vault_client_username = newStr;
+      hit = true;
+    }
+    return hit;
+  });
+
+  // 11. allocation_history
+  updateTable('allocation_history', (h) => {
+    let hit = false;
+    const toRole = String(h.to_role || '').trim().toLowerCase();
+    const fromRole = String(h.from_role || '').trim().toLowerCase();
+    if (toRole === 'client' && (Number(h.to_user_id) === cid || Number(h.target_id) === cid || (matchesAgentIfPresent(h) && sameOld(h.to_user)))) {
+      if (h.to_user !== undefined && h.to_user !== newStr) { h.to_user = newStr; hit = true; }
+      if (h.client_username !== undefined && h.client_username !== newStr) { h.client_username = newStr; hit = true; }
+      if (h.client_name !== undefined && h.client_name !== '' && h.client_name !== newStr) { h.client_name = newStr; hit = true; }
+    }
+    if (fromRole === 'client' && (Number(h.from_user_id) === cid || (matchesAgentIfPresent(h) && sameOld(h.from_user)))) {
+      if (h.from_user !== newStr) { h.from_user = newStr; hit = true; }
+    }
+    return hit;
+  });
+
+  // 12. number_transfers
+  updateTable('number_transfers', (t) => {
+    let hit = false;
+    if (String(t.to_role || '').trim().toLowerCase() === 'client' && (Number(t.to_user_id) === cid || sameOld(t.to_username))) {
+      if (t.to_username !== newStr) { t.to_username = newStr; hit = true; }
+    }
+    if (String(t.from_role || '').trim().toLowerCase() === 'client' && (Number(t.from_user_id) === cid || sameOld(t.from_username))) {
+      if (t.from_username !== newStr) { t.from_username = newStr; hit = true; }
+    }
+    return hit;
+  });
+
+  // 13. number_ownership_ledger (never merge deleted client rows!)
+  updateTable('number_ownership_ledger', (rec) => {
+    if (rec.client_deleted === true) return false;
+    const isCl = matchesClientStrict(rec, ['client_id']) ||
+      ((rec.client_id == null || rec.client_id === '') && matchesAgentIfPresent(rec) && (sameOld(rec.client_username) || sameOld(rec.client_name)));
+    if (!isCl) return false;
+    let hit = false;
+    if (rec.client_username !== undefined && rec.client_username !== newStr) { rec.client_username = newStr; hit = true; }
+    if (rec.client_name !== undefined && rec.client_name !== '' && rec.client_name !== newStr) { rec.client_name = newStr; hit = true; }
+    return hit;
+  });
+
+  // 14. notifications
+  updateTable('notifications', (n) => {
+    let hit = false;
+    if (String(n.recipient_role || '').trim().toLowerCase() === 'client' && (Number(n.recipient_id) === cid || sameOld(n.recipient_username))) {
+      if (n.recipient_username !== newStr) { n.recipient_username = newStr; hit = true; }
+    }
+    const actorRole = String(n.actor_role || '').trim().toLowerCase();
+    const metaCid = n.metadata && n.metadata.client_id != null ? Number(n.metadata.client_id) : null;
+    if (actorRole === 'client' && sameOld(n.actor_name) && (metaCid === cid || (aid && Number(n.recipient_id) === aid))) {
+      n.actor_name = newStr;
+      hit = true;
+    }
+    return hit;
+  });
+
+  // 15. support_tickets
+  updateTable('support_tickets', (t) => {
+    if (String(t.role || '').trim().toLowerCase() !== 'client') return false;
+    const isCl = Number(t.user_id) === cid || (matchesAgentIfPresent(t) && sameOld(t.username));
+    if (!isCl || t.username === newStr) return false;
+    t.username = newStr;
+    return true;
+  });
+
+  // 16. method_vault_grants & method_vault_requests
+  updateTable('method_vault_grants', (g) => {
+    if (Number(g.client_id) !== cid || g.client_username === newStr) return false;
+    g.client_username = newStr;
+    return true;
+  });
+  updateTable('method_vault_requests', (r) => {
+    if (Number(r.client_id) !== cid || r.client_username === newStr) return false;
+    r.client_username = newStr;
+    return true;
+  });
+
+  // 17. agents.return_vault_client_username
+  updateTable('agents', (a) => {
+    if (Number(a.return_vault_client_id) !== cid || a.return_vault_client_username === newStr) return false;
+    a.return_vault_client_username = newStr;
+    return true;
+  });
+
+  // 18. chat_conversations (preserve anonymous Group Chat IDs!)
+  const memberKey = `client:${cid}`;
+  updateTable('chat_conversations', (c) => {
+    let hit = false;
+    if (Array.isArray(c.participants)) {
+      for (const p of c.participants) {
+        if (!p) continue;
+        const isMe = String(p.key || '') === memberKey || (String(p.role || '').toLowerCase() === 'client' && Number(p.id) === cid);
+        if (!isMe) continue;
+        if (p.username !== undefined && p.username !== newStr) { p.username = newStr; hit = true; }
+        if (p.display_name && sameOld(p.display_name)) { p.display_name = newStr; hit = true; }
+      }
+    }
+    if (String(c.last_message_sender_key || '') === memberKey && sameOld(c.last_message_sender_name)) {
+      c.last_message_sender_name = newStr;
+      hit = true;
+    }
+    return hit;
+  });
+
+  // 19. chat_messages (preserve anonymous Group Chat IDs!)
+  updateTable('chat_messages', (m) => {
+    let hit = false;
+    if (String(m.sender_key || '') === memberKey) {
+      if (m.sender_username !== undefined && m.sender_username !== '' && m.sender_username !== newStr) {
+        m.sender_username = newStr;
+        hit = true;
+      }
+      if (sameOld(m.sender_name)) {
+        m.sender_name = newStr;
+        hit = true;
+      }
+    }
+    if (m.reply_to && String(m.reply_to.sender_key || '') === memberKey && sameOld(m.reply_to.sender_name)) {
+      m.reply_to.sender_name = newStr;
+      hit = true;
+    }
+    return hit;
+  });
+
+  // 20. Keep active client sessions logged in with their updated username
+  try {
+    let sessChanged = 0;
+    for (const sess of activeSessions.values()) {
+      if (!sess) continue;
+      if (String(sess.role || '').toLowerCase() === 'client' && Number(sess.id) === cid && sess.username !== newStr) {
+        sess.username = newStr;
+        sessChanged++;
+      }
+    }
+    if (sessChanged > 0) {
+      savePersistedSessions();
+      bump('sessions', sessChanged);
+    }
+  } catch (e) {
+    console.error('[RENAME] sessions error:', e.message);
+  }
+
+  periodStatsCache.clear();
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  try {
+    logAudit(
+      actorUsername || 'Agent',
+      'Client Username Changed',
+      `Renamed client #${cid} from "${oldStr}" to "${newStr}" — synced ${total} related record(s)`,
+      'clients'
+    );
+  } catch (_) {}
+  try {
+    sendInstantNotification({
+      recipient_role: 'client',
+      recipient_id: cid,
+      recipient_username: newStr,
+      title: 'Username Updated',
+      message: `Your Agent (${actorUsername || 'Agent'}) updated your username from "${oldStr}" to "${newStr}". All your history, numbers, and balance stay synced — please use "${newStr}" on your next login.`,
+      type: 'account',
+      category: 'account',
+      action_page: 'profile',
+      status: 'info',
+      actor_role: 'Agent',
+      actor_name: actorUsername || 'Agent',
+      metadata: { client_id: cid, old_username: oldStr, new_username: newStr }
+    });
+  } catch (_) {}
+  return { total, counts };
+}
+
 // ── PAGINATED OBJECT ENDPOINTS { data: [...], total: ... } ───
 function registerPaginatedCrud(routePath, tableName) {
   const isAccountTable = ['users', 'agents', 'clients'].includes(tableName);
@@ -30310,7 +30872,8 @@ function registerPaginatedCrud(routePath, tableName) {
       'client_id', 'permissions', 'is_owner', 'two_fa', 'two_fa_secret',
       'two_fa_backup_codes', 'pending_2fa_secret', 'password_hash',
       'client_pass_enc', 'client_password',
-      'is_sub_agent', 'sub_agent_id', 'sub_agent_commission_pkr', 'sub_agent_paid_pkr'
+      'is_sub_agent', 'sub_agent_id', 'sub_agent_commission_pkr', 'sub_agent_paid_pkr',
+      'previous_usernames'
     ];
     if (!isOwner && req.body && typeof req.body === 'object') {
       const hasForbiddenField = FORBIDDEN_NON_OWNER_PATCH_FIELDS.some(k => (k in req.body) || req.body[k] !== undefined);
@@ -30509,8 +31072,32 @@ function registerPaginatedCrud(routePath, tableName) {
       }
     }
 
-    // Duplicate username check when updating username
-    if (req.body && req.body.username) {
+    // Duplicate username check & Agent-only client rename validation
+    let pendingClientRename = null;
+    if (tableName === 'clients' && req.body && ('username' in req.body)) {
+      const nextUsername = String(req.body.username || '').trim();
+      const prevUsername = String(existing.username || '').trim();
+      if (!nextUsername) {
+        return res.status(400).json({ error: 'Username cannot be empty.' });
+      }
+      if (nextUsername !== prevUsername) {
+        if (!isAgent || Number(existing.agent_id) !== Number(sessionUser.id)) {
+          return res.status(403).json({ error: 'Forbidden. Only the managing Agent can change a client\'s username.' });
+        }
+        if (!CLIENT_USERNAME_CHANGE_RE.test(nextUsername)) {
+          return res.status(400).json({
+            error: 'Username must be 6–40 characters and contain only letters, numbers, dot (.), underscore (_), hyphen (-), @, or # (no spaces).'
+          });
+        }
+        if (isUsernameTaken(nextUsername, id, tableName)) {
+          return res.status(400).json({ error: 'This username already exists', detail: 'This username already exists. Please choose a different username.' });
+        }
+        req.body.username = nextUsername;
+        pendingClientRename = { oldUsername: prevUsername, newUsername: nextUsername };
+      } else {
+        delete req.body.username;
+      }
+    } else if (req.body && req.body.username) {
       if (isUsernameTaken(req.body.username, id, tableName)) {
         return res.status(400).json({ error: 'This username already exists', detail: 'This username already exists. Please choose a different username.' });
       }
@@ -30896,6 +31483,18 @@ function registerPaginatedCrud(routePath, tableName) {
       });
     }
 
+    if (pendingClientRename) {
+      const prevHist = Array.isArray(data[idx].previous_usernames) ? data[idx].previous_usernames : [];
+      updates.previous_usernames = [
+        {
+          old_username: pendingClientRename.oldUsername,
+          new_username: pendingClientRename.newUsername,
+          changed_at: new Date().toISOString(),
+          changed_by: String(sessionUser.username || 'Agent')
+        },
+        ...prevHist
+      ].slice(0, 20);
+    }
     data[idx] = { ...data[idx], ...updates };
     if (pendingSubCommit) {
       commitAgentSubscriptionDeductions({
@@ -30904,6 +31503,16 @@ function registerPaginatedCrud(routePath, tableName) {
       });
     }
     writeDb(tableName, data);
+    let renameSummary = null;
+    if (pendingClientRename) {
+      renameSummary = cascadeRenameClientUsername(
+        id,
+        Number(existing.agent_id || sessionUser.id),
+        pendingClientRename.oldUsername,
+        pendingClientRename.newUsername,
+        String(sessionUser.username || 'Agent')
+      );
+    }
     if (tableName === 'payout_requests') {
       periodStatsCache.clear();
       if (pendingReceiptBroadcast) {
@@ -30968,6 +31577,9 @@ function registerPaginatedCrud(routePath, tableName) {
       safeItem.client_password = data[idx].client_pass_enc ? decryptClientPassword(data[idx].client_pass_enc) : '';
     } else if (tableName === 'clients' && isClient) {
       delete safeItem.sub_agent_id;
+    }
+    if (renameSummary) {
+      safeItem.rename_summary = renameSummary;
     }
     res.json(safeItem);
   });
@@ -38559,7 +39171,8 @@ app.post('/api/login-panels/:id/test', async (req, res) => {
     res.json({
       success: true,
       rows: rows.length,
-      preview: rows.slice(0, 15)
+      preview: rows.slice(0, 15),
+      diagnostics: result.diagnostics || null
     });
   } catch (err) {
     const errorMsg = err.name === 'AbortError' ? 'Connection timed out. Please try again.' : (err.message || 'Scraper failed');

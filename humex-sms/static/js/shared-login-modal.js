@@ -333,12 +333,29 @@ async function testLoginPanel(id) {
       </div>`);
     return;
   }
+  const diag = res.diagnostics || null;
+  const diagParts = [];
+  if (diag) {
+    if (diag.captcha_field) {
+      diagParts.push(`Math Captcha: <strong>${diag.math_captcha_solved ? 'Solved Automatically' : 'Not Solved'}</strong>`);
+    }
+    if (diag.auto_navigated_cdr) {
+      diagParts.push(`Auto-CDR: <code>${lpEsc(diag.auto_navigated_cdr)}</code>`);
+    }
+    if (diag.used_ajax_url) {
+      diagParts.push(`AJAX Feed: <code>${lpEsc(diag.used_ajax_url)}</code>`);
+    }
+  }
+  const diagHtml = diagParts.length
+    ? `<div class="fs-11 text-muted" style="margin-top:6px;line-height:1.5;">${diagParts.join(' &middot; ')}</div>`
+    : '';
   openModal('Connection OK', `
     <div class="card" style="background:${res.rows > 0 ? 'rgba(46,160,67,0.08)' : 'rgba(245,158,11,0.10)'};border-color:${res.rows > 0 ? 'rgba(46,160,67,0.25)' : 'rgba(245,158,11,0.3)'};margin-bottom:12px;">
       <i class="fas ${res.rows > 0 ? 'fa-circle-check' : 'fa-circle-info'}" style="color:${res.rows > 0 ? 'var(--green-light)' : '#d97706'};"></i>
       ${res.rows > 0
         ? `Logged in and read <strong>${res.rows}</strong> row(s). This is what will be taken:`
         : `Logged in successfully, but <strong>0</strong> SMS rows were found on the SMS/OTP Link right now.`}
+      ${diagHtml}
     </div>
     ${buildTable(['Date & Time', 'Number', 'CLI', 'SMS', 'OTP'],
       (res.preview || []).map(p => [

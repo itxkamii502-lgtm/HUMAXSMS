@@ -2240,7 +2240,7 @@ async function pgClientPaymentRequestsLoad(ws) {
   body.innerHTML = `<div class="zy-loading">Loading…</div>`;
   const list = zyList(await apiFetch(`/api/payout-requests?client_id=${CLIENT_ID}&workspace=${effWs}&limit=200`));
   window._zyClCprListCache = list;
-  window._zyClCprTab = window._zyClCprTab === 'paid' ? 'paid' : 'pending';
+  window._zyClCprTab = (window._zyClCprTab === 'paid' || window._zyClCprTab === 'vouchers') ? window._zyClCprTab : 'pending';
   window._zyClCprCustomDate = false;
   zyClRenderPayoutHistory();
   if (window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
@@ -2252,7 +2252,7 @@ async function pgClientPaymentRequestsLoad(ws) {
 }
 
 window.zyClFilterPayoutTab = function(tab) {
-  window._zyClCprTab = (tab === 'paid') ? 'paid' : 'pending';
+  window._zyClCprTab = (tab === 'paid' || tab === 'vouchers') ? tab : 'pending';
   zyClRenderPayoutHistory();
 };
 
@@ -2271,7 +2271,7 @@ window.zyClRenderPayoutHistory = function() {
   if (!body) return;
   const fx = Number(window._zyClientFx || 280);
   const allList = window._zyClCprListCache || [];
-  const tab = (window._zyClCprTab === 'paid') ? 'paid' : 'pending';
+  const tab = (window._zyClCprTab === 'paid' || window._zyClCprTab === 'vouchers') ? window._zyClCprTab : 'pending';
   const wk = zyClCprCurWeekBounds();
   const customDate = Boolean(window._zyClCprCustomDate);
   const curFromVal = document.getElementById('cpr-cl-from')?.value || `${wk.from} 00:00:00`;
@@ -2383,18 +2383,24 @@ window.zyClRenderPayoutHistory = function() {
 
   body.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--sp-border,#e2e8f0);">
-      <div style="display:inline-flex;background:var(--sp-bg-surface,#f8fafc);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;" id="cpr-cl-tabs">
+      <div style="display:inline-flex;background:var(--sp-bg-surface,#f8fafc);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;flex-wrap:wrap;" id="cpr-cl-tabs">
         <button type="button" class="zy-crs-tab ${tab==='pending'?'active':''}" onclick="zyClFilterPayoutTab('pending')">Pending (${pendingList.length})</button>
         <button type="button" class="zy-crs-tab ${tab==='paid'?'active':''}" onclick="zyClFilterPayoutTab('paid')">Paid (${curWeekPaidList.length}${paidAllList.length > curWeekPaidList.length ? ' / ' + paidAllList.length : ''})</button>
+        <button type="button" class="zy-crs-tab ${tab==='vouchers'?'active':''}" onclick="zyClFilterPayoutTab('vouchers')"><i class="fas fa-file-invoice"></i> Credit Notes / Vouchers</button>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      ${tab === 'vouchers' ? '' : `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <input class="zy-input" id="cpr-cl-from" style="height:32px;width:140px;" value="${zyEsc(curFromVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual From Date (Previous Week default)">
         <input class="zy-input" id="cpr-cl-to" style="height:32px;width:140px;" value="${zyEsc(curToVal)}" onclick="if(window.zyOpenDatePicker)window.zyOpenDatePicker(this)" title="Manual To Date (Previous Week default)">
         <button type="button" class="btn btn-primary btn-xs" style="height:32px;padding:0 12px;" onclick="window._zyClCprCustomDate=true;zyClRenderPayoutHistory()">Filter</button>
         <button type="button" class="btn btn-outline btn-xs" style="height:32px;padding:0 10px;" onclick="zyClResetPayoutDates()" title="Reset to Previous Week">Reset</button>
-      </div>
+      </div>`}
     </div>
-    <div id="cpr-cl-table-wrap"></div>`;
+    ${tab === 'vouchers' ? `<div id="ccn-body"><div class="zy-loading">Loading credit notes…</div></div>` : `<div id="cpr-cl-table-wrap"></div>`}`;
+
+  if (tab === 'vouchers') {
+    if (typeof pgClientCreditNotesLoad === 'function') pgClientCreditNotesLoad('main');
+    return;
+  }
 
   const wrap = document.getElementById('cpr-cl-table-wrap');
   if (wrap) {
@@ -3079,7 +3085,7 @@ async function pgClientWnPayments() {
     'sms-ratecard': () => pgSmsRanges({ workspace: 'main' }),
     'my-sms': pgMySms,
     'cdr2': pgClientWnCdr,
-    'my-earnings': () => pgClientCreditNotes({ workspace: 'main' }),
+    'my-earnings': () => { window._zyClCprTab = 'vouchers'; return pgClientPaymentRequests(); },
     'payout-requests': pgClientPaymentRequests,
     'my-balance': pgClientPaymentRequests,
     'news': pgClientNotifications,
@@ -3578,7 +3584,7 @@ window.pgSubAgentPaidHistory = async function() {
     return;
   }
   window._zyMyTeamData = data;
-  const teamPays = (Array.isArray(data.team_payments) ? data.team_payments : []).filter(p => p.status === 'paid' || p.status === 'completed');
+  const teamPays = (Array.isArray(data.team_payments) ? data.team_payments : []).filter(p => p && !p.merged_into_payout_id && (p.status === 'paid' || p.status === 'completed'));
   const members = Array.isArray(data.members) ? data.members : [];
   const cw = data.current_week || {};
   const wkFrom = cw.week_start || '';

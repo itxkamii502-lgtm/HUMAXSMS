@@ -13,9 +13,7 @@ const ZY_OWNER_HIDDEN_PAGES = new Set([
   'agent-requests',
   'number-requests',
   'registration-requests',
-  'payout-requests',
   'wn-agent-requests',
-  'wn-payout-requests',
   'clients',
   'users',
   'hierarchy'
@@ -57,7 +55,6 @@ const ZY_ADMIN_MENU = [
   ] },
   { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
       ['Agent Payment Requests', 'payout-requests', 'fa-hand-holding-dollar'],
-      ['My Payouts', 'my-payouts', 'fa-sack-dollar'],
       ['Account Balances', 'account-balances', 'fa-coins'],
       ['Statements', 'statements', 'fa-file-invoice-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],

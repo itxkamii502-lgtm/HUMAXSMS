@@ -700,7 +700,7 @@ function loadPage(page) {
     'profile': () => renderMyProfile('details'),
     'profile-security': () => renderMyProfile('security'),
     '2fa': () => renderMyProfile('2fa'),
-    'my-payouts': () => renderMyPayouts({ workspace: 'main' }),
+    'my-payouts': () => renderPayoutRequests('all', { workspace: 'main' }),
     'firewall-dashboard': renderFirewallDashboard,
     'blocked-ips': renderBlockedIps,
     'firewall-events': renderFirewallEvents,
@@ -8307,13 +8307,27 @@ async function renderPayoutRequests(activeTab = 'all', opts = {}) {
       apiFetch(`/api/payout-requests?workspace=${encodeURIComponent(ws)}&limit=1000`),
       apiFetch('/api/settings')
     ]);
-    const rawData = result?.data || [];
+    const rawData = (result?.data || []).filter(r => r && !r.merged_into_payout_id);
     window._zyOwnerPayoutsCache = rawData;
+    const isPkrRow = r => String(r.currency || (String(r.role || r.recipient_role || '').toLowerCase() === 'client' ? 'PKR' : 'USD')).toUpperCase() === 'PKR';
+    const rowAmt = r => isPkrRow(r) ? Number(r.paid_amount_pkr != null ? r.paid_amount_pkr : (r.amount_pkr != null ? r.amount_pkr : (r.amount || 0))) : Number(r.amount || 0);
+    const fmtRowAmt = r => isPkrRow(r) ? `Rs. ${zyFmtMoney(rowAmt(r), 2)}` : `$${zyFmtMoney(rowAmt(r), 2)}`;
+    const sumByCur = list => {
+      let usd = 0, pkr = 0;
+      for (const r of list) { if (isPkrRow(r)) pkr += rowAmt(r); else usd += rowAmt(r); }
+      return { usd, pkr };
+    };
+    const fmtSplitSum = s => {
+      const parts = [];
+      if (s.usd > 0 || s.pkr === 0) parts.push(`$${zyFmtMoney(s.usd, 2)}`);
+      if (s.pkr > 0) parts.push(`Rs. ${zyFmtMoney(s.pkr, 2)}`);
+      return parts.join(' + ');
+    };
     const pendingList = rawData.filter(r => !['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const paidList = rawData.filter(r => ['paid', 'completed'].includes((r.status || '').toLowerCase()));
     const pendingCount = pendingList.length;
-    const pendingSum = pendingList.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
-    const paidSum = paidList.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+    const pendingTotals = sumByCur(pendingList);
+    const paidTotals = sumByCur(paidList);
     const minPayout = settings?.min_payout ?? 0;
     const fxRate = Number(settings?.usd_to_pkr_rate || 280);
 
@@ -8338,15 +8352,16 @@ async function renderPayoutRequests(activeTab = 'all', opts = {}) {
         </div>`}
       </div>
 
-      <!-- Financial Metrics Strip -->
+      <!-- Financial Metrics Strip (Separated USD / PKR — Never Mixed) -->
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:20px;">
         <div class="sp-card" style="padding:16px 18px;border-left:4px solid #f59e0b;">
           <div style="font-size:11px;font-weight:700;color:var(--sp-text-muted);text-transform:uppercase;letter-spacing:0.5px;">Pending Settlement</div>
-          <div style="font-size:24px;font-weight:800;color:#f59e0b;margin-top:4px;">${pendingCount} <span style="font-size:14px;font-weight:600;color:var(--sp-text-secondary);">($${zyFmtMoney(pendingSum, 2)})</span></div>
+          <div style="font-size:22px;font-weight:800;color:#f59e0b;margin-top:4px;">${pendingCount} <span style="font-size:13px;font-weight:700;color:var(--sp-text-secondary);">(${fmtSplitSum(pendingTotals)})</span></div>
         </div>
         <div class="sp-card" style="padding:16px 18px;border-left:4px solid #10b981;">
           <div style="font-size:11px;font-weight:700;color:var(--sp-text-muted);text-transform:uppercase;letter-spacing:0.5px;">Total Paid Out</div>
-          <div style="font-size:24px;font-weight:800;color:#10b981;margin-top:4px;">$${zyFmtMoney(paidSum, 2)}</div>
+          <div style="font-size:20px;font-weight:800;color:#10b981;margin-top:4px;">$${zyFmtMoney(paidTotals.usd, 2)}</div>
+          ${paidTotals.pkr > 0 ? `<div style="font-size:12px;font-weight:700;color:#0f766e;margin-top:2px;">PKR: Rs. ${zyFmtMoney(paidTotals.pkr, 2)}</div>` : ''}
         </div>
         <div class="sp-card" style="padding:16px 18px;border-left:4px solid #3b82f6;">
           <div style="font-size:11px;font-weight:700;color:var(--sp-text-muted);text-transform:uppercase;letter-spacing:0.5px;">Total Requests</div>
@@ -8391,7 +8406,7 @@ async function renderPayoutRequests(activeTab = 'all', opts = {}) {
               return [
                 `<div class="zy-col-username"><strong>${escapeHtml(r.user || r.username || '—')}</strong><div style="font-size:11px;color:var(--sp-text-muted);">${escapeHtml(r.role || 'Agent')}</div></div>`,
                 cycleBadge,
-                `<strong style="color:#10b981;font-size:15px;">$${zyFmtMoney((Number(r.amount) || 0), 2)}</strong>`,
+                `<strong style="color:${isPkrRow(r) ? '#0f766e' : '#10b981'};font-size:15px;">${fmtRowAmt(r)}</strong>`,
                 `<span class="badge badge-blue">${escapeHtml(r.method || 'Transfer')}</span>`,
                 walletCellHtml,
                 statusBadge(isPaid ? 'paid' : 'pending'),
@@ -8797,7 +8812,7 @@ async function renderStatementsHub(currency = 'USD', agentId = '', opts = {}) {
   try {
     const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
     window._zyOwnerStmtWorkspace = ws;
-    const cur = ['USD', 'EUR', 'GBP'].includes(String(currency).toUpperCase()) ? String(currency).toUpperCase() : 'USD';
+    const cur = ['USD', 'EUR', 'GBP', 'PKR'].includes(String(currency).toUpperCase()) ? String(currency).toUpperCase() : 'USD';
     _lastStatementCurrency = cur;
     const params = new URLSearchParams({ currency: cur, workspace: ws });
     if (agentId) params.append('agent_id', agentId);
@@ -8809,7 +8824,7 @@ async function renderStatementsHub(currency = 'USD', agentId = '', opts = {}) {
     const rows = (res && res.data) || [];
     _lastStatementRows = rows;
     const agents = (agentsRes && agentsRes.data) || [];
-    const sym = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
+    const sym = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : cur === 'PKR' ? 'Rs. ' : '$';
     const totCredit = rows.reduce((s, r) => s + (Number(r.credit) || 0), 0);
     const totDebit = rows.reduce((s, r) => s + (Number(r.debit) || 0), 0);
     const totBal = rows.reduce((s, r) => s + (Number(r.balance) || 0), 0);
@@ -8819,7 +8834,7 @@ async function renderStatementsHub(currency = 'USD', agentId = '', opts = {}) {
       <div class="page-header">
         <div>
           <div class="page-title">Multi-Currency Statements (${cur})</div>
-          <div class="page-subtitle">Monthly wholesale revenue vs payouts settlement statements</div>
+          <div class="page-subtitle">Monthly wholesale revenue vs settled (${cur}-only) payouts</div>
         </div>
         <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-outline btn-sm" onclick="exportStatementsCsv()"><i class="fas fa-file-csv"></i> Export CSV</button>
@@ -8827,7 +8842,7 @@ async function renderStatementsHub(currency = 'USD', agentId = '', opts = {}) {
       </div>
       <div class="card" style="margin-bottom:16px;">
         <div class="filters-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          ${['USD', 'EUR', 'GBP'].map(k => `
+          ${['USD', 'EUR', 'GBP', 'PKR'].map(k => `
             <button type="button" class="btn btn-sm ${cur === k ? 'btn-primary' : 'btn-outline'}" onclick="renderStatementsHub('${k}', document.getElementById('stmt-agent')?.value || '')">${k}</button>
           `).join('')}
           <select id="stmt-agent" style="min-width:180px;" onchange="renderStatementsHub('${cur}', this.value)">
@@ -10858,53 +10873,9 @@ function renderMyProfile(tab = 'details') {
   }
 }
 
-// ─── MY PAYOUTS ───────────────────────────────────────────────────
+// ─── MY PAYOUTS (Unified Redirect to Agent Payment Requests) ──────
 async function renderMyPayouts(opts = {}) {
-  const c = document.getElementById('page-content');
-  c.innerHTML = `<div class="empty-state"><div class="spinner"></div></div>`;
-  try {
-    const ws = opts?.workspace || (window.ZyWorkspace && window.ZyWorkspace.isWhitenoise() ? 'whitenoise' : 'main');
-    const isWnWs = ws === 'whitenoise';
-    const data = await apiFetch(`/api/payout-requests?workspace=${encodeURIComponent(ws)}`);
-    const requests = data?.data || [];
-
-    const paid = requests.filter(r => r.status === 'paid' || r.status === 'approved');
-    const pending = requests.filter(r => r.status === 'pending');
-    const totalPaid = paid.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
-    const totalPending = pending.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
-    const thisMonth = new Date().toISOString().slice(0, 7);
-    const thisMonthPaid = paid.filter(r => (r.timestamp || '').slice(0, 7) === thisMonth)
-                              .reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
-
-    const sorted = [...requests].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-
-    c.innerHTML = `
-      <div class="page-header">
-        <div><div class="page-title">${isWnWs ? 'Whitenoise Payouts Overview' : 'Payouts Overview'}</div><div class="page-subtitle">${isWnWs ? 'Monthly (30/5) {W} Whitenoise payout activity' : 'Main API Weekly (7/3) payout activity'}</div></div>
-      </div>
-      <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);">
-        ${statCard('Total Paid Out', 'fas fa-coins', '$' + zyFmtMoney(totalPaid, 2), 'blue', 'All time')}
-        ${statCard('This Month', 'fas fa-calendar', '$' + zyFmtMoney(thisMonthPaid, 2), 'green', 'Paid so far this month')}
-        ${statCard('Pending', 'fas fa-clock', '$' + zyFmtMoney(totalPending, 2), 'yellow', `${pending.length} request(s) awaiting`)}
-      </div>
-      <div class="card">
-        ${sorted.length ? buildTable(
-          ['#', 'To', 'Amount', 'Method', 'Status', 'Date'],
-          sorted.map(r => [
-            r.id || '—',
-            r.user || r.username || '—',
-            `$${zyFmtMoney((parseFloat(r.amount) || 0), 2)}`,
-            r.method || '—',
-            statusBadge(r.status),
-            fmtShort(r.timestamp)
-          ])
-        ) : `<div class="empty-state"><i class="fas fa-receipt"></i><p>No payout requests yet</p></div>`}
-      </div>
-    `;
-  } catch (err) {
-    console.error('Payouts overview error:', err);
-    toast('Failed to load payouts data', 'error');
-  }
+  return renderPayoutRequests('all', opts);
 }
 
 // ─── FIREWALL DASHBOARD ───────────────────────────────────────────

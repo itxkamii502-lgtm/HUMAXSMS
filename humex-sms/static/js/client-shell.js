@@ -135,8 +135,7 @@ const ZY_CLIENT_MENU = [
     tint: 'rgba(37, 99, 235, 0.14)',
     children: [
       { label: 'My Profile', page: 'my-profile', color: '#2563eb' },
-      { label: 'Payment Requests', page: 'payout-requests', color: '#10b981' },
-      { label: 'Credit Notes', page: 'my-earnings', color: '#0d9488' }
+      { label: 'My Payments & Vouchers', page: 'payout-requests', color: '#10b981' }
     ]
   },
   { label: 'Whitenoise', page: 'wn-workspace-enter', color: '#0d9488', tint: 'rgba(13, 148, 136, 0.14)', hiddenByDefault: true }
@@ -183,8 +182,8 @@ const ZY_LABELS = {
   'notifications': 'Notifications',
   'my-sms': 'Show Report',
   'cdr2': 'Show Report',
-  'my-earnings': 'Credit Notes',
-  'payout-requests': 'Payment Requests',
+  'my-earnings': 'My Payments & Vouchers',
+  'payout-requests': 'My Payments & Vouchers',
   'profile': 'My Profile',
   'my-profile': 'My Profile',
   'profile-security': 'My Profile',
@@ -208,6 +207,7 @@ const CLIENT_ROUTE_PARENT = {
   'cdr2': 'wn-cdr',
   'notifications': 'news',
   'my-balance': 'payout-requests',
+  'my-earnings': 'payout-requests',
   'profile': 'my-profile',
   'profile-security': 'my-profile',
   '2fa': 'my-profile',

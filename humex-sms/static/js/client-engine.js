@@ -383,5 +383,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const urlPage = (typeof window.zyPageFromUrl === 'function') ? window.zyPageFromUrl() : null;
   const lastPage = urlPage || sessionStorage.getItem('client_current_page') || 'dashboard';
+  window.__ZY_INITIAL_PAGE_BOOTED__ = true;
   loadPage(lastPage);
 });

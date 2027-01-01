@@ -441,22 +441,22 @@ function zyBuildAutoFirst25CardHtml({ enabled, scope, cbId, handlerName }) {
   const isWn = scope === 'whitenoise';
   const scopeTitle = isWn ? 'Whitenoise Auto Rule' : 'Auto Rule';
   const activeDesc = isWn
-    ? 'Live held numbers per client are checked right now across Whitenoise Monthly {W} ranges: clients holding <strong>&lt; 25</strong> numbers in a range auto <strong>Self-Allocate</strong> up to 25; once holding <strong>25+</strong>, any additional numbers (including same-day add-ons) automatically use <strong>Request</strong>.'
-    : 'Live held numbers per client are checked right now across API ranges: clients holding <strong>&lt; 25</strong> numbers in a range auto <strong>Self-Allocate</strong> up to 25; once holding <strong>25+</strong>, any additional numbers (including same-day add-ons up to your per-range Max Hold) automatically use <strong>Request</strong>.';
+    ? 'First 25/range self-allocate; 25+ uses Request.'
+    : 'First 25/range self-allocate; 25+ uses Request.';
   const offDesc = isWn
-    ? 'Tick this option if you want clients in Whitenoise to automatically Self-Allocate their first 25 numbers per range and switch to Request for anything above 25. While unticked, Whitenoise remains standard Request mode.'
-    : 'Tick this option if you want clients to automatically Self-Allocate their first 25 numbers per range and switch to Request for anything above 25. While unticked, each range follows its own Client Mode &amp; limits.';
+    ? 'Off — Whitenoise uses Request mode.'
+    : 'Off — ranges use manual mode.';
   return `
     <div class="apx-card zy-theme-card" style="border-radius:10px;padding:13px 16px;border:1.5px solid ${enabled ? '#10b981' : 'var(--sp-border,#cbd5e1)'};background:${enabled ? 'rgba(16,185,129,0.06)' : ''};">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
         <div style="flex:1 1 360px;min-width:250px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span style="font-weight:800;font-size:13.5px;color:var(--sp-text-primary);">
-              <i class="fas fa-sliders" style="color:${enabled ? '#059669' : '#64748b'};margin-right:5px;"></i> ${scopeTitle}: First 25 Self-Allocate &rarr; Request (&gt;25)
+              <i class="fas fa-sliders" style="color:${enabled ? '#059669' : '#64748b'};margin-right:5px;"></i> ${scopeTitle}
             </span>
             ${enabled
-              ? `<span class="badge badge-green" style="font-size:10.5px;">Active Live Rule</span>`
-              : `<span class="badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10.5px;">${isWn ? 'Disabled (Request Only)' : 'Disabled (Per-Range Classic Mode)'}</span>`}
+              ? `<span class="badge badge-green" style="font-size:10.5px;">Active</span>`
+              : `<span class="badge" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;font-size:10.5px;">Off</span>`}
           </div>
           <div style="font-size:12px;color:var(--sp-text-secondary);margin-top:4px;line-height:1.45;">
             ${enabled ? activeDesc : offDesc}
@@ -464,7 +464,7 @@ function zyBuildAutoFirst25CardHtml({ enabled, scope, cbId, handlerName }) {
         </div>
         <label style="display:inline-flex;align-items:center;gap:10px;cursor:pointer;padding:8px 14px;border-radius:8px;border:1px solid ${enabled ? '#10b981' : 'var(--sp-border,#cbd5e1)'};background:var(--sp-bg-surface,#ffffff);font-weight:700;font-size:12.5px;color:var(--sp-text-primary);user-select:none;">
           <input type="checkbox" id="${cbId}" ${enabled ? 'checked' : ''} onchange="${handlerName}(this.checked, this)" style="width:17px;height:17px;accent-color:#059669;cursor:pointer;">
-          <span>${enabled ? 'Enabled (First 25 Self &rarr; Request)' : 'Enable Auto First-25 Rule'}</span>
+          <span>${enabled ? 'Auto 25 Rule: On' : 'Auto 25 Rule'}</span>
         </label>
       </div>
     </div>`;
@@ -567,7 +567,7 @@ function zyCrsRenderVaultCard() {
               : `<span class="badge badge-yellow" style="font-size:10.5px;">Not Connected (Free Pool)</span>`}
           </div>
           <div style="font-size:12px;color:var(--sp-text-secondary);margin-top:4px;line-height:1.45;">
-            Connect one of your Client panels here as a holding vault. Whenever any client returns numbers (weekly direct returns or approved Monthly Route {W} returns), those used numbers automatically transfer to this Vault Client so they are <strong>never</strong> re-issued to other clients.
+            Returned numbers move here so they aren&apos;t re-issued.
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1265,7 +1265,7 @@ window.zyCrsOpenPinManagerModal = function(opts = {}) {
         </div>
       </div>
       <div style="margin-top:8px;">
-        <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(true)">Forgot PIN? Reset with Password</button>
+        <button type="button" class="btn btn-outline btn-xs" onclick="zyCrsToggleModalForgot(true)">Forgot PIN?</button>
       </div>
     </div>
     <div id="zy-crs-pin-forgot-box" style="display:none;">
@@ -2785,7 +2785,7 @@ function zyAddClientModal() {
     <div style="margin-top:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;color:#075985;">
         <input type="checkbox" id="nc-applinks-access">
-        <span>Allow Apps Links Menu (Show Apps Links Directory in Client Sidebar)</span>
+        <span>Allow Apps Links</span>
       </label>
     </div>` : '';
   const liveAccessToggle = window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `
@@ -2976,7 +2976,7 @@ window.zyEditClientModal = async function(id) {
     <div style="margin-top:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;color:#075985;">
         <input type="checkbox" id="ec-applinks-access" ${c.app_links_access ? 'checked' : ''}>
-        <span>Allow Apps Links Menu (Show Apps Links Directory in Client Sidebar)</span>
+        <span>Allow Apps Links</span>
       </label>
     </div>` : '';
   const liveAccessToggle = window.ZY_LIVE_ACCESS_CLIENTS_ENABLED ? `
@@ -7011,7 +7011,7 @@ window.zyCptOpenPayModal = function(clientId, weekStart = null) {
         <label class="zy-lbl" style="font-weight:600;">Payout Amount (PKR) *</label>
         <input type="number" id="cpt-pay-amount" class="zy-input zy-crs-num" min="1" max="${totalNonHeldUnpaid}" step="0.01" value="${defaultAmt > 0 ? defaultAmt : ''}" style="width:100%;height:38px;" oninput="window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">
         <div class="zy-cpt-quick-fills">
-          <button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${totalNonHeldUnpaid}';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">Pay Full Non-Held (${zyCptFmtPkr(totalNonHeldUnpaid)})</button>
+          <button type="button" class="zy-cpt-qf-btn" onclick="document.getElementById('cpt-pay-amount').value='${totalNonHeldUnpaid}';window.zyPayModalRecalcSubs && window.zyPayModalRecalcSubs('cpt-pay-sub-box')">Pay Non-Held (${zyCptFmtPkr(totalNonHeldUnpaid)})</button>
         </div>
       </div>
       <div class="form-group" style="margin-bottom:10px;">
@@ -8883,1375 +8883,6 @@ async function pgAgentAllocationHistory(resetState = true) {
   zyAgtAllocHistLoad();
 }
 
-/* ═══ APPS METHOD VIDEO VAULT (AGENT) ════════════════════════ */
-window._zyMvState = {
-  tab: 'vault',
-  search: '',
-  data: null,
-  linkDrafts: []
-};
-
-async function pgMethodVault(tabOverride) {
-  if (tabOverride) window._zyMvState.tab = tabOverride;
-  const c = document.getElementById('page-content');
-  zyCrumb(['Apps Method']);
-  c.innerHTML = `
-    <div class="page-header" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-      <div>
-        <div class="page-title" style="display:flex;align-items:center;gap:8px;">
-          <i class="fas fa-film" style="color:#7c3aed;"></i> Apps Method Video Vault
-        </div>
-        <div class="page-subtitle">Store protected app method videos &amp; links (25 GB shared cap), approve client Need requests, or send directly to any Client, Group, or Channel with auto-expiring timers.</div>
-      </div>
-      <div class="page-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-outline btn-sm" onclick="zyMvLoadOverview()"><i class="fas fa-rotate"></i> Refresh</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="zyMvOpenUploadModal()"><i class="fas fa-cloud-arrow-up"></i> Upload App Method</button>
-      </div>
-    </div>
-
-    <div id="zy-mv-agent-root">
-      <div class="card" style="padding:28px;text-align:center;color:var(--sp-text-muted,#64748b);">
-        <i class="fas fa-spinner fa-spin" style="font-size:20px;color:#7c3aed;margin-bottom:8px;"></i>
-        <div>Loading Method Vault…</div>
-      </div>
-    </div>
-  `;
-  await zyMvLoadOverview();
-}
-
-window.zyMvLoadOverview = async function() {
-  const root = document.getElementById('zy-mv-agent-root');
-  if (!root) return;
-  try {
-    const res = await apiFetch('/api/method-vault/agent/overview');
-    if (!res || res.error) {
-      root.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:#b91c1c;"><i class="fas fa-lock" style="font-size:22px;margin-bottom:8px;"></i><div>${zyEsc(res?.error || 'Apps Method Vault access is not enabled for your account. Ask Owner to enable it in General Settings.')}</div></div>`;
-      return;
-    }
-    window._zyMvState.data = res;
-    zyMvRenderAgentView();
-  } catch (err) {
-    root.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:#b91c1c;">${zyEsc(err.message || 'Failed to load Method Vault')}</div>`;
-  }
-};
-
-window.zyMvSwitchTab = function(tab) {
-  window._zyMvState.tab = tab;
-  zyMvRenderAgentView();
-};
-
-window.zyMvSetSearch = function(val) {
-  window._zyMvState.search = String(val || '');
-  zyMvRenderAgentView();
-};
-
-function zyMvRenderAgentView() {
-  const root = document.getElementById('zy-mv-agent-root');
-  const d = window._zyMvState.data;
-  if (!root || !d) return;
-
-  const st = d.storage || {};
-  const methods = Array.isArray(d.methods) ? d.methods : [];
-  const requests = Array.isArray(d.requests) ? d.requests : [];
-  const pendingReqs = requests.filter(r => String(r.status || '').toLowerCase() === 'pending');
-
-  const usedGb = Number(st.used_gb || 0).toFixed(2);
-  const maxGb = Number(st.max_gb || 25).toFixed(0);
-  const pct = Math.min(100, Math.max(0, Number(st.used_percent || 0)));
-  const barColor = pct >= 90 ? '#dc2626' : (pct >= 75 ? '#d97706' : '#7c3aed');
-  const freeDisk = st.disk_free_gb != null ? `${Number(st.disk_free_gb).toFixed(1)} GB VPS free` : 'VPS Protected';
-
-  const q = String(window._zyMvState.search || '').trim().toLowerCase();
-  const filteredMethods = q
-    ? methods.filter(m =>
-        String(m.app_name || '').toLowerCase().includes(q) ||
-        String(m.description || '').toLowerCase().includes(q)
-      )
-    : methods;
-
-  const activeTab = window._zyMvState.tab || 'vault';
-
-  root.innerHTML = `
-    <!-- Storage & KPI Overview -->
-    <div class="zy-mv-stats-grid">
-      <div class="card zy-mv-meter-card">
-        <div class="zy-mv-owner-meter-top">
-          <div>
-            <div style="font-size:13px;font-weight:800;color:var(--sp-text-primary,#0f172a);"><i class="fas fa-hard-drive" style="color:#7c3aed;margin-right:5px;"></i> Shared Vault Storage Cap (${maxGb} GB Max)</div>
-            <div style="font-size:11.5px;color:var(--sp-text-muted,#64748b);margin-top:2px;">Your Videos: <strong>${Number(st.agent_used_mb || 0).toFixed(1)} MB</strong> · Delete any old method to immediately free VPS space (${zyEsc(freeDisk)}).</div>
-          </div>
-          <div style="text-align:right;">
-            <div style="font-size:15px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums;">${usedGb} GB / ${maxGb} GB</div>
-            <div style="font-size:11px;color:var(--sp-text-muted,#64748b);">${pct}% used</div>
-          </div>
-        </div>
-        <div class="zy-mv-progress-track">
-          <div class="zy-mv-progress-fill" style="width:${pct}%;background:${barColor};"></div>
-        </div>
-      </div>
-
-      <div class="card zy-mv-kpi-mini">
-        <div class="zy-mv-kpi-lbl">Saved Methods</div>
-        <div class="zy-mv-kpi-val" style="color:#7c3aed;">${methods.length}</div>
-        <div class="zy-mv-kpi-sub">${methods.filter(m => m.active !== false).length} Active for Clients</div>
-      </div>
-
-      <div class="card zy-mv-kpi-mini" style="cursor:pointer;" onclick="zyMvSwitchTab('requests')">
-        <div class="zy-mv-kpi-lbl">Pending Requests</div>
-        <div class="zy-mv-kpi-val" style="color:${pendingReqs.length ? '#d97706' : '#059669'};">${pendingReqs.length}</div>
-        <div class="zy-mv-kpi-sub">${Number(d.active_grants_count || 0)} Active Unlocks</div>
-      </div>
-    </div>
-
-    <!-- Tabs + Toolbar -->
-    <div class="card" style="padding:12px 14px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="zy-mv-tab-btn ${activeTab === 'vault' ? 'is-active' : ''}" onclick="zyMvSwitchTab('vault')">
-            <i class="fas fa-film"></i> Method Storage <span class="zy-mv-tab-cnt">${methods.length}</span>
-          </button>
-          <button type="button" class="zy-mv-tab-btn ${activeTab === 'requests' ? 'is-active' : ''}" onclick="zyMvSwitchTab('requests')">
-            <i class="fas fa-inbox"></i> Client Requests ${pendingReqs.length ? `<span class="zy-mv-tab-cnt is-alert">${pendingReqs.length}</span>` : `<span class="zy-mv-tab-cnt">${requests.length}</span>`}
-          </button>
-        </div>
-        ${activeTab === 'vault' ? `
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input type="text" class="zy-input" style="min-width:210px;height:34px;font-size:12.5px;" placeholder="Search app name or caption…" value="${zyEsc(window._zyMvState.search)}" oninput="zyMvSetSearch(this.value)">
-          </div>
-        ` : ''}
-      </div>
-    </div>
-
-    ${activeTab === 'vault' ? zyMvRenderMethodsGrid(filteredMethods) : zyMvRenderRequestsPanel(requests)}
-  `;
-}
-
-function zyMvRenderMethodsGrid(list) {
-  if (!list.length) {
-    return `
-      <div class="card" style="padding:36px 20px;text-align:center;">
-        <i class="fas fa-film" style="font-size:34px;color:#a78bfa;margin-bottom:10px;"></i>
-        <div style="font-size:15px;font-weight:800;color:var(--sp-text-primary,#0f172a);margin-bottom:4px;">No App Methods Saved Yet</div>
-        <div style="font-size:12.5px;color:var(--sp-text-muted,#64748b);margin-bottom:14px;">Upload your first App Method video + caption + links to share securely with clients.</div>
-        <button type="button" class="btn btn-primary btn-sm" onclick="zyMvOpenUploadModal()"><i class="fas fa-cloud-arrow-up"></i> Upload App Method</button>
-      </div>
-    `;
-  }
-
-  return `
-    <div class="zy-mv-cards-grid">
-      ${list.map(m => {
-        const id = Number(m.id);
-        const isActive = m.active !== false;
-        const sizeMb = (Number(m.video_size || 0) / (1024 * 1024)).toFixed(1);
-        const links = Array.isArray(m.links) ? m.links : [];
-        return `
-          <div class="card zy-mv-method-card ${isActive ? '' : 'is-inactive'}">
-            <div class="zy-mv-card-top">
-              <div style="min-width:0;flex:1;">
-                <div class="zy-mv-card-title">${zyEsc(m.app_name)}</div>
-                <div class="zy-mv-card-meta">
-                  ${m.has_video ? `<span><i class="fas fa-video" style="color:#7c3aed;"></i> ${sizeMb} MB</span>` : '<span><i class="fas fa-file-lines"></i> Text &amp; Links Only</span>'}
-                  <span><i class="fas fa-clock" style="color:#0284c7;"></i> Default ${Number(m.default_hours || 24)}h</span>
-                  ${links.length ? `<span><i class="fas fa-link" style="color:#059669;"></i> ${links.length} link${links.length === 1 ? '' : 's'}</span>` : ''}
-                </div>
-              </div>
-              <label class="zy-mv-switch-wrap is-compact" title="${isActive ? 'Visible to Clients in Apps Method' : 'Hidden from Clients'}">
-                <input type="checkbox" ${isActive ? 'checked' : ''} onchange="zyMvToggleMethodActive(${id}, this.checked, this)">
-                <span class="zy-mv-switch-slider"></span>
-                <span class="zy-mv-switch-lbl">${isActive ? 'Active' : 'Hidden'}</span>
-              </label>
-            </div>
-
-            ${m.description ? `<div class="zy-mv-card-desc">${zyEsc(m.description).replace(/\n/g, '<br>')}</div>` : ''}
-
-            ${links.length ? `
-              <div class="zy-mv-links-list" style="margin-top:8px;">
-                ${links.map(l => {
-                  const href = typeof window.zyMvSafeHref === 'function' ? window.zyMvSafeHref(l.url) : '';
-                  if (!href) return '';
-                  return `<a class="zy-mv-link-chip" href="${zyEsc(href)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-arrow-up-right-from-square"></i> <span>${zyEsc(l.label || l.url)}</span></a>`;
-                }).join('')}
-              </div>
-            ` : ''}
-
-            <div class="zy-mv-card-actions">
-              ${m.has_video ? `
-                <button type="button" class="btn btn-outline btn-xs" onclick="zyMvPreviewMethod(${id})" title="Preview Video">
-                  <i class="fas fa-play"></i> Preview
-                </button>
-              ` : ''}
-              <button type="button" class="btn btn-primary btn-xs" onclick="zyMvOpenDirectSendModal(${id})" title="Send directly to a Client, Group, or Channel">
-                <i class="fas fa-paper-plane"></i> Send to Client / Group
-              </button>
-              <button type="button" class="btn btn-outline btn-xs" onclick="zyMvOpenEditModal(${id})" title="Edit Method Details">
-                <i class="fas fa-pen"></i>
-              </button>
-              <button type="button" class="btn btn-danger btn-xs" onclick="zyMvDeleteMethod(${id})" title="Delete Method & Free Disk Space">
-                <i class="fas fa-trash-can"></i>
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-}
-
-function zyMvRenderRequestsPanel(requests) {
-  if (!requests.length) {
-    return `
-      <div class="card" style="padding:34px 20px;text-align:center;color:var(--sp-text-muted,#64748b);">
-        <i class="fas fa-inbox" style="font-size:30px;opacity:0.5;margin-bottom:8px;"></i>
-        <div>No client App Method requests yet. When clients tap <strong>Need</strong> in their Apps Method menu, requests appear here instantly.</div>
-      </div>
-    `;
-  }
-  const pending = requests.filter(r => String(r.status || '').toLowerCase() === 'pending');
-  const history = requests.filter(r => String(r.status || '').toLowerCase() !== 'pending');
-
-  const renderRow = (r) => {
-    const st = String(r.status || 'pending').toLowerCase();
-    const cls = st === 'approved' ? 'is-approved' : (st === 'declined' ? 'is-declined' : 'is-pending');
-    const when = String(r.created_at || '').replace('T', ' ').slice(0, 16);
-    return `
-      <div class="zy-mv-req-row ${st === 'pending' ? 'is-pending-row' : ''}">
-        <div style="min-width:0;flex:1;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:13.5px;color:var(--sp-text-primary,#0f172a);">${zyEsc(r.client_username || 'Client')}</strong>
-            <span style="font-size:12px;color:var(--sp-text-muted,#64748b);">requested</span>
-            <span class="badge" style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;font-weight:700;">${zyEsc(r.app_name || 'App Method')}</span>
-            <span class="zy-mv-st-tag ${cls}">${zyEsc(st.toUpperCase())}</span>
-          </div>
-          <div style="font-size:11.5px;color:var(--sp-text-muted,#64748b);margin-top:4px;display:flex;gap:12px;flex-wrap:wrap;">
-            <span><i class="fas fa-clock"></i> ${zyEsc(when)}</span>
-            ${st === 'approved' && r.expires_at ? `<span style="color:#059669;font-weight:600;"><i class="fas fa-hourglass-half"></i> Expires: ${zyEsc(String(r.expires_at).replace('T', ' ').slice(0, 16))} UTC</span>` : ''}
-            ${st === 'declined' && r.decline_reason ? `<span style="color:#b91c1c;"><i class="fas fa-circle-info"></i> Reason: ${zyEsc(r.decline_reason)}</span>` : ''}
-          </div>
-        </div>
-        ${st === 'pending' ? `
-          <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
-            <button type="button" class="btn btn-success btn-sm" onclick="zyMvOpenApproveModal(${Number(r.id)})">
-              <i class="fas fa-check"></i> Accept &amp; Send
-            </button>
-            <button type="button" class="btn btn-danger btn-sm" onclick="zyMvOpenDeclineModal(${Number(r.id)})">
-              <i class="fas fa-times"></i> Decline
-            </button>
-          </div>
-        ` : ''}
-      </div>
-    `;
-  };
-
-  return `
-    ${pending.length ? `
-      <div class="card" style="margin-bottom:14px;padding:14px;">
-        <div style="font-size:13px;font-weight:800;color:#b45309;margin-bottom:10px;"><i class="fas fa-bell" style="margin-right:5px;"></i> Pending Client Requests (${pending.length})</div>
-        <div class="zy-mv-req-list">${pending.map(renderRow).join('')}</div>
-      </div>
-    ` : ''}
-    ${history.length ? `
-      <div class="card" style="padding:14px;">
-        <div style="font-size:13px;font-weight:800;color:var(--sp-text-secondary,#475569);margin-bottom:10px;"><i class="fas fa-clock-rotate-left" style="margin-right:5px;"></i> Request History (${history.length})</div>
-        <div class="zy-mv-req-list">${history.map(renderRow).join('')}</div>
-      </div>
-    ` : ''}
-  `;
-}
-
-function zyMvFindMethod(id) {
-  return ((window._zyMvState.data && window._zyMvState.data.methods) || []).find(m => Number(m.id) === Number(id)) || null;
-}
-
-window.zyMvPreviewMethod = function(id) {
-  const m = zyMvFindMethod(id);
-  if (!m) return;
-  if (typeof window.zyOpenSecureMethodPlayer === 'function') {
-    window.zyOpenSecureMethodPlayer({
-      methodId: m.id,
-      appName: m.app_name,
-      description: m.description,
-      links: m.links,
-      isAgentPreview: true
-    });
-  }
-};
-
-window.zyMvToggleMethodActive = async function(id, active, cb) {
-  if (cb) cb.disabled = true;
-  try {
-    const res = await apiFetch(`/api/method-vault/agent/items/${Number(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ active: Boolean(active) })
-    });
-    if (res && res.success) {
-      toast(`Method ${active ? 'activated for Clients' : 'hidden from Clients'}`, 'success');
-      await zyMvLoadOverview();
-    } else {
-      if (cb) cb.checked = !active;
-      toast(res?.error || 'Update failed', 'error');
-    }
-  } catch (err) {
-    if (cb) cb.checked = !active;
-    toast(err.message || 'Update failed', 'error');
-  } finally {
-    if (cb) cb.disabled = false;
-  }
-};
-
-window.zyMvDeleteMethod = async function(id) {
-  const m = zyMvFindMethod(id);
-  const ok = await zyConfirm(
-    `Delete "${m ? m.app_name : 'this method'}" permanently? Its video file will be deleted from VPS storage immediately to free disk space.`,
-    { title: 'Delete App Method', confirmLabel: 'Delete & Free Space', danger: true }
-  );
-  if (!ok) return;
-  try {
-    const res = await apiFetch(`/api/method-vault/agent/items/${Number(id)}`, { method: 'DELETE' });
-    if (res && res.success) {
-      toast('Method deleted and storage freed.', 'success');
-      await zyMvLoadOverview();
-    } else {
-      toast(res?.error || 'Delete failed', 'error');
-    }
-  } catch (err) {
-    toast(err.message || 'Delete failed', 'error');
-  }
-};
-
-/* Dynamic Links Builder helper for Upload/Edit modals */
-window.zyMvRenderLinkRows = function(containerId, links) {
-  const host = document.getElementById(containerId);
-  if (!host) return;
-  const arr = Array.isArray(links) ? links : [];
-  if (!arr.length) {
-    host.innerHTML = `<div style="font-size:11.5px;color:#64748b;padding:4px 0;">No links attached yet. Click "+ Add Link" to attach app/download links.</div>`;
-    return;
-  }
-  host.innerHTML = arr.map((l, idx) => `
-    <div class="zy-mv-link-edit-row" data-mv-link-row="${idx}">
-      <input type="text" class="zy-input zy-mv-link-lbl-in" placeholder="Button / Label (e.g. Play Store)" value="${zyEsc(l.label || '')}">
-      <input type="url" class="zy-input zy-mv-link-url-in" placeholder="https://..." value="${zyEsc(l.url || '')}">
-      <button type="button" class="btn btn-outline btn-xs" style="color:#dc2626;" onclick="this.closest('.zy-mv-link-edit-row').remove()" title="Remove Link"><i class="fas fa-times"></i></button>
-    </div>
-  `).join('');
-};
-
-window.zyMvAddLinkRow = function(containerId) {
-  const host = document.getElementById(containerId);
-  if (!host) return;
-  if (!host.querySelector('.zy-mv-link-edit-row')) host.innerHTML = '';
-  const row = document.createElement('div');
-  row.className = 'zy-mv-link-edit-row';
-  row.innerHTML = `
-    <input type="text" class="zy-input zy-mv-link-lbl-in" placeholder="Label (e.g. Download App)">
-    <input type="url" class="zy-input zy-mv-link-url-in" placeholder="https://...">
-    <button type="button" class="btn btn-outline btn-xs" style="color:#dc2626;" onclick="this.closest('.zy-mv-link-edit-row').remove()" title="Remove Link"><i class="fas fa-times"></i></button>
-  `;
-  host.appendChild(row);
-};
-
-function zyMvCollectLinks(containerId) {
-  const host = document.getElementById(containerId);
-  if (!host) return [];
-  const rows = Array.from(host.querySelectorAll('.zy-mv-link-edit-row'));
-  const out = [];
-  for (const r of rows) {
-    const label = (r.querySelector('.zy-mv-link-lbl-in')?.value || '').trim();
-    const url = (r.querySelector('.zy-mv-link-url-in')?.value || '').trim();
-    if (url) out.push({ label: label || url, url });
-  }
-  return out;
-}
-
-window.zyMvOpenUploadModal = function() {
-  zyModal('Upload App Method (Video + Caption + Links)', `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div>
-        <label class="zy-lbl">App Name *</label>
-        <input type="text" id="mv-up-name" class="zy-input" placeholder="e.g. WhatsApp Business Method, Telegram OTP Setup" maxlength="120">
-      </div>
-      <div>
-        <label class="zy-lbl">Method Video (.mp4, .webm, .mov — max 500 MB per video)</label>
-        <input type="file" id="mv-up-file" class="zy-input" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" style="padding:7px;">
-        <div id="mv-up-file-info" style="font-size:11.5px;color:#64748b;margin-top:4px;">Videos stream directly to isolated 25 GB Vault storage (never slows SMS or backups).</div>
-      </div>
-      <div>
-        <label class="zy-lbl">Caption / Step-by-Step Instructions (WhatsApp-style)</label>
-        <textarea id="mv-up-desc" class="zy-input" rows="3" placeholder="Write method notes, instructions, or tips sent along with the video…" maxlength="3000"></textarea>
-      </div>
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <label class="zy-lbl" style="margin:0;">Attached Links (Optional)</label>
-          <button type="button" class="btn btn-outline btn-xs" onclick="zyMvAddLinkRow('mv-up-links-host')"><i class="fas fa-plus"></i> Add Link</button>
-        </div>
-        <div id="mv-up-links-host" style="display:flex;flex-direction:column;gap:6px;"></div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;">
-        <div>
-          <label class="zy-lbl">Default Unlock Timer (Hours)</label>
-          <input type="number" id="mv-up-hours" class="zy-input" value="24" min="1" max="720">
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;padding-top:18px;">
-          <input type="checkbox" id="mv-up-active" checked> Active in Client "Apps Method"
-        </label>
-      </div>
-      <div style="font-size:11.5px;color:#5b21b6;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:8px 10px;display:flex;align-items:center;gap:8px;">
-        <i class="fas fa-bolt"></i>
-        <span>Uploads run at max speed in the <b>background</b> — once started, you can freely switch to any other tab.</span>
-      </div>
-    </div>
-  `, `
-    <button type="button" class="zy-btn-grey" id="mv-up-cancel" onclick="closeModal()">Cancel</button>
-    <button type="button" class="zy-btn-blue" id="mv-up-submit" onclick="zyMvSubmitUpload()"><i class="fas fa-cloud-arrow-up"></i> Upload in Background</button>
-  `);
-  zyMvRenderLinkRows('mv-up-links-host', []);
-};
-
-/* ── Persistent Background Upload Manager (survives tab/page switches across entire panel) ─ */
-(function initZyMvBackgroundUploadManager() {
-  if (window._zyMvBgMgr) return;
-
-  const jobs = new Map();
-  let nextJobId = 1;
-  let minimized = false;
-  let beforeUnloadBound = false;
-
-  const beforeUnloadHandler = (e) => {
-    let hasActive = false;
-    for (const j of jobs.values()) {
-      if (j.state === 'uploading') { hasActive = true; break; }
-    }
-    if (!hasActive) return;
-    e.preventDefault();
-    e.returnValue = 'A video is still uploading in the background. Leaving now will cancel the upload.';
-    return e.returnValue;
-  };
-
-  function syncUnloadGuard() {
-    let hasActive = false;
-    for (const j of jobs.values()) {
-      if (j.state === 'uploading') { hasActive = true; break; }
-    }
-    if (hasActive && !beforeUnloadBound) {
-      window.addEventListener('beforeunload', beforeUnloadHandler);
-      beforeUnloadBound = true;
-    } else if (!hasActive && beforeUnloadBound) {
-      window.removeEventListener('beforeunload', beforeUnloadHandler);
-      beforeUnloadBound = false;
-    }
-  }
-
-  function escHtml(s) {
-    return typeof zyEsc === 'function' ? zyEsc(s) : String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
-  function ensureDock() {
-    let dock = document.getElementById('zy-mv-bg-dock');
-    if (!dock) {
-      dock = document.createElement('div');
-      dock.id = 'zy-mv-bg-dock';
-      dock.className = 'zy-mv-bg-dock';
-      document.body.appendChild(dock);
-    }
-    return dock;
-  }
-
-  function renderDock() {
-    syncUnloadGuard();
-    const existing = document.getElementById('zy-mv-bg-dock');
-    if (jobs.size === 0) {
-      if (existing) existing.remove();
-      return;
-    }
-    const dock = ensureDock();
-    dock.classList.toggle('is-minimized', minimized);
-
-    const list = Array.from(jobs.values());
-    const activeJobs = list.filter(j => j.state === 'uploading');
-    const avgPct = activeJobs.length
-      ? Math.round(activeJobs.reduce((acc, j) => acc + (j.pct || 0), 0) / activeJobs.length)
-      : 100;
-
-    const headTitle = activeJobs.length
-      ? `Uploading ${activeJobs.length} video${activeJobs.length > 1 ? 's' : ''} (${avgPct}%)`
-      : (list.some(j => j.state === 'error') ? 'Upload Status' : 'Upload Complete');
-    const headIcon = activeJobs.length
-      ? '<i class="fas fa-circle-notch fa-spin"></i>'
-      : (list.some(j => j.state === 'error') ? '<i class="fas fa-triangle-exclamation"></i>' : '<i class="fas fa-check-circle"></i>');
-
-    dock.innerHTML = `
-      <div class="zy-mv-bg-head" onclick="window._zyMvBgMgr.toggleMin()">
-        <div class="zy-mv-bg-head-left">
-          <span class="zy-mv-bg-head-ic">${headIcon}</span>
-          <span class="zy-mv-bg-head-title">${escHtml(headTitle)}</span>
-        </div>
-        <div class="zy-mv-bg-head-btns" onclick="event.stopPropagation()">
-          <button type="button" class="zy-mv-bg-icon-btn" title="${minimized ? 'Expand' : 'Minimize'}" onclick="window._zyMvBgMgr.toggleMin()">
-            <i class="fas fa-${minimized ? 'chevron-up' : 'chevron-down'}"></i>
-          </button>
-          ${activeJobs.length === 0 ? `<button type="button" class="zy-mv-bg-icon-btn" title="Close" onclick="window._zyMvBgMgr.clearFinished()"><i class="fas fa-times"></i></button>` : ''}
-        </div>
-      </div>
-      <div class="zy-mv-bg-body">
-        ${list.map(j => {
-          const barClass = j.state === 'done' ? 'is-done' : (j.state === 'error' ? 'is-err' : '');
-          const onVaultPage = Boolean(document.getElementById('mv-grid'));
-          return `
-            <div class="zy-mv-bg-job" data-job-id="${j.id}">
-              <div class="zy-mv-bg-job-top">
-                <div class="zy-mv-bg-job-name" title="${escHtml(j.appName)}">${escHtml(j.appName)}</div>
-                <div class="zy-mv-bg-job-right">
-                  <span class="zy-mv-bg-job-pct">${j.state === 'done' ? '100%' : (j.state === 'error' ? 'Failed' : `${j.pct}%`)}</span>
-                  ${j.state === 'uploading'
-                    ? `<button type="button" class="zy-mv-bg-act-btn is-cancel" title="Cancel upload" onclick="window._zyMvBgMgr.cancel(${j.id})"><i class="fas fa-times"></i></button>`
-                    : `<button type="button" class="zy-mv-bg-act-btn" title="Dismiss" onclick="window._zyMvBgMgr.dismiss(${j.id})"><i class="fas fa-times"></i></button>`}
-                </div>
-              </div>
-              <div class="zy-mv-progress-track zy-mv-bg-track">
-                <div class="zy-mv-progress-fill zy-mv-bg-fill ${barClass}" style="width:${j.state === 'done' ? 100 : j.pct}%;"></div>
-              </div>
-              <div class="zy-mv-bg-job-sub">
-                <span class="zy-mv-bg-job-meta">${escHtml(j.statusText)}</span>
-                ${j.state === 'done' && !onVaultPage
-                  ? `<button type="button" class="zy-mv-bg-open-btn" onclick="window._zyMvBgMgr.openVault(${j.id})">Open Vault</button>`
-                  : ''}
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
-
-  let renderRaf = 0;
-  function updateProgressDomInPlace() {
-    const dock = document.getElementById('zy-mv-bg-dock');
-    if (!dock) { renderDock(); return; }
-    const list = Array.from(jobs.values());
-    const activeJobs = list.filter(j => j.state === 'uploading');
-    const titleEl = dock.querySelector('.zy-mv-bg-head-title');
-    if (titleEl && activeJobs.length) {
-      const avgPct = Math.round(activeJobs.reduce((acc, j) => acc + (j.pct || 0), 0) / activeJobs.length);
-      titleEl.textContent = `Uploading ${activeJobs.length} video${activeJobs.length > 1 ? 's' : ''} (${avgPct}%)`;
-    }
-    for (const j of list) {
-      const row = dock.querySelector(`.zy-mv-bg-job[data-job-id="${j.id}"]`);
-      if (!row) { renderDock(); return; }
-      const fill = row.querySelector('.zy-mv-bg-fill');
-      const pctEl = row.querySelector('.zy-mv-bg-job-pct');
-      const metaEl = row.querySelector('.zy-mv-bg-job-meta');
-      if (fill) fill.style.width = `${j.state === 'done' ? 100 : j.pct}%`;
-      if (pctEl && j.state === 'uploading') pctEl.textContent = `${j.pct}%`;
-      if (metaEl) metaEl.textContent = j.statusText;
-    }
-  }
-  function scheduleProgressPatch() {
-    if (renderRaf) return;
-    renderRaf = requestAnimationFrame(() => {
-      renderRaf = 0;
-      updateProgressDomInPlace();
-    });
-  }
-
-  function createJob(appName, file) {
-    const id = nextJobId++;
-    const job = {
-      id,
-      appName,
-      fileName: file ? (file.name || 'video.mp4') : '',
-      totalBytes: file ? file.size : 0,
-      loadedBytes: 0,
-      pct: 0,
-      statusText: file ? 'Starting high-speed upload…' : 'Saving method…',
-      state: 'uploading',
-      abortFn: null,
-      autoDismissTimer: null
-    };
-    jobs.set(id, job);
-    minimized = false;
-    renderDock();
-    return job;
-  }
-
-  function updateJob(id, patch) {
-    const j = jobs.get(id);
-    if (!j) return;
-    Object.assign(j, patch);
-    scheduleProgressPatch();
-  }
-
-  function completeJob(id, success, message) {
-    const j = jobs.get(id);
-    if (!j) return;
-    j.abortFn = null;
-    j.state = success ? 'done' : 'error';
-    j.pct = success ? 100 : j.pct;
-    j.statusText = message || (success ? 'Saved to Method Vault' : 'Upload failed');
-    renderDock();
-    if (success) {
-      if (j.autoDismissTimer) clearTimeout(j.autoDismissTimer);
-      j.autoDismissTimer = setTimeout(() => {
-        jobs.delete(id);
-        renderDock();
-      }, 7500);
-    }
-  }
-
-  window._zyMvBgMgr = {
-    createJob,
-    updateJob,
-    completeJob,
-    toggleMin() {
-      minimized = !minimized;
-      renderDock();
-    },
-    cancel(id) {
-      const j = jobs.get(id);
-      if (!j) return;
-      if (typeof j.abortFn === 'function') {
-        const fn = j.abortFn;
-        j.abortFn = null;
-        try { fn(); } catch (_) {}
-      }
-      if (j.autoDismissTimer) clearTimeout(j.autoDismissTimer);
-      jobs.delete(id);
-      renderDock();
-      toast(`Cancelled upload for "${j.appName}"`, 'info');
-    },
-    dismiss(id) {
-      const j = jobs.get(id);
-      if (j && j.autoDismissTimer) clearTimeout(j.autoDismissTimer);
-      jobs.delete(id);
-      renderDock();
-    },
-    clearFinished() {
-      for (const [id, j] of jobs.entries()) {
-        if (j.state !== 'uploading') {
-          if (j.autoDismissTimer) clearTimeout(j.autoDismissTimer);
-          jobs.delete(id);
-        }
-      }
-      renderDock();
-    },
-    openVault(id) {
-      this.dismiss(id);
-      if (typeof loadPage === 'function') loadPage('method-vault');
-    }
-  };
-})();
-
-window.zyMvSubmitUpload = function() {
-  const appName = (document.getElementById('mv-up-name')?.value || '').trim();
-  const desc = (document.getElementById('mv-up-desc')?.value || '').trim();
-  const fileEl = document.getElementById('mv-up-file');
-  const file = fileEl && fileEl.files ? fileEl.files[0] : null;
-  const links = zyMvCollectLinks('mv-up-links-host');
-  const defaultHours = Math.max(1, Math.min(720, parseInt(document.getElementById('mv-up-hours')?.value || '24', 10) || 24));
-  const active = Boolean(document.getElementById('mv-up-active')?.checked);
-
-  if (!appName) { toast('App Name is required', 'error'); return; }
-  if (!file && !desc && !links.length) {
-    toast('Attach a video, caption, or at least one link', 'error');
-    return;
-  }
-
-  // Close the modal IMMEDIATELY so admin can freely switch to any other tab while uploading!
-  closeModal();
-  if (file) {
-    toast(`"${appName}" uploading in background — you can use any tab freely.`, 'info');
-  }
-
-  const mgr = window._zyMvBgMgr;
-  const job = mgr.createJob(appName, file);
-
-  const uploadStartTs = performance.now();
-  let lastSpeedSampleTs = uploadStartTs;
-  let lastSpeedSampleBytes = 0;
-  let smoothedBps = 0;
-
-  const formatSpeedEta = (loaded, total) => {
-    const now = performance.now();
-    const dt = (now - lastSpeedSampleTs) / 1000;
-    if (dt >= 0.35) {
-      const instBps = Math.max(0, (loaded - lastSpeedSampleBytes) / dt);
-      smoothedBps = smoothedBps > 0 ? (smoothedBps * 0.65 + instBps * 0.35) : instBps;
-      lastSpeedSampleTs = now;
-      lastSpeedSampleBytes = loaded;
-    } else if (smoothedBps === 0 && loaded > 0) {
-      const totalDt = Math.max(0.15, (now - uploadStartTs) / 1000);
-      smoothedBps = loaded / totalDt;
-    }
-    const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
-    const totalMb = (total / (1024 * 1024)).toFixed(1);
-    if (smoothedBps > 1024) {
-      const speedTxt = smoothedBps >= 1024 * 1024
-        ? `${(smoothedBps / (1024 * 1024)).toFixed(1)} MB/s`
-        : `${Math.round(smoothedBps / 1024)} KB/s`;
-      const remainSec = Math.max(1, Math.ceil(Math.max(0, total - loaded) / smoothedBps));
-      const etaTxt = remainSec >= 60
-        ? `~${Math.floor(remainSec / 60)}m ${remainSec % 60}s`
-        : `~${remainSec}s`;
-      return `${loadedMb}/${totalMb} MB • ${speedTxt} • ${etaTxt}`;
-    }
-    return `${loadedMb}/${totalMb} MB…`;
-  };
-
-  let maxReportedBytes = 0;
-  const setProgress = (loaded, total, labelOverride, allowReset = false) => {
-    const safeLoaded = allowReset ? loaded : Math.max(maxReportedBytes, loaded);
-    maxReportedBytes = safeLoaded;
-    const pct = total > 0 ? Math.min(99, Math.round((safeLoaded / total) * 100)) : 0;
-    mgr.updateJob(job.id, {
-      loadedBytes: safeLoaded,
-      pct,
-      statusText: labelOverride || formatSpeedEta(safeLoaded, total)
-    });
-  };
-
-  const onUploadSuccess = async () => {
-    mgr.completeJob(job.id, true, 'Saved to Method Vault ✓');
-    toast(`"${appName}" saved to Method Vault!`, 'success');
-    // Only auto-refresh Vault page if admin is currently viewing it (don't disturb other tabs!)
-    if (document.getElementById('mv-grid') && typeof zyMvLoadOverview === 'function') {
-      try { await zyMvLoadOverview(); } catch (_) {}
-    }
-  };
-
-  const onUploadError = (msg) => {
-    const errTxt = msg || 'Video upload failed';
-    mgr.completeJob(job.id, false, errTxt);
-    toast(`Upload failed (${appName}): ${errTxt}`, 'error');
-  };
-
-  const tok = sessionStorage.getItem('admin_token') || localStorage.getItem('admin_token') || '';
-  const authHeaders = tok ? { Authorization: 'Bearer ' + tok } : {};
-
-  // Maximum-speed adaptive parallel raw-binary uploader running detached in the background
-  const runParallelUpload = async () => {
-    let aborted = false;
-    let uploadId = '';
-    const activeXhrs = new Set();
-
-    job.abortFn = () => {
-      aborted = true;
-      for (const x of activeXhrs) {
-        try { x.abort(); } catch (_) {}
-      }
-      activeXhrs.clear();
-      if (uploadId) {
-        fetch('/api/method-vault/agent/upload-abort', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders),
-          body: JSON.stringify({ upload_id: uploadId })
-        }).catch(() => {});
-      }
-    };
-
-    try {
-      setProgress(0, file.size, 'Starting high-speed parallel upload…');
-      const initRes = await apiFetch('/api/method-vault/agent/upload-init', {
-        method: 'POST',
-        body: JSON.stringify({
-          file_name: file.name || 'video.mp4',
-          file_size: file.size,
-          file_mime: file.type || 'video/mp4'
-        })
-      });
-      if (aborted) return;
-      if (!initRes || !initRes.success || !initRes.upload_id) {
-        onUploadError((initRes && initRes.error) || 'Could not start video upload');
-        return;
-      }
-
-      uploadId = initRes.upload_id;
-      // Uniform 896 KB chunks x 4 parallel keep-alive streams (~3.5 MB continuously in-flight):
-      // - Strictly under Nginx default 1 MB limit (ZERO 413 errors & ZERO TCP RST resets on any VPS!)
-      // - 55% higher WAN throughput over high-RTT links while leaving browser sockets free for Live Chat!
-      let currentChunkSize = 896 * 1024;
-      const targetConcurrency = 4;
-
-      let nextCursor = 0;
-      const retryQueue = [];
-      let completedBytes = 0;
-      const inFlightBytes = new Map();
-      let fatalError = null;
-      let nextWorkerToken = 1;
-
-      const refreshProgress = (override) => {
-        let inflight = 0;
-        for (const v of inFlightBytes.values()) inflight += v;
-        const rawLoaded = completedBytes >= file.size
-          ? file.size
-          : Math.min(Math.round(file.size * 0.98), completedBytes + inflight);
-        setProgress(rawLoaded, file.size, override);
-      };
-
-      const sendRawChunk = (start, end, wid) => new Promise((resolve, reject) => {
-        if (aborted) {
-          const e = new Error('Upload cancelled');
-          e.aborted = true;
-          return reject(e);
-        }
-        const slice = file.slice(start, end);
-        const len = end - start;
-        const xhr = new XMLHttpRequest();
-        const url = `/api/method-vault/agent/upload-chunk?upload_id=${encodeURIComponent(uploadId)}&offset=${start}&len=${len}`;
-        xhr.open('POST', url, true);
-        xhr.withCredentials = true;
-        xhr.timeout = 30000;
-        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-        xhr.setRequestHeader('X-Upload-Id', uploadId);
-        xhr.setRequestHeader('X-Chunk-Offset', String(start));
-        xhr.setRequestHeader('X-Chunk-Length', String(len));
-        if (tok) xhr.setRequestHeader('Authorization', 'Bearer ' + tok);
-
-        activeXhrs.add(xhr);
-        const t0 = performance.now();
-        let lastActivityTs = Date.now();
-        let settled = false;
-
-        // Per-chunk stall watchdog: if a socket freezes for 12s with 0 progress, abort & retry immediately!
-        const stallTimer = setInterval(() => {
-          if (settled || aborted) { clearInterval(stallTimer); return; }
-          if (Date.now() - lastActivityTs > 12000) {
-            clearInterval(stallTimer);
-            settled = true;
-            activeXhrs.delete(xhr);
-            inFlightBytes.delete(wid);
-            try { xhr.abort(); } catch (_) {}
-            const stallErr = new Error('Upload connection stalled — retrying');
-            stallErr.isStall = true;
-            reject(stallErr);
-          }
-        }, 2500);
-
-        const cleanup = () => {
-          clearInterval(stallTimer);
-          activeXhrs.delete(xhr);
-          inFlightBytes.delete(wid);
-        };
-
-        xhr.upload.onprogress = (ev) => {
-          if (aborted || settled) return;
-          lastActivityTs = Date.now();
-          const loadedNow = ev.lengthComputable ? Math.min(Math.round(len * 0.85), ev.loaded) : 0;
-          inFlightBytes.set(wid, loadedNow);
-          refreshProgress();
-        };
-        xhr.onload = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          let data = null;
-          try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
-          if (xhr.status >= 200 && xhr.status < 300 && data && data.success) {
-            const elapsedSec = Math.max(0.02, (performance.now() - t0) / 1000);
-            resolve({ data, bps: len / elapsedSec });
-          } else {
-            const err = new Error((data && data.error) || `Chunk upload failed (HTTP ${xhr.status})`);
-            err.httpStatus = xhr.status;
-            reject(err);
-          }
-        };
-        xhr.onerror = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          const err = new Error('Network error during upload');
-          err.isNetworkReset = true;
-          reject(err);
-        };
-        xhr.ontimeout = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new Error('Chunk upload timed out'));
-        };
-        xhr.onabort = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          const e = new Error('Upload cancelled');
-          e.aborted = true;
-          reject(e);
-        };
-        xhr.send(slice);
-      });
-
-      const takeNextTask = () => {
-        if (retryQueue.length > 0) return retryQueue.shift();
-        if (nextCursor >= file.size) return null;
-        const start = nextCursor;
-        const end = Math.min(file.size, start + currentChunkSize);
-        nextCursor = end;
-        return { start, end, attempts: 0 };
-      };
-
-      const runWorker = async () => {
-        while (!aborted && !fatalError) {
-          const task = takeNextTask();
-          if (!task) break;
-          const wid = nextWorkerToken++;
-          try {
-            await sendRawChunk(task.start, task.end, wid);
-            completedBytes += (task.end - task.start);
-            refreshProgress();
-          } catch (chunkErr) {
-            if (aborted || chunkErr.aborted) return;
-
-            const segLen = task.end - task.start;
-            // If proxy returns 413 OR resets/stalls connection on a chunk > 256KB, automatically halve chunk size!
-            if ((chunkErr.httpStatus === 413 || chunkErr.isNetworkReset || (chunkErr.isStall && task.attempts >= 1)) && segLen > 256 * 1024) {
-              const half = Math.max(256 * 1024, Math.floor(segLen / 2));
-              currentChunkSize = Math.min(currentChunkSize, half);
-              const pieces = [];
-              for (let p = task.start; p < task.end; p += half) {
-                pieces.push({ start: p, end: Math.min(task.end, p + half), attempts: 0 });
-              }
-              for (let idx = pieces.length - 1; idx >= 0; idx--) retryQueue.unshift(pieces[idx]);
-              continue;
-            }
-
-            if (chunkErr.httpStatus && chunkErr.httpStatus >= 400 && chunkErr.httpStatus < 500 && chunkErr.httpStatus !== 408 && chunkErr.httpStatus !== 429) {
-              fatalError = chunkErr;
-              return;
-            }
-
-            task.attempts += 1;
-            if (task.attempts > 5) {
-              fatalError = chunkErr;
-              return;
-            }
-            refreshProgress(`Connection dip — retrying (${task.attempts}/5)…`);
-            await new Promise(r => setTimeout(r, 700 * task.attempts));
-            if (!aborted && !fatalError) retryQueue.push(task);
-          }
-        }
-      };
-
-      const workers = [];
-      for (let w = 0; w < targetConcurrency; w++) workers.push(runWorker());
-      await Promise.all(workers);
-
-      if (aborted) return;
-      if (fatalError) throw fatalError;
-
-      // Finalize with explicit 30s timeout + up to 3 automatic retries (never hangs at 99%!)
-      setProgress(file.size, file.size, 'Finalizing & saving to Vault…');
-      let compRes = null;
-      let lastCompErr = '';
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        if (aborted) return;
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const tmr = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
-        try {
-          const resp = await fetch('/api/method-vault/agent/upload-complete', {
-            method: 'POST',
-            credentials: 'include',
-            signal: ctrl ? ctrl.signal : undefined,
-            headers: Object.assign({ 'Content-Type': 'application/json', 'X-Agent-ID': String(window.AGENT_ID || '') }, authHeaders),
-            body: JSON.stringify({
-              upload_id: uploadId,
-              app_name: appName,
-              description: desc,
-              links,
-              default_hours: defaultHours,
-              active
-            })
-          });
-          if (tmr) clearTimeout(tmr);
-          let data = null;
-          try { data = await resp.json(); } catch (_) {}
-          if (resp.ok && data && data.success) {
-            compRes = data;
-            break;
-          }
-          lastCompErr = (data && data.error) || `Finalize failed (HTTP ${resp.status})`;
-          if (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429) break;
-        } catch (finErr) {
-          if (tmr) clearTimeout(tmr);
-          lastCompErr = (finErr && finErr.name === 'AbortError') ? 'Finalize timed out — retrying…' : (finErr.message || 'Network error finalizing video');
-        }
-        if (attempt < 3) {
-          setProgress(file.size, file.size, `Finalizing video (retry ${attempt + 1}/3)…`);
-          await new Promise(r => setTimeout(r, 900 * attempt));
-        }
-      }
-      if (aborted) return;
-      if (compRes && compRes.success) {
-        await onUploadSuccess();
-      } else {
-        onUploadError(lastCompErr || 'Could not finalize video');
-      }
-    } catch (err) {
-      if (aborted) return;
-      onUploadError(err.message || 'Video upload failed');
-    }
-  };
-
-  // Use parallel raw-binary streaming for any video > 512 KB (fast 4-stream upload, zero 413 proxy issues)
-  if (file && file.size > 512 * 1024) {
-    runParallelUpload();
-    return;
-  }
-
-  // Instant 1-request background path ONLY for text/links-only or tiny videos (<= 768 KB)
-  let singleAborted = false;
-  const fd = new FormData();
-  fd.append('app_name', appName);
-  fd.append('description', desc);
-  fd.append('links', JSON.stringify(links));
-  fd.append('default_hours', String(defaultHours));
-  fd.append('active', active ? 'true' : 'false');
-  if (file) fd.append('video', file);
-
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/method-vault/agent/items', true);
-  xhr.withCredentials = true;
-  xhr.timeout = 60000;
-  if (tok) xhr.setRequestHeader('Authorization', 'Bearer ' + tok);
-
-  job.abortFn = () => {
-    singleAborted = true;
-    try { xhr.abort(); } catch (_) {}
-  };
-
-  xhr.upload.onprogress = (ev) => {
-    if (singleAborted || !ev.lengthComputable) return;
-    setProgress(Math.min(Math.round(ev.total * 0.9), ev.loaded), ev.total);
-  };
-
-  xhr.onload = async () => {
-    if (singleAborted) return;
-    if (xhr.status === 413 && file) {
-      try { sessionStorage.setItem('zy_mv_proxy_cap', String(512 * 1024)); } catch (_) {}
-      runParallelUpload();
-      return;
-    }
-    let data = null;
-    try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
-    if (xhr.status >= 200 && xhr.status < 300 && data && data.success) {
-      await onUploadSuccess();
-    } else {
-      onUploadError((data && data.error) || `Upload failed (HTTP ${xhr.status})`);
-    }
-  };
-  xhr.onerror = () => {
-    if (singleAborted) return;
-    onUploadError('Network error while uploading video');
-  };
-  xhr.ontimeout = () => {
-    if (singleAborted) return;
-    onUploadError('Upload timed out — please retry');
-  };
-  xhr.send(fd);
-};
-
-window.zyMvOpenEditModal = function(id) {
-  const m = zyMvFindMethod(id);
-  if (!m) return;
-  zyModal(`Edit Method — ${zyEsc(m.app_name)}`, `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div>
-        <label class="zy-lbl">App Name *</label>
-        <input type="text" id="mv-ed-name" class="zy-input" value="${zyEsc(m.app_name || '')}" maxlength="120">
-      </div>
-      <div>
-        <label class="zy-lbl">Caption / Instructions</label>
-        <textarea id="mv-ed-desc" class="zy-input" rows="3" maxlength="3000">${zyEsc(m.description || '')}</textarea>
-      </div>
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <label class="zy-lbl" style="margin:0;">Attached Links</label>
-          <button type="button" class="btn btn-outline btn-xs" onclick="zyMvAddLinkRow('mv-ed-links-host')"><i class="fas fa-plus"></i> Add Link</button>
-        </div>
-        <div id="mv-ed-links-host" style="display:flex;flex-direction:column;gap:6px;"></div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;">
-        <div>
-          <label class="zy-lbl">Default Unlock Timer (Hours)</label>
-          <input type="number" id="mv-ed-hours" class="zy-input" value="${Number(m.default_hours || 24)}" min="1" max="720">
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:700;padding-top:18px;">
-          <input type="checkbox" id="mv-ed-active" ${m.active !== false ? 'checked' : ''}> Active for Clients
-        </label>
-      </div>
-    </div>
-  `, `
-    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-    <button type="button" class="zy-btn-blue" id="mv-ed-save" onclick="zyMvSubmitEdit(${Number(m.id)})"><i class="fas fa-save"></i> Save Changes</button>
-  `);
-  zyMvRenderLinkRows('mv-ed-links-host', Array.isArray(m.links) ? m.links : []);
-};
-
-window.zyMvSubmitEdit = async function(id) {
-  const app_name = (document.getElementById('mv-ed-name')?.value || '').trim();
-  if (!app_name) { toast('App Name is required', 'error'); return; }
-  const payload = {
-    app_name,
-    description: (document.getElementById('mv-ed-desc')?.value || '').trim(),
-    links: zyMvCollectLinks('mv-ed-links-host'),
-    default_hours: Math.max(1, Math.min(720, parseInt(document.getElementById('mv-ed-hours')?.value || '24', 10) || 24)),
-    active: Boolean(document.getElementById('mv-ed-active')?.checked)
-  };
-  const btn = document.getElementById('mv-ed-save');
-  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-  try {
-    const res = await apiFetch(`/api/method-vault/agent/items/${Number(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload)
-    });
-    if (res && res.success) {
-      closeModal();
-      toast('Method updated.', 'success');
-      await zyMvLoadOverview();
-    } else {
-      toast(res?.error || 'Update failed', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save"></i> Save Changes'; }
-    }
-  } catch (err) {
-    toast(err.message || 'Update failed', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save"></i> Save Changes'; }
-  }
-};
-
-window.zyMvSetTimerPreset = function(hrsId, minsId, totalMinutes) {
-  const h = Math.floor(totalMinutes / 60);
-  const m = totalMinutes % 60;
-  const hEl = document.getElementById(hrsId);
-  const mEl = document.getElementById(minsId);
-  if (hEl) hEl.value = String(h);
-  if (mEl) mEl.value = String(m);
-};
-
-window.zyMvOpenApproveModal = function(reqId) {
-  const r = ((window._zyMvState.data && window._zyMvState.data.requests) || []).find(x => Number(x.id) === Number(reqId));
-  if (!r) return;
-  const m = zyMvFindMethod(r.method_id);
-  const defHours = Number(m?.default_hours || 24);
-  zyModal(`Approve & Send Method to ${zyEsc(r.client_username || 'Client')}`, `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:9px;padding:10px 12px;font-size:12.5px;">
-        <strong>App Method:</strong> ${zyEsc(r.app_name || 'App Method')}<br>
-        <span style="color:#64748b;">Sent directly from your Vault into <strong>${zyEsc(r.client_username || 'Client')}</strong>'s Live Chat. Auto-hides when the timer hits 00:00:00.</span>
-      </div>
-      <div>
-        <label class="zy-lbl">Quick Timer Presets</label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${[
-            ['30 min', 30], ['1 hr', 60], ['2 hrs', 120], ['4 hrs', 240], ['12 hrs', 720], ['24 hrs', 1440], ['48 hrs', 2880]
-          ].map(([lbl, mins]) => `<button type="button" class="btn btn-outline btn-xs" onclick="zyMvSetTimerPreset('mv-ap-hrs','mv-ap-mins',${mins})">${lbl}</button>`).join('')}
-        </div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="zy-lbl">Access Hours</label>
-          <input type="number" id="mv-ap-hrs" class="zy-input" value="${defHours}" min="0" max="720">
-        </div>
-        <div>
-          <label class="zy-lbl">Extra Minutes</label>
-          <input type="number" id="mv-ap-mins" class="zy-input" value="0" min="0" max="59">
-        </div>
-      </div>
-      <div>
-        <label class="zy-lbl">Custom Caption / Note (Optional)</label>
-        <textarea id="mv-ap-note" class="zy-input" rows="2" placeholder="Leave blank to use saved method caption…"></textarea>
-      </div>
-    </div>
-  `, `
-    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-    <button type="button" class="zy-btn-blue" id="mv-ap-btn" onclick="zyMvConfirmApprove(${Number(r.id)})"><i class="fas fa-paper-plane"></i> Approve &amp; Send to Chat</button>
-  `);
-};
-
-window.zyMvConfirmApprove = async function(reqId) {
-  const hrs = Math.max(0, parseInt(document.getElementById('mv-ap-hrs')?.value || '0', 10) || 0);
-  const mins = Math.max(0, parseInt(document.getElementById('mv-ap-mins')?.value || '0', 10) || 0);
-  const totalMinutes = hrs * 60 + mins;
-  if (totalMinutes < 1) { toast('Set at least 1 minute timer', 'error'); return; }
-  const custom_note = (document.getElementById('mv-ap-note')?.value || '').trim();
-  const btn = document.getElementById('mv-ap-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-  try {
-    const res = await apiFetch(`/api/method-vault/agent/requests/${Number(reqId)}/resolve`, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'approve', duration_minutes: totalMinutes, custom_note })
-    });
-    if (res && res.success) {
-      closeModal();
-      toast('Approved! Timed Method Video sent to Client Live Chat.', 'success');
-      await zyMvLoadOverview();
-    } else {
-      toast(res?.error || 'Could not approve request', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Approve &amp; Send to Chat'; }
-    }
-  } catch (err) {
-    toast(err.message || 'Could not approve request', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Approve &amp; Send to Chat'; }
-  }
-};
-
-window.zyMvOpenDeclineModal = function(reqId) {
-  const r = ((window._zyMvState.data && window._zyMvState.data.requests) || []).find(x => Number(x.id) === Number(reqId));
-  if (!r) return;
-  zyModal(`Decline Request — ${zyEsc(r.client_username || 'Client')}`, `
-    <div style="display:flex;flex-direction:column;gap:10px;">
-      <div style="font-size:12.5px;color:#475569;">Declining <strong>${zyEsc(r.app_name || 'App Method')}</strong> request for <strong>${zyEsc(r.client_username || 'Client')}</strong>.</div>
-      <div>
-        <label class="zy-lbl">Reason (Optional — shown to Client)</label>
-        <input type="text" id="mv-dec-reason" class="zy-input" placeholder="e.g. Complete current range first / Not active today" maxlength="300">
-      </div>
-    </div>
-  `, `
-    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-    <button type="button" class="btn btn-danger btn-sm" id="mv-dec-btn" onclick="zyMvConfirmDecline(${Number(r.id)})"><i class="fas fa-times"></i> Confirm Decline</button>
-  `);
-};
-
-window.zyMvConfirmDecline = async function(reqId) {
-  const reason = (document.getElementById('mv-dec-reason')?.value || '').trim();
-  const btn = document.getElementById('mv-dec-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Declining…'; }
-  try {
-    const res = await apiFetch(`/api/method-vault/agent/requests/${Number(reqId)}/resolve`, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'decline', reason })
-    });
-    if (res && res.success) {
-      closeModal();
-      toast('Request declined.', 'info');
-      await zyMvLoadOverview();
-    } else {
-      toast(res?.error || 'Could not decline request', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-times"></i> Confirm Decline'; }
-    }
-  } catch (err) {
-    toast(err.message || 'Could not decline request', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-times"></i> Confirm Decline'; }
-  }
-};
-
-window.zyMvOpenDirectSendModal = function(methodId) {
-  const m = zyMvFindMethod(methodId);
-  const d = window._zyMvState.data || {};
-  if (!m) return;
-  const clients = Array.isArray(d.clients) ? d.clients : [];
-  const groups = Array.isArray(d.groups) ? d.groups : [];
-  const defHours = Number(m.default_hours || 24);
-
-  zyModal(`Send Method — ${zyEsc(m.app_name)}`, `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div>
-        <label class="zy-lbl">Send Destination *</label>
-        <div style="display:flex;gap:10px;">
-          <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;font-size:12.5px;font-weight:700;">
-            <input type="radio" name="mv-send-kind" value="client" checked onchange="zyMvToggleSendDest('client')">
-            <i class="fas fa-user" style="color:#0284c7;"></i> Direct Client (${clients.length})
-          </label>
-          <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;font-size:12.5px;font-weight:700;">
-            <input type="radio" name="mv-send-kind" value="group" onchange="zyMvToggleSendDest('group')">
-            <i class="fas fa-users" style="color:#7c3aed;"></i> Group / Channel (${groups.length})
-          </label>
-        </div>
-      </div>
-
-      <div id="mv-send-client-wrap">
-        <label class="zy-lbl">Select Client *</label>
-        <select id="mv-send-client" class="zy-input">
-          <option value="">— Choose Client —</option>
-          ${clients.map(cl => `<option value="${Number(cl.id)}">${zyEsc(cl.username)}${cl.full_name ? ` (${zyEsc(cl.full_name)})` : ''}</option>`).join('')}
-        </select>
-      </div>
-
-      <div id="mv-send-group-wrap" style="display:none;">
-        <label class="zy-lbl">Select Client Group / Channel *</label>
-        <select id="mv-send-conv" class="zy-input">
-          <option value="">— Choose Group or Channel —</option>
-          ${groups.map(g => `<option value="${Number(g.id)}">${g.type === 'agent_channel' ? '📢 Channel: ' : '👥 Group: '}${zyEsc(g.title)} (${Number(g.member_count || 0)} members)</option>`).join('')}
-        </select>
-      </div>
-
-      <div>
-        <label class="zy-lbl">Quick Timer Presets</label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${[
-            ['30 min', 30], ['1 hr', 60], ['2 hrs', 120], ['4 hrs', 240], ['12 hrs', 720], ['24 hrs', 1440], ['48 hrs', 2880]
-          ].map(([lbl, mins]) => `<button type="button" class="btn btn-outline btn-xs" onclick="zyMvSetTimerPreset('mv-ds-hrs','mv-ds-mins',${mins})">${lbl}</button>`).join('')}
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="zy-lbl">Auto-Hide Hours</label>
-          <input type="number" id="mv-ds-hrs" class="zy-input" value="${defHours}" min="0" max="720">
-        </div>
-        <div>
-          <label class="zy-lbl">Extra Minutes</label>
-          <input type="number" id="mv-ds-mins" class="zy-input" value="0" min="0" max="59">
-        </div>
-      </div>
-
-      <div>
-        <label class="zy-lbl">Custom Caption / Note (Optional)</label>
-        <textarea id="mv-ds-note" class="zy-input" rows="2" placeholder="Leave blank to use saved method caption…"></textarea>
-      </div>
-    </div>
-  `, `
-    <button type="button" class="zy-btn-grey" onclick="closeModal()">Cancel</button>
-    <button type="button" class="zy-btn-blue" id="mv-ds-btn" onclick="zyMvSubmitDirectSend(${Number(m.id)})"><i class="fas fa-paper-plane"></i> Send Method Now</button>
-  `);
-};
-
-window.zyMvToggleSendDest = function(kind) {
-  const cWrap = document.getElementById('mv-send-client-wrap');
-  const gWrap = document.getElementById('mv-send-group-wrap');
-  if (cWrap) cWrap.style.display = kind === 'client' ? '' : 'none';
-  if (gWrap) gWrap.style.display = kind === 'group' ? '' : 'none';
-};
-
-window.zyMvSubmitDirectSend = async function(methodId) {
-  const kind = document.querySelector('input[name="mv-send-kind"]:checked')?.value || 'client';
-  const clientId = Number(document.getElementById('mv-send-client')?.value || 0);
-  const convId = Number(document.getElementById('mv-send-conv')?.value || 0);
-  if (kind === 'client' && !clientId) { toast('Please select a Client', 'error'); return; }
-  if (kind === 'group' && !convId) { toast('Please select a Group or Channel', 'error'); return; }
-
-  const hrs = Math.max(0, parseInt(document.getElementById('mv-ds-hrs')?.value || '0', 10) || 0);
-  const mins = Math.max(0, parseInt(document.getElementById('mv-ds-mins')?.value || '0', 10) || 0);
-  const totalMinutes = hrs * 60 + mins;
-  if (totalMinutes < 1) { toast('Set at least 1 minute timer', 'error'); return; }
-
-  const payload = {
-    method_id: Number(methodId),
-    duration_minutes: totalMinutes,
-    custom_note: (document.getElementById('mv-ds-note')?.value || '').trim()
-  };
-  if (kind === 'client') payload.client_id = clientId;
-  else payload.conversation_id = convId;
-
-  const btn = document.getElementById('mv-ds-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-  try {
-    const res = await apiFetch('/api/method-vault/agent/send', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-    if (res && res.success) {
-      closeModal();
-      toast('Timed Method Video sent straight to Live Chat!', 'success');
-      await zyMvLoadOverview();
-    } else {
-      toast(res?.error || 'Could not send method', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Method Now'; }
-    }
-  } catch (err) {
-    toast(err.message || 'Could not send method', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Method Now'; }
-  }
-};
-
 /* ═══ TOP 5 WEEKLY LEADERBOARD (AGENT + BOOSTS + 1-CLICK CLIENT SIDEBAR TOGGLE) ═══ */
 const _zyAgentLbState = {
   week_start: '',
@@ -11326,7 +9957,7 @@ async function pgSubscriptions(tabOverride) {
       <div class="zy-panel">
         <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="display:inline-flex;background:var(--sp-bg-surface,#f1f5f9);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;">
-            <button type="button" class="zy-crs-tab ${activeTab === 'cards' ? 'active' : ''}" onclick="zySubSwitchTab('cards')">Subscription Cards (${st.cards.length})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'cards' ? 'active' : ''}" onclick="zySubSwitchTab('cards')">Cards (${st.cards.length})</button>
             <button type="button" class="zy-crs-tab ${activeTab === 'purchases' ? 'active' : ''}" onclick="zySubSwitchTab('purchases')">Sold History (${st.purchases.length})</button>
           </div>
           <div id="zy-sub-toolbar"></div>
@@ -11698,8 +10329,8 @@ async function pgOwnApi(tabOverride) {
         <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="display:inline-flex;background:var(--sp-bg-surface,#f1f5f9);border:1px solid var(--sp-border,#cbd5e1);border-radius:8px;padding:2px;flex-wrap:wrap;gap:2px;">
             <button type="button" class="zy-crs-tab ${activeTab === 'numbers' ? 'active' : ''}" onclick="pgOwnApi('numbers')">Private Numbers (${st.numbersTotal})</button>
-            <button type="button" class="zy-crs-tab ${activeTab === 'cr' ? 'active' : ''}" onclick="pgOwnApi('cr')">CR API Connections (${st.crConns.length})</button>
-            <button type="button" class="zy-crs-tab ${activeTab === 'lamix' ? 'active' : ''}" onclick="pgOwnApi('lamix')">Lamix Connections (${st.lmxConns.length})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'cr' ? 'active' : ''}" onclick="pgOwnApi('cr')">CR API (${st.crConns.length})</button>
+            <button type="button" class="zy-crs-tab ${activeTab === 'lamix' ? 'active' : ''}" onclick="pgOwnApi('lamix')">Lamix (${st.lmxConns.length})</button>
           </div>
           ${activeTab === 'cr' ? `<button type="button" class="btn btn-primary btn-sm" onclick="zyOwnApiOpenCrModal(null)"><i class="fas fa-plus"></i> Add CR API</button>` : ''}
           ${activeTab === 'lamix' ? `<button type="button" class="btn btn-primary btn-sm" onclick="zyOwnApiOpenLamixModal(null)"><i class="fas fa-plus"></i> Add Lamix Panel</button>` : ''}
@@ -12265,6 +10896,231 @@ window.zyOwnApiSaveLamixMap = async function (id) {
   }
 };
 
+/* ═══ AGENT RANGE TICKER MANAGEMENT PAGE ═══ */
+window._zyRtkState = { items: [], ranges: [], editId: 0, workspace: 'main' };
+
+window.pgRangeTicker = async function (opts) {
+  const c = document.getElementById('page-content');
+  if (!c) return;
+  const rawWs = (opts && typeof opts === 'object') ? opts.workspace : opts;
+  const ws = String(rawWs || '').toLowerCase() === 'whitenoise' ? 'whitenoise' : 'main';
+  const isWn = ws === 'whitenoise';
+  window._zyRtkState = { items: [], ranges: [], editId: 0, workspace: ws };
+  c.innerHTML = `<div class="zy-rtk-page${isWn ? ' is-wn' : ''}">
+    <div class="zy-panel">
+      <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span><i class="fas fa-arrows-rotate" style="color:${isWn ? '#0d9488' : 'var(--neu-accent,#1d4ed8)'};margin-right:7px;"></i>${isWn ? 'Whitenoise Range Ticker' : 'Range Ticker'}</span>
+        <span style="font-size:12px;color:var(--neu-muted,#64748b);font-weight:600;">${isWn ? 'Scrolls live in Whitenoise workspace headers.' : 'Scrolls live in HUMAX Main workspace headers.'}</span>
+      </div>
+      <div style="padding:18px;">
+        <div id="zy-rtk-preview" class="zy-rtk-preview"></div>
+        <form id="zy-rtk-form" class="zy-rtk-form" onsubmit="return window.zyRtkSubmit(event)">
+          <div class="zy-rtk-field">
+            <label for="zy-rtk-range">${isWn ? 'Whitenoise Range' : 'Range'}</label>
+            <select id="zy-rtk-range" class="zy-input" required>
+              <option value="">Loading ranges…</option>
+            </select>
+          </div>
+          <div class="zy-rtk-field">
+            <label for="zy-rtk-app">App Name</label>
+            <input id="zy-rtk-app" class="zy-input" type="text" maxlength="40" placeholder="e.g. Apple, WhatsApp, Telegram" required autocomplete="off">
+          </div>
+          <div class="zy-rtk-actions">
+            <button type="submit" id="zy-rtk-save-btn" class="btn btn-primary">
+              <i class="fas fa-plus"></i> Add
+            </button>
+            <button type="button" id="zy-rtk-cancel-btn" class="btn btn-outline" style="display:none;" onclick="window.zyRtkCancelEdit()">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="zy-panel" style="margin-top:16px;">
+      <div class="zy-panel-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span><i class="fas fa-list" style="color:${isWn ? '#0d9488' : 'var(--neu-accent-2,#059669)'};margin-right:7px;"></i>${isWn ? 'Active Whitenoise Ticker Items' : 'Active Ticker Items'}</span>
+        <span id="zy-rtk-count" style="font-size:12px;color:var(--neu-muted,#64748b);font-weight:700;">0 items</span>
+      </div>
+      <div id="zy-rtk-list" style="padding:14px;"></div>
+    </div>
+  </div>`;
+  await window.zyRtkReload();
+};
+
+window.zyRtkReload = async function () {
+  const ws = window._zyRtkState?.workspace === 'whitenoise' ? 'whitenoise' : 'main';
+  try {
+    const res = await apiFetch(`/api/range-tickers?workspace=${encodeURIComponent(ws)}`, { silent: true });
+    window._zyRtkState.items = Array.isArray(res?.items) ? res.items : [];
+    window._zyRtkState.ranges = Array.isArray(res?.available_ranges) ? res.available_ranges : [];
+    window.zyRtkRender();
+    if (typeof window.zyRefreshHeaderTicker === 'function') window.zyRefreshHeaderTicker();
+  } catch (err) {
+    const listEl = document.getElementById('zy-rtk-list');
+    if (listEl) listEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--neu-muted,#64748b);">Could not load ticker items.</div>`;
+  }
+};
+
+window.zyRtkRender = function () {
+  const st = window._zyRtkState;
+  const isWn = st.workspace === 'whitenoise';
+  const sel = document.getElementById('zy-rtk-range');
+  if (sel) {
+    const curVal = sel.value;
+    const opts = [`<option value="">Select ${isWn ? 'Whitenoise ' : ''}range…</option>`];
+    const rList = st.ranges.slice();
+    if (curVal && !rList.some(r => r.toLowerCase() === curVal.toLowerCase())) rList.unshift(curVal);
+    rList.forEach(r => opts.push(`<option value="${zyEsc(r)}"${r === curVal ? ' selected' : ''}>${zyEsc(r)}</option>`));
+    sel.innerHTML = opts.join('');
+    if (!rList.length) {
+      sel.innerHTML = `<option value="">No active ${isWn ? 'Whitenoise ' : ''}ranges found</option>`;
+    }
+  }
+
+  const activeItems = st.items.filter(it => it && it.enabled !== false);
+  const prevEl = document.getElementById('zy-rtk-preview');
+  if (prevEl) {
+    if (!activeItems.length) {
+      prevEl.innerHTML = `<div class="zy-rtk-prev-empty"><i class="fas fa-bullhorn"></i> Live Preview: Add a ${isWn ? 'Whitenoise ' : ''}Range + App Name below to start scrolling.</div>`;
+    } else {
+      const chips = activeItems.map(it =>
+        `<span class="zy-htk-chip"><span class="zy-htk-dot"></span><span class="zy-htk-rng">${zyEsc(it.range_name)}</span><span class="zy-htk-sep">&rarr;</span><span class="zy-htk-app">${zyEsc(it.app_name)}</span></span>`
+      ).join('');
+      const repeatCount = activeItems.length < 4 ? 3 : 2;
+      const groupHtml = new Array(repeatCount).fill(chips).join('');
+      const dur = Math.max(16, activeItems.length * repeatCount * 4.2);
+      prevEl.innerHTML = `
+        <div class="zy-htk-bar zy-rtk-prev-bar${isWn ? ' is-wn' : ''}">
+          <div class="zy-htk-viewport">
+            <div class="zy-htk-track" style="animation-duration:${dur}s;">
+              <div class="zy-htk-group">${groupHtml}</div>
+              <div class="zy-htk-group" aria-hidden="true">${groupHtml}</div>
+            </div>
+          </div>
+        </div>`;
+    }
+  }
+
+  const cntEl = document.getElementById('zy-rtk-count');
+  if (cntEl) cntEl.textContent = `${st.items.length} item${st.items.length === 1 ? '' : 's'}`;
+
+  const listEl = document.getElementById('zy-rtk-list');
+  if (!listEl) return;
+  if (!st.items.length) {
+    listEl.innerHTML = `<div style="padding:26px 16px;text-align:center;color:var(--neu-muted,#64748b);font-weight:600;">No ticker items yet. Select a ${isWn ? 'Whitenoise ' : ''}range and add an app name above.</div>`;
+    return;
+  }
+  listEl.innerHTML = `<div class="table-wrap"><table class="zy-dt">
+    <thead><tr><th style="width:46px;">#</th><th>Range</th><th>App Name</th><th style="width:110px;">Status</th><th style="width:170px;text-align:right;">Actions</th></tr></thead>
+    <tbody>
+      ${st.items.map((it, i) => `
+        <tr>
+          <td style="font-weight:700;">${i + 1}</td>
+          <td><strong>${zyEsc(it.range_name)}</strong></td>
+          <td><span class="zy-rtk-app-tag">${zyEsc(it.app_name)}</span></td>
+          <td>
+            <button type="button" class="btn btn-xs ${it.enabled !== false ? 'btn-success' : 'btn-outline'}" onclick="window.zyRtkToggle(${Number(it.id)}, ${it.enabled === false ? 'true' : 'false'})">
+              ${it.enabled !== false ? 'Active' : 'Paused'}
+            </button>
+          </td>
+          <td style="text-align:right;white-space:nowrap;">
+            <button type="button" class="btn btn-outline btn-xs" onclick="window.zyRtkEdit(${Number(it.id)})"><i class="fas fa-pen"></i> Edit</button>
+            <button type="button" class="btn btn-danger btn-xs" onclick="window.zyRtkDelete(${Number(it.id)})"><i class="fas fa-trash"></i></button>
+          </td>
+        </tr>`).join('')}
+    </tbody>
+  </table></div>`;
+};
+
+window.zyRtkSubmit = async function (ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const sel = document.getElementById('zy-rtk-range');
+  const appEl = document.getElementById('zy-rtk-app');
+  const btn = document.getElementById('zy-rtk-save-btn');
+  const range_name = String(sel?.value || '').trim();
+  const app_name = String(appEl?.value || '').trim();
+  const ws = window._zyRtkState?.workspace === 'whitenoise' ? 'whitenoise' : 'main';
+  if (!range_name || !app_name) {
+    if (typeof showToast === 'function') showToast('Select a range and enter an app name.', 'error');
+    return false;
+  }
+  const editId = Number(window._zyRtkState.editId || 0);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(editId ? `/api/range-tickers/${editId}` : '/api/range-tickers', {
+      method: editId ? 'PUT' : 'POST',
+      body: JSON.stringify({ range_name, app_name, workspace: ws })
+    });
+    if (res?.error) throw new Error(res.error);
+    window.zyRtkCancelEdit();
+    if (appEl) appEl.value = '';
+    if (typeof showToast === 'function') showToast(editId ? 'Ticker updated.' : 'Added to ticker.', 'success');
+    await window.zyRtkReload();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Could not save.', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+  return false;
+};
+
+window.zyRtkEdit = function (id) {
+  const it = window._zyRtkState.items.find(x => Number(x.id) === Number(id));
+  if (!it) return;
+  window._zyRtkState.editId = Number(it.id);
+  const sel = document.getElementById('zy-rtk-range');
+  const appEl = document.getElementById('zy-rtk-app');
+  const btn = document.getElementById('zy-rtk-save-btn');
+  const cancelBtn = document.getElementById('zy-rtk-cancel-btn');
+  if (sel) {
+    if (!Array.from(sel.options).some(o => o.value === it.range_name)) {
+      const opt = document.createElement('option');
+      opt.value = it.range_name;
+      opt.textContent = it.range_name;
+      sel.appendChild(opt);
+    }
+    sel.value = it.range_name;
+  }
+  if (appEl) { appEl.value = it.app_name; appEl.focus(); }
+  if (btn) btn.innerHTML = '<i class="fas fa-check"></i> Update';
+  if (cancelBtn) cancelBtn.style.display = '';
+};
+
+window.zyRtkCancelEdit = function () {
+  window._zyRtkState.editId = 0;
+  const appEl = document.getElementById('zy-rtk-app');
+  const btn = document.getElementById('zy-rtk-save-btn');
+  const cancelBtn = document.getElementById('zy-rtk-cancel-btn');
+  if (appEl) appEl.value = '';
+  if (btn) btn.innerHTML = '<i class="fas fa-plus"></i> Add';
+  if (cancelBtn) cancelBtn.style.display = 'none';
+};
+
+window.zyRtkToggle = async function (id, nextState) {
+  try {
+    const res = await apiFetch(`/api/range-tickers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: Boolean(nextState) })
+    });
+    if (res?.error) throw new Error(res.error);
+    await window.zyRtkReload();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Could not update status.', 'error');
+  }
+};
+
+window.zyRtkDelete = async function (id) {
+  try {
+    const res = await apiFetch(`/api/range-tickers/${id}`, { method: 'DELETE' });
+    if (res?.error) throw new Error(res.error);
+    if (Number(window._zyRtkState.editId) === Number(id)) window.zyRtkCancelEdit();
+    if (typeof showToast === 'function') showToast('Removed from ticker.', 'success');
+    await window.zyRtkReload();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(err.message || 'Could not delete.', 'error');
+  }
+};
+
   const map = {
     'dashboard': () => pgDashboard(),
     'sms-ranges': () => pgSmsRanges({ workspace: 'main' }),
@@ -12280,8 +11136,9 @@ window.zyOwnApiSaveLamixMap = async function (id) {
     'news-clients': pgNewsClients, 'notifications': pgNewsClients,
     'live-chat': () => { if (window.HumexLiveChat) window.HumexLiveChat.renderPage('page-content'); },
     'live-access': () => { if (window.zyRenderLiveAccessPage) window.zyRenderLiveAccessPage({ role: 'agent' }); },
+    'range-ticker': () => pgRangeTicker('main'),
+    'wn-range-ticker': () => pgRangeTicker('whitenoise'),
     'app-links': () => pgAppLinks(),
-    'method-vault': () => pgMethodVault(),
     'own-api': () => pgOwnApi('numbers'),
     'my-clients': pgMyClients,
     'top-leaderboard': () => pgTopLeaderboard(),
@@ -12333,7 +11190,6 @@ window.zyOwnApiSaveLamixMap = async function (id) {
     if (window._zyAuthMeLoaded && (
       ((page === 'cdr2' || page.startsWith('wn-')) && !window.ZY_WHITENOISE_ACCESS) ||
       (page === 'app-links' && !window.ZY_APP_LINKS_ACCESS) ||
-      (page === 'method-vault' && !window.ZY_METHOD_VAULT_ACCESS) ||
       (page === 'own-api' && !window.ZY_OWN_API_ACCESS) ||
       (page === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
     )) {

@@ -18,6 +18,54 @@
   /* ── Built-in Starter Role Themes (Mirrors server.js) ─────────────── */
   const DEFAULT_ROLE_THEMES = [
     {
+      key: 'porcelain_sapphire',
+      name: 'Porcelain Stone & Sapphire',
+      description: 'Sculpted cool blue-slate stone surfaces with Royal Sapphire actions and Emerald accents',
+      is_builtin: true,
+      structure_tone: 'light',
+      structure_bg: '#dce5ef',
+      structure_side_bg: '#dce5ef',
+      structure_text: '#0b1526',
+      structure_muted: '#40526d',
+      structure_item_bg: '#e3ebf3',
+      structure_item_hover: '#d3dde8',
+      structure_border: 'rgba(100, 120, 148, 0.24)',
+      structure_table_bg: '#ccd6e2',
+      structure_table_text: '#1e2d45',
+      primary_btn: '#1d4ed8',
+      primary_btn_hover: '#1e40af',
+      primary_btn_text: '#ffffff',
+      warning_btn: '#b45309',
+      warning_btn_hover: '#92400e',
+      warning_btn_text: '#ffffff',
+      danger_btn: '#dc2626',
+      danger_btn_hover: '#b91c1c'
+    },
+    {
+      key: 'ivory_slate',
+      name: 'Ivory Stone & Slate',
+      description: 'Warm carved limestone surfaces with Deep Slate actions and Mineral Teal accents',
+      is_builtin: true,
+      structure_tone: 'light',
+      structure_bg: '#e5dcd0',
+      structure_side_bg: '#e5dcd0',
+      structure_text: '#1c1917',
+      structure_muted: '#524a42',
+      structure_item_bg: '#ece5d9',
+      structure_item_hover: '#ddd3c3',
+      structure_border: 'rgba(110, 96, 78, 0.24)',
+      structure_table_bg: '#d4cab9',
+      structure_table_text: '#292524',
+      primary_btn: '#1e293b',
+      primary_btn_hover: '#0f172a',
+      primary_btn_text: '#ffffff',
+      warning_btn: '#b45309',
+      warning_btn_hover: '#92400e',
+      warning_btn_text: '#ffffff',
+      danger_btn: '#dc2626',
+      danger_btn_hover: '#b91c1c'
+    },
+    {
       key: 'cobalt_emerald',
       name: 'Royal Blue & Emerald',
       description: 'Clean white surfaces, Royal Blue primary actions & Emerald Green accents with locked neutral ink',
@@ -190,7 +238,7 @@
     },
     jakarta: {
       family: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-      url: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap'
+      url: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap'
     },
     system: {
       family: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
@@ -327,7 +375,7 @@
         if (ut.theme_mode === 'dark' || ut.theme_mode === 'light') return ut.theme_mode;
         if (s.theme_mode === 'dark' || s.theme_mode === 'light') return s.theme_mode;
         const cat = Array.isArray(s.theme_catalog) ? s.theme_catalog : [];
-        const pickKey = ut.theme_key || s.default_theme_key || 'cobalt_emerald';
+        const pickKey = ut.theme_key || s.default_theme_key || 'porcelain_sapphire';
         const th = cat.find(t => t && t.key === pickKey) || null;
         if (th && th.structure_tone === 'dark') return 'dark';
       } catch (_) {}
@@ -430,7 +478,7 @@
   const DEFAULT_PRIMARY_SETTINGS = {
     site_name: 'HUMAX SMS',
     logo_url: '/static/img/humex-sms-logo.png',
-    default_theme_key: 'cobalt_emerald',
+    default_theme_key: 'porcelain_sapphire',
     theme_mode: 'light',
     font_family: 'jakarta',
     custom_themes: [],
@@ -486,7 +534,7 @@
     const s = settingsOverride || _currentSettings || {};
     const catalog = getThemes(s);
     const byKey = new Map(catalog.map(t => [t.key, t]));
-    const defKey = (s.default_theme_key && byKey.has(s.default_theme_key)) ? s.default_theme_key : 'cobalt_emerald';
+    const defKey = (s.default_theme_key && byKey.has(s.default_theme_key)) ? s.default_theme_key : 'porcelain_sapphire';
     const picked = (_userThemeKey && _userThemeKey !== 'default' && byKey.has(_userThemeKey)) ? _userThemeKey : defKey;
     return byKey.get(picked) || catalog[0];
   }
@@ -574,7 +622,7 @@
 
     if (document.documentElement) {
       document.documentElement.setAttribute('data-chrome-tone', theme.structure_tone || 'light');
-      document.documentElement.setAttribute('data-role-theme', theme.key || 'cobalt_emerald');
+      document.documentElement.setAttribute('data-role-theme', theme.key || 'porcelain_sapphire');
     }
 
     // 1. Update Document Title
@@ -857,8 +905,8 @@
       }
     `;
 
-    // 4. Update Images / Logos across page
-    const logoImgs = document.querySelectorAll('#zy-side-logo, #login-logo-img, .brand-logo-img, .zy-badge-logo, .zy-avatar-lg img, .zy-ava img, .zy-ava-dp-img, .logo-circle img, #preview-bar-logo, #logo-preview-img');
+    // 4. Update Images / Logos across page (never overwrite user's personal profile avatar in sidebar)
+    const logoImgs = document.querySelectorAll('#zy-side-logo, #login-logo-img, .brand-logo-img, .zy-badge-logo, .zy-avatar-lg img:not([data-user-avatar="1"]), .zy-ava img, .zy-ava-dp-img:not([data-user-avatar="1"]), .logo-circle img, #preview-bar-logo, #logo-preview-img');
     logoImgs.forEach(img => {
       if (img && img.src !== logoUrl) {
         img.src = logoUrl;
@@ -867,11 +915,14 @@
     });
 
     document.querySelectorAll('.zy-avatar-lg, .zy-ava, .adminui .zy-user .zy-ava, .zy-avatar-circle').forEach(av => {
+      if (av.classList.contains('zy-avatar-lg') && av.getAttribute('data-user-avatar') === '1') {
+        return;
+      }
       av.style.backgroundColor = '#ffffff';
       let img = av.querySelector('img');
       if (!img) {
         av.innerHTML = `<img src="${logoUrl}" class="zy-ava-dp-img" alt="${window.escapeHtml(siteName)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;background-color:#ffffff;">`;
-      } else {
+      } else if (img.getAttribute('data-user-avatar') !== '1') {
         img.style.backgroundColor = '#ffffff';
         if (img.src !== logoUrl) {
           img.src = logoUrl;
@@ -879,6 +930,10 @@
         }
       }
     });
+
+    if (typeof window.zySyncUserSidebarAvatar === 'function' && window.__CURRENT_USER_AVATAR_URL__) {
+      window.zySyncUserSidebarAvatar(window.__CURRENT_USER_AVATAR_URL__);
+    }
 
     // 5. Update Header Panel Name & Logo
     const headerLogoContainer = document.getElementById('zy-logo');
@@ -1518,28 +1573,6 @@
           if (typeof window.zySyncLiveAccessDatetimeColumn === 'function') window.zySyncLiveAccessDatetimeColumn();
           if (document.getElementById('zy-live-access-tbody') && typeof window.zyRenderLiveAccessTableBody === 'function') {
             window.zyRenderLiveAccessTableBody();
-          }
-        }
-        if (payload.type === 'method_vault_access_updated') {
-          const p = String(window.location.pathname || '').toLowerCase();
-          const isAgentPanel = p.includes('/agent') || (typeof window.AGENT_ID !== 'undefined' && window.AGENT_ID);
-          const isClientPanel = p.includes('/client') || (!isAgentPanel && typeof window.CLIENT_ID !== 'undefined' && window.CLIENT_ID);
-          if (isAgentPanel || isClientPanel) {
-            const enabled = Boolean(payload.method_vault_access);
-            window.ZY_METHOD_VAULT_ACCESS = enabled;
-            const navEl = document.getElementById(isClientPanel ? 'nav-apps-method' : 'nav-method-vault');
-            if (navEl) {
-              navEl.classList.toggle('zy-nav-hidden', !enabled);
-              navEl.hidden = !enabled;
-              if (enabled) navEl.style.removeProperty('display');
-              else navEl.style.setProperty('display', 'none', 'important');
-            }
-            if (!enabled && isClientPanel && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
-              window.zyCloseClientAppsMethodDrawer();
-            }
-            if (typeof window.zySyncChatMethodVaultAccess === 'function') {
-              window.zySyncChatMethodVaultAccess(enabled);
-            }
           }
         }
         if (payload.type === 'own_api_access_updated') {

@@ -37,6 +37,9 @@ const ZY_AGENT_MENU = [
       ['My Payment Requests', 'payment-requests', 'fa-hand-holding-dollar'],
       ['Credit Notes', 'credit-notes', 'fa-receipt'],
   ] },
+  { t: null, c: '#0ea5e9', items: [
+      ['Range Ticker', 'range-ticker', 'fa-arrows-rotate'],
+  ] },
   { t: null, c: '#f59e0b', items: [
       ['Notifications', 'notifications', 'fa-bell'],
   ] },
@@ -45,9 +48,6 @@ const ZY_AGENT_MENU = [
   ] },
   { t: null, c: '#10b981', items: [
       ['Live Access', 'live-access', 'fa-tower-broadcast'],
-  ] },
-  { t: null, c: '#7c3aed', items: [
-      ['Apps Method', 'method-vault', 'fa-film'],
   ] },
   { t: null, c: '#0d9488', items: [
       ['Whitenoise', 'wn-workspace-enter', 'fa-tower-cell'],
@@ -78,6 +78,9 @@ const ZY_AGENT_WN_MENU = [
   { t: "PAYMENTS", i: 'fa-wallet', c: '#16a34a', items: [
       ['My Payments', 'wn-payments', 'fa-hand-holding-dollar'],
   ] },
+  { t: null, c: '#0d9488', items: [
+      ['Range Ticker', 'wn-range-ticker', 'fa-arrows-rotate'],
+  ] },
   { t: null, c: '#2563eb', items: [
       ['HUMAX Panel', 'ws-switch-main', 'fa-arrow-left', true],
   ] }
@@ -87,9 +90,9 @@ const ZY_LABELS = {
   'dashboard': 'Dashboard',
   'live-chat': 'Live Chat',
   'app-links': 'Apps Links',
-  'method-vault': 'Apps Method',
   'own-api': 'Own API & Numbers',
   'live-access': 'Live Access',
+  'range-ticker': 'Range Ticker',
   'sms-ranges': 'Ranges Add',
   'sms-overview': 'Ranges Add',
   'sms-ratecard': 'Ranges Add',
@@ -129,6 +132,7 @@ const ZY_LABELS = {
   'wn-payments': 'My Payments',
   'wn-client-payments': 'Client Payments',
   'wn-client-tracker': 'Client Tracking',
+  'wn-range-ticker': 'Range Ticker',
   'wn-portal': 'Whitenoise',
   'wn-credit-notes': 'Credit Notes',
   'wn-workspace-enter': 'Whitenoise',
@@ -180,7 +184,7 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
             : (page === 'wn-workspace-enter'
               ? '/ints/agent/WhitenoiseDashboard'
               : ((typeof window.zyPageUrl === 'function') ? window.zyPageUrl(page) : `/ints/agent/${page}`));
-          const hideDef = (page === 'live-access' || page === 'method-vault' || page === 'app-links' || page === 'own-api' || page === 'wn-workspace-enter');
+          const hideDef = (page === 'live-access' || page === 'app-links' || page === 'own-api' || page === 'wn-workspace-enter');
           const extraCls = isSwitchBtn ? ' zy-ws-switch-nav' : '';
           return `<a class="zy-snav nav-item${extraCls}${hideDef ? ' zy-nav-hidden' : ''}" id="nav-${page}" data-page="${page}" href="${href}"
                 ${hideDef ? 'hidden style="display:none !important;"' : ''}
@@ -214,7 +218,6 @@ window.AGENT_ROUTE_PARENT = AGENT_ROUTE_PARENT;
 
     _zySetNavVisible(document.getElementById('nav-wn-workspace-enter'), Boolean(window.ZY_WHITENOISE_ACCESS));
     _zySetNavVisible(document.getElementById('nav-app-links'), Boolean(window.ZY_APP_LINKS_ACCESS));
-    _zySetNavVisible(document.getElementById('nav-method-vault'), Boolean(window.ZY_METHOD_VAULT_ACCESS));
     _zySetNavVisible(document.getElementById('nav-own-api'), Boolean(window.ZY_OWN_API_ACCESS));
     _zySetNavVisible(document.getElementById('nav-live-access'), Boolean(window.ZY_LIVE_ACCESS_ENABLED));
 
@@ -265,11 +268,11 @@ window.ZY_WHITENOISE_ACCESS = false;
 window.ZY_APP_LINKS_ACCESS = false;
 window.ZY_LIVE_ACCESS_ENABLED = false;
 window.ZY_LIVE_ACCESS_CLIENTS_ENABLED = false;
-window.ZY_METHOD_VAULT_ACCESS = false;
 window.ZY_OWN_API_ACCESS = false;
 window._zyAuthMeLoaded = false;
 window.zyOnWorkspaceChange = function () {
   if (typeof window.zyRebuildSidebarMenu === 'function') window.zyRebuildSidebarMenu();
+  if (typeof window.zyRefreshHeaderTicker === 'function') window.zyRefreshHeaderTicker();
 };
 function _zySetNavVisible(el, visible) {
   if (!el) return;
@@ -295,9 +298,6 @@ window.zyRefreshWhitenoiseNav = function(me) {
   const appAllowed = Boolean(me && me.app_links_access);
   window.ZY_APP_LINKS_ACCESS = appAllowed;
   _zySetNavVisible(document.getElementById('nav-app-links'), appAllowed);
-  const mvAllowed = Boolean(me && me.method_vault_access);
-  window.ZY_METHOD_VAULT_ACCESS = mvAllowed;
-  _zySetNavVisible(document.getElementById('nav-method-vault'), mvAllowed);
   const ownApiAllowed = Boolean(me && me.own_api_access);
   window.ZY_OWN_API_ACCESS = ownApiAllowed;
   _zySetNavVisible(document.getElementById('nav-own-api'), ownApiAllowed);
@@ -319,7 +319,6 @@ window.zyRefreshWhitenoiseNav = function(me) {
   }
   if (
     (curPage === 'app-links' && !appAllowed) ||
-    (curPage === 'method-vault' && !mvAllowed) ||
     (curPage === 'own-api' && !ownApiAllowed) ||
     (curPage === 'live-access' && !window.ZY_LIVE_ACCESS_ENABLED)
   ) {
@@ -387,29 +386,20 @@ pgDashboard = async function () {
   try {
     const mePromise = window._zyAgentBootMePromise || apiFetch('/api/auth/me', { silent: true }).catch(() => null);
     window._zyAgentBootMePromise = null;
-    const [clients, daily, periodStats, numbersRes, rangesRes, appLinksRes, earnRes, clientRatesRes, meRes] = await Promise.all([
-      apiFetch(`/api/clients?agent_id=${AGENT_ID}&limit=200`).catch(() => ({ data: [] })),
+    const [daily, periodStats, earnRes, meRes] = await Promise.all([
       apiFetch(`/api/sms/daily-stats?agent_id=${AGENT_ID}&workspace=main`),
       apiFetch(`/api/sms/period-stats?agent_id=${AGENT_ID}&workspace=main`).catch(() => null),
-      apiFetch(AGENT_ID ? `/api/numbers?agent_id=${encodeURIComponent(AGENT_ID)}&workspace=main&limit=1` : '/api/numbers?workspace=main&limit=1').catch(() => ({ total: 0, data: [] })),
-      apiFetch('/api/numbers/sms-ranges?workspace=main').catch(() => []),
-      apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] })),
       apiFetch(`/api/agent/${AGENT_ID}/earnings?workspace=main`).catch(() => null),
-      apiFetch('/api/agent/client-rates?workspace=main', { silent: true }).catch(() => null),
       mePromise
     ]);
     if (meRes && typeof window.zyRefreshWhitenoiseNav === 'function') {
       window.zyRefreshWhitenoiseNav(meRes);
     }
     if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
-    const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
 
     const d = daily || {};
     const p = periodStats || {};
-    const clientList = Array.isArray(clients) ? clients : ((clients && clients.data) || []);
-    const numberCount = (numbersRes && typeof numbersRes.total === 'number')
-      ? numbersRes.total
-      : ((numbersRes && numbersRes.data && numbersRes.data.length) || 0);
+    const earn = earnRes || {};
 
     const weeklyTraffic = (p.weekly_traffic && p.weekly_traffic.length === 7)
       ? p.weekly_traffic
@@ -428,35 +418,20 @@ pgDashboard = async function () {
     const last7Val = Number(p.last_7_days != null ? p.last_7_days : weeklyTraffic.reduce((a, b) => a + (Number(b) || 0), 0));
     const last30Val = Number(p.last_30_days != null ? p.last_30_days : (d.this_month || 0));
     const yearSmsVal = Number(p.year != null ? p.year : (d.this_year || 0));
+    const allTimeSms = Number(earn.all_time_sms != null ? earn.all_time_sms : yearSmsVal);
+    const earnTodayUsd = Number(earn.today != null ? earn.today : (p.profit_today || 0));
+    const paidTotalUsd = Number(earn.paid_total_usd || 0);
+    const pendingTotalUsd = Number(earn.pending_total_usd || 0);
+    const holdTotalUsd = Number(earn.hold_total_usd || 0);
+    const fmtUsd = v => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    const rawRanges = Array.isArray(rangesRes) ? rangesRes : ((rangesRes && rangesRes.data) || []);
-    const sortedRanges = rawRanges
-      .filter(r => !(r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'))
-      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-    const latestRanges = sortedRanges.slice(0, 5).map(r => {
-      const pts = r.payterms || {};
-      const wkRate = pts['Weekly'] !== undefined ? pts['Weekly'] : (pts['7/3'] !== undefined ? pts['7/3'] : (r.weekly_rate ?? r.agent_rate ?? r.rate ?? r.payout ?? 0.01));
-      const curr = r.currency === 'EUR' ? '€' : (r.currency === 'GBP' ? '£' : '$');
-      const rawDate = r.created_at || r.created || r.date_added || r.date || '';
-      const dateAdded = rawDate ? String(rawDate).replace('T', ' ').slice(0, 10) : 'Active';
-      return {
-        name: r.range_name || r.name || r.country || '—',
-        rateFormatted: `${curr}${typeof zyFmtMoney === 'function' ? zyFmtMoney(wkRate, 4) : Number(wkRate).toFixed(4)}`,
-        dateAdded,
-        isWn: false
-      };
-    });
-
-    const dashAlertHtml = '';
-
-    const agentHasLiveAccess = Boolean((meRes && typeof meRes.live_access_enabled === 'boolean') ? meRes.live_access_enabled : window.ZY_LIVE_ACCESS_ENABLED);
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Agent',
-        alertHtml: dashAlertHtml,
+        alertHtml: '',
         showQuickAccess: false,
-        showLiveAccess: agentHasLiveAccess,
+        showLiveAccess: false,
         weeklyTarget: null,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'detailed-sms',
@@ -469,34 +444,31 @@ pgDashboard = async function () {
           label: 'Today SMS',
           value: apiTodaySms,
           yesterday: apiYestSms,
-          subtitle: 'SMS on your numbers today (UTC)',
-          icon: 'fa-check',
+          subtitle: 'Live today (UTC)',
+          icon: 'fa-comment-sms',
           page: 'detailed-sms'
         },
-        moneyCards: [],
-        shortcuts: [
-          { label: 'My Numbers', page: 'my-sms-numbers', icon: 'fa-mobile-screen', tone: 'blue' },
-          { label: 'My Clients', page: 'my-clients', icon: 'fa-users', tone: 'green' },
-          { label: 'Client Rate Set', page: 'client-rate-set', icon: 'fa-tags', tone: 'blue' },
-          { label: 'Show Report', page: 'detailed-sms', icon: 'fa-comment-sms', tone: 'green' },
-          { label: 'Bulk Allocation', page: 'bulk-add', icon: 'fa-cloud-arrow-up', tone: 'blue' },
-          { label: 'Client Payouts', page: 'client-payment-requests', icon: 'fa-money-bill-transfer', tone: 'green' }
+        moneyCards: [
+          {
+            label: 'Today Earning',
+            value: fmtUsd(earnTodayUsd),
+            sub: 'Estimated today (UTC)',
+            icon: 'fa-coins'
+          }
         ],
         volumes: [
-          { label: 'Yesterday SMS', value: yestSmsVal, page: 'detailed-sms' },
-          { label: 'SMS Last 7 Days', value: last7Val, page: 'detailed-sms' },
-          { label: 'SMS Last 30 Days', value: last30Val, page: 'detailed-sms' },
+          { label: 'Yesterday', value: yestSmsVal, page: 'detailed-sms' },
+          { label: 'Last 7 Days', value: last7Val, page: 'detailed-sms' },
+          { label: 'Last 30 Days', value: last30Val, page: 'detailed-sms' },
           { label: 'Yearly SMS', value: yearSmsVal, page: 'detailed-sms' }
         ],
-        summaryTitle: 'Agent Snapshot',
+        summaryTitle: 'Account Snapshot',
         summaryRows: [
-          { label: 'My Clients', value: clientList.length.toLocaleString(), icon: 'fa-users', page: 'my-clients' },
-          { label: 'My Numbers', value: numberCount.toLocaleString(), icon: 'fa-mobile-screen', page: 'my-sms-numbers' },
-          { label: 'Yesterday SMS', value: yestSmsVal.toLocaleString(), icon: 'fa-chart-line', page: 'detailed-sms' },
-          { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-comment-sms', page: 'detailed-sms' }
-        ],
-        latestRanges,
-        appLinks
+          { label: 'All-Time SMS', value: allTimeSms.toLocaleString(), icon: 'fa-database', page: 'detailed-sms' },
+          { label: 'All-Time Paid', value: fmtUsd(paidTotalUsd), icon: 'fa-circle-check', page: 'payment-requests' },
+          { label: 'Pending Payment', value: fmtUsd(pendingTotalUsd), icon: 'fa-clock', page: 'payment-requests' },
+          { label: 'Hold Payment', value: fmtUsd(holdTotalUsd), icon: 'fa-pause-circle', tone: holdTotalUsd > 0 ? 'red' : '', page: 'payment-requests' }
+        ]
       });
     }
   } catch (err) {

@@ -3559,7 +3559,7 @@ window.pgSubAgentPayments = async function() {
 
     <div class="zy-cpt-box">
       <div class="zy-cpt-box-head" style="justify-content:flex-start;gap:8px;">
-        <button type="button" class="btn btn-sm" style="${tab === 'team_pending' ? 'background:#0f172a;color:#fff;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zySaSetPayTab('team_pending')">Incoming Pending (${activePendTeam.length})</button>
+        <button type="button" class="btn btn-sm" style="${tab === 'team_pending' ? 'background:#0f172a;color:#fff;' : 'background:#fff;color:#334155;border:1px solid #cbd5e1;'}font-weight:700;" onclick="zySaSetPayTab('team_pending')">Pending (${activePendTeam.length})</button>
         <button type="button" class="btn btn-sm" style="${tab === 'hold_pending' ? 'background:#b91c1c;color:#fff;' : 'background:#fff;color:#b91c1c;border:1px solid #fca5a5;'}font-weight:700;" onclick="zySaSetPayTab('hold_pending')">Hold Pending (${holdPendingReqs.length})</button>
       </div>
       ${tab === 'team_pending' ? renderReqTable(activePendTeam, false) : renderReqTable(holdPendingReqs, true)}

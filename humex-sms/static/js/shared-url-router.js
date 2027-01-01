@@ -73,7 +73,6 @@
       'general-settings': 'GeneralSettings',
       'fx-limits-settings': 'FXLimitsSettings',
       'theme-settings': 'ThemeSettings',
-      'method-vault-settings': 'MethodVaultSettings',
       'security-settings': 'SecuritySettings',
       'vps-health': 'VPSHealth',
       'system-health': 'SystemHealth',
@@ -128,9 +127,9 @@
       '2fa': 'TwoFactorAuth',
       'audit-logs': 'AuditLogs',
       'app-links': 'AppsLinks',
-      'method-vault': 'MethodVault',
       'own-api': 'OwnApi',
       'live-access': 'LiveAccess',
+      'range-ticker': 'RangeTicker',
       'my-team': 'MyTeam',
       'top-leaderboard': 'TopLeaderboard',
       'wn-dashboard': 'WhitenoiseDashboard',
@@ -144,6 +143,7 @@
       'wn-client-payments': 'WhitenoiseClientPayments',
       'wn-client-tracker': 'WhitenoiseClientTracker',
       'wn-credit-notes': 'WhitenoiseCreditNotes',
+      'wn-range-ticker': 'WhitenoiseRangeTicker',
       'wn-portal': 'WhitenoisePortal'
     },
     client: {
@@ -192,7 +192,6 @@
       vpshealth: 'vps-health',
       fxlimitssettings: 'fx-limits-settings',
       themesettings: 'theme-settings',
-      methodvaultsettings: 'method-vault-settings',
       notifications: 'notifications',
       appslinks: 'app-links',
       smartsheetimport: 'smart-sheet-import',
@@ -204,6 +203,8 @@
       profile: 'my-profile',
       livechat: 'live-chat',
       appslinks: 'app-links',
+      rangeticker: 'range-ticker',
+      wnrangeticker: 'wn-range-ticker',
       smsranges: 'sms-ranges',
       clientrateset: 'client-rate-set',
       clientpaymentrequests: 'client-payment-requests',
@@ -218,7 +219,6 @@
       smsrangestats: 'detailed-sms',
       smsnumberstats: 'detailed-sms',
       allocationhistory: 'allocation-history',
-      methodvault: 'method-vault',
       ownapi: 'own-api',
       liveaccess: 'live-access',
       topleaderboard: 'top-leaderboard'
@@ -289,7 +289,7 @@
     'wn-payout-requests', 'wn-account-balances', 'wn-credit-notes',
     'wn-analytics', 'wn-profit-stats', 'wn-business-reports',
     'wn-bulk-add', 'wn-client-rate-set', 'wn-client-requests',
-    'wn-payments', 'wn-client-payments', 'wn-client-tracker', 'wn-portal'
+    'wn-payments', 'wn-client-payments', 'wn-client-tracker', 'wn-range-ticker', 'wn-portal'
   ]);
   const SHARED_WS_PAGE_SET = new Set([
     'live-chat', 'allocation-history', 'number-transfers-log'
@@ -434,7 +434,6 @@
     if (WN_PAGE_SET.has(k) || k === 'cdr2') return !window.ZY_WHITENOISE_ACCESS;
     if (k === 'app-links') return !window.ZY_APP_LINKS_ACCESS;
     if (k === 'live-access') return !window.ZY_LIVE_ACCESS_ENABLED;
-    if (k === 'method-vault' || k === 'apps-method') return !window.ZY_METHOD_VAULT_ACCESS;
     if (k === 'own-api' && role === 'agent') return !window.ZY_OWN_API_ACCESS;
     if (k === 'top-leaderboard' && role === 'client') return !window.ZY_LEADERBOARD_VISIBLE;
     if (k === 'my-team' && role === 'client') return !window.ZY_IS_SUB_AGENT;
@@ -445,15 +444,6 @@
   window.zyPageUrl = urlFor;
   window.zySyncNavHrefs = syncAllNavHrefs;
   window.zyNavClick = function (e, page) {
-    if (page === 'apps-method') {
-      if (e && typeof e.preventDefault === 'function') e.preventDefault();
-      if (!window.ZY_METHOD_VAULT_ACCESS) return false;
-      if (typeof window.zyCloseSidebar === 'function') window.zyCloseSidebar();
-      if (typeof window.zyOpenClientAppsMethodDrawer === 'function') {
-        window.zyOpenClientAppsMethodDrawer();
-      }
-      return false;
-    }
     if (isFeaturePageBlocked(page)) {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
       return false;
@@ -539,16 +529,6 @@
   function closeOpenOverlaysForBackNav() {
     let closedAny = false;
     try {
-      const player = document.getElementById('zy-mv-player-backdrop');
-      if (player && typeof window.zyCloseSecureMethodPlayer === 'function') {
-        window.zyCloseSecureMethodPlayer();
-        closedAny = true;
-      }
-      const drawer = document.getElementById('zy-mv-client-drawer-wrap');
-      if (drawer && drawer.classList.contains('is-open') && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
-        window.zyCloseClientAppsMethodDrawer(true);
-        closedAny = true;
-      }
       const chatLb = document.getElementById('zy-chat-lightbox');
       if (chatLb) {
         chatLb.remove();
@@ -584,14 +564,6 @@
       if (page === 'smart-sheet-import' && role === 'owner') {
         first = false;
         window.loadPage(getOwnerPortalScope() === 'whitenoise' ? 'wn-smart-import' : 'dashboard');
-        return;
-      }
-      if (page === 'apps-method') {
-        if (!window.ZY_METHOD_VAULT_ACCESS) return;
-        if (typeof window.zyCloseSidebar === 'function') window.zyCloseSidebar();
-        if (typeof window.zyOpenClientAppsMethodDrawer === 'function') {
-          window.zyOpenClientAppsMethodDrawer();
-        }
         return;
       }
       const isInitialCall = first;
@@ -732,7 +704,7 @@
   function _zySyncInitialRoute() {
     setTimeout(() => {
       const page = pageFromUrl();
-      if (first && page && typeof window.loadPage === 'function') {
+      if (first && page && typeof window.loadPage === 'function' && !window.__ZY_INITIAL_PAGE_BOOTED__) {
         window.loadPage(page);
       } else if (!page && typeof history.replaceState === 'function') {
         try {

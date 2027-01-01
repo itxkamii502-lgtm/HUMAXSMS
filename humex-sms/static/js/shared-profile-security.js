@@ -1413,6 +1413,9 @@
       }
     }
     if (rmBtn) rmBtn.style.display = avatarUrl ? 'inline-flex' : 'none';
+    if (typeof window.zySyncUserSidebarAvatar === 'function') {
+      window.zySyncUserSidebarAvatar(avatarUrl || '');
+    }
   }
 
   async function removeAvatar() {

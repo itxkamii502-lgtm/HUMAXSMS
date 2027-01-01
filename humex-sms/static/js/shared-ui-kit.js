@@ -4526,7 +4526,87 @@ window.zyRenderUnifiedDashboard = function (cfg) {
     const holdBadgeHtml = holdData
       ? `<button type="button" class="zy-ud-wt-hold-corner zy-ud-num" title="${zyEsc(holdTooltip)}" onclick="window.zyOpenWtHoldDetail()"><i class="fas fa-pause-circle"></i> Hold Payment: ${zyEsc(holdData.totalText || '')}</button>`
       : '';
-    weeklyTargetHtml = `
+    const isClientWt = roleLow === 'client';
+    if (isClientWt) {
+      const wtSmsChip = wtChips[0] || '';
+      const wtSecondChip = wtChips[1] || '';
+      const wtTargetIconSvg = `<svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true" style="display:block;flex-shrink:0;">
+        <circle cx="17" cy="19" r="13.5" fill="none" stroke="#1d4ed8" stroke-width="3.2"/>
+        <circle cx="17" cy="19" r="8.2" fill="none" stroke="#2563eb" stroke-width="2.8"/>
+        <circle cx="17" cy="19" r="3.4" fill="#1d4ed8"/>
+        <path d="M18.2 17.8 L30.2 5.8 M30.2 5.8 L25.6 5.8 M30.2 5.8 L30.2 10.4" stroke="#2563eb" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </svg>`;
+      const wtTrendIconSvg = `<svg viewBox="0 0 18 16" width="15" height="14" aria-hidden="true" style="display:block;flex-shrink:0;">
+        <rect x="1.5" y="9.5" width="3" height="5" rx="1" fill="currentColor" opacity="0.85"/>
+        <rect x="6.5" y="7" width="3" height="7.5" rx="1" fill="currentColor" opacity="0.92"/>
+        <rect x="11.5" y="4" width="3" height="10.5" rx="1" fill="currentColor"/>
+        <path d="M2 7.2 L7.2 4.4 L11.5 5.2 L16 1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <path d="M13.2 1.4 H16.1 V4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </svg>`;
+      const wtMiniSmsSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" style="display:block;flex-shrink:0;">
+        <path d="M4.5 3.5h11A2.5 2.5 0 0 1 18 6v7a2.5 2.5 0 0 1-2.5 2.5H9.2L5.5 18.2v-2.7H4.5A2.5 2.5 0 0 1 2 13V6a2.5 2.5 0 0 1 2.5-2.5z" fill="#2563eb"/>
+        <circle cx="7" cy="9.5" r="1.2" fill="#fff"/>
+        <circle cx="10" cy="9.5" r="1.2" fill="#fff"/>
+        <circle cx="13" cy="9.5" r="1.2" fill="#fff"/>
+      </svg>`;
+      const wtMiniWalletSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" style="display:block;flex-shrink:0;">
+        <path d="M3.5 6.2c0-.9.65-1.65 1.54-1.8l8.1-1.3c1.02-.17 1.96.62 1.96 1.65V6H4.8c-.72 0-1.3.08-1.3.2z" fill="#059669"/>
+        <rect x="2.5" y="6" width="14.5" height="10.5" rx="2.4" fill="#10b981"/>
+        <rect x="11.5" y="9.2" width="6.2" height="4" rx="1.4" fill="#059669"/>
+        <circle cx="13.6" cy="11.2" r="1" fill="#ecfdf5"/>
+      </svg>`;
+      weeklyTargetHtml = `
+        <!-- Client Reference Weekly Target Card -->
+        <div class="zy-ud-card zy-cl-wt-card${wtReached ? ' is-reached' : ''}">
+          <div class="zy-cl-wt-head">
+            <div class="zy-cl-wt-head-left">
+              ${wtTargetIconSvg}
+              <div class="zy-cl-wt-title">${zyEsc(wt.title || 'Weekly Target')}</div>
+            </div>
+            <div class="zy-cl-wt-head-right">
+              ${holdBadgeHtml}
+              <span class="zy-cl-wt-badge zy-ud-num${wtReached ? ' is-reached' : (wt.badgeTone === 'amber' ? ' is-amber' : '')}">
+                ${wtReached ? '<i class="fas fa-circle-check"></i>' : wtTrendIconSvg}
+                <span>${zyEsc(wt.badgeText || `${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%`)}</span>
+              </span>
+            </div>
+          </div>
+          <div class="zy-cl-wt-date zy-ud-num">
+            <i class="far fa-calendar-days" aria-hidden="true"></i>
+            <span>${zyEsc(wt.rangeLabel || 'Mon–Sun')}</span>
+          </div>
+          <div class="zy-cl-wt-body">
+            <div class="zy-cl-wt-amounts zy-ud-num">
+              <span class="zy-cl-wt-earned">${zyEsc(wt.primaryValue || '0')}</span>
+              ${wt.targetLabel ? `<span class="zy-cl-wt-slash">/</span><span class="zy-cl-wt-goal">${zyEsc(String(wt.targetLabel).replace(/^\s*\/\s*/, ''))}</span>` : ''}
+            </div>
+            <div class="zy-cl-wt-divider" aria-hidden="true"></div>
+            <div class="zy-cl-wt-pills">
+              ${wtSmsChip ? `<div class="zy-cl-wt-pill-row"><span class="zy-cl-wt-pill zy-ud-num">${wtMiniSmsSvg}<span>${zyEsc(wtSmsChip)}</span></span></div>` : ''}
+              ${wtSecondChip ? `<div class="zy-cl-wt-pill-row">${wtMiniWalletSvg}<span class="zy-cl-wt-pill zy-cl-wt-pill-left zy-ud-num">${zyEsc(wtSecondChip)}</span></div>` : ''}
+            </div>
+          </div>
+          <div class="zy-cl-wt-bar-row">
+            <div class="zy-cl-wt-track" role="progressbar" aria-valuenow="${Math.round(wtPct)}" aria-valuemin="0" aria-valuemax="100">
+              <div class="zy-cl-wt-fill${wtReached ? ' is-reached' : ''}" style="width:${wtPct}%;"></div>
+            </div>
+            <span class="zy-cl-wt-pct zy-ud-num">${Math.round(wtDispPct)}%</span>
+          </div>
+          ${strip ? `
+            <div class="zy-ud-wt-pending-strip${strip.tone === 'ready' ? ' is-ready' : (strip.tone === 'amber' ? ' is-amber' : '')}" style="margin-top:14px;">
+              <div class="zy-ud-wt-ps-left">
+                <span class="zy-ud-wt-ps-dot"></span>
+                <span class="zy-ud-wt-ps-lbl">${zyEsc(strip.label || 'Pending Payment')}</span>
+                <strong class="zy-ud-wt-ps-amt zy-ud-num">${zyEsc(strip.amountText || '')}</strong>
+                ${strip.tagText ? `<span class="zy-ud-wt-att-tag ${strip.tone === 'ready' ? 'is-ready' : (strip.tone === 'amber' ? 'is-amber' : '')}">${zyEsc(strip.tagText)}</span>` : ''}
+              </div>
+              ${stripActionHtml ? `<div class="zy-ud-wt-ps-right">${stripActionHtml}</div>` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    } else {
+      weeklyTargetHtml = `
       <!-- Weekly Target Column (Mon–Sun UTC, Non-Clickable) -->
       <div class="zy-ud-card zy-ud-wt-card${wtReached ? ' is-reached' : ''}">
         <div class="zy-ud-wt-top">
@@ -4575,24 +4655,111 @@ window.zyRenderUnifiedDashboard = function (cfg) {
         ` : ''}
       </div>
     `;
+    }
   }
 
-  container.innerHTML = `
-    <div class="zy-ud">
-      ${alertHtml}
+  const isPerfLayout = moneyCards.length >= 1;
+  const primaryMoneyCard = moneyCards[0] || {};
+  const extraMoneyCards = moneyCards.slice(1);
+  const perfBannerTitle = roleLow === 'sub-client' ? 'Team Performance Today' : 'SMS Performance Today';
+  const perfInfoTitle = roleLow === 'owner'
+    ? "Estimated revenue based on today's verified SMS (UTC)."
+    : (roleLow === 'agent'
+      ? "Estimated commission based on today's verified SMS (UTC)."
+      : "Estimated earnings based on today's verified SMS (UTC).");
+  const topSectionHtml = isPerfLayout ? `
+      <!-- Row 1 (Unified Carved Reference): SMS Performance Today Card -->
+      <div class="zy-ud-card zy-cl-perf-card">
+        <div class="zy-cl-perf-banner">
+          <div class="zy-cl-perf-banner-title">${zyEsc(perfBannerTitle)}</div>
+          <svg class="zy-cl-perf-banner-art" viewBox="0 0 180 68" fill="none" aria-hidden="true">
+            <rect x="30" y="42" width="16" height="26" rx="3" fill="rgba(167,243,208,0.16)"/>
+            <rect x="54" y="34" width="16" height="34" rx="3" fill="rgba(167,243,208,0.20)"/>
+            <rect x="78" y="28" width="16" height="40" rx="3" fill="rgba(167,243,208,0.24)"/>
+            <rect x="102" y="22" width="16" height="46" rx="3" fill="rgba(167,243,208,0.28)"/>
+            <rect x="126" y="14" width="16" height="54" rx="3" fill="rgba(167,243,208,0.34)"/>
+            <path d="M18 46 L56 32 L88 26 L124 14 L152 6" stroke="rgba(110,231,183,0.62)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M138 5 L154 5.5 L149 20" stroke="rgba(110,231,183,0.68)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="zy-cl-perf-body">
+          <div class="zy-cl-perf-col">
+            <div class="zy-cl-perf-top">
+              <svg class="zy-cl-perf-ic" viewBox="0 0 44 44" aria-hidden="true">
+                <defs>
+                  <linearGradient id="zyClSmsGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#3b82f6"/>
+                    <stop offset="100%" stop-color="#1d4ed8"/>
+                  </linearGradient>
+                </defs>
+                <path d="M10 6h24a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H19l-8.5 7.2a1.2 1.2 0 0 1-2-.9V32H10a6 6 0 0 1-6-6V12a6 6 0 0 1 6-6z" fill="url(#zyClSmsGrad)"/>
+                <circle cx="15" cy="19" r="2.6" fill="#ffffff"/>
+                <circle cx="22" cy="19" r="2.6" fill="#ffffff"/>
+                <circle cx="29" cy="19" r="2.6" fill="#ffffff"/>
+              </svg>
+              <div class="zy-cl-perf-lbl">${zyEsc(hero.label || 'Today SMS')}</div>
+            </div>
+            <div class="zy-cl-perf-val zy-ud-num">${todaySms.toLocaleString()}</div>
+            <div class="zy-cl-perf-sub">
+              <span class="zy-cl-live-dot" aria-hidden="true"></span>
+              <span>${zyEsc(hero.subtitle || 'Live today (UTC)')}</span>
+            </div>
+          </div>
 
-      <!-- Row 1: Hero Card (Full Width when no side cards) -->
+          <div class="zy-cl-perf-divider" aria-hidden="true"></div>
+
+          <div class="zy-cl-perf-col">
+            <div class="zy-cl-perf-top">
+              <svg class="zy-cl-perf-ic" viewBox="0 0 44 44" aria-hidden="true">
+                <defs>
+                  <linearGradient id="zyClWalGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#10b981"/>
+                    <stop offset="100%" stop-color="#047857"/>
+                  </linearGradient>
+                </defs>
+                <path d="M8 13.5c0-2.1 1.5-3.9 3.6-4.2l18.5-3c2.4-.4 4.5 1.4 4.5 3.8V13H11.5C9.6 13 8 13.2 8 13.5z" fill="#059669"/>
+                <rect x="4.5" y="12.5" width="33" height="24.5" rx="5.5" fill="url(#zyClWalGrad)"/>
+                <rect x="10.5" y="21.5" width="11.5" height="3.2" rx="1.6" fill="#a7f3d0"/>
+                <rect x="10.5" y="27" width="7" height="3" rx="1.5" fill="#d1fae5" opacity="0.85"/>
+                <rect x="26.5" y="20" width="13.5" height="9.5" rx="3.4" fill="#047857"/>
+                <circle cx="31.5" cy="24.75" r="2.1" fill="#ecfdf5"/>
+              </svg>
+              <div class="zy-cl-perf-lbl">${zyEsc(primaryMoneyCard.label || 'Today Earning')}</div>
+            </div>
+            <div class="zy-cl-perf-val zy-ud-num">${zyEsc(primaryMoneyCard.value || (roleLow === 'client' ? 'Rs. 0' : '$0.00'))}</div>
+            <div class="zy-cl-perf-sub">
+              <span>${zyEsc(primaryMoneyCard.sub || 'Estimated today (UTC)')}</span>
+              <span class="zy-cl-info-ic" title="${zyEsc(perfInfoTitle)}" aria-label="Estimated earnings info">i</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      ${extraMoneyCards.length ? `
+      <div class="zy-ud-money-pair" style="grid-template-columns:repeat(${Math.min(2, extraMoneyCards.length)},minmax(0,1fr));">
+        ${extraMoneyCards.map((mc, idx) => `
+          <div class="zy-ud-card zy-ud-money-card">
+            <div class="zy-ud-money-top">
+              <span class="zy-ud-money-label">${zyEsc(mc.label)}</span>
+              <span class="zy-ud-money-ic ${idx === 0 ? 'blue' : 'emerald'}"><i class="fas ${zyEsc(mc.icon || 'fa-wallet')}"></i></span>
+            </div>
+            <div class="zy-ud-money-val zy-ud-num">${zyEsc(mc.value)}</div>
+            ${mc.sub ? `<div class="zy-ud-money-sub">${zyEsc(mc.sub)}</div>` : ''}
+          </div>
+        `).join('')}
+      </div>` : ''}
+  ` : `
+      <!-- Row 1: Today SMS + Today Earning -->
       <div class="${topRowClass}">
         <div class="zy-ud-card zy-ud-hero-card">
           <div style="min-width:0;">
             <div class="zy-ud-hero-label">${zyEsc(hero.label || 'Today SMS')}</div>
             <div class="zy-ud-hero-val zy-ud-num">${todaySms.toLocaleString()}</div>
             <div class="zy-ud-hero-sub">
-              <span>${zyEsc(hero.subtitle || 'SMS traffic today (UTC)')}</span>
+              <span>${zyEsc(hero.subtitle || 'Today (UTC)')}</span>
             </div>
           </div>
           <div class="zy-ud-hero-badge" aria-hidden="true">
-            <i class="fas ${zyEsc(hero.icon || 'fa-check')}"></i>
+            <i class="fas ${zyEsc(hero.icon || 'fa-comment-sms')}"></i>
           </div>
         </div>
 
@@ -4602,163 +4769,62 @@ window.zyRenderUnifiedDashboard = function (cfg) {
             <div class="zy-ud-card zy-ud-money-card">
               <div class="zy-ud-money-top">
                 <span class="zy-ud-money-label">${zyEsc(mc.label)}</span>
-                <span class="zy-ud-money-ic ${idx === 0 ? 'emerald' : 'blue'}"><i class="fas ${zyEsc(mc.icon || (idx === 0 ? 'fa-tower-cell' : 'fa-chart-line'))}"></i></span>
+                <span class="zy-ud-money-ic ${idx === 0 ? 'emerald' : 'blue'}"><i class="fas ${zyEsc(mc.icon || 'fa-coins')}"></i></span>
               </div>
               <div class="zy-ud-money-val zy-ud-num">${zyEsc(mc.value)}</div>
-              <div class="zy-ud-money-sub">${zyEsc(mc.sub || '')}</div>
+              ${mc.sub ? `<div class="zy-ud-money-sub">${zyEsc(mc.sub)}</div>` : ''}
             </div>
           `).join('')}
         </div>` : ''}
       </div>
+  `;
+
+  container.innerHTML = `
+    <div class="zy-ud">
+      ${alertHtml}
+
+      ${topSectionHtml}
 
       ${weeklyTargetHtml}
 
-      ${(cfg.showQuickAccess === true && shortcuts.length) ? `
-      <!-- Row 2: Quick Access Grid -->
-      <div class="zy-ud-card">
+      <!-- Row 2: KPI Volume Overview -->
+      <div class="zy-ud-card zy-ud-volume-card zy-ud-volume-card-full">
         <div class="zy-ud-card-head">
-          <div class="zy-ud-card-title"><i class="fas fa-bolt"></i> Quick Access</div>
-          <span class="zy-ud-card-sub">${zyEsc(cfg.roleLabel || 'Portal')} Shortcuts</span>
+          <div class="zy-ud-card-title"><i class="fas fa-layer-group"></i> SMS Overview</div>
+          <span class="zy-ud-card-sub">Period Volume</span>
         </div>
-        <div class="zy-ud-quick-grid">
-          ${quickTilesHtml}
-        </div>
-      </div>` : ''}
-
-      <!-- Row 3: Volume Overview (2x2) + 7-Day Area Chart -->
-      <div class="zy-ud-mid-row">
-        <div class="zy-ud-card zy-ud-volume-card">
-          <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><i class="fas fa-layer-group"></i> Volume Overview</div>
-            <span class="zy-ud-card-sub">Mon–Sun SMS</span>
-          </div>
-          <div class="${volGridClass}">
-            ${volBoxesHtml}
-          </div>
-        </div>
-
-        <div class="zy-ud-card zy-ud-chart-card">
-          <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><i class="fas fa-chart-area"></i> SMS Stats Last 7 Days</div>
-            <span class="zy-ud-today-pill zy-ud-num">${chartTodayTotal.toLocaleString()} SMS today</span>
-          </div>
-          <div class="zy-ud-chart-wrap" id="${zyEsc(chartId)}"></div>
+        <div class="${volGridClass} zy-ud-vol-grid-4">
+          ${volBoxesHtml}
         </div>
       </div>
 
-      <!-- Row 4: Summary Metric Stack + Latest Ranges -->
-      <div class="zy-ud-ops-row">
+      <!-- Row 3: 7-Day Trend Chart + Account Snapshot -->
+      <div class="zy-ud-mid-row zy-ud-chart-snap-row">
+        <div class="zy-ud-card zy-ud-chart-card">
+          <div class="zy-ud-card-head">
+            <div class="zy-ud-card-title"><i class="fas fa-chart-area"></i> Last 7 Days</div>
+            <span class="zy-ud-today-pill zy-ud-num">${chartTodayTotal.toLocaleString()} today</span>
+          </div>
+          <div class="zy-ud-chart-wrap" id="${zyEsc(chartId)}"></div>
+        </div>
+
         <div class="zy-ud-card zy-ud-summary-card">
           <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><i class="fas fa-gauge-high"></i> ${zyEsc(cfg.summaryTitle || 'Summary Snapshot')}</div>
+            <div class="zy-ud-card-title"><i class="fas fa-gauge-high"></i> ${zyEsc(cfg.summaryTitle || 'Account Snapshot')}</div>
           </div>
           <div class="zy-ud-sum-list">
             ${sumItemsHtml}
           </div>
-        </div>
-
-        <div class="zy-ud-card zy-ud-ranges-card">
-          <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><i class="fas fa-globe"></i> Latest Ranges</div>
-            <span class="zy-ud-card-sub">Active Rates</span>
-          </div>
-          ${rangesTableHtml}
-        </div>
-      </div>
-
-      <!-- Row 5: Live Access Feed (only when permitted) + Latest 10 App Links -->
-      <div class="zy-ud-bot-row${showLiveAccess ? '' : ' zy-ud-bot-row-single'}">
-        ${showLiveAccess ? `
-        <div class="zy-ud-card" style="display:flex;flex-direction:column;">
-          <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><span class="zy-live-pulse-dot" aria-hidden="true"></span> Live Access</div>
-            <span class="zy-ud-card-sub">Auto-Updating Live Feed</span>
-          </div>
-          <div id="${liveAccessHostId}" class="zy-ud-live-access-wrap">
-            <div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>Loading live access feed…</div>
-          </div>
-        </div>` : ''}
-
-        <div class="zy-ud-card" style="display:flex;flex-direction:column;">
-          <div class="zy-ud-card-head">
-            <div class="zy-ud-card-title"><i class="fas fa-mobile-screen-button"></i> Apps &amp; Links</div>
-            <div class="zy-ud-al-tabs" style="display:inline-flex;gap:4px;align-items:center;">
-              <button type="button" class="zy-ud-al-tab active" onclick="zySwitchDashAppLinksTab('${dashAppLinksId}','latest',this)">Latest (${latestAppLinks.length})</button>
-              <button type="button" class="zy-ud-al-tab" onclick="zySwitchDashAppLinksTab('${dashAppLinksId}','all',this)">All (${appLinks.length})</button>
-            </div>
-          </div>
-          ${appLinksHtml}
         </div>
       </div>
     </div>
   `;
 
   window.zyRenderWeeklyAreaChart(chartId, cfg.weeklyLabels, cfg.weeklyTraffic);
-
-  if (!showLiveAccess) {
-    return;
+  if (window._zyDashLiveAccessTimer) {
+    clearInterval(window._zyDashLiveAccessTimer);
+    window._zyDashLiveAccessTimer = null;
   }
-
-  // Auto-updating Live Access feed widget (auto-stops when leaving dashboard)
-  const renderLiveAccessFeed = async () => {
-    const host = document.getElementById(liveAccessHostId);
-    if (!host) {
-      if (window._zyDashLiveAccessTimer) {
-        clearInterval(window._zyDashLiveAccessTimer);
-        window._zyDashLiveAccessTimer = null;
-      }
-      return;
-    }
-    if (roleLow !== 'owner' && window._zyAuthMeLoaded && !window.ZY_LIVE_ACCESS_ENABLED) {
-      if (window._zyDashLiveAccessTimer) {
-        clearInterval(window._zyDashLiveAccessTimer);
-        window._zyDashLiveAccessTimer = null;
-      }
-      const card = host.closest('.zy-ud-card');
-      const row = host.closest('.zy-ud-bot-row');
-      if (card) card.remove();
-      if (row) row.classList.add('zy-ud-bot-row-single');
-      return;
-    }
-    try {
-      const res = await apiFetch('/api/live-access?limit=8', { silent: true }).catch(() => null);
-      if (!document.getElementById(liveAccessHostId)) return;
-      if (res && res.error) {
-        return;
-      }
-      const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-      if (!items.length) {
-        host.innerHTML = `<div class="zy-ud-empty"><i class="fas fa-tower-broadcast" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>No live SMS access events yet.</div>`;
-        return;
-      }
-      host.innerHTML = `
-        <div class="zy-ud-table-wrap">
-          <table class="zy-ud-table">
-            <thead>
-              <tr>
-                <th>CLI / App</th>
-                <th>Range</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items.slice(0, 8).map(ev => {
-                const cli = ev.cli || ev.app || ev.service || '—';
-                const rng = ev.range_name || ev.range || ev.country || '—';
-                return `
-                  <tr class="zy-live-row-fade">
-                    <td><span class="zy-ud-cli-tag">${zyEsc(cli)}</span></td>
-                    <td><strong>${zyEsc(rng)}</strong></td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    } catch (_) {}
-  };
-  renderLiveAccessFeed();
-  window._zyDashLiveAccessTimer = setInterval(renderLiveAccessFeed, 6000);
 };
 
 /* ═══ SAFE 1-CLICK CLIPBOARD COPY HELPER ═══ */
@@ -6153,787 +6219,20 @@ window.zyRenderAppLinksPager = function(opts) {
 };
 
 /* ═══════════════════════════════════════════════════════════════
-   HUMEX SMS — Apps Method Video Vault (Protected Watermarked Player + Client Drawer)
-   ═══════════════════════════════════════════════════════════════ */
-(function initMethodVaultUiKit() {
-  function mvEsc(s) {
-    if (typeof window.zyEsc === 'function') return window.zyEsc(s);
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function mvSafeHref(rawUrl) {
-    const raw = String(rawUrl || '').trim();
-    if (!raw) return '';
-    try {
-      const normalized = /^https?:\/\//i.test(raw) ? raw : (`https://${raw}`);
-      const u = new URL(normalized);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-      return u.href;
-    } catch (_) {
-      return '';
-    }
-  }
-  window.zyMvSafeHref = mvSafeHref;
-
-  function mvFormatCountdown(expiresAt) {
-    if (!expiresAt) return { expired: false, text: 'No Expiry', ms: Infinity };
-    const endMs = new Date(expiresAt).getTime();
-    if (!Number.isFinite(endMs)) return { expired: false, text: 'Active', ms: Infinity };
-    const diff = endMs - Date.now();
-    if (diff <= 0) return { expired: true, text: 'Expired', ms: 0 };
-    const totalSec = Math.floor(diff / 1000);
-    const days = Math.floor(totalSec / 86400);
-    const hrs = Math.floor((totalSec % 86400) / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    const p = n => String(n).padStart(2, '0');
-    const hms = `${p(hrs)}:${p(mins)}:${p(secs)}`;
-    return {
-      expired: false,
-      text: days > 0 ? `${days}d ${hms}` : hms,
-      ms: diff
-    };
-  }
-  window.zyMvFormatCountdown = mvFormatCountdown;
-
-  function mvGetViewerIdentity() {
-    let sess = {};
-    try { sess = JSON.parse(sessionStorage.getItem('admin_user') || '{}'); } catch (_) {}
-    const u = (window.CLIENT_USER && window.CLIENT_USER.username)
-      || (window.AGENT_USER && window.AGENT_USER.username)
-      || sess.username
-      || 'User';
-    const id = (window.CLIENT_USER && window.CLIENT_USER.id)
-      || (window.AGENT_USER && window.AGENT_USER.id)
-      || sess.id
-      || '';
-    return { username: String(u), id: id ? `#${id}` : '' };
-  }
-
-  let _playerTimers = { wm: null, exp: null, stall: null };
-  function clearPlayerTimers() {
-    if (_playerTimers.wm) { clearInterval(_playerTimers.wm); _playerTimers.wm = null; }
-    if (_playerTimers.exp) { clearInterval(_playerTimers.exp); _playerTimers.exp = null; }
-    if (_playerTimers.stall) { clearTimeout(_playerTimers.stall); _playerTimers.stall = null; }
-  }
-
-  window.zyCloseSecureMethodPlayer = function() {
-    clearPlayerTimers();
-    const modal = document.getElementById('zy-mv-player-modal');
-    if (modal) {
-      const vid = modal.querySelector('video');
-      if (vid) {
-        try { vid.pause(); } catch (_) {}
-        try { vid.removeAttribute('src'); vid.load(); } catch (_) {}
-      }
-      if (document.fullscreenElement && modal.contains(document.fullscreenElement)) {
-        try { document.exitFullscreen(); } catch (_) {}
-      }
-      modal.remove();
-    }
-    document.removeEventListener('keydown', _onPlayerKeyDown);
-  };
-
-  function _onPlayerKeyDown(e) {
-    if (e.key === 'Escape') {
-      if (!document.fullscreenElement) window.zyCloseSecureMethodPlayer();
-    }
-  }
-
-  window.zyOpenSecureMethodPlayer = function(opts = {}) {
-    window.zyCloseSecureMethodPlayer();
-    const isPreview = Boolean(opts.isAgentPreview);
-    const streamId = isPreview ? Number(opts.methodId || opts.id) : Number(opts.grantId || opts.grant_id || opts.id);
-    if (!Number.isFinite(streamId) || streamId <= 0) {
-      if (typeof toast === 'function') toast('Video stream reference missing', 'error');
-      return;
-    }
-    const expiresAt = opts.expiresAt || opts.expires_at || null;
-    if (!isPreview && expiresAt && mvFormatCountdown(expiresAt).expired) {
-      if (typeof toast === 'function') toast('This method access has expired.', 'warning');
-      return;
-    }
-
-    const appName = String(opts.appName || opts.app_name || 'App Method');
-    const description = String(opts.description || '').trim();
-    const rawLinks = Array.isArray(opts.links) ? opts.links : [];
-    const safeLinks = rawLinks
-      .map(l => ({ label: String(l?.label || l?.title || l?.url || 'Open Link').trim(), href: mvSafeHref(l?.url || l) }))
-      .filter(l => l.href);
-
-    const streamUrl = isPreview
-      ? `/api/method-vault/stream/${streamId}?preview=1`
-      : `/api/method-vault/stream/${streamId}`;
-
-    const viewer = mvGetViewerIdentity();
-    const makeWmText = () => {
-      const d = new Date();
-      const p = n => String(n).padStart(2, '0');
-      const t = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
-      return `${viewer.username} ${viewer.id} · ${t}`.trim();
-    };
-
-    const modal = document.createElement('div');
-    modal.id = 'zy-mv-player-modal';
-    modal.className = 'zy-mv-player-backdrop';
-    modal.innerHTML = `
-      <div class="zy-mv-player-dialog" role="dialog" aria-modal="true" aria-label="${mvEsc(appName)}">
-        <div class="zy-mv-player-head">
-          <div class="zy-mv-player-title-wrap">
-            <span class="zy-mv-player-ico"><i class="fas fa-film"></i></span>
-            <div style="min-width:0;">
-              <div class="zy-mv-player-title">${mvEsc(appName)}</div>
-              <div class="zy-mv-player-sub">
-                ${isPreview
-                  ? '<span class="zy-mv-badge is-preview"><i class="fas fa-eye"></i> Agent Vault Preview</span>'
-                  : `<span class="zy-mv-badge is-timer" id="zy-mv-player-timer"><i class="fas fa-hourglass-half"></i> ${mvEsc(mvFormatCountdown(expiresAt).text)} left</span>`}
-                <span class="zy-mv-badge is-shield"><i class="fas fa-shield-halved"></i> Watermark Protected</span>
-              </div>
-            </div>
-          </div>
-          <div class="zy-mv-player-head-acts">
-            <button type="button" class="zy-mv-head-btn" id="zy-mv-fs-btn" title="Protected Fullscreen">
-              <i class="fas fa-expand"></i> <span>Fullscreen</span>
-            </button>
-            <button type="button" class="zy-mv-head-btn is-close" id="zy-mv-close-btn" title="Close Player" aria-label="Close">
-              <i class="fas fa-times"></i>
-            </button>
-          </div>
-        </div>
-
-        <div class="zy-mv-player-stage" id="zy-mv-player-stage">
-          <video id="zy-mv-video"
-                 class="zy-mv-video-el"
-                 controls
-                 autoplay
-                 controlsList="nodownload noplaybackrate noremoteplayback"
-                 disablePictureInPicture
-                 playsinline
-                 preload="auto"
-                 src="${mvEsc(streamUrl)}">
-            Your browser does not support HTML5 video playback.
-          </video>
-          <div class="zy-mv-video-loader" id="zy-mv-video-loader">
-            <i class="fas fa-spinner fa-spin"></i>
-            <span id="zy-mv-video-loader-txt">Loading video…</span>
-          </div>
-          <div class="zy-mv-wm-floating" id="zy-mv-wm-floating" aria-hidden="true">${mvEsc(makeWmText())}</div>
-          <div class="zy-mv-wm-ghost" id="zy-mv-wm-ghost" aria-hidden="true">${mvEsc(viewer.username)} ${mvEsc(viewer.id)}</div>
-        </div>
-
-        ${(description || safeLinks.length) ? `
-          <div class="zy-mv-player-details">
-            ${description ? `<div class="zy-mv-player-desc">${mvEsc(description).replace(/\n/g, '<br>')}</div>` : ''}
-            ${safeLinks.length ? `
-              <div class="zy-mv-player-links">
-                <div class="zy-mv-links-lbl"><i class="fas fa-link"></i> Attached Links</div>
-                <div class="zy-mv-links-list">
-                  ${safeLinks.map(l => `
-                    <a class="zy-mv-link-chip" href="${mvEsc(l.href)}" target="_blank" rel="noopener noreferrer">
-                      <i class="fas fa-arrow-up-right-from-square"></i>
-                      <span>${mvEsc(l.label)}</span>
-                    </a>
-                  `).join('')}
-                </div>
-              </div>
-            ` : ''}
-          </div>
-        ` : ''}
-      </div>
-    `;
-
-    document.body.appendChild(modal);
-    document.addEventListener('keydown', _onPlayerKeyDown);
-
-    const stage = modal.querySelector('#zy-mv-player-stage');
-    const video = modal.querySelector('#zy-mv-video');
-    const loader = modal.querySelector('#zy-mv-video-loader');
-    const loaderTxt = modal.querySelector('#zy-mv-video-loader-txt');
-    const wmEl = modal.querySelector('#zy-mv-wm-floating');
-    const fsBtn = modal.querySelector('#zy-mv-fs-btn');
-    const closeBtn = modal.querySelector('#zy-mv-close-btn');
-
-    if (closeBtn) closeBtn.addEventListener('click', window.zyCloseSecureMethodPlayer);
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) window.zyCloseSecureMethodPlayer();
-    });
-    if (stage) {
-      stage.addEventListener('contextmenu', (e) => { e.preventDefault(); return false; });
-    }
-    if (video) {
-      let retryCount = 0;
-      let lastProgressAt = Date.now();
-      let lastBufferedEnd = 0;
-      let isClosing = false;
-
-      const getBufferedAhead = () => {
-        try {
-          const b = video.buffered;
-          if (!b || !b.length) return 0;
-          const t = video.currentTime || 0;
-          for (let i = 0; i < b.length; i++) {
-            if (b.start(i) <= t + 0.5 && b.end(i) >= t) {
-              return Math.max(0, b.end(i) - t);
-            }
-          }
-          return 0;
-        } catch (_) { return 0; }
-      };
-
-      const markProgress = () => {
-        lastProgressAt = Date.now();
-        try {
-          if (video.buffered && video.buffered.length) {
-            lastBufferedEnd = video.buffered.end(video.buffered.length - 1);
-          }
-        } catch (_) {}
-      };
-
-      const showLoader = (msg) => {
-        if (!loader || isClosing) return;
-        loader.style.display = 'flex';
-        const txtEl = loader.querySelector('#zy-mv-video-loader-txt');
-        if (txtEl && msg) txtEl.textContent = msg;
-      };
-      const hideLoader = () => {
-        if (_playerTimers.stall) { clearTimeout(_playerTimers.stall); _playerTimers.stall = null; }
-        if (loader) loader.style.display = 'none';
-      };
-
-      const reloadStreamAt = (resumeSec, forceFreshUrl = false) => {
-        if (isClosing || !document.body.contains(video)) return;
-        const sep = streamUrl.includes('?') ? '&' : '?';
-        // Preserve clean streamUrl on soft recovery so browser reuses cached HTTP 206 byte ranges!
-        const nextUrl = forceFreshUrl ? `${streamUrl}${sep}_r=${Date.now()}` : streamUrl;
-        showLoader('Reconnecting video…');
-        markProgress();
-        video.src = nextUrl;
-        video.load();
-        const onReadyResume = () => {
-          video.removeEventListener('loadedmetadata', onReadyResume);
-          if (resumeSec > 0.5 && isFinite(video.duration) && resumeSec < video.duration - 0.5) {
-            try { video.currentTime = resumeSec; } catch (_) {}
-          }
-          video.play().catch(() => { hideLoader(); });
-        };
-        video.addEventListener('loadedmetadata', onReadyResume);
-      };
-
-      const scheduleDeadStreamCheck = () => {
-        if (_playerTimers.stall) clearTimeout(_playerTimers.stall);
-        _playerTimers.stall = setTimeout(() => {
-          _playerTimers.stall = null;
-          if (isClosing || !document.body.contains(video)) return;
-          // Never interrupt a paused/ended video, a ready video, or a video actively downloading bytes!
-          if (video.paused || video.ended || video.readyState >= 3 || getBufferedAhead() >= 2) {
-            hideLoader();
-            return;
-          }
-          const idleMs = Date.now() - lastProgressAt;
-          if (idleMs < 20000) {
-            // Bytes are still arriving normally — re-check later without killing the download
-            scheduleDeadStreamCheck();
-            return;
-          }
-          if (retryCount < 2) {
-            retryCount += 1;
-            reloadStreamAt(video.currentTime || 0, false);
-          }
-        }, 12000);
-      };
-
-      video.addEventListener('contextmenu', (e) => { e.preventDefault(); return false; });
-      video.addEventListener('progress', () => {
-        markProgress();
-        if (video.readyState >= 2 || getBufferedAhead() >= 1.5) hideLoader();
-      });
-      video.addEventListener('loadedmetadata', () => {
-        markProgress();
-        // If browser autoplay policy keeps the video paused, hide the spinner immediately so user can tap Play
-        if (video.paused) {
-          video.play().catch(() => { hideLoader(); });
-        }
-      });
-      video.addEventListener('loadeddata', () => { markProgress(); hideLoader(); });
-      video.addEventListener('canplay', () => {
-        retryCount = 0;
-        markProgress();
-        hideLoader();
-        if (video.paused && video.currentTime === 0) {
-          video.play().catch(() => {});
-        }
-      });
-      video.addEventListener('playing', () => { retryCount = 0; markProgress(); hideLoader(); });
-      video.addEventListener('timeupdate', () => {
-        markProgress();
-        if (loader && loader.style.display !== 'none') hideLoader();
-      });
-      video.addEventListener('pause', () => {
-        if (_playerTimers.stall) { clearTimeout(_playerTimers.stall); _playerTimers.stall = null; }
-        if (video.readyState >= 2) hideLoader();
-      });
-      video.addEventListener('waiting', () => {
-        if (video.paused || video.ended) return;
-        showLoader('Buffering…');
-        scheduleDeadStreamCheck();
-      });
-      video.addEventListener('stalled', () => {
-        if (video.paused || video.ended || video.readyState >= 3 || getBufferedAhead() >= 2) return;
-        // Only show buffering if genuinely stalled with no recent progress
-        if (Date.now() - lastProgressAt > 4000) {
-          showLoader('Buffering…');
-        }
-        scheduleDeadStreamCheck();
-      });
-      video.addEventListener('error', () => {
-        if (isClosing || !document.body.contains(video) || !video.getAttribute('src')) return;
-        if (_playerTimers.stall) { clearTimeout(_playerTimers.stall); _playerTimers.stall = null; }
-        if (retryCount < 1 && !(!isPreview && expiresAt && mvFormatCountdown(expiresAt).expired)) {
-          retryCount += 1;
-          reloadStreamAt(video.currentTime || 0, false);
-          return;
-        }
-        if (loader) {
-          loader.style.display = 'flex';
-          loader.innerHTML = `<i class="fas fa-triangle-exclamation" style="color:#fbbf24;"></i><span>Video stream interrupted</span><button type="button" class="zy-mv-video-retry-btn" id="zy-mv-video-retry"><i class="fas fa-rotate-right"></i> Retry</button>`;
-          const rbtn = loader.querySelector('#zy-mv-video-retry');
-          if (rbtn) {
-            rbtn.addEventListener('click', () => {
-              retryCount = 0;
-              loader.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span id="zy-mv-video-loader-txt">Reconnecting video…</span>`;
-              reloadStreamAt(video.currentTime || 0, true);
-            });
-          }
-        }
-        if (typeof toast === 'function') {
-          toast('Video stream unavailable or access expired.', 'error');
-        }
-      });
-
-      const _markClosing = () => { isClosing = true; };
-      if (closeBtn) closeBtn.addEventListener('click', _markClosing, true);
-    }
-    if (fsBtn && stage) {
-      fsBtn.addEventListener('click', () => {
-        try {
-          if (document.fullscreenElement) {
-            document.exitFullscreen();
-          } else if (stage.requestFullscreen) {
-            stage.requestFullscreen();
-          } else if (stage.webkitRequestFullscreen) {
-            stage.webkitRequestFullscreen();
-          }
-        } catch (_) {}
-      });
-    }
-
-    const wmSpots = [
-      { top: '12%', left: '10%' },
-      { top: '16%', left: '56%' },
-      { top: '44%', left: '28%' },
-      { top: '64%', left: '12%' },
-      { top: '62%', left: '54%' },
-      { top: '30%', left: '50%' }
-    ];
-    let spotIdx = Math.floor(Math.random() * wmSpots.length);
-    const moveWm = () => {
-      if (!wmEl) return;
-      spotIdx = (spotIdx + 1) % wmSpots.length;
-      const pos = wmSpots[spotIdx];
-      wmEl.style.top = pos.top;
-      wmEl.style.left = pos.left;
-      wmEl.textContent = makeWmText();
-    };
-    moveWm();
-    _playerTimers.wm = setInterval(moveWm, 3500);
-
-    if (!isPreview && expiresAt) {
-      const timerBadge = modal.querySelector('#zy-mv-player-timer');
-      _playerTimers.exp = setInterval(() => {
-        const st = mvFormatCountdown(expiresAt);
-        if (st.expired) {
-          window.zyCloseSecureMethodPlayer();
-          if (typeof toast === 'function') {
-            toast('Method timer finished — video automatically hidden.', 'warning');
-          }
-          if (typeof opts.onExpired === 'function') {
-            try { opts.onExpired(); } catch (_) {}
-          }
-          return;
-        }
-        if (timerBadge) {
-          timerBadge.innerHTML = `<i class="fas fa-hourglass-half"></i> ${mvEsc(st.text)} left`;
-        }
-      }, 1000);
-    }
-  };
-
-  /* ── Client Slide-Over "Apps Method" Drawer ─────────────────── */
-  const drawerState = {
-    open: false,
-    loading: false,
-    selectedMethodId: null,
-    submitting: false,
-    catalog: [],
-    activeUnlocks: [],
-    requests: [],
-    tickTimer: null
-  };
-
-  function stopDrawerTick() {
-    if (drawerState.tickTimer) {
-      clearInterval(drawerState.tickTimer);
-      drawerState.tickTimer = null;
-    }
-  }
-
-  window.zyCloseClientAppsMethodDrawer = function(fromPopState) {
-    const wasOpen = Boolean(drawerState.open);
-    drawerState.open = false;
-    stopDrawerTick();
-    const wrap = document.getElementById('zy-mv-client-drawer-wrap');
-    if (wrap) {
-      wrap.classList.remove('is-open');
-      setTimeout(() => {
-        if (!drawerState.open && wrap.parentNode) wrap.remove();
-      }, 220);
-    }
-    document.removeEventListener('keydown', _onDrawerKeyDown);
-    if (wasOpen && !fromPopState) {
-      try {
-        if (history.state && history.state.zyOverlay === 'apps-method') {
-          history.back();
-        }
-      } catch (_) {}
-    }
-  };
-
-  function _onDrawerKeyDown(e) {
-    if (e.key === 'Escape' && !document.getElementById('zy-mv-player-modal')) {
-      window.zyCloseClientAppsMethodDrawer();
-    }
-  }
-
-  function renderClientDrawerBody() {
-    const body = document.getElementById('zy-mv-drawer-body');
-    if (!body) return;
-    if (drawerState.loading) {
-      body.innerHTML = `<div class="zy-mv-drawer-empty"><i class="fas fa-spinner fa-spin" style="font-size:22px;color:#7c3aed;margin-bottom:8px;"></i><div>Loading available Apps Methods…</div></div>`;
-      return;
-    }
-
-    const catalog = drawerState.catalog || [];
-    const unlocks = (drawerState.activeUnlocks || []).filter(u => !mvFormatCountdown(u.expires_at).expired);
-    const reqs = drawerState.requests || [];
-
-    const pendingMethodIds = new Set(
-      reqs.filter(r => String(r.status || '').toLowerCase() === 'pending').map(r => Number(r.method_id))
-    );
-    const activeMethodIds = new Set(unlocks.map(u => Number(u.method_id)));
-
-    const selectedId = Number(drawerState.selectedMethodId || 0);
-    const selectedItem = catalog.find(m => Number(m.id) === selectedId) || null;
-    const isSelectedPending = selectedItem && pendingMethodIds.has(Number(selectedItem.id));
-
-    body.innerHTML = `
-      <div class="zy-mv-drawer-sec">
-        <div class="zy-mv-drawer-sec-head">
-          <span><i class="fas fa-layer-group" style="color:#7c3aed;"></i> Available Apps Methods</span>
-          <span class="zy-mv-sec-pill">${catalog.length} Active</span>
-        </div>
-        <div class="zy-mv-drawer-hint">Select <strong>one app</strong> below and tap <strong>Need</strong> to request its method video from your Agent.</div>
-
-        ${catalog.length ? `
-          <div class="zy-mv-app-radio-list" role="radiogroup" aria-label="Available Apps">
-            ${catalog.map(app => {
-              const id = Number(app.id);
-              const checked = id === selectedId;
-              const isPend = pendingMethodIds.has(id);
-              const isUnlocked = activeMethodIds.has(id);
-              return `
-                <label class="zy-mv-app-radio-item ${checked ? 'is-selected' : ''}" data-mv-pick="${id}">
-                  <input type="radio" name="zy-mv-app-choice" value="${id}" ${checked ? 'checked' : ''} onchange="window.zyMvClientSelectApp(${id})">
-                  <span class="zy-mv-radio-dot"></span>
-                  <span class="zy-mv-radio-main">
-                    <span class="zy-mv-radio-name">${mvEsc(app.app_name)}</span>
-                    <span class="zy-mv-radio-meta">
-                      ${app.has_video ? '<span><i class="fas fa-video"></i> Video</span>' : ''}
-                      ${Number(app.links_count || 0) > 0 ? `<span><i class="fas fa-link"></i> ${Number(app.links_count)} Link${Number(app.links_count) === 1 ? '' : 's'}</span>` : ''}
-                    </span>
-                  </span>
-                  ${isUnlocked
-                    ? '<span class="zy-mv-st-tag is-unlocked"><i class="fas fa-unlock"></i> Unlocked</span>'
-                    : (isPend ? '<span class="zy-mv-st-tag is-pending"><i class="fas fa-clock"></i> Pending</span>' : '')}
-                </label>
-              `;
-            }).join('')}
-          </div>
-
-          <div class="zy-mv-need-bar">
-            <button type="button"
-                    class="zy-mv-need-btn"
-                    id="zy-mv-need-submit"
-                    onclick="window.zyMvClientSubmitNeed()"
-                    ${(!selectedItem || drawerState.submitting || isSelectedPending) ? 'disabled' : ''}>
-              ${drawerState.submitting
-                ? '<i class="fas fa-spinner fa-spin"></i> Sending Request…'
-                : (isSelectedPending
-                  ? '<i class="fas fa-clock"></i> Already Requested (Waiting for Agent)'
-                  : (selectedItem
-                    ? `<i class="fas fa-paper-plane"></i> Need — ${mvEsc(selectedItem.app_name)}`
-                    : '<i class="fas fa-hand-pointer"></i> Select an App &amp; Tap Need'))}
-            </button>
-          </div>
-        ` : `
-          <div class="zy-mv-drawer-empty">
-            <i class="fas fa-film" style="font-size:24px;opacity:0.45;margin-bottom:6px;"></i>
-            <div>No active Apps Methods available from your Agent right now.</div>
-          </div>
-        `}
-      </div>
-
-      ${unlocks.length ? `
-        <div class="zy-mv-drawer-sec">
-          <div class="zy-mv-drawer-sec-head">
-            <span><i class="fas fa-unlock-keyhole" style="color:#059669;"></i> Unlocked Methods</span>
-            <span class="zy-mv-sec-pill is-green">${unlocks.length} Active</span>
-          </div>
-          <div class="zy-mv-unlock-list">
-            ${unlocks.map(u => {
-              const cd = mvFormatCountdown(u.expires_at);
-              const links = (Array.isArray(u.links) ? u.links : [])
-                .map(l => ({ label: String(l?.label || l?.url || 'Open Link'), href: mvSafeHref(l?.url || l) }))
-                .filter(l => l.href);
-              return `
-                <div class="zy-mv-unlock-card" data-mv-unlock-id="${Number(u.grant_id)}">
-                  <div class="zy-mv-unlock-top">
-                    <strong class="zy-mv-unlock-name">${mvEsc(u.app_name)}</strong>
-                    <span class="zy-mv-countdown-pill" data-mv-drawer-exp="${mvEsc(u.expires_at)}">
-                      <i class="fas fa-hourglass-half"></i> ${mvEsc(cd.text)}
-                    </span>
-                  </div>
-                  ${u.description ? `<div class="zy-mv-unlock-desc">${mvEsc(u.description).replace(/\n/g, '<br>')}</div>` : ''}
-                  ${links.length ? `
-                    <div class="zy-mv-links-list" style="margin-top:8px;">
-                      ${links.map(l => `
-                        <a class="zy-mv-link-chip" href="${mvEsc(l.href)}" target="_blank" rel="noopener noreferrer">
-                          <i class="fas fa-arrow-up-right-from-square"></i> <span>${mvEsc(l.label)}</span>
-                        </a>
-                      `).join('')}
-                    </div>
-                  ` : ''}
-                  <div class="zy-mv-unlock-acts">
-                    ${u.has_video ? `
-                      <button type="button" class="zy-mv-play-btn" onclick="window.zyMvClientPlayGrant(${Number(u.grant_id)})">
-                        <i class="fas fa-play-circle"></i> Watch Method Video
-                      </button>
-                    ` : ''}
-                    <button type="button" class="zy-mv-chat-btn" onclick="window.zyCloseClientAppsMethodDrawer(); if(!document.getElementById('zy-chat-shell') && typeof loadPage==='function') loadPage('live-chat');">
-                      <i class="fas fa-comments"></i> ${document.getElementById('zy-chat-shell') ? 'Back to Chat' : 'Open Chat'}
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      ` : ''}
-
-      ${reqs.length ? `
-        <div class="zy-mv-drawer-sec">
-          <div class="zy-mv-drawer-sec-head">
-            <span><i class="fas fa-clock-rotate-left" style="color:#0284c7;"></i> My Recent Requests</span>
-          </div>
-          <div class="zy-mv-req-hist-list">
-            ${reqs.slice(0, 12).map(r => {
-              const st = String(r.status || 'pending').toLowerCase();
-              const cls = st === 'approved' ? 'is-approved' : (st === 'declined' ? 'is-declined' : 'is-pending');
-              const label = st === 'approved' ? 'Approved' : (st === 'declined' ? 'Declined' : 'Pending');
-              const when = String(r.created_at || '').replace('T', ' ').slice(0, 16);
-              return `
-                <div class="zy-mv-req-hist-row">
-                  <div style="min-width:0;flex:1;">
-                    <div class="zy-mv-req-hist-name">${mvEsc(r.app_name || 'App Method')}</div>
-                    <div class="zy-mv-req-hist-time">${mvEsc(when)}</div>
-                    ${st === 'declined' && r.decline_reason ? `<div class="zy-mv-req-hist-reason"><i class="fas fa-circle-info"></i> ${mvEsc(r.decline_reason)}</div>` : ''}
-                  </div>
-                  <span class="zy-mv-st-tag ${cls}">${label}</span>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      ` : ''}
-    `;
-  }
-
-  window.zyMvClientSelectApp = function(methodId) {
-    drawerState.selectedMethodId = Number(methodId) || null;
-    renderClientDrawerBody();
-  };
-
-  window.zyMvClientPlayGrant = function(grantId) {
-    const u = (drawerState.activeUnlocks || []).find(x => Number(x.grant_id) === Number(grantId));
-    if (!u) return;
-    window.zyOpenSecureMethodPlayer({
-      grantId: u.grant_id,
-      appName: u.app_name,
-      description: u.description,
-      links: u.links,
-      expiresAt: u.expires_at,
-      isAgentPreview: false,
-      onExpired: () => {
-        if (drawerState.open) refreshClientDrawer();
-      }
-    });
-  };
-
-  window.zyMvClientSubmitNeed = async function() {
-    const mid = Number(drawerState.selectedMethodId || 0);
-    if (!mid || drawerState.submitting) return;
-    drawerState.submitting = true;
-    renderClientDrawerBody();
-    try {
-      const res = await apiFetch('/api/method-vault/client/request', {
-        method: 'POST',
-        body: JSON.stringify({ method_id: mid })
-      });
-      if (res && res.success) {
-        if (typeof toast === 'function') toast(res.message || 'Method request sent to your Agent!', 'success');
-        drawerState.selectedMethodId = null;
-        await refreshClientDrawer();
-      } else {
-        if (typeof toast === 'function') toast(res?.error || 'Could not send request', 'error');
-      }
-    } catch (err) {
-      if (typeof toast === 'function') toast(err.message || 'Could not send request', 'error');
-    } finally {
-      drawerState.submitting = false;
-      renderClientDrawerBody();
-    }
-  };
-
-  async function refreshClientDrawer() {
-    drawerState.loading = true;
-    renderClientDrawerBody();
-    try {
-      const res = await apiFetch('/api/method-vault/client/catalog', { silent: true });
-      if (res && !res.error) {
-        const list = Array.isArray(res.catalog) ? res.catalog : (Array.isArray(res.apps) ? res.apps : []);
-        drawerState.catalog = list;
-        drawerState.activeUnlocks = Array.isArray(res.active_unlocks) ? res.active_unlocks : [];
-        drawerState.requests = Array.isArray(res.requests) ? res.requests : [];
-      } else {
-        if (res && res.error && /not enabled|forbidden/i.test(String(res.error))) {
-          window.ZY_METHOD_VAULT_ACCESS = false;
-          const mvNav = document.getElementById('nav-apps-method');
-          if (mvNav) {
-            mvNav.classList.add('zy-nav-hidden');
-            mvNav.hidden = true;
-            mvNav.style.setProperty('display', 'none', 'important');
-          }
-          window.zyCloseClientAppsMethodDrawer();
-          return;
-        }
-        drawerState.catalog = [];
-        drawerState.activeUnlocks = [];
-        drawerState.requests = [];
-      }
-    } catch (err) {
-      if (err && /not enabled|forbidden|403/i.test(String(err.message || ''))) {
-        window.ZY_METHOD_VAULT_ACCESS = false;
-        const mvNav = document.getElementById('nav-apps-method');
-        if (mvNav) {
-          mvNav.classList.add('zy-nav-hidden');
-          mvNav.hidden = true;
-          mvNav.style.setProperty('display', 'none', 'important');
-        }
-        window.zyCloseClientAppsMethodDrawer();
-        return;
-      }
-      drawerState.catalog = [];
-      drawerState.activeUnlocks = [];
-      drawerState.requests = [];
-    } finally {
-      drawerState.loading = false;
-      renderClientDrawerBody();
-    }
-  }
-
-  window.zyOpenClientAppsMethodDrawer = function(chatCtx) {
-    if (!window.ZY_METHOD_VAULT_ACCESS) return;
-    drawerState.chatCtx = (chatCtx && typeof chatCtx === 'object') ? chatCtx : null;
-    let wrap = document.getElementById('zy-mv-client-drawer-wrap');
-    if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.id = 'zy-mv-client-drawer-wrap';
-      wrap.className = 'zy-mv-drawer-backdrop';
-      wrap.innerHTML = `
-        <aside class="zy-mv-drawer-panel" role="dialog" aria-modal="true" aria-label="Apps Method">
-          <div class="zy-mv-drawer-head">
-            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-              <span class="zy-mv-drawer-ic"><i class="fas fa-film"></i></span>
-              <div style="min-width:0;">
-                <div class="zy-mv-drawer-title">Apps Method</div>
-                <div class="zy-mv-drawer-sub">Request active app methods from your Agent</div>
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button type="button" class="zy-mv-drawer-icon-btn" id="zy-mv-drawer-refresh" title="Refresh"><i class="fas fa-rotate"></i></button>
-              <button type="button" class="zy-mv-drawer-icon-btn" id="zy-mv-drawer-close" title="Close" aria-label="Close"><i class="fas fa-times"></i></button>
-            </div>
-          </div>
-          <div class="zy-mv-drawer-body" id="zy-mv-drawer-body"></div>
-        </aside>
-      `;
-      document.body.appendChild(wrap);
-      wrap.addEventListener('click', (e) => {
-        if (e.target === wrap) window.zyCloseClientAppsMethodDrawer();
-      });
-      const closeBtn = wrap.querySelector('#zy-mv-drawer-close');
-      if (closeBtn) closeBtn.addEventListener('click', window.zyCloseClientAppsMethodDrawer);
-      const refBtn = wrap.querySelector('#zy-mv-drawer-refresh');
-      if (refBtn) refBtn.addEventListener('click', refreshClientDrawer);
-    }
-
-    drawerState.open = true;
-    drawerState.selectedMethodId = null;
-    document.addEventListener('keydown', _onDrawerKeyDown);
-    requestAnimationFrame(() => wrap.classList.add('is-open'));
-    try {
-      if (!history.state || history.state.zyOverlay !== 'apps-method') {
-        history.pushState(Object.assign({}, history.state || {}, { zyOverlay: 'apps-method' }), '', location.pathname + location.search);
-      }
-    } catch (_) {}
-    refreshClientDrawer();
-
-    stopDrawerTick();
-    drawerState.tickTimer = setInterval(() => {
-      if (!drawerState.open) return;
-      let needsRerender = false;
-      document.querySelectorAll('[data-mv-drawer-exp]').forEach(el => {
-        const exp = el.getAttribute('data-mv-drawer-exp');
-        const st = mvFormatCountdown(exp);
-        if (st.expired) {
-          needsRerender = true;
-        } else {
-          el.innerHTML = `<i class="fas fa-hourglass-half"></i> ${mvEsc(st.text)}`;
-        }
-      });
-      if (needsRerender) renderClientDrawerBody();
-    }, 1000);
-  };
-})();
-
-/* ═══════════════════════════════════════════════════════════════
-   DEDICATED WHITENOISE WORKSPACE DASHBOARD RENDERER
+   DEDICATED WHITENOISE WORKSPACE DASHBOARD RENDERER (Carved Soft-UI)
    Strict Rule: Yesterday / Last 7 Days / 30 Days / Yearly ONLY (NO Today SMS)
    ═══════════════════════════════════════════════════════════════ */
+window.zySwitchWnDashTab = function (tab) {
+  const mode = tab === 'months' ? 'months' : 'yesterday';
+  document.querySelectorAll('.zy-wn-tab-btn').forEach(btn => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-wn-tab') === mode);
+  });
+  const pYest = document.getElementById('zy-wn-pane-yesterday');
+  const pMonths = document.getElementById('zy-wn-pane-months');
+  if (pYest) pYest.style.display = mode === 'yesterday' ? '' : 'none';
+  if (pMonths) pMonths.style.display = mode === 'months' ? '' : 'none';
+};
+
 window.zyRenderWhitenoiseDashboard = function (cfg) {
   const container = document.getElementById(cfg.containerId || 'page-content');
   if (!container) return;
@@ -6946,6 +6245,7 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const currSuffix = isClient ? ' PKR' : '';
 
   const yesterdaySms = Number(d.yesterday_sms || 0);
+  const yesterdayEarned = isClient ? Number(d.yesterday_pkr || 0) : Number(d.yesterday_usd || 0);
   const last7Sms = Number(d.last_7_days_sms || 0);
   const last30Sms = Number(d.last_30_days_sms || 0);
   const yearlySms = Number(d.yearly_sms || 0);
@@ -6957,16 +6257,20 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const availAmt = isClient
     ? Number(mw.available_pkr != null ? mw.available_pkr : (mw.balance_pkr || 0))
     : Number(mw.available_usd != null ? mw.available_usd : (mw.balance_usd || 0));
-  const clearedAmt = isClient ? Number(mw.cleared_pkr || 0) : Number(mw.cleared_usd || 0);
-  const heldAmt = isClient ? Number(mw.held_pkr || 0) : Number(mw.held_usd || 0);
   const paidAmt = isClient ? Number(mw.paid_pkr || 0) : Number(mw.paid_usd || 0);
-  const pendingAmt = isClient ? Number(mw.pending_pkr || 0) : Number(mw.pending_usd || 0);
+  const pendingReqAmt = isClient ? Number(mw.pending_pkr || 0) : Number(mw.pending_usd || 0);
 
   const curMonthLabel = String(d.current_month_label || mw.current_month_label || mc.month_label || 'Current Month');
   const curMonthSms = Number(d.current_month_sms ?? mw.current_month_sms ?? 0);
   const curMonthEarned = isClient
     ? Number(d.current_month_earned_pkr != null ? d.current_month_earned_pkr : (mw.current_month_earned_pkr || 0))
     : Number(d.current_month_earned_usd != null ? d.current_month_earned_usd : (mw.current_month_earned_usd || 0));
+  const curMonthPaid = isClient
+    ? Number(d.current_month_paid_pkr || 0)
+    : Number(d.current_month_paid_usd || 0);
+  const curMonthPending = isClient
+    ? Number(d.current_month_pending_pkr != null ? d.current_month_pending_pkr : Math.max(0, curMonthEarned - curMonthPaid))
+    : Number(d.current_month_pending_usd != null ? d.current_month_pending_usd : Math.max(0, curMonthEarned - curMonthPaid));
   const prevMonthLabel = String(d.prev_month_label || mw.prev_month_label || 'Previous Month');
   const prevMonthPending = isClient
     ? Number(d.prev_month_pending_pkr != null ? d.prev_month_pending_pkr : (mw.prev_month_pending_pkr ?? availAmt))
@@ -6976,208 +6280,303 @@ window.zyRenderWhitenoiseDashboard = function (cfg) {
   const fmtAmt = (v) => {
     const num = Number(v || 0);
     if (isClient) return `${currSym}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currSuffix}`;
+    return `${currSym}${typeof window.zyFmtMoneyComma === 'function' ? window.zyFmtMoneyComma(num, 2) : num.toFixed(2)}`;
+  };
+  const fmtAmtExact = (v) => {
+    const num = Number(v || 0);
+    if (isClient) return `${currSym}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currSuffix}`;
     return `${currSym}${typeof window.zyFmtMoneyComma === 'function' ? window.zyFmtMoneyComma(num, 4) : num.toFixed(4)}`;
   };
 
   const dayInCycle = Math.max(1, Number(mc.day_in_cycle || mw.day_in_cycle || m305.day_in_cycle || 1));
   const cycleDays = Math.max(28, Number(mc.cycle_days || mw.cycle_days || 30));
   const cyclePct = Math.max(0, Math.min(100, Math.round((dayInCycle / cycleDays) * 100)));
-  const payoutDate = String(d.payout_date || mw.payout_date || mc.payout_date || '8th of next month');
-  const cycleWindow = (mc.start_date && mc.end_date) ? `${mc.start_date} — ${mc.end_date}` : (m305.window_label || curMonthLabel);
+  const payoutDate = String(d.payout_date || mw.payout_date || mc.payout_date || '8th');
+  const cycleWindow = (mc.start_date && mc.end_date) ? `${mc.start_date} → ${mc.end_date}` : (m305.window_label || curMonthLabel);
   const lastReport = String(d.last_stat_date || d.yesterday_ymd || '—');
 
   const chartId = cfg.chartId || 'zy-wn-7d-chart';
   const latestRanges = Array.isArray(d.latest_ranges) ? d.latest_ranges : [];
-  const summaryRows = Array.isArray(cfg.snapshotRows) ? cfg.snapshotRows : (Array.isArray(cfg.summaryRows) ? cfg.summaryRows : [
-    { label: 'My Numbers', value: Number(d.wn_numbers_count || 0).toLocaleString(), icon: 'fa-sim-card', page: 'wn-numbers' },
-    { label: 'Active Ranges', value: Number(d.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' },
-    { label: 'Monthly Paid Out', value: fmtAmt(paidAmt), icon: 'fa-circle-check', page: 'wn-payments' },
-    { label: `${prevMonthLabel} Pending`, value: fmtAmt(prevMonthPending), icon: 'fa-clock', page: 'wn-payments' }
-  ]);
-
-  const metricsHtml = [
-    { label: 'Yesterday SMS', value: yesterdaySms, meta: `${d.yesterday_ymd || lastReport} · Daily Excel Report`, primary: true, icon: 'fa-calendar-check' },
-    { label: 'Last 7 Days SMS', value: last7Sms, meta: 'Completed 7-day window', icon: 'fa-chart-simple' },
-    { label: '30 Days SMS', value: last30Sms, meta: 'Rolling 30 completed days', icon: 'fa-calendar-days' },
-    { label: 'Yearly SMS', value: yearlySms, meta: `${new Date().getUTCFullYear()} Cumulative total`, icon: 'fa-globe' }
-  ].map(m => `
-    <div class="zy-wn-kpi${m.primary ? ' is-primary' : ''}">
-      <div class="zy-wn-kpi-head">
-        <span class="zy-wn-kpi-label">${zyEsc(m.label)}</span>
-        <span class="zy-wn-kpi-ic"><i class="fas ${zyEsc(m.icon)}"></i></span>
-      </div>
-      <div class="zy-wn-kpi-val zy-ud-num">${Number(m.value || 0).toLocaleString()}</div>
-      <div class="zy-wn-kpi-meta">${zyEsc(m.meta)}</div>
-    </div>
-  `).join('');
-
-  const summaryHtml = summaryRows.map(r => {
-    const inner = `
-      <div class="zy-wn-snap-left">
-        <i class="fas ${zyEsc(r.icon || 'fa-circle-dot')}"></i>
-        <span>${zyEsc(r.label)}</span>
-      </div>
-      <div class="zy-wn-snap-val zy-ud-num">${zyEsc(String(r.value ?? '0'))}</div>
-    `;
-    if (r.page) {
-      const href = (typeof window.zyPageUrl === 'function') ? window.zyPageUrl(r.page) : '#';
-      return `<a class="zy-wn-snap-row" href="${zyEsc(href)}" data-page="${zyEsc(r.page)}" onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(r.page)}') : (event.preventDefault(), loadPage('${zyEsc(r.page)}'), false)">${inner}</a>`;
-    }
-    return `<div class="zy-wn-snap-row">${inner}</div>`;
-  }).join('');
-
-  const rangesHtml = latestRanges.length ? `
-    <div class="zy-ud-table-wrap">
-      <table class="zy-ud-table">
-        <thead>
-          <tr>
-            <th>Range Name</th>
-            <th>Prefix</th>
-            <th class="r">Monthly Rate</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${latestRanges.slice(0, 6).map(r => `
-            <tr>
-              <td><strong class="zy-wn-range-name">${zyEsc(r.name || r.range_name || '—')}</strong></td>
-              <td class="zy-ud-num" style="color:var(--sp-text-muted);">${zyEsc(r.prefix || '—')}</td>
-              <td class="r zy-ud-num"><strong>${zyEsc(r.rateFormatted || '')}</strong></td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    </div>
-  ` : `<div class="zy-ud-empty"><i class="fas fa-layer-group" style="display:block;font-size:20px;margin-bottom:6px;opacity:0.5;"></i>No active Whitenoise ranges found.</div>`;
+  const rawMonths = Array.isArray(d.months) && d.months.length
+    ? d.months
+    : [{
+        key: 'current',
+        label: curMonthLabel,
+        sms: curMonthSms,
+        earned_usd: Number(d.current_month_earned_usd || 0),
+        earned_pkr: Number(d.current_month_earned_pkr || 0),
+        paid_usd: Number(d.current_month_paid_usd || 0),
+        paid_pkr: Number(d.current_month_paid_pkr || 0),
+        pending_usd: Number(d.current_month_pending_usd ?? d.current_month_earned_usd ?? 0),
+        pending_pkr: Number(d.current_month_pending_pkr ?? d.current_month_earned_pkr ?? 0),
+        is_current: true
+      }];
 
   const payPage = cfg.paymentsPage || (isOwner ? 'wn-payout-requests' : 'wn-payments');
   window.zyWnDashboardWithdraw = typeof cfg.onWithdraw === 'function' ? cfg.onWithdraw : null;
-
   const hideOwnerReq = isOwner && window.ZY_OWNER_HIDE_REQUEST_RECORDS !== false;
-  let headerActionHtml = '';
-  if (isOwner) {
-    if (!hideOwnerReq) {
-      headerActionHtml = `
-        <button type="button" class="zy-wn-pay-btn" onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-payout-requests') : loadPage('wn-payout-requests')">
-          <i class="fas fa-hand-holding-dollar"></i>
-          <span>Agent Payouts</span>
-        </button>
-      `;
+
+  let actionBtnHtml = '';
+  if (!isOwner) {
+    if (availAmt > 0 && winOpen) {
+      actionBtnHtml = `<button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-hero-cta is-ready"
+        onclick="window.zyWnDashboardWithdraw ? window.zyWnDashboardWithdraw() : (window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}'))">
+        <i class="fas fa-wallet"></i><span>Withdraw ${zyEsc(fmtAmtExact(availAmt))}</span>
+      </button>`;
+    } else if (pendingReqAmt > 0) {
+      actionBtnHtml = `<button type="button" class="zy-wn-hero-cta is-muted" disabled>
+        <i class="fas fa-clock"></i><span>Requested</span>
+      </button>`;
+    } else {
+      actionBtnHtml = `<button type="button" class="zy-wn-hero-cta is-muted" disabled>
+        <i class="fas fa-calendar-check"></i><span>Opens 5th–8th</span>
+      </button>`;
     }
-  } else if (availAmt > 0 && winOpen) {
-    headerActionHtml = `
-      <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-ready"
-              onclick="window.zyWnDashboardWithdraw ? window.zyWnDashboardWithdraw() : (window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}'))">
-        <i class="fas fa-wallet"></i>
-        <span>Withdraw · ${zyEsc(fmtAmt(availAmt))}</span>
-      </button>
-    `;
-  } else if (pendingAmt > 0) {
-    headerActionHtml = `
-      <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-disabled" disabled>
-        <i class="fas fa-clock"></i>
-        <span>Withdraw Requested</span>
-      </button>
-    `;
-  } else {
-    headerActionHtml = `
-      <button type="button" id="zy-wn-hero-withdraw-btn" class="zy-wn-pay-btn is-disabled" disabled>
-        <i class="fas fa-calendar-check"></i>
-        <span>Withdraw Opens 5th–8th</span>
-      </button>
-    `;
+  } else if (!hideOwnerReq) {
+    actionBtnHtml = `<button type="button" class="zy-wn-hero-cta is-ready"
+      onclick="window.zyNavClick ? window.zyNavClick(event, 'wn-payout-requests') : loadPage('wn-payout-requests')">
+      <i class="fas fa-hand-holding-dollar"></i><span>Payouts</span>
+    </button>`;
   }
 
-  container.innerHTML = `
-    <div class="zy-wn-dash">
-      <div class="zy-wn-topbar">
-        <div class="zy-wn-topbar-left">
-          <h2 class="zy-wn-title">Whitenoise Dashboard</h2>
-          <div class="zy-wn-subline">
-            <span>Last Report: ${zyEsc(lastReport)}</span>
-          </div>
-        </div>
-        <div class="zy-wn-topbar-actions">
-          ${headerActionHtml}
-        </div>
-      </div>
+  const volumes = [
+    { label: 'Yesterday', value: yesterdaySms, page: 'wn-cdr' },
+    { label: 'Last 7 Days', value: last7Sms, page: 'wn-cdr' },
+    { label: 'Last 30 Days', value: last30Sms, page: 'wn-cdr' },
+    { label: 'Yearly SMS', value: yearlySms, page: 'wn-cdr' }
+  ];
+  const volBoxesHtml = volumes.map((v, i) => `
+    <a class="zy-ud-vol-box${i === 0 ? ' is-accent' : ''}" href="${zyEsc(typeof window.zyPageUrl === 'function' ? window.zyPageUrl(v.page) : '#')}" data-page="${zyEsc(v.page)}"
+       onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(v.page)}') : (event.preventDefault(), loadPage('${zyEsc(v.page)}'), false)">
+      <div class="zy-ud-vol-label">${zyEsc(v.label)}</div>
+      <div class="zy-ud-vol-val zy-ud-num">${Number(v.value || 0).toLocaleString()}</div>
+    </a>
+  `).join('');
 
-      <div class="zy-wn-panel zy-wn-cycle-panel">
-        <div class="zy-wn-cycle-main">
-          <div class="zy-wn-cycle-info">
-            <div class="zy-wn-cycle-month-row">
-              <span class="zy-wn-cycle-month">${zyEsc(curMonthLabel)}</span>
-              <span class="zy-wn-cycle-sub">Monthly Payment (1st–End)</span>
-            </div>
-            <div class="zy-wn-cycle-bal zy-ud-num">${zyEsc(fmtAmt(curMonthEarned))}</div>
+  const summaryRows = Array.isArray(cfg.snapshotRows) ? cfg.snapshotRows : [
+    { label: isOwner ? 'Total Numbers' : 'My Numbers', value: Number(d.wn_numbers_count || 0).toLocaleString(), icon: 'fa-mobile-screen', page: 'wn-numbers' },
+    { label: 'Active Ranges', value: Number(d.wn_ranges_count || 0).toLocaleString(), icon: 'fa-layer-group', page: 'wn-ranges' },
+    { label: 'Paid Total', value: fmtAmtExact(paidAmt), icon: 'fa-circle-check', page: payPage },
+    { label: `${prevMonthLabel} Pending`, value: fmtAmtExact(prevMonthPending), icon: 'fa-clock', tone: prevMonthPending > 0 ? 'red' : '', page: payPage }
+  ];
+  const sumItemsHtml = summaryRows.map(r => {
+    const inner = `
+      <span class="zy-ud-sum-left"><i class="fas ${zyEsc(r.icon || 'fa-circle-dot')}"></i><span>${zyEsc(r.label)}</span></span>
+      <span class="zy-ud-sum-val zy-ud-num${r.tone === 'red' ? ' is-red' : ''}">${zyEsc(String(r.value ?? '0'))}</span>
+    `;
+    if (r.page) {
+      const href = typeof window.zyPageUrl === 'function' ? window.zyPageUrl(r.page) : '#';
+      return `<a class="zy-ud-sum-item" href="${zyEsc(href)}" data-page="${zyEsc(r.page)}" onclick="return window.zyNavClick ? window.zyNavClick(event, '${zyEsc(r.page)}') : (event.preventDefault(), loadPage('${zyEsc(r.page)}'), false)">${inner}</a>`;
+    }
+    return `<div class="zy-ud-sum-item">${inner}</div>`;
+  }).join('');
+
+  const monthsRowsHtml = rawMonths.map(m => {
+    const earned = isClient ? Number(m.earned_pkr || 0) : Number(m.earned_usd || 0);
+    const paid = isClient ? Number(m.paid_pkr || 0) : Number(m.paid_usd || 0);
+    const pend = isClient ? Number(m.pending_pkr || 0) : Number(m.pending_usd || 0);
+    const isSettled = earned > 0 && pend <= 0.0001;
+    return `
+      <div class="zy-wn-month-row${m.is_current ? ' is-current' : ''}">
+        <div class="zy-wn-month-main">
+          <div class="zy-wn-month-name">${zyEsc(m.label || m.key)}</div>
+          <div class="zy-wn-month-sms zy-ud-num">${Number(m.sms || 0).toLocaleString()} SMS</div>
+        </div>
+        <div class="zy-wn-month-stats">
+          <div class="zy-wn-mstat">
+            <span>Total</span>
+            <strong class="zy-ud-num">${zyEsc(fmtAmtExact(earned))}</strong>
           </div>
-          ${hideOwnerReq ? '' : `<div class="zy-wn-cycle-cta">
-            <button type="button" class="zy-wn-sec-btn" onclick="window.zyNavClick ? window.zyNavClick(event, '${zyEsc(payPage)}') : loadPage('${zyEsc(payPage)}')">
-              <i class="fas fa-wallet"></i>
-              <span>${zyEsc(cfg.paymentsBtnLabel || (isOwner ? 'Agent Payouts' : 'Payments'))}</span>
-            </button>
+          ${isOwner ? '' : `
+          <div class="zy-wn-mstat is-paid">
+            <span>Paid</span>
+            <strong class="zy-ud-num">${zyEsc(fmtAmtExact(paid))}</strong>
+          </div>
+          <div class="zy-wn-mstat${isSettled ? ' is-paid' : ' is-pend'}">
+            <span>Pending</span>
+            <strong class="zy-ud-num">${zyEsc(fmtAmtExact(pend))}</strong>
           </div>`}
         </div>
+      </div>
+    `;
+  }).join('');
 
-        <div class="zy-wn-cycle-rollover">
-          <div class="zy-wn-roll-cell is-pending">
-            <span class="zy-wn-roll-lbl">${zyEsc(prevMonthLabel)} Pending</span>
-            <strong class="zy-wn-roll-val zy-ud-num">${zyEsc(fmtAmt(prevMonthPending))}</strong>
+  const rangesHtml = latestRanges.length ? `
+    <div class="zy-wn-range-list">
+      ${latestRanges.slice(0, 6).map(r => `
+        <div class="zy-wn-range-row">
+          <div class="zy-wn-range-left">
+            <span class="zy-wn-range-ic"><i class="fas fa-sim-card"></i></span>
+            <div style="min-width:0;">
+              <div class="zy-wn-range-name">${zyEsc(r.name || r.range_name || '—')}</div>
+              <div class="zy-wn-range-pref zy-ud-num">${zyEsc(r.prefix || '—')}</div>
+            </div>
           </div>
-          <div class="zy-wn-roll-cell">
-            <span class="zy-wn-roll-lbl">Ready to Withdraw</span>
-            <strong class="zy-wn-roll-val zy-ud-num">${zyEsc(fmtAmt(availAmt))}</strong>
+          <div class="zy-wn-range-rate zy-ud-num">${zyEsc(r.rateFormatted || '')}</div>
+        </div>
+      `).join('')}
+    </div>
+  ` : `<div class="zy-ud-empty"><i class="fas fa-layer-group" style="display:block;font-size:18px;margin-bottom:6px;opacity:0.45;"></i>No active ranges.</div>`;
+
+  container.innerHTML = `
+    <div class="zy-ud zy-wn-v2">
+      <!-- Row 1: Sculpted Whitenoise Hero Card with Yesterday Payment & All Months Tabs -->
+      <div class="zy-ud-card zy-cl-perf-card zy-wn-perf-card">
+        <div class="zy-cl-perf-banner zy-wn-perf-banner">
+          <div class="zy-wn-banner-left">
+            <div class="zy-cl-perf-banner-title">Whitenoise Performance</div>
+            <div class="zy-wn-banner-meta zy-ud-num">Last Report: ${zyEsc(lastReport)}</div>
           </div>
-          <div class="zy-wn-roll-cell">
-            <span class="zy-wn-roll-lbl">Withdraw Requested</span>
-            <strong class="zy-wn-roll-val zy-ud-num">${zyEsc(fmtAmt(pendingAmt))}</strong>
+          <div class="zy-wn-banner-right">
+            ${actionBtnHtml}
           </div>
-          <div class="zy-wn-roll-cell">
-            <span class="zy-wn-roll-lbl">${zyEsc(curMonthLabel)} SMS</span>
-            <strong class="zy-wn-roll-val zy-ud-num">${curMonthSms.toLocaleString()}</strong>
-          </div>
+          <svg class="zy-cl-perf-banner-art" viewBox="0 0 180 68" fill="none" aria-hidden="true">
+            <rect x="30" y="42" width="16" height="26" rx="3" fill="rgba(153,246,228,0.14)"/>
+            <rect x="54" y="34" width="16" height="34" rx="3" fill="rgba(153,246,228,0.18)"/>
+            <rect x="78" y="28" width="16" height="40" rx="3" fill="rgba(153,246,228,0.22)"/>
+            <rect x="102" y="22" width="16" height="46" rx="3" fill="rgba(153,246,228,0.26)"/>
+            <rect x="126" y="14" width="16" height="54" rx="3" fill="rgba(153,246,228,0.32)"/>
+            <path d="M18 46 L56 32 L88 26 L124 14 L152 6" stroke="rgba(94,234,212,0.58)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M138 5 L154 5.5 L149 20" stroke="rgba(94,234,212,0.65)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
         </div>
 
-        <div class="zy-wn-cycle-progress">
-          <div class="zy-wn-cycle-bar">
-            <div class="zy-wn-cycle-fill" style="width:${cyclePct}%;"></div>
+        <div class="zy-wn-perf-shell">
+          <div class="zy-wn-tabs" role="tablist">
+            <button type="button" class="zy-wn-tab-btn is-active" data-wn-tab="yesterday" onclick="window.zySwitchWnDashTab('yesterday')">
+              Yesterday Payment
+            </button>
+            <button type="button" class="zy-wn-tab-btn" data-wn-tab="months" onclick="window.zySwitchWnDashTab('months')">
+              All Months
+            </button>
           </div>
-          <div class="zy-wn-cycle-foot">
-            <span class="zy-ud-num">${zyEsc(cycleWindow)} · Payout: ${zyEsc(payoutDate)}</span>
-            <span class="zy-ud-num">Day ${dayInCycle} / ${cycleDays} (${cyclePct}%)</span>
+
+          <div id="zy-wn-pane-yesterday">
+            <div class="zy-cl-perf-body zy-wn-perf-body">
+              <div class="zy-cl-perf-col">
+                <div class="zy-cl-perf-top">
+                  <svg class="zy-cl-perf-ic" viewBox="0 0 44 44" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="zyWnSmsGrad" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#0ea5e9"/>
+                        <stop offset="100%" stop-color="#0284c7"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M10 6h24a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H19l-8.5 7.2a1.2 1.2 0 0 1-2-.9V32H10a6 6 0 0 1-6-6V12a6 6 0 0 1 6-6z" fill="url(#zyWnSmsGrad)"/>
+                    <circle cx="15" cy="19" r="2.6" fill="#ffffff"/>
+                    <circle cx="22" cy="19" r="2.6" fill="#ffffff"/>
+                    <circle cx="29" cy="19" r="2.6" fill="#ffffff"/>
+                  </svg>
+                  <div class="zy-cl-perf-lbl">Yesterday SMS</div>
+                </div>
+                <div class="zy-cl-perf-val zy-ud-num">${yesterdaySms.toLocaleString()}</div>
+                <div class="zy-cl-perf-sub">
+                  <span class="zy-cl-live-dot" style="background:#0d9488;box-shadow:0 0 0 3px rgba(13,148,136,0.22);"></span>
+                  <span>${zyEsc(d.yesterday_ymd || lastReport)} · Excel Report</span>
+                </div>
+              </div>
+
+              <div class="zy-cl-perf-divider" aria-hidden="true"></div>
+
+              <div class="zy-cl-perf-col">
+                <div class="zy-cl-perf-top">
+                  <svg class="zy-cl-perf-ic" viewBox="0 0 44 44" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="zyWnWalGrad" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#14b8a6"/>
+                        <stop offset="100%" stop-color="#0f766e"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M8 13.5c0-2.1 1.5-3.9 3.6-4.2l18.5-3c2.4-.4 4.5 1.4 4.5 3.8V13H11.5C9.6 13 8 13.2 8 13.5z" fill="#0d9488"/>
+                    <rect x="4.5" y="12.5" width="33" height="24.5" rx="5.5" fill="url(#zyWnWalGrad)"/>
+                    <rect x="10.5" y="21.5" width="11.5" height="3.2" rx="1.6" fill="#99f6e4"/>
+                    <rect x="10.5" y="27" width="7" height="3" rx="1.5" fill="#ccfbf1" opacity="0.85"/>
+                    <rect x="26.5" y="20" width="13.5" height="9.5" rx="3.4" fill="#115e59"/>
+                    <circle cx="31.5" cy="24.75" r="2.1" fill="#f0fdfa"/>
+                  </svg>
+                  <div class="zy-cl-perf-lbl">Yesterday Earning</div>
+                </div>
+                <div class="zy-cl-perf-val zy-ud-num">${zyEsc(fmtAmtExact(yesterdayEarned))}</div>
+                <div class="zy-cl-perf-sub">
+                  <span>Monthly cycle (30/5)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="zy-wn-cur-strip">
+              <div class="zy-wn-cur-item">
+                <span>${zyEsc(curMonthLabel)} Total</span>
+                <strong class="zy-ud-num">${zyEsc(fmtAmtExact(curMonthEarned))}</strong>
+              </div>
+              ${isOwner ? `
+              <div class="zy-wn-cur-item">
+                <span>${zyEsc(curMonthLabel)} SMS</span>
+                <strong class="zy-ud-num">${curMonthSms.toLocaleString()}</strong>
+              </div>` : `
+              <div class="zy-wn-cur-item is-pend">
+                <span>Pending</span>
+                <strong class="zy-ud-num">${zyEsc(fmtAmtExact(curMonthPending))}</strong>
+              </div>
+              <div class="zy-wn-cur-item is-paid">
+                <span>Paid</span>
+                <strong class="zy-ud-num">${zyEsc(fmtAmtExact(curMonthPaid))}</strong>
+              </div>`}
+            </div>
+          </div>
+
+          <div id="zy-wn-pane-months" style="display:none;">
+            <div class="zy-wn-months-list">
+              ${monthsRowsHtml}
+            </div>
+            <div class="zy-wn-cycle-bar-wrap">
+              <div class="zy-wn-cycle-bar"><div class="zy-wn-cycle-fill" style="width:${cyclePct}%;"></div></div>
+              <div class="zy-wn-cycle-foot zy-ud-num">
+                <span>${zyEsc(cycleWindow)} · Payout: ${zyEsc(payoutDate)}</span>
+                <span>Day ${dayInCycle}/${cycleDays} (${cyclePct}%)</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="zy-wn-kpi-grid">
-        ${metricsHtml}
+      <!-- Row 2: SMS Overview (Unified Carved Style — No Today SMS) -->
+      <div class="zy-ud-card zy-ud-volume-card zy-ud-volume-card-full">
+        <div class="zy-ud-card-head">
+          <div class="zy-ud-card-title"><i class="fas fa-layer-group" style="color:#0d9488;"></i> SMS Overview</div>
+          <span class="zy-ud-card-sub">Completed Periods</span>
+        </div>
+        <div class="zy-ud-vol-grid zy-ud-vol-grid-4">
+          ${volBoxesHtml}
+        </div>
       </div>
 
-      <div class="zy-wn-split-row">
-        <div class="zy-wn-panel">
-          <div class="zy-wn-panel-head">
-            <div class="zy-wn-panel-title">7-Day Completed Traffic</div>
-            <span class="zy-wn-meta-line zy-ud-num">Completed Days · Ending ${zyEsc(d.yesterday_ymd || lastReport)}</span>
+      <!-- Row 3: 7-Day Completed Traffic + Clean Workspace Snapshot -->
+      <div class="zy-ud-mid-row zy-ud-chart-snap-row">
+        <div class="zy-ud-card zy-ud-chart-card">
+          <div class="zy-ud-card-head">
+            <div class="zy-ud-card-title"><i class="fas fa-chart-area" style="color:#0d9488;"></i> Last 7 Days</div>
+            <span class="zy-ud-today-pill zy-ud-num">End: ${zyEsc(d.yesterday_ymd || lastReport)}</span>
           </div>
           <div class="zy-ud-chart-wrap" id="${zyEsc(chartId)}"></div>
         </div>
 
-        <div class="zy-wn-panel">
-          <div class="zy-wn-panel-head">
-            <div class="zy-wn-panel-title">Workspace Snapshot</div>
-            <span class="zy-wn-meta-line">Live Totals</span>
+        <div class="zy-ud-card zy-ud-summary-card">
+          <div class="zy-ud-card-head">
+            <div class="zy-ud-card-title"><i class="fas fa-gauge-high" style="color:#0d9488;"></i> Account Snapshot</div>
           </div>
-          <div class="zy-wn-snap-list">
-            ${summaryHtml}
+          <div class="zy-ud-sum-list">
+            ${sumItemsHtml}
           </div>
         </div>
       </div>
 
-      <div class="zy-wn-panel">
-        <div class="zy-wn-panel-head">
-          <div class="zy-wn-panel-title">Latest Ranges</div>
+      <!-- Row 4: Clean Latest Ranges -->
+      <div class="zy-ud-card zy-wn-ranges-card">
+        <div class="zy-ud-card-head">
+          <div class="zy-ud-card-title"><i class="fas fa-table-list" style="color:#0d9488;"></i> Latest Ranges</div>
           <a href="${zyEsc(typeof window.zyPageUrl === 'function' ? window.zyPageUrl('wn-ranges') : '#')}" class="zy-wn-text-link"
              onclick="return window.zyNavClick ? window.zyNavClick(event, 'wn-ranges') : (event.preventDefault(), loadPage('wn-ranges'), false)">
-            View All Ranges
+            View All
           </a>
         </div>
         ${rangesHtml}
@@ -7827,6 +7226,136 @@ window.zyRenderWhitenoisePortalPage = async function (cfg = {}) {
     clearCache
   };
 })();
+
+/* ═══ HEADER LIVE RANGE TICKER ("PHIRKI") — AGENT & CLIENT ═══ */
+(function () {
+  let _htkTimer = null;
+  function escTicker(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  async function refreshHeaderTicker() {
+    const host = document.getElementById('zy-header-ticker');
+    if (!host) return;
+    const inWn = Boolean(
+      (window.ZyWorkspace && typeof window.ZyWorkspace.isWhitenoise === 'function' && window.ZyWorkspace.isWhitenoise()) ||
+      (document.body && document.body.classList.contains('zy-ws-whitenoise'))
+    );
+    const ws = inWn ? 'whitenoise' : 'main';
+    const managePage = inWn ? 'wn-range-ticker' : 'range-ticker';
+    if (typeof apiFetch !== 'function') return;
+    try {
+      const res = await apiFetch(`/api/range-tickers?workspace=${encodeURIComponent(ws)}`, { silent: true });
+      const raw = Array.isArray(res?.items) ? res.items : [];
+      const items = raw.filter(it => it && it.enabled !== false && it.range_name && it.app_name);
+      if (!items.length) {
+        const isAgent = Boolean(host.dataset && host.dataset.role === 'agent');
+        if (isAgent) {
+          host.innerHTML = `<button type="button" class="zy-htk-bar zy-htk-seamless zy-htk-empty-btn${inWn ? ' is-wn' : ''}" onclick="window.loadPage && loadPage('${managePage}')">
+            <span class="zy-htk-dot"></span>
+            <span class="zy-htk-empty-txt">${inWn ? 'Add Whitenoise Range → App Name' : 'Add Range → App Name'}</span>
+          </button>`;
+          host.style.display = 'flex';
+        } else {
+          host.innerHTML = '';
+          host.style.display = 'none';
+        }
+        return;
+      }
+      const chips = items.map(it =>
+        `<span class="zy-htk-chip"><span class="zy-htk-dot"></span><span class="zy-htk-rng">${escTicker(it.range_name)}</span><span class="zy-htk-sep">&rarr;</span><span class="zy-htk-app">${escTicker(it.app_name)}</span></span>`
+      ).join('');
+      const repeatCount = items.length < 4 ? 4 : (items.length < 8 ? 3 : 2);
+      const trackGroup = new Array(repeatCount).fill(chips).join('');
+      const dur = Math.max(18, items.length * repeatCount * 4.2);
+      host.style.display = 'flex';
+      host.innerHTML = `
+        <div class="zy-htk-bar zy-htk-seamless${inWn ? ' is-wn' : ''}" title="Hover to pause">
+          <div class="zy-htk-viewport">
+            <div class="zy-htk-track" style="animation-duration:${dur}s;">
+              <div class="zy-htk-group">${trackGroup}</div>
+              <div class="zy-htk-group" aria-hidden="true">${trackGroup}</div>
+            </div>
+          </div>
+        </div>`;
+    } catch (_) {}
+  }
+  window.zyRefreshHeaderTicker = refreshHeaderTicker;
+  window.zyInitHeaderTicker = function () {
+    const host = document.getElementById('zy-header-ticker');
+    if (!host) return;
+    refreshHeaderTicker();
+    if (_htkTimer) clearInterval(_htkTimer);
+    _htkTimer = setInterval(refreshHeaderTicker, 30000);
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(window.zyInitHeaderTicker, 250));
+  } else {
+    setTimeout(window.zyInitHeaderTicker, 250);
+  }
+})();
+
+/* ═══ SIDEBAR PROFILE AVATAR SYNC (Displays user's own icon set in Profile/Chat) ═══ */
+(function () {
+  function syncSidebarAvatar(avatarUrl) {
+    const clean = String(avatarUrl || '').trim();
+    window.__CURRENT_USER_AVATAR_URL__ = clean;
+    const brandLogo = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.logo_url) || '/static/img/humex-sms-logo.png';
+    const siteName = (window.__BRAND_SETTINGS__ && window.__BRAND_SETTINGS__.site_name) || 'HUMAX SMS';
+    document.querySelectorAll('.zy-avatar-lg').forEach(wrap => {
+      let img = wrap.querySelector('img');
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'zy-ava-dp-img';
+        img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;background-color:#ffffff;';
+        wrap.innerHTML = '';
+        wrap.appendChild(img);
+      }
+      if (clean) {
+        wrap.setAttribute('data-user-avatar', '1');
+        img.setAttribute('data-user-avatar', '1');
+        img.setAttribute('draggable', 'false');
+        img.setAttribute('oncontextmenu', 'return false;');
+        img.alt = 'My Profile';
+        if (img.getAttribute('src') !== clean) img.src = clean;
+        img.onerror = function () {
+          wrap.removeAttribute('data-user-avatar');
+          img.removeAttribute('data-user-avatar');
+          img.onerror = null;
+          img.src = brandLogo;
+          img.alt = siteName;
+        };
+      } else {
+        wrap.removeAttribute('data-user-avatar');
+        img.removeAttribute('data-user-avatar');
+        img.onerror = null;
+        img.alt = siteName;
+        if (img.getAttribute('src') !== brandLogo) img.src = brandLogo;
+      }
+    });
+  }
+  window.zySyncUserSidebarAvatar = syncSidebarAvatar;
+  function initOwnAvatar() {
+    const initUrl = window.__INITIAL_SESSION_USER__ && window.__INITIAL_SESSION_USER__.avatar_url;
+    if (initUrl) {
+      syncSidebarAvatar(initUrl);
+      return;
+    }
+    if (typeof apiFetch === 'function') {
+      apiFetch('/api/auth/me', { silent: true })
+        .then(me => {
+          if (me && typeof me.avatar_url === 'string') syncSidebarAvatar(me.avatar_url);
+        })
+        .catch(() => {});
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(initOwnAvatar, 80));
+  } else {
+    setTimeout(initOwnAvatar, 80);
+  }
+})();
+
 
 
 

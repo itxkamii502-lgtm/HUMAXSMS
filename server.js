@@ -1342,7 +1342,7 @@ function bootstrapFreshDataDir() {
         default_currency: 'USD',
         timezone: 'Asia/Karachi',
         payterms: ['Weekly', 'Monthly'],
-        default_theme_key: 'cobalt_emerald',
+        default_theme_key: 'porcelain_sapphire',
         theme_mode: 'light',
         font_family: 'jakarta',
         logo_url: '/static/img/humex-sms-logo.png',
@@ -3384,27 +3384,6 @@ function hasAppLinksAccess(userOrRef) {
       if (!ag || !ag.app_links_access) return false;
     }
     return true;
-  }
-  return false;
-}
-
-function hasMethodVaultAccess(userOrRef) {
-  if (!userOrRef) return false;
-  const role = normRole(userOrRef.role);
-  if (role === 'owner') return true;
-  if (role === 'agent') {
-    const agents = readDb('agents') || [];
-    const ag = agents.find(a => Number(a.id) === Number(userOrRef.id) || (userOrRef.username && String(a.username || '').toLowerCase() === String(userOrRef.username).toLowerCase()));
-    return Boolean(ag && ag.method_vault_access);
-  }
-  if (role === 'client') {
-    const clients = readDb('clients') || [];
-    const cl = clients.find(c => Number(c.id) === Number(userOrRef.id) || (userOrRef.username && String(c.username || '').toLowerCase() === String(userOrRef.username).toLowerCase()));
-    const agId = (cl && cl.agent_id) || userOrRef.agent_id;
-    if (!agId) return false;
-    const agents = readDb('agents') || [];
-    const ag = agents.find(a => Number(a.id) === Number(agId));
-    return Boolean(ag && ag.method_vault_access);
   }
   return false;
 }
@@ -10631,8 +10610,6 @@ function computeAgentClientMonthlyTracker(agentId) {
 app.use(compression({
   filter: (req, res) => {
     if (req.headers['x-no-compression']) return false;
-    const p = req.path || '';
-    if (p.startsWith('/api/method-vault/stream/') || p.startsWith('/api/method-vault/thumb/') || p === '/api/method-vault/agent/upload-chunk') return false;
     return compression.filter(req, res);
   },
   threshold: 512
@@ -12107,6 +12084,29 @@ async function warmStaticAssetsAsync() {
 }
 
 app.use(serveOptimizedStaticAsset);
+// Privacy gate: prevent clients from viewing or downloading another user's personal profile photo.
+app.use(['/uploads/avatars', '/static/img/avatars'], (req, res, next) => {
+  try {
+    const reqBase = path.basename(decodeURIComponent(String(req.path || '')).split('?')[0]);
+    const personalMatch = /^avatar_(owner|agent|client)_(\d+)_\d+\.(jpg|png|webp|gif)$/i.exec(reqBase);
+    if (!personalMatch) return next();
+    const sUser = getSessionUser(req, { touch: false });
+    if (!sUser) return res.status(401).json({ error: 'Authentication required' });
+    const viewerRole = normRole(sUser.role);
+    const targetRole = personalMatch[1].toLowerCase();
+    const targetId = Number(personalMatch[2]);
+    const isSelf = (viewerRole === targetRole && Number(sUser.id) === targetId);
+    if (viewerRole === 'client' && !isSelf) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+    return next();
+  } catch (_) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+});
 app.use('/static/img', express.static(uploadsDir, staticOpts));
 app.use('/uploads', express.static(uploadsDir, staticOpts));
 app.use('/static', express.static(STATIC_DIR, staticOpts));
@@ -12117,6 +12117,54 @@ app.use('/img', express.static(path.join(STATIC_DIR, 'img'), staticOpts));
 // ── HTML Page Routes ──────────────────────────────────────────
 // ── Unified Role-Based Theme Architecture ─────────────────────
 const DEFAULT_ROLE_THEMES = [
+  {
+    key: 'porcelain_sapphire',
+    name: 'Porcelain Stone & Sapphire',
+    description: 'Sculpted cool blue-slate stone surfaces with Royal Sapphire actions and Emerald accents',
+    is_builtin: true,
+    structure_tone: 'light',
+    structure_bg: '#dce5ef',
+    structure_side_bg: '#dce5ef',
+    structure_text: '#0b1526',
+    structure_muted: '#40526d',
+    structure_item_bg: '#e3ebf3',
+    structure_item_hover: '#d3dde8',
+    structure_border: 'rgba(100, 120, 148, 0.24)',
+    structure_table_bg: '#ccd6e2',
+    structure_table_text: '#1e2d45',
+    primary_btn: '#1d4ed8',
+    primary_btn_hover: '#1e40af',
+    primary_btn_text: '#ffffff',
+    warning_btn: '#b45309',
+    warning_btn_hover: '#92400e',
+    warning_btn_text: '#ffffff',
+    danger_btn: '#dc2626',
+    danger_btn_hover: '#b91c1c'
+  },
+  {
+    key: 'ivory_slate',
+    name: 'Ivory Stone & Slate',
+    description: 'Warm carved limestone surfaces with Deep Slate actions and Mineral Teal accents',
+    is_builtin: true,
+    structure_tone: 'light',
+    structure_bg: '#e5dcd0',
+    structure_side_bg: '#e5dcd0',
+    structure_text: '#1c1917',
+    structure_muted: '#524a42',
+    structure_item_bg: '#ece5d9',
+    structure_item_hover: '#ddd3c3',
+    structure_border: 'rgba(110, 96, 78, 0.24)',
+    structure_table_bg: '#d4cab9',
+    structure_table_text: '#292524',
+    primary_btn: '#1e293b',
+    primary_btn_hover: '#0f172a',
+    primary_btn_text: '#ffffff',
+    warning_btn: '#b45309',
+    warning_btn_hover: '#92400e',
+    warning_btn_text: '#ffffff',
+    danger_btn: '#dc2626',
+    danger_btn_hover: '#b91c1c'
+  },
   {
     key: 'cobalt_emerald',
     name: 'Royal Blue & Emerald',
@@ -12369,7 +12417,7 @@ function resolveEffectiveTheme(settings, userThemeKey = '') {
   const s = settings && typeof settings === 'object' ? settings : {};
   const catalog = getThemeCatalog(s);
   const byKey = new Map(catalog.map(t => [t.key, t]));
-  const defKey = (s.default_theme_key && byKey.has(s.default_theme_key)) ? s.default_theme_key : 'cobalt_emerald';
+  const defKey = (s.default_theme_key && byKey.has(s.default_theme_key)) ? s.default_theme_key : 'porcelain_sapphire';
   const pickedKey = (userThemeKey && userThemeKey !== 'default' && byKey.has(userThemeKey)) ? userThemeKey : defKey;
   return byKey.get(pickedKey) || catalog[0];
 }
@@ -12519,72 +12567,89 @@ function renderMaintenanceHtml(settings = {}) {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #064e3b 100%);
+    background-color: #0b2447;
+    background-image:
+      linear-gradient(160deg, rgba(6, 28, 61, 0.42) 0%, rgba(12, 74, 110, 0.36) 52%, rgba(6, 78, 59, 0.40) 100%),
+      url('/static/img/sms-login-bg.jpg');
+    background-size: cover;
+    background-position: center center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: #0f172a;
   }
   .maint-card {
     width: 100%;
-    max-width: 460px;
-    background: #ffffff;
-    border-radius: 18px;
-    padding: 32px 28px;
+    max-width: 440px;
+    background: #eef1f5;
+    border-radius: 24px;
+    padding: 36px 28px 30px;
     text-align: center;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-    border: 1px solid #e2e8f0;
+    box-shadow: 0 24px 60px rgba(4, 20, 48, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.65);
   }
   .maint-logo {
-    width: 68px;
-    height: 68px;
-    border-radius: 16px;
+    width: 82px;
+    height: 82px;
+    border-radius: 20px;
     object-fit: contain;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    padding: 8px;
-    margin: 0 auto 14px;
+    background: #eef1f5;
+    box-shadow: inset 4px 4px 9px rgba(15, 23, 42, 0.14), inset -4px -4px 9px rgba(255, 255, 255, 0.85);
+    padding: 10px;
+    margin: 0 auto 16px;
     display: block;
   }
   .maint-badge {
     display: inline-block;
-    padding: 4px 12px;
+    padding: 5px 14px;
     border-radius: 999px;
     background: #fff1f2;
     color: #be123c;
     border: 1px solid #fecdd3;
-    font-size: 11.5px;
-    font-weight: 700;
-    letter-spacing: 0.4px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
     text-transform: uppercase;
     margin-bottom: 12px;
   }
-  h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 10px; }
-  p { font-size: 14px; line-height: 1.55; color: #475569; margin-bottom: 22px; }
+  h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 10px; letter-spacing: -0.02em; }
+  p { font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 24px; }
   .maint-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
   .maint-btn {
-    padding: 10px 18px;
-    border-radius: 10px;
+    padding: 10px 20px;
+    border-radius: 12px;
     font-size: 13.5px;
     font-weight: 700;
     cursor: pointer;
     text-decoration: none;
     border: 1px solid transparent;
-    transition: opacity 0.15s ease;
+    transition: transform 0.14s ease, opacity 0.15s ease;
   }
-  .maint-btn-pri { background: #1d4ed8; color: #ffffff; }
-  .maint-btn-sec { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
-  .maint-btn:hover { opacity: 0.9; }
+  .maint-btn-pri {
+    background: linear-gradient(145deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff;
+    box-shadow: 0 8px 18px rgba(29, 78, 216, 0.28);
+  }
+  .maint-btn-sec {
+    background: #eef1f5;
+    color: #334155;
+    border-color: rgba(148, 163, 184, 0.45);
+    box-shadow: 3px 3px 8px rgba(15, 23, 42, 0.10), -3px -3px 8px rgba(255, 255, 255, 0.8);
+  }
+  .maint-btn:hover { opacity: 0.94; transform: translateY(-1px); }
 </style>
 </head>
 <body>
   <div class="maint-card">
     <img class="maint-logo" src="${logoUrl}" alt="${siteName}" onerror="this.style.display='none'">
-    <div class="maint-badge">Maintenance Mode Active</div>
+    <div class="maint-badge">Maintenance Active</div>
     <h1>Scheduled Maintenance</h1>
-    <p>${siteName} is temporarily under scheduled maintenance to improve service quality. Agent &amp; Client access will resume automatically as soon as Owner completes updates.</p>
+    <p>${siteName} is temporarily unavailable while scheduled updates are in progress. Service will resume automatically shortly.</p>
     <div class="maint-actions">
       <button type="button" class="maint-btn maint-btn-pri" onclick="window.location.reload()">Refresh Status</button>
       <a class="maint-btn maint-btn-sec" href="/ints/login?logout=1">Sign Out</a>
@@ -12640,13 +12705,14 @@ function sendInjectedHtml(res, filePath, req = null) {
     const themeCatalog = getThemeCatalog(settings);
     const defaultThemeKey = (settings.default_theme_key && themeCatalog.some(t => t.key === settings.default_theme_key))
       ? settings.default_theme_key
-      : 'cobalt_emerald';
+      : 'porcelain_sapphire';
 
     let userThemeKey = '';
     let userThemeMode = '';
     let userLang = 'en';
     let isOwnerSession = false;
     let initialSessionUser = null;
+    let initialAccessFlags = null;
     if (req) {
       try {
         const sUser = getSessionUser(req);
@@ -12661,8 +12727,15 @@ function sendInjectedHtml(res, filePath, req = null) {
             email: sUser.email || '',
             full_name: sUser.full_name || sUser.username
           };
+          initialAccessFlags = {
+            whitenoise: hasWhitenoiseAccess(sUser),
+            app_links: hasAppLinksAccess(sUser),
+            own_api: hasOwnApiAccess(sUser),
+            live_access: hasLiveAccess(sUser)
+          };
           const found = findUserAnywhere(sUser.username);
           if (found && found.user) {
+            initialSessionUser.avatar_url = found.user.avatar_url || '';
             if (found.user.theme_key && themeCatalog.some(t => t.key === found.user.theme_key)) {
               userThemeKey = found.user.theme_key;
             }
@@ -12733,33 +12806,36 @@ function sendInjectedHtml(res, filePath, req = null) {
       ? `\n  <script>window.__PROD_GUARD__=${JSON.stringify({ enabled: true })};</script>\n  <script src="/static/js/shared-prod-guard.js"></script>`
       : '';
 
-    // Synchronous head injection right at top of <head> to eliminate FOUC and lag
+    // Synchronous head injection right at top of <head> to eliminate FOUC, flash-redirect, and lag
     const safeSessionJson = (!isLoginPage && initialSessionUser)
       ? JSON.stringify(initialSessionUser).replace(/</g, '\\u003c')
       : 'null';
+    const accessFlagsScript = (!isLoginPage && initialAccessFlags)
+      ? `\n    window.ZY_WHITENOISE_ACCESS = ${Boolean(initialAccessFlags.whitenoise)};\n    window.ZY_APP_LINKS_ACCESS = ${Boolean(initialAccessFlags.app_links)};\n    window.ZY_OWN_API_ACCESS = ${Boolean(initialAccessFlags.own_api)};\n    window.ZY_LIVE_ACCESS_ENABLED = ${Boolean(initialAccessFlags.live_access)};`
+      : '';
     const injection = `${prodGuardHtml}
   <script>
     window.__BRAND_SETTINGS__ = ${JSON.stringify(safeSettings)};
     window.__USER_THEME__ = ${JSON.stringify(userThemePayload)};
-    window.__INITIAL_SESSION_USER__ = ${safeSessionJson};
+    window.__INITIAL_SESSION_USER__ = ${safeSessionJson};${accessFlagsScript}
     try { localStorage.setItem('app_brand_settings', JSON.stringify(window.__BRAND_SETTINGS__)); } catch(e){}
   </script>
   <style id="zero-fouc-shield">
     .zy-header, .adminui .zy-header,
     .zy-header-row, .adminui .zy-header-row {
-      background: var(--theme-struct-bg, #ffffff) !important;
-      color: var(--theme-struct-text, #0f172a) !important;
-      border-bottom: 1.5px solid var(--theme-struct-border, #e2e8f0) !important;
+      background: var(--neu-surface, var(--theme-struct-bg, #dce5ef)) !important;
+      color: var(--neu-ink, var(--theme-struct-text, #0b1526)) !important;
+      border-bottom: 1px solid var(--neu-line, rgba(100, 120, 148, 0.24)) !important;
     }
     .zy-side, .adminui .zy-side,
     .zy-sidenav, .adminui .zy-sidenav,
     .zy-side-head, .adminui .zy-side-head,
     .zy-side-foot, .adminui .zy-side-foot {
-      background: var(--theme-struct-side-bg, #ffffff) !important;
-      background-color: var(--theme-struct-side-bg, #ffffff) !important;
-      color: var(--theme-struct-text, #0f172a) !important;
+      background: var(--neu-surface, var(--theme-struct-side-bg, #dce5ef)) !important;
+      background-color: var(--neu-surface, var(--theme-struct-side-bg, #dce5ef)) !important;
+      color: var(--neu-ink, var(--theme-struct-text, #0b1526)) !important;
     }
-    .zy-main { background-color: var(--sp-bg-canvas, #f8fafc) !important; }
+    .zy-main { background-color: var(--neu-bg, var(--sp-bg-canvas, #d3dde8)) !important; }
     .zy-panel-badge {
       display: inline-flex !important;
       align-items: center !important;
@@ -13465,6 +13541,7 @@ const API_RULES = [
   { m: WRITE_METHODS, p: /^\/(settings|services|registration-requests|payterms|monthly-cycle|announcements)(\/|$)/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/app-links\/check-toggle$/, roles: ['owner', 'agent', 'client'] },
   { m: WRITE_METHODS, p: /^\/app-links(\/|$)/, roles: ['owner', 'agent'] },
+  { m: WRITE_METHODS, p: /^\/range-tickers(\/|$)/, roles: ['agent'] },
   { m: WRITE_METHODS, p: /^\/numbers\/(sms-ranges|rate-card)(\/.*)?$/, roles: ['owner'] },
   { m: WRITE_METHODS, p: /^\/number-transfers(\/|$)/, roles: ['owner'] },
   { m: new Set(['POST']), p: /^\/notifications$/, roles: ['owner'] },
@@ -13477,16 +13554,12 @@ const API_RULES = [
   { p: /^\/agent\/live-access(\/|$)/, roles: ['agent'] },
   { p: /^\/user\/rate-pin(\/|$)/, roles: ['owner', 'agent'] },
   { m: new Set(['GET']), p: /^\/client\/rate-card$/, roles: ['client', 'agent'] },
-  { m: new Set(['GET', 'POST']), p: /^\/client\/sub-agent(\/|$)/, roles: ['client'] },
-  { p: /^\/method-vault\/agent(\/|$)/, roles: ['agent'] },
-  { p: /^\/method-vault\/client(\/|$)/, roles: ['client'] },
-  { m: new Set(['GET', 'HEAD']), p: /^\/method-vault\/stream(\/|$)/, roles: ['agent', 'client'] },
-  { m: new Set(['GET', 'HEAD']), p: /^\/method-vault\/thumb(\/|$)/, roles: ['agent', 'client'] }
+  { m: new Set(['GET', 'POST']), p: /^\/client\/sub-agent(\/|$)/, roles: ['client'] }
 ];
 // Client is default-deny: only these routes exist for them.
 const CLIENT_ALLOW = [
   { p: /^\/(auth|user|account|notifications|support-tickets|chat)(\/|$)/ },
-  { m: new Set(['GET']), p: /^\/(settings|announcements|payterms|monthly-cycle|app-links|live-access)(\/|$)/ },
+  { m: new Set(['GET']), p: /^\/(settings|announcements|payterms|monthly-cycle|app-links|live-access|range-tickers)(\/|$)/ },
   { m: new Set(['POST']), p: /^\/app-links\/check-toggle$/ },
   { m: new Set(['GET']), p: /^\/numbers$/ },
   { m: new Set(['GET']), p: /^\/numbers\/sms-ranges$/ },
@@ -13510,10 +13583,7 @@ const CLIENT_ALLOW = [
   { m: new Set(['GET']), p: /^\/client\/\d+\// },
   { m: new Set(['GET']), p: /^\/(credit-notes|statements)(\/|$)/ },
   { m: new Set(['GET', 'POST']), p: /^\/payout-requests(\/|$)/ },
-  { m: new Set(['GET']), p: /^\/payments(\/|$)/ },
-  { m: new Set(['GET', 'POST']), p: /^\/method-vault\/client(\/|$)/ },
-  { m: new Set(['GET', 'HEAD']), p: /^\/method-vault\/stream(\/|$)/ },
-  { m: new Set(['GET', 'HEAD']), p: /^\/method-vault\/thumb(\/|$)/ }
+  { m: new Set(['GET']), p: /^\/payments(\/|$)/ }
 ];
 function ruleHit(list, p, method) { return list.some(r => (!r.m || r.m.has(method)) && r.p.test(p)); }
 
@@ -13811,7 +13881,7 @@ app.post('/api/auth/login', (req, res) => {
       theme_mode: (user.theme_mode === 'dark' || user.theme_mode === 'light' || user.theme_mode === 'system') ? user.theme_mode : '',
       whitenoise_access: hasWhitenoiseAccess({ ...user, role, ...(ownerScope ? { owner_scope: ownerScope } : {}) }),
       app_links_access: hasAppLinksAccess({ ...user, role }),
-      method_vault_access: hasMethodVaultAccess({ ...user, role }),
+      avatar_url: user.avatar_url || '',
       own_api_access: hasOwnApiAccess({ ...user, role }),
       live_access_enabled: hasLiveAccess({ ...user, role }),
       live_chat_enabled: hasClientLiveChatAccess({ ...user, role }),
@@ -14177,12 +14247,18 @@ function broadcastUserAvatarChange(sessionUser, avatarUrl) {
     const actor = resolveLiveChatActor(sessionUser);
     if (!actor) return;
     const targets = getPresenceAudienceKeys(actor);
-    targets.add(actor.key);
+    const nonClientTargets = new Set();
+    for (const key of targets) {
+      if (!String(key).startsWith('client:') || key === actor.key) {
+        nonClientTargets.add(key);
+      }
+    }
+    nonClientTargets.add(actor.key);
     sendChatWsEvent({
       type: 'chat:avatar_updated',
       actor_key: actor.key,
       avatar_url: avatarUrl || ''
-    }, targets);
+    }, nonClientTargets);
   } catch (_) {}
 }
 
@@ -14522,7 +14598,6 @@ app.get('/api/auth/me', (req, res) => {
   const wnAccess = hasWhitenoiseAccess(sessionUser);
   const appLinksAccess = hasAppLinksAccess(sessionUser);
   const liveAccessEnabled = hasLiveAccess(sessionUser);
-  const methodVaultAccess = hasMethodVaultAccess(sessionUser);
   const ownApiAccess = hasOwnApiAccess(sessionUser);
   const found = findUserAnywhere(sessionUser.username);
   const dbUser = (found && found.user) || {};
@@ -14571,7 +14646,7 @@ app.get('/api/auth/me', (req, res) => {
     ...(sessionUser.role === 'Agent' || sessionUser.role === 'Owner'
       ? { live_access_clients_enabled: Boolean((readDb('settings') || {}).live_access_clients_enabled) }
       : {}),
-    method_vault_access: methodVaultAccess,
+    avatar_url: dbUser.avatar_url || '',
     own_api_access: ownApiAccess,
     leaderboard_visible: leaderboardVisible,
     cdr2_terms_accepted: Boolean(dbUser.cdr2_terms_accepted_at),
@@ -14847,6 +14922,32 @@ app.get('/api/dashboard/stats', (req, res) => {
     if (n.client_id) allocatedClientsCount++;
   }
 
+  const _fxDash = getUsdToPkrRate() || 280;
+  const _payUsdDash = p => {
+    if (!p) return 0;
+    if (p.amount_usd != null && Number.isFinite(Number(p.amount_usd))) return Number(p.amount_usd);
+    const amt = Number(p.amount || 0);
+    return String(p.currency || 'USD').toUpperCase() === 'PKR' ? (amt / (Number(p.fx_usd_to_pkr) || _fxDash)) : amt;
+  };
+  let paidTotalUsd = 0;
+  let pendingTotalUsd = 0;
+  let holdTotalUsd = 0;
+  try {
+    for (const pr of scopedPayReq) {
+      if (!pr) continue;
+      const st = String(pr.status || '').toLowerCase();
+      if (st === 'paid' || st === 'completed') paidTotalUsd += _payUsdDash(pr);
+      else if (st === 'pending' || st === 'approved') pendingTotalUsd += _payUsdDash(pr);
+      else if (st === 'hold' || st === 'held') holdTotalUsd += _payUsdDash(pr);
+    }
+    const activeHoldsDash = (readDb('client_payment_holds') || []).filter(h => h && String(h.status || 'active').toLowerCase() === 'active');
+    for (const h of activeHoldsDash) {
+      const hp = Number(h.amount_pkr || h.held_pkr || 0);
+      if (hp > 0) holdTotalUsd += hp / _fxDash;
+      else if (Number(h.amount_usd || 0) > 0) holdTotalUsd += Number(h.amount_usd);
+    }
+  } catch (_) {}
+
   const result = {
     workspace: wsScope || 'all',
     total_numbers: numbers.length,
@@ -14858,6 +14959,7 @@ app.get('/api/dashboard/stats', (req, res) => {
     allocated_to_agents: allocatedAgentsCount,
     allocated_to_clients: allocatedClientsCount,
     total_sms: totalAllSms,
+    all_time_sms: totalAllSms,
     sms_today: todayCount,
     total_sms_today: todayCount,
     today_sms: todayCount,
@@ -14880,6 +14982,9 @@ app.get('/api/dashboard/stats', (req, res) => {
     this_year: yearCount,
     this_year_sms: yearCount,
     revenue_today: Math.round(revenueToday * 100) / 100,
+    paid_total_usd: Math.round(paidTotalUsd * 100) / 100,
+    pending_total_usd: Math.round(pendingTotalUsd * 100) / 100,
+    hold_total_usd: Math.round(holdTotalUsd * 100) / 100,
     delivered_sms: deliveredAll,
     success_rate: success_rate,
     total_users: users.length,
@@ -15490,6 +15595,33 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
   let yearlyUsd = 0;
   let yearlyPkr = 0;
   let lastStatDate = '';
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const curMonthKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  const monthsMap = new Map();
+  const ensureMonthEntry = (ym) => {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return null;
+    if (!monthsMap.has(ym)) {
+      const yr = Number(ym.slice(0, 4));
+      const mo = Number(ym.slice(5, 7)) - 1;
+      const lbl = `${MONTH_NAMES[mo] || ym} ${yr}`;
+      monthsMap.set(ym, {
+        key: ym,
+        label: lbl,
+        sms: 0,
+        earned_usd: 0,
+        earned_pkr: 0,
+        paid_usd: 0,
+        paid_pkr: 0,
+        requested_usd: 0,
+        requested_pkr: 0,
+        pending_usd: 0,
+        pending_pkr: 0,
+        is_current: ym === curMonthKey
+      });
+    }
+    return monthsMap.get(ym);
+  };
+  ensureMonthEntry(curMonthKey);
 
   const getAmtUsd = (rec) => {
     if (isOwner) return Number(rec.owner_amount != null ? rec.owner_amount : (rec.profit != null ? rec.profit : (rec.carrier_revenue != null ? rec.carrier_revenue : 0))) || 0;
@@ -15511,6 +15643,13 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
 
     const amtUsd = getAmtUsd(s);
     const amtPkr = getAmtPkr(s, amtUsd);
+
+    const mEntry = ensureMonthEntry(dStr.slice(0, 7));
+    if (mEntry) {
+      mEntry.sms += weight;
+      mEntry.earned_usd += amtUsd;
+      mEntry.earned_pkr += amtPkr;
+    }
 
     if (dStr === yesterdayYmd) {
       yesterdaySms += weight;
@@ -15543,6 +15682,82 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
   const mw = splitWallets.monthly_wallet || {};
   const mc = splitWallets.holdSummary?.monthly_cycle || getMonthlyCycleConfig(now);
   const m30_5 = getMonthly30_5ScheduleInfo(splitWallets.holdSummary);
+
+  // Reconcile per-month Paid & Pending using monthly payout requests (explicit month tag or FIFO oldest-first)
+  const monthlyMonthsAsc = Array.from(monthsMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  for (const m of monthlyMonthsAsc) {
+    m.earned_usd = round4(m.earned_usd);
+    m.earned_pkr = round2(m.earned_pkr);
+  }
+  const allPayoutsWn = readDb('payout_requests') || [];
+  const myUsernameWn = String(sessionUser.username || '').trim().toLowerCase();
+  const uidWn = Number(sessionUser.id);
+  const myMonthlyPayouts = (isAgent || isClient)
+    ? allPayoutsWn.filter(p => {
+        if (!p) return false;
+        if (getPayoutRequestType(p) !== 'monthly') return false;
+        const pRole = String(p.role || p.recipient_role || '').toLowerCase();
+        const pUser = String(p.recipient_username || p.username || p.user || '').trim().toLowerCase();
+        if (pUser) return pUser === myUsernameWn;
+        if (isClient) return (pRole === 'client' || !pRole) && Number(p.client_id || p.user_id) === uidWn;
+        return (pRole === 'agent' || !pRole) && Number(p.agent_id || p.user_id) === uidWn;
+      })
+    : [];
+  const pAmtUsd = (p) => {
+    if (String(p.currency || 'USD').toUpperCase() === 'PKR') {
+      if (p.amount_usd != null) return Number(p.amount_usd) || 0;
+      return (Number(p.amount) || 0) / (Number(p.fx_usd_to_pkr) || fxRate);
+    }
+    return Number(p.amount) || 0;
+  };
+  const pAmtPkr = (p) => String(p.currency || 'USD').toUpperCase() === 'PKR'
+    ? (Number(p.amount) || 0)
+    : (Number(p.amount) || 0) * (Number(p.fx_usd_to_pkr) || fxRate);
+
+  let unallocPaidUsd = 0, unallocPaidPkr = 0, unallocReqUsd = 0, unallocReqPkr = 0;
+  for (const p of myMonthlyPayouts) {
+    const st = String(p.status || '').toLowerCase();
+    const isPaid = st === 'completed' || st === 'paid';
+    const isReq = st === 'pending' || st === 'approved';
+    if (!isPaid && !isReq) continue;
+    const rawKey = String(p.month_key || p.cycle_month || p.billing_month || p.period_key || p.period_start || '').trim().slice(0, 7);
+    const target = /^\d{4}-\d{2}$/.test(rawKey) && monthsMap.has(rawKey) ? monthsMap.get(rawKey) : null;
+    const au = pAmtUsd(p);
+    const ap = pAmtPkr(p);
+    if (target) {
+      if (isPaid) { target.paid_usd += au; target.paid_pkr += ap; }
+      else { target.requested_usd += au; target.requested_pkr += ap; }
+    } else {
+      if (isPaid) { unallocPaidUsd += au; unallocPaidPkr += ap; }
+      else { unallocReqUsd += au; unallocReqPkr += ap; }
+    }
+  }
+  for (const m of monthlyMonthsAsc) {
+    if (unallocPaidUsd > 0 || unallocPaidPkr > 0) {
+      const capU = Math.max(0, m.earned_usd - m.paid_usd);
+      const capP = Math.max(0, m.earned_pkr - m.paid_pkr);
+      const takeU = Math.min(capU, unallocPaidUsd);
+      const takeP = Math.min(capP, unallocPaidPkr);
+      m.paid_usd += takeU; unallocPaidUsd -= takeU;
+      m.paid_pkr += takeP; unallocPaidPkr -= takeP;
+    }
+    if (unallocReqUsd > 0 || unallocReqPkr > 0) {
+      const capU = Math.max(0, m.earned_usd - m.paid_usd - m.requested_usd);
+      const capP = Math.max(0, m.earned_pkr - m.paid_pkr - m.requested_pkr);
+      const takeU = Math.min(capU, unallocReqUsd);
+      const takeP = Math.min(capP, unallocReqPkr);
+      m.requested_usd += takeU; unallocReqUsd -= takeU;
+      m.requested_pkr += takeP; unallocReqPkr -= takeP;
+    }
+    m.paid_usd = round4(m.paid_usd);
+    m.paid_pkr = round2(m.paid_pkr);
+    m.requested_usd = round4(m.requested_usd);
+    m.requested_pkr = round2(m.requested_pkr);
+    m.pending_usd = Math.max(0, round4(m.earned_usd - m.paid_usd));
+    m.pending_pkr = Math.max(0, round2(m.earned_pkr - m.paid_pkr));
+  }
+  const monthlyHistoryDesc = monthlyMonthsAsc.slice().reverse();
+  const curMonthStats = monthsMap.get(curMonthKey) || { earned_usd: 0, earned_pkr: 0, paid_usd: 0, paid_pkr: 0, pending_usd: 0, pending_pkr: 0, sms: monthSms };
 
   // Whitenoise Numbers & Ranges counts (role-scoped, privacy-safe)
   const wnRangesMap = buildRangesLookupMap();
@@ -15622,12 +15837,17 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
     last_30_days_pkr: round2(last30Pkr),
     yearly_usd: round4(yearlyUsd),
     yearly_pkr: round2(yearlyPkr),
-    current_month_label: mw.current_month_label || mc.month_label || '',
+    current_month_label: mw.current_month_label || mc.month_label || curMonthStats.label || '',
     current_month_start: mw.current_month_start || mc.start_date || monthStartYmd,
     current_month_end: mw.current_month_end || mc.end_date || '',
     current_month_sms: mw.current_month_sms ?? monthSms,
-    current_month_earned_usd: mw.current_month_earned_usd ?? 0,
-    current_month_earned_pkr: mw.current_month_earned_pkr ?? 0,
+    current_month_earned_usd: mw.current_month_earned_usd ?? curMonthStats.earned_usd ?? 0,
+    current_month_earned_pkr: mw.current_month_earned_pkr ?? curMonthStats.earned_pkr ?? 0,
+    current_month_paid_usd: curMonthStats.paid_usd ?? 0,
+    current_month_paid_pkr: curMonthStats.paid_pkr ?? 0,
+    current_month_pending_usd: curMonthStats.pending_usd ?? (mw.current_month_earned_usd ?? 0),
+    current_month_pending_pkr: curMonthStats.pending_pkr ?? (mw.current_month_earned_pkr ?? 0),
+    months: monthlyHistoryDesc,
     prev_month_label: mw.prev_month_label || mc.previous_cycle?.month_label || '',
     prev_month_pending_usd: mw.prev_month_pending_usd ?? mw.available_usd ?? 0,
     prev_month_pending_pkr: mw.prev_month_pending_pkr ?? mw.available_pkr ?? 0,
@@ -26456,6 +26676,192 @@ app.delete('/api/app-links/:id', requireAuth, (req, res) => {
   res.json({ success: true, id });
 });
 
+/* ═══ AGENT RANGE TICKER (Live Scrolling Header Marquee for Linked Clients) ═══ */
+function zyCleanTickerText(val, maxLen) {
+  return String(val == null ? '' : val)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function zyResolveClientAgentId(sessionUser) {
+  if (!sessionUser) return 0;
+  if (sessionUser.agent_id != null && Number(sessionUser.agent_id) > 0) {
+    return Number(sessionUser.agent_id);
+  }
+  const clients = readDb('clients') || [];
+  const cl = clients.find(c =>
+    Number(c.id) === Number(sessionUser.id) ||
+    (sessionUser.username && String(c.username || '').toLowerCase() === String(sessionUser.username).toLowerCase())
+  );
+  return cl && Number(cl.agent_id) > 0 ? Number(cl.agent_id) : 0;
+}
+
+function zyNormalizeTickerWorkspace(val) {
+  return String(val || '').trim().toLowerCase() === 'whitenoise' ? 'whitenoise' : 'main';
+}
+
+function zyGetAvailableRangesForAgentTicker(agentId, workspace = 'main') {
+  const ws = zyNormalizeTickerWorkspace(workspace);
+  const wantWn = ws === 'whitenoise';
+  const seen = new Map();
+  const wnTags = typeof getWhitenoiseProviderTags === 'function' ? getWhitenoiseProviderTags() : null;
+  const addName = (raw) => {
+    const cleanRaw = wantWn && typeof scrubWhitenoiseName === 'function' ? scrubWhitenoiseName(raw, false) : raw;
+    const clean = zyCleanTickerText(cleanRaw, 80);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+  try {
+    const ranges = readDb('sms_ranges') || [];
+    for (const r of ranges) {
+      if (!r) continue;
+      if (r.active === false || String(r.range_status || r.status || '').toLowerCase() === 'blocked') continue;
+      const isWn = typeof isWhitenoiseRecord === 'function' ? isWhitenoiseRecord(r, null, wnTags) : false;
+      if (wantWn ? !isWn : isWn) continue;
+      addName(r.range_name || r.name || r.country);
+    }
+  } catch (_) {}
+  try {
+    const acr = typeof getAgentClientRates === 'function' ? getAgentClientRates(agentId) : [];
+    const rangesDb = readDb('sms_ranges') || [];
+    const byId = new Map(rangesDb.filter(Boolean).map(r => [Number(r.id), r]));
+    if (Array.isArray(acr)) {
+      for (const item of acr) {
+        if (!item) continue;
+        const linked = item.range_id != null ? byId.get(Number(item.range_id)) : null;
+        const isWn = typeof isWhitenoiseRecord === 'function' ? isWhitenoiseRecord(linked || item, null, wnTags) : false;
+        if (wantWn ? !isWn : isWn) continue;
+        addName(item.range_name || item.name);
+      }
+    }
+  } catch (_) {}
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+app.get('/api/range-tickers', requireAuth, (req, res) => {
+  try {
+    const role = normRole(req.sessionUser?.role);
+    const ws = zyNormalizeTickerWorkspace(req.query.workspace);
+    const all = Array.isArray(readDb('agent_range_tickers')) ? readDb('agent_range_tickers') : [];
+    if (role === 'agent') {
+      const aid = Number(req.sessionUser.id || 0);
+      const items = all
+        .filter(it => it && Number(it.agent_id) === aid && zyNormalizeTickerWorkspace(it.workspace) === ws)
+        .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0) || Number(a.id || 0) - Number(b.id || 0));
+      const available_ranges = zyGetAvailableRangesForAgentTicker(aid, ws);
+      return res.json({ success: true, workspace: ws, items, available_ranges });
+    }
+    if (role === 'client') {
+      const aid = zyResolveClientAgentId(req.sessionUser);
+      if (!aid) return res.json({ success: true, workspace: ws, items: [] });
+      const items = all
+        .filter(it => it && Number(it.agent_id) === aid && it.enabled !== false && zyNormalizeTickerWorkspace(it.workspace) === ws)
+        .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0) || Number(a.id || 0) - Number(b.id || 0))
+        .map(it => ({ id: Number(it.id), workspace: ws, range_name: it.range_name, app_name: it.app_name }));
+      return res.json({ success: true, workspace: ws, items });
+    }
+    return res.json({ success: true, workspace: ws, items: [] });
+  } catch (err) {
+    console.error('GET /api/range-tickers error:', err);
+    return res.status(500).json({ error: 'Failed to load range tickers.' });
+  }
+});
+
+app.post('/api/range-tickers', requireAuth, requireApiRole(['agent']), (req, res) => {
+  try {
+    const aid = Number(req.sessionUser.id || 0);
+    if (!aid) return res.status(401).json({ error: 'Unauthorized.' });
+    const ws = zyNormalizeTickerWorkspace(req.body?.workspace || req.query?.workspace);
+    const range_name = zyCleanTickerText(req.body?.range_name, 80);
+    const app_name = zyCleanTickerText(req.body?.app_name, 40);
+    if (!range_name) return res.status(400).json({ error: 'Please select a range.' });
+    if (!app_name) return res.status(400).json({ error: 'Please enter an app name.' });
+
+    const all = Array.isArray(readDb('agent_range_tickers')) ? readDb('agent_range_tickers').slice() : [];
+    const mine = all.filter(it => it && Number(it.agent_id) === aid && zyNormalizeTickerWorkspace(it.workspace) === ws);
+    if (mine.length >= 50) return res.status(400).json({ error: 'Maximum 50 ticker items allowed per workspace.' });
+
+    const maxId = all.reduce((m, it) => Math.max(m, Number(it?.id || 0)), 0);
+    const now = new Date().toISOString();
+    const entry = {
+      id: maxId + 1,
+      agent_id: aid,
+      workspace: ws,
+      range_name,
+      app_name,
+      enabled: req.body?.enabled !== false,
+      sort_order: mine.length,
+      created_at: now,
+      updated_at: now
+    };
+    all.push(entry);
+    writeDb('agent_range_tickers', all);
+    return res.json({ success: true, item: entry });
+  } catch (err) {
+    console.error('POST /api/range-tickers error:', err);
+    return res.status(500).json({ error: 'Failed to save ticker item.' });
+  }
+});
+
+app.put('/api/range-tickers/:id', requireAuth, requireApiRole(['agent']), (req, res) => {
+  try {
+    const aid = Number(req.sessionUser.id || 0);
+    const id = Number(req.params.id);
+    if (!aid || !id) return res.status(400).json({ error: 'Invalid request.' });
+
+    const all = Array.isArray(readDb('agent_range_tickers')) ? readDb('agent_range_tickers').slice() : [];
+    const idx = all.findIndex(it => it && Number(it.id) === id);
+    if (idx === -1) return res.status(404).json({ error: 'Ticker item not found.' });
+    if (Number(all[idx].agent_id) !== aid) return res.status(403).json({ error: 'Forbidden.' });
+
+    const cur = { ...all[idx], workspace: zyNormalizeTickerWorkspace(all[idx].workspace) };
+    if (req.body?.workspace !== undefined) {
+      cur.workspace = zyNormalizeTickerWorkspace(req.body.workspace);
+    }
+    if (req.body?.range_name !== undefined) {
+      const rn = zyCleanTickerText(req.body.range_name, 80);
+      if (!rn) return res.status(400).json({ error: 'Range name is required.' });
+      cur.range_name = rn;
+    }
+    if (req.body?.app_name !== undefined) {
+      const an = zyCleanTickerText(req.body.app_name, 40);
+      if (!an) return res.status(400).json({ error: 'App name is required.' });
+      cur.app_name = an;
+    }
+    if (typeof req.body?.enabled === 'boolean') {
+      cur.enabled = req.body.enabled;
+    }
+    cur.updated_at = new Date().toISOString();
+    all[idx] = cur;
+    writeDb('agent_range_tickers', all);
+    return res.json({ success: true, item: cur });
+  } catch (err) {
+    console.error('PUT /api/range-tickers/:id error:', err);
+    return res.status(500).json({ error: 'Failed to update ticker item.' });
+  }
+});
+
+app.delete('/api/range-tickers/:id', requireAuth, requireApiRole(['agent']), (req, res) => {
+  try {
+    const aid = Number(req.sessionUser.id || 0);
+    const id = Number(req.params.id);
+    const all = Array.isArray(readDb('agent_range_tickers')) ? readDb('agent_range_tickers').slice() : [];
+    const idx = all.findIndex(it => it && Number(it.id) === id);
+    if (idx === -1) return res.status(404).json({ error: 'Ticker item not found.' });
+    if (Number(all[idx].agent_id) !== aid) return res.status(403).json({ error: 'Forbidden.' });
+    all.splice(idx, 1);
+    writeDb('agent_range_tickers', all);
+    return res.json({ success: true, id });
+  } catch (err) {
+    console.error('DELETE /api/range-tickers/:id error:', err);
+    return res.status(500).json({ error: 'Failed to delete ticker item.' });
+  }
+});
+
+
 // Simple number list upload
 app.post('/api/numbers/upload', requireAuth, upload.single('file'), (req, res) => {
   try {
@@ -29550,18 +29956,6 @@ function cascadeRenameClientUsername(clientId, agentId, oldUsername, newUsername
     return true;
   });
 
-  // 16. method_vault_grants & method_vault_requests
-  updateTable('method_vault_grants', (g) => {
-    if (Number(g.client_id) !== cid || g.client_username === newStr) return false;
-    g.client_username = newStr;
-    return true;
-  });
-  updateTable('method_vault_requests', (r) => {
-    if (Number(r.client_id) !== cid || r.client_username === newStr) return false;
-    r.client_username = newStr;
-    return true;
-  });
-
   // 17. agents.return_vault_client_username
   updateTable('agents', (a) => {
     if (Number(a.return_vault_client_id) !== cid || a.return_vault_client_username === newStr) return false;
@@ -30195,7 +30589,6 @@ function registerPaginatedCrud(routePath, tableName) {
             if (isOwner) {
               row.whitenoise_access = Boolean(item.whitenoise_access);
               delete row.app_links_access;
-              delete row.method_vault_access;
               delete row.own_api_access;
               delete row.weekly_wallet;
             }
@@ -30334,7 +30727,6 @@ function registerPaginatedCrud(routePath, tableName) {
       item.status = String(item.status || '').trim().toLowerCase() || 'active';
       item.whitenoise_access = oScopeCreateAg === 'main' ? false : Boolean(req.body && req.body.whitenoise_access);
       item.app_links_access = oScopeCreateAg === 'whitenoise' ? false : Boolean(req.body && req.body.app_links_access);
-      item.method_vault_access = oScopeCreateAg === 'whitenoise' ? false : Boolean(req.body && req.body.method_vault_access);
       item.own_api_access = oScopeCreateAg === 'whitenoise' ? false : Boolean(req.body && req.body.own_api_access);
       delete item.manager_id;
       delete item.manager_username;
@@ -30972,7 +31364,7 @@ function registerPaginatedCrud(routePath, tableName) {
           }
           req.body.live_access_traffic_blocked = Boolean(req.body.live_access_traffic_blocked);
         }
-      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'method_vault_access' in req.body || 'own_api_access' in req.body || 'live_access' in req.body || 'live_access_dedupe' in req.body || 'live_access_traffic_blocked' in req.body)) {
+      } else if (req.body && ('whitenoise_access' in req.body || 'app_links_access' in req.body || 'own_api_access' in req.body || 'live_access' in req.body || 'live_access_dedupe' in req.body || 'live_access_traffic_blocked' in req.body)) {
         return res.status(403).json({ error: 'Forbidden. Only Owner/authorized Agent may manage feature access.' });
       }
       if (tableName === 'numbers') {
@@ -31171,7 +31563,6 @@ function registerPaginatedCrud(routePath, tableName) {
         delete updates.whitenoise_access;
       } else if (oScopeAgPatch === 'whitenoise') {
         delete updates.app_links_access;
-        delete updates.method_vault_access;
         delete updates.own_api_access;
         delete updates.client_live_access_dedupe;
       }
@@ -31181,9 +31572,6 @@ function registerPaginatedCrud(routePath, tableName) {
     }
     if (['agents', 'clients'].includes(tableName) && ('app_links_access' in updates)) {
       updates.app_links_access = Boolean(updates.app_links_access);
-    }
-    if (tableName === 'agents' && ('method_vault_access' in updates)) {
-      updates.method_vault_access = Boolean(updates.method_vault_access);
     }
     if (tableName === 'agents' && ('own_api_access' in updates)) {
       updates.own_api_access = Boolean(updates.own_api_access);
@@ -31539,9 +31927,6 @@ function registerPaginatedCrud(routePath, tableName) {
     }
     if (tableName === 'agents') {
       const aid = Number(data[idx].id || id);
-      if ('method_vault_access' in updates) {
-        broadcastMethodVaultAccessForAgent(aid, Boolean(data[idx].method_vault_access));
-      }
       if ('own_api_access' in updates) {
         if (_ownApiToggleMeta) {
           logAudit(
@@ -39312,6 +39697,34 @@ app.get('/api/agent/:agent_id/earnings', requireAuth, (req, res) => {
     }
   }
 
+  const agAllTimeSms = mySms.reduce((acc, r) => acc + (Number(r && r.sms_count) || 1), 0);
+  const _agPayUsd = p => {
+    if (!p) return 0;
+    if (p.amount_usd != null && Number.isFinite(Number(p.amount_usd))) return Number(p.amount_usd);
+    const amt = Number(p.amount || 0);
+    return String(p.currency || 'USD').toUpperCase() === 'PKR' ? (amt / (Number(p.fx_usd_to_pkr) || fxRate || 280)) : amt;
+  };
+  let agPaidTotalUsd = 0;
+  let agPendingTotalUsd = 0;
+  let agHoldTotalUsd = 0;
+  try {
+    const agNameLow = String(agent?.username || '').trim().toLowerCase();
+    for (const pr of allPayouts) {
+      if (!pr) continue;
+      const pRole = String(pr.role || pr.recipient_role || '').toLowerCase();
+      if (pRole && pRole !== 'agent') continue;
+      const pUser = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
+      const isMine = Number(pr.agent_id) === Number(aid) || Number(pr.user_id) === Number(aid) || (agNameLow && pUser === agNameLow);
+      if (!isMine) continue;
+      const st = String(pr.status || '').toLowerCase();
+      if (st === 'paid' || st === 'completed') agPaidTotalUsd += _agPayUsd(pr);
+      else if (st === 'pending' || st === 'approved') agPendingTotalUsd += _agPayUsd(pr);
+      else if (st === 'hold' || st === 'held') agHoldTotalUsd += _agPayUsd(pr);
+    }
+    const tr = computeAgentClientPaymentTracker(Number(aid), null, 'old');
+    if (tr && Number(tr.total_held_pkr || 0) > 0) agHoldTotalUsd += Number(tr.total_held_pkr) / (fxRate || 280);
+  } catch (_) {}
+
   res.json({
     workspace: wsScope || 'all',
     main_balance: mainBalance,
@@ -39324,6 +39737,10 @@ app.get('/api/agent/:agent_id/earnings', requireAuth, (req, res) => {
     this_month: sumProfit(monthSms),
     last_month: sumProfit(lastMonthSms),
     all_time: sumProfit(mySms),
+    all_time_sms: agAllTimeSms,
+    paid_total_usd: round2(agPaidTotalUsd),
+    pending_total_usd: round2(agPendingTotalUsd),
+    hold_total_usd: round2(agHoldTotalUsd),
     usd_to_pkr_rate: fxRate,
     ...(splitPayload ? { monthly_wallet: splitPayload } : {}),
     chart_data: chartData,
@@ -39499,6 +39916,36 @@ app.get('/api/client/:client_id/earnings', requireAuth, (req, res) => {
   const todaySms = clientSms.filter(s => (s.timestamp || s.date || '').slice(0, 10) === todayStr);
   const monthSms = clientSms.filter(s => (s.timestamp || s.date || '').slice(0, 10) >= monthStartStr);
 
+  const clAllTimeSms = clientSms.reduce((acc, r) => acc + (Number(r && r.sms_count) || 1), 0);
+  const _clPayPkr = p => {
+    if (!p) return 0;
+    if (String(p.currency || 'PKR').toUpperCase() === 'PKR') {
+      return Number(p.paid_amount_pkr != null ? p.paid_amount_pkr : (p.amount_pkr != null ? p.amount_pkr : (p.amount || 0)));
+    }
+    return Number(p.amount || 0) * (Number(p.fx_usd_to_pkr) || fxRate || 280);
+  };
+  let clPaidTotalPkr = 0;
+  let clPendingTotalPkr = 0;
+  let clHoldTotalPkr = 0;
+  try {
+    const clNameLow = String(client?.username || '').trim().toLowerCase();
+    for (const pr of allPayouts) {
+      if (!pr) continue;
+      const pRole = String(pr.role || pr.recipient_role || '').toLowerCase();
+      if (pRole && pRole !== 'client') continue;
+      const pUser = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
+      const isMine = Number(pr.client_id) === Number(cid) || Number(pr.user_id) === Number(cid) || (clNameLow && pUser === clNameLow);
+      if (!isMine) continue;
+      const st = String(pr.status || '').toLowerCase();
+      if (st === 'paid' || st === 'completed') clPaidTotalPkr += _clPayPkr(pr);
+      else if (st === 'pending' || st === 'approved') clPendingTotalPkr += _clPayPkr(pr);
+      else if (st === 'hold' || st === 'held') clHoldTotalPkr += _clPayPkr(pr);
+    }
+    const splitCl = computeUserSplitWallets({ role: 'Client', id: Number(cid), username: client.username, agent_id: client.agent_id }, allPayouts, now);
+    const holdAmt = Number(splitCl?.weekly_wallet?.agent_hold?.total_pkr || splitCl?.weekly_wallet?.held_pkr || 0);
+    if (holdAmt > 0) clHoldTotalPkr = Math.max(clHoldTotalPkr, holdAmt);
+  } catch (_) {}
+
   res.json({
     workspace: wsScope || 'all',
     currency: 'PKR',
@@ -39519,6 +39966,10 @@ app.get('/api/client/:client_id/earnings', requireAuth, (req, res) => {
     this_month_pkr: sumClientPayoutPkr(monthSms),
     all_time: sumClientPayout(clientSms),
     all_time_pkr: sumClientPayoutPkr(clientSms),
+    all_time_sms: clAllTimeSms,
+    paid_total_pkr: round2(clPaidTotalPkr),
+    pending_total_pkr: round2(clPendingTotalPkr),
+    hold_total_pkr: round2(clHoldTotalPkr),
     ...(splitPayload ? { monthly_wallet: splitPayload } : {})
   });
 });
@@ -44547,7 +44998,7 @@ function getAllowedChatContacts(actor) {
         id: Number(ag.id),
         username: ag.username || `Agent #${ag.id}`,
         display_name: ag.name || ag.username || `Agent #${ag.id}`,
-        avatar_url: ag.avatar_url || '',
+        avatar_url: '',
         online: isActorOnline(key),
         last_seen: isActorStealth(key) ? null : (CHAT_LAST_SEEN.get(key) || null)
       });
@@ -44746,14 +45197,6 @@ function projectMessageForActor(msg, actor, conv) {
         out.seen_count = seenMeta.seen_count;
         out.total_members = seenMeta.total_members;
       }
-    }
-  }
-
-  // Project timed App Method Video Card (auto-expire & strip content for Clients once timer ends)
-  if (out.method_card && typeof out.method_card === 'object' && !out.deleted) {
-    out.method_card = projectMethodCardForActor(out.method_card, actor, out);
-    if (actor && actor.role === 'client' && out.method_card && out.method_card.expired) {
-      out.body = '';
     }
   }
 
@@ -45582,6 +46025,9 @@ function hydrateConversationForActor(conv, actor, allMessages) {
   if (conv.type === 'owner_agent' || conv.type === 'agent_client') {
     const otherKey = (conv.participants || []).find(k => k !== actor.key) || '';
     peer = resolveActorSummaryByKey(otherKey);
+    if (peer && actor.role === 'client' && peer.key !== actor.key) {
+      peer = { ...peer, avatar_url: '' };
+    }
     title = (peer && (peer.display_name || peer.username)) || otherKey || 'Direct Chat';
   }
 
@@ -45730,7 +46176,6 @@ app.get('/api/chat/bootstrap', requireAuth, (req, res) => {
   res.json({
     me: {
       ...actor,
-      method_vault_access: hasMethodVaultAccess(req.sessionUser),
       live_chat_enabled: hasClientLiveChatAccess(req.sessionUser),
       ...(actor.role === 'agent' ? {
         client_live_chat_enabled: ((readDb('agents') || []).find(a => a && Number(a.id) === Number(actor.id))?.client_live_chat_enabled) !== false
@@ -47734,2040 +48179,46 @@ app.get('/api/reports/orphans', requireAuth, (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════════
-// APPS METHOD VIDEO VAULT (25 GB Cap · Disk Streaming · Timed Access)
-// Stored strictly outside humex-sms/data/ so backups & SMS DB stay untouched.
+// AUTO-CLEANUP: Permanently purge deprecated Apps Method Vault data & videos on VPS boot
 // ═══════════════════════════════════════════════════════════════
-const MEDIA_VAULT_ROOT = path.join(__dirname, 'media_vault');
-const MEDIA_VAULT_VIDEOS_DIR = path.join(MEDIA_VAULT_ROOT, 'videos');
-const MEDIA_VAULT_THUMBS_DIR = path.join(MEDIA_VAULT_ROOT, 'thumbs');
-const METHOD_VAULT_MAX_BYTES = 25 * 1024 * 1024 * 1024;       // Hard 25 GB total cap
-const METHOD_VAULT_MIN_FREE_BYTES = 15 * 1024 * 1024 * 1024;  // Require >= 15 GB free disk space on VPS
-const METHOD_VAULT_MAX_FILE_BYTES = 500 * 1024 * 1024;        // Max 500 MB per video file
-const METHOD_VAULT_ALLOWED_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v']);
-const METHOD_VAULT_ALLOWED_MIME = new Set([
-  'video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'application/octet-stream'
-]);
-
-function ensureMethodVaultDir() {
+(function purgeDeprecatedAppMethodsStorage() {
   try {
-    if (!fs.existsSync(MEDIA_VAULT_VIDEOS_DIR)) {
-      fs.mkdirSync(MEDIA_VAULT_VIDEOS_DIR, { recursive: true });
+    const legacyVaultRoot = path.join(__dirname, 'media_vault');
+    if (fs.existsSync(legacyVaultRoot)) {
+      fs.rmSync(legacyVaultRoot, { recursive: true, force: true });
+      console.log('[CLEANUP] Permanently removed legacy media_vault directory.');
     }
-    if (!fs.existsSync(MEDIA_VAULT_THUMBS_DIR)) {
-      fs.mkdirSync(MEDIA_VAULT_THUMBS_DIR, { recursive: true });
-    }
-  } catch (e) {
-    console.error('[METHOD-VAULT] Failed to create media directory:', e && e.message);
-  }
-}
-ensureMethodVaultDir();
-
-function safeResolveVaultVideoPath(fileName) {
-  const clean = path.basename(String(fileName || '').trim());
-  if (!clean || clean !== String(fileName || '').trim() || clean.includes('..') || clean.includes('/') || clean.includes('\\')) {
-    return null;
-  }
-  const baseDir = path.resolve(MEDIA_VAULT_VIDEOS_DIR);
-  const resolved = path.resolve(baseDir, clean);
-  if (!resolved.startsWith(baseDir + path.sep)) return null;
-  return resolved;
-}
-
-function safeResolveVaultThumbPath(videoFileName) {
-  const clean = path.basename(String(videoFileName || '').trim());
-  if (!clean || clean !== String(videoFileName || '').trim() || clean.includes('..') || clean.includes('/') || clean.includes('\\')) {
-    return null;
-  }
-  const baseName = clean.replace(/\.[^.]+$/, '') + '.jpg';
-  const baseDir = path.resolve(MEDIA_VAULT_THUMBS_DIR);
-  const resolved = path.resolve(baseDir, baseName);
-  if (!resolved.startsWith(baseDir + path.sep)) return null;
-  return resolved;
-}
-
-function unlinkVaultVideoSafe(fileName) {
-  try {
-    const p = safeResolveVaultVideoPath(fileName);
-    if (p && fs.existsSync(p)) fs.unlinkSync(p);
-  } catch (_) {}
-  try {
-    const t = safeResolveVaultThumbPath(fileName);
-    if (t && fs.existsSync(t)) fs.unlinkSync(t);
-  } catch (_) {}
-}
-
-function getMethodVaultStorageStats() {
-  ensureMethodVaultDir();
-  let usedBytes = 0;
-  let fileCount = 0;
-  try {
-    const entries = fs.readdirSync(MEDIA_VAULT_VIDEOS_DIR);
-    for (const name of entries) {
-      const p = safeResolveVaultVideoPath(name);
-      if (!p) continue;
-      try {
-        const st = fs.statSync(p);
-        if (st.isFile()) {
-          usedBytes += st.size;
-          fileCount += 1;
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
-
-  let diskFreeBytes = null;
-  let diskTotalBytes = null;
-  try {
-    if (typeof fs.statfsSync === 'function') {
-      const sfs = fs.statfsSync(MEDIA_VAULT_VIDEOS_DIR);
-      const bsize = Number(sfs.bsize || 4096);
-      diskFreeBytes = Number(sfs.bavail || 0) * bsize;
-      diskTotalBytes = Number(sfs.blocks || 0) * bsize;
-    }
-  } catch (_) {}
-
-  const remainingCapBytes = Math.max(0, METHOD_VAULT_MAX_BYTES - usedBytes);
-  const vpsLowDisk = diskFreeBytes !== null && diskFreeBytes < METHOD_VAULT_MIN_FREE_BYTES;
-  const capReached = usedBytes >= METHOD_VAULT_MAX_BYTES;
-  const usedPct = Math.min(100, Math.round((usedBytes / METHOD_VAULT_MAX_BYTES) * 1000) / 10);
-
-  return {
-    used_bytes: usedBytes,
-    used_gb: Math.round((usedBytes / (1024 * 1024 * 1024)) * 1000) / 1000,
-    max_bytes: METHOD_VAULT_MAX_BYTES,
-    max_gb: Math.round((METHOD_VAULT_MAX_BYTES / (1024 * 1024 * 1024)) * 100) / 100,
-    remaining_bytes: remainingCapBytes,
-    used_pct: usedPct,
-    used_percent: usedPct,
-    file_count: fileCount,
-    max_file_bytes: METHOD_VAULT_MAX_FILE_BYTES,
-    disk_free_bytes: diskFreeBytes,
-    disk_free_gb: diskFreeBytes !== null ? Math.round((diskFreeBytes / (1024 * 1024 * 1024)) * 100) / 100 : null,
-    disk_total_bytes: diskTotalBytes,
-    min_free_bytes: METHOD_VAULT_MIN_FREE_BYTES,
-    vps_low_disk: vpsLowDisk,
-    cap_reached: capReached,
-    can_upload: !vpsLowDisk && !capReached
-  };
-}
-
-function sanitizeMethodLinks(raw) {
-  let arr = raw;
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) return [];
-    try {
-      arr = JSON.parse(trimmed);
-    } catch (_) {
-      arr = trimmed.split(/\r?\n/).map(line => {
-        const parts = line.split('|').map(s => s.trim());
-        if (parts.length >= 2) return { label: parts[0], url: parts.slice(1).join('|') };
-        return { label: '', url: parts[0] };
-      });
-    }
-  }
-  if (!Array.isArray(arr)) return [];
-  const out = [];
-  for (const item of arr.slice(0, 12)) {
-    if (!item) continue;
-    const rawUrl = String(typeof item === 'string' ? item : (item.url || '')).trim();
-    if (!rawUrl) continue;
-    let parsed;
-    try {
-      parsed = new URL(rawUrl);
-    } catch (_) {
-      continue;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
-    const label = String((typeof item === 'object' ? item.label : '') || parsed.hostname || 'Open Link').trim().slice(0, 80);
-    out.push({ label: label || 'Open Link', url: parsed.toString().slice(0, 500) });
-  }
-  return out;
-}
-
-function resolveMethodMimeFromExt(ext, rawMime) {
-  const e = String(ext || '').toLowerCase();
-  if (e === '.mp4' || e === '.m4v') return 'video/mp4';
-  if (e === '.webm') return 'video/webm';
-  if (e === '.mov') return 'video/quicktime';
-  if (rawMime && rawMime.startsWith('video/')) return rawMime;
-  return 'video/mp4';
-}
-
-const methodVaultVideoUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      ensureMethodVaultDir();
-      cb(null, MEDIA_VAULT_VIDEOS_DIR);
-    },
-    filename: (req, file, cb) => {
-      const ext = path.extname(String(file.originalname || '')).toLowerCase();
-      const safeExt = METHOD_VAULT_ALLOWED_EXT.has(ext) ? ext : '.mp4';
-      const aid = Number(req.sessionUser?.id || 0);
-      const token = crypto.randomBytes(12).toString('hex');
-      cb(null, `mv_${aid}_${Date.now()}_${token}${safeExt}`);
-    }
-  }),
-  limits: { fileSize: METHOD_VAULT_MAX_FILE_BYTES, files: 1 },
-  fileFilter: (req, file, cb) => {
-    const ext = path.extname(String(file.originalname || '')).toLowerCase();
-    const mime = String(file.mimetype || '').toLowerCase();
-    if (!METHOD_VAULT_ALLOWED_EXT.has(ext) || !METHOD_VAULT_ALLOWED_MIME.has(mime)) {
-      return cb(new Error('Only MP4, WebM, MOV, or M4V video files are allowed.'));
-    }
-    cb(null, true);
-  }
-});
-
-function isGrantActiveForClient(grant, clientId, agentId, convsCache = null) {
-  if (!grant || grant.revoked) return false;
-  if (Number(grant.agent_id) !== Number(agentId)) return false;
-  const expMs = new Date(grant.expires_at || 0).getTime();
-  if (!Number.isFinite(expMs) || Date.now() >= expMs) return false;
-  if (grant.scope === 'client') {
-    return Number(grant.client_id) === Number(clientId);
-  }
-  if (grant.scope === 'conversation' && grant.conversation_id) {
-    const convs = Array.isArray(convsCache) ? convsCache : (readDb('chat_conversations') || []);
-    const conv = convs.find(c => Number(c.id) === Number(grant.conversation_id));
-    if (!conv || !Array.isArray(conv.participants)) return false;
-    return conv.participants.includes(`client:${Number(clientId)}`);
-  }
-  return false;
-}
-
-function projectMethodCardForActor(rawCard, actor, msgObj) {
-  if (!rawCard || typeof rawCard !== 'object') return rawCard;
-  const grantId = Number(rawCard.grant_id || 0);
-  const grants = readDb('method_vault_grants') || [];
-  const grant = grants.find(g => Number(g.id) === grantId) || null;
-  const methods = readDb('method_vault_items') || [];
-  const method = methods.find(m => Number(m.id) === Number(rawCard.method_id || grant?.method_id || 0)) || null;
-
-  const expiresAt = (grant && grant.expires_at) || rawCard.expires_at || '';
-  const expMs = new Date(expiresAt || 0).getTime();
-  const isRevoked = Boolean(grant && grant.revoked);
-  const isDeletedMethod = !method;
-  const isTimeExpired = !Number.isFinite(expMs) || Date.now() >= expMs;
-  const isExpired = isRevoked || isDeletedMethod || isTimeExpired;
-
-  const hasVideo = Boolean(method && method.video_file && safeResolveVaultVideoPath(method.video_file) && fs.existsSync(safeResolveVaultVideoPath(method.video_file)));
-  if (hasVideo && method) {
-    const vPath = safeResolveVaultVideoPath(method.video_file);
-    const tPath = safeResolveVaultThumbPath(method.video_file);
-    if (!Number(method.video_duration_sec) || (tPath && !fs.existsSync(tPath))) {
-      probeAndThumbMethodVideoInBackground(method.id, vPath, method.video_file);
-    }
-  }
-
-  if (actor && actor.role === 'client') {
-    const clientHasAccess = hasMethodVaultAccess({ role: 'Client', id: actor.id });
-    if (!clientHasAccess) {
-      return null;
-    }
-    if (isExpired) {
-      return {
-        grant_id: grantId,
-        app_name: String(rawCard.app_name || method?.app_name || 'App Method'),
-        expires_at: expiresAt,
-        duration_minutes: Number(rawCard.duration_minutes || grant?.duration_minutes || 0),
-        expired: true,
-        revoked: isRevoked
-      };
-    }
-    return {
-      grant_id: grantId,
-      method_id: Number(method.id),
-      app_name: String(method.app_name || rawCard.app_name || 'App Method'),
-      description: String(rawCard.custom_note || method.description || ''),
-      links: Array.isArray(method.links) ? method.links : (Array.isArray(rawCard.links) ? rawCard.links : []),
-      has_video: hasVideo,
-      video_size: Number(method.video_size || 0),
-      video_duration_sec: Number(method.video_duration_sec || 0),
-      video_width: Number(method.video_width || 0),
-      video_height: Number(method.video_height || 0),
-      thumb_url: hasVideo ? `/api/method-vault/thumb/${grantId}` : '',
-      expires_at: expiresAt,
-      duration_minutes: Number(rawCard.duration_minutes || grant?.duration_minutes || 0),
-      expired: false
-    };
-  }
-
-  // Agent / Owner preview
-  return {
-    grant_id: grantId,
-    method_id: Number(method?.id || rawCard.method_id || 0),
-    app_name: String(method?.app_name || rawCard.app_name || 'App Method'),
-    description: String(rawCard.custom_note || method?.description || ''),
-    links: Array.isArray(method?.links) ? method.links : (Array.isArray(rawCard.links) ? rawCard.links : []),
-    has_video: hasVideo,
-    video_size: Number(method?.video_size || rawCard.video_size || 0),
-    video_duration_sec: Number(method?.video_duration_sec || 0),
-    video_width: Number(method?.video_width || 0),
-    video_height: Number(method?.video_height || 0),
-    thumb_url: hasVideo && method ? `/api/method-vault/thumb/${Number(method.id)}?preview=1` : '',
-    expires_at: expiresAt,
-    duration_minutes: Number(rawCard.duration_minutes || grant?.duration_minutes || 0),
-    expired: isExpired,
-    revoked: isRevoked,
-    is_agent_view: true
-  };
-}
-
-function getOrCreateAgentClientDirectConv(agentSessionUser, clientRec) {
-  const agentKey = `agent:${Number(agentSessionUser.id)}`;
-  const clientKey = `client:${Number(clientRec.id)}`;
-  const convs = readDb('chat_conversations') || [];
-  let conv = convs.find(c =>
-    c.type === 'agent_client' &&
-    Array.isArray(c.participants) &&
-    c.participants.length === 2 &&
-    c.participants.includes(agentKey) &&
-    c.participants.includes(clientKey)
-  );
-  if (!conv) {
-    const now = new Date().toISOString();
-    conv = {
-      id: nextId(convs, 'chat_conversations'),
-      type: 'agent_client',
-      owner_agent_id: Number(agentSessionUser.id),
-      title: '',
-      description: '',
-      participants: [agentKey, clientKey],
-      admin_only: false,
-      pinned_message_id: null,
-      read_cursors: { [agentKey]: 0, [clientKey]: 0 },
-      last_message_id: 0,
-      last_message_preview: '',
-      last_message_sender_key: '',
-      last_message_sender_name: '',
-      last_message_at: null,
-      created_at: now,
-      updated_at: now
-    };
-    convs.push(conv);
-    writeDb('chat_conversations', convs);
-  }
-  return { conv, convs };
-}
-
-function postMethodCardToConversation(agentSessionUser, convId, methodItem, grant, customNote = '') {
-  const convs = readDb('chat_conversations') || [];
-  const conv = convs.find(c => Number(c.id) === Number(convId));
-  if (!conv) return null;
-
-  const actor = resolveLiveChatActor(agentSessionUser);
-  if (!actor) return null;
-
-  const allMessages = readDb('chat_messages') || [];
-  const now = new Date().toISOString();
-  const noteText = String(customNote || '').trim().slice(0, 1200);
-  const previewBody = `🎬 App Method: ${methodItem.app_name}`;
-
-  const msgRecord = {
-    id: nextId(allMessages, 'chat_messages'),
-    conversation_id: Number(conv.id),
-    sender_key: actor.key,
-    sender_role: 'agent',
-    sender_chat_id: '',
-    sender_name: actor.display_name || actor.username,
-    body: noteText,
-    method_card: {
-      grant_id: Number(grant.id),
-      method_id: Number(methodItem.id),
-      app_name: String(methodItem.app_name || 'App Method'),
-      custom_note: noteText || String(methodItem.description || ''),
-      links: Array.isArray(methodItem.links) ? methodItem.links : [],
-      has_video: Boolean(methodItem.video_file),
-      video_size: Number(methodItem.video_size || 0),
-      duration_minutes: Number(grant.duration_minutes || 180),
-      expires_at: grant.expires_at
-    },
-    reply_to: null,
-    deleted: false,
-    created_at: now
-  };
-  allMessages.push(msgRecord);
-  writeDb('chat_messages', allMessages);
-
-  if (!conv.read_cursors) conv.read_cursors = {};
-  conv.read_cursors[actor.key] = msgRecord.id;
-  conv.last_message_id = msgRecord.id;
-  conv.last_message_preview = previewBody.slice(0, 120);
-  conv.last_message_sender_key = actor.key;
-  conv.last_message_sender_name = msgRecord.sender_name;
-  conv.last_message_at = now;
-  conv.updated_at = now;
-  writeDb('chat_conversations', convs);
-
-  broadcastChatMessageForConv(conv, msgRecord, { alert_priority: 'admin_alert' });
-  return msgRecord;
-}
-
-// ── OWNER: General Settings Agent Method Vault Access Management ─
-app.get('/api/owner/method-vault/agents', requireAuth, (req, res) => {
-  if (normRole(req.sessionUser.role) !== 'owner') {
-    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
-  }
-  const agents = readDb('agents') || [];
-  const items = readDb('method_vault_items') || [];
-  const requests = readDb('method_vault_requests') || [];
-  const storage = getMethodVaultStorageStats();
-
-  const perAgentMap = new Map();
-  for (const it of items) {
-    if (!it) continue;
-    const aid = Number(it.agent_id);
-    const prev = perAgentMap.get(aid) || { count: 0, bytes: 0, active_count: 0, pending_requests: 0 };
-    prev.count += 1;
-    if (it.active !== false) prev.active_count += 1;
-    prev.bytes += Number(it.video_size || 0);
-    perAgentMap.set(aid, prev);
-  }
-  for (const r of requests) {
-    if (!r || r.status !== 'pending') continue;
-    const aid = Number(r.agent_id);
-    const prev = perAgentMap.get(aid) || { count: 0, bytes: 0, active_count: 0, pending_requests: 0 };
-    prev.pending_requests += 1;
-    perAgentMap.set(aid, prev);
-  }
-
-  const list = agents.map(a => {
-    const st = perAgentMap.get(Number(a.id)) || { count: 0, bytes: 0, active_count: 0, pending_requests: 0 };
-    return {
-      id: Number(a.id),
-      username: a.username,
-      full_name: a.full_name || a.name || '',
-      status: a.status || 'active',
-      method_vault_access: Boolean(a.method_vault_access),
-      method_count: st.count,
-      video_count: st.count,
-      active_apps_count: st.active_count,
-      used_bytes: st.bytes,
-      used_mb: Math.round((st.bytes / (1024 * 1024)) * 10) / 10,
-      pending_requests: st.pending_requests
-    };
-  });
-
-  res.json({ storage, agents: list });
-});
-
-function broadcastMethodVaultAccessForAgent(agentId, enabled) {
-  const aid = Number(agentId);
-  if (!Number.isInteger(aid) || aid <= 0) return;
-  const flag = Boolean(enabled);
-  try {
-    const clients = readDb('clients') || [];
-    const agentClients = clients.filter(c => c && Number(c.agent_id) === aid);
-    const targetKeys = [`agent:${aid}`, ...agentClients.map(c => `client:${Number(c.id)}`)];
-    sendChatWsEvent({
-      type: 'chat:method_vault_access',
-      agent_id: aid,
-      method_vault_access: flag
-    }, targetKeys);
-    broadcastWs({
-      type: 'method_vault_access_updated',
-      agent_id: aid,
-      method_vault_access: flag
-    }, (u) => {
-      const r = normRole(u && u.role);
-      if (r === 'agent' && Number(u.id) === aid) return true;
-      if (r === 'client' && Number(u.agent_id) === aid) return true;
-      return false;
-    });
-  } catch (e) {
-    console.error('broadcastMethodVaultAccessForAgent error:', e);
-  }
-}
-
-function broadcastOwnApiAccessForAgent(agentId, enabled) {
-  const aid = Number(agentId);
-  if (!Number.isInteger(aid) || aid <= 0) return;
-  const flag = Boolean(enabled);
-  try {
-    broadcastWs({
-      type: 'own_api_access_updated',
-      agent_id: aid,
-      own_api_access: flag
-    }, (u) => normRole(u && u.role) === 'agent' && Number(u.id) === aid);
-  } catch (e) {
-    console.error('broadcastOwnApiAccessForAgent error:', e);
-  }
-}
-
-function sendWsPayloadToSessionUser(roleLower, userId, payload) {
-  try {
-    const msg = JSON.stringify(payload);
-    wss.clients.forEach(sock => {
-      if (sock.readyState !== 1 || !sock.user) return;
-      const r = normRole(sock.user.role);
-      if (r === roleLower && Number(sock.user.id) === Number(userId)) {
-        sock.send(msg);
+    const legacyJsonFiles = [
+      'method_vault_items.json',
+      'method_vault_grants.json',
+      'method_vault_requests.json',
+      'method_vault_items.json.bak',
+      'method_vault_grants.json.bak',
+      'method_vault_requests.json.bak',
+      'method_vault_items.json.tmp',
+      'method_vault_grants.json.tmp',
+      'method_vault_requests.json.tmp'
+    ];
+    for (const f of legacyJsonFiles) {
+      const fp = path.join(DATA_DIR, f);
+      if (fs.existsSync(fp)) {
+        fs.unlinkSync(fp);
+        console.log('[CLEANUP] Permanently removed legacy DB file: ' + f);
       }
-    });
-  } catch (e) {
-    console.error('sendWsPayloadToSessionUser error:', e);
-  }
-}
-
-function broadcastWhitenoiseAccessForAgent(agentId, enabled) {
-  periodStatsCache.clear();
-  const aid = Number(agentId);
-  if (!Number.isInteger(aid) || aid <= 0) return;
-  const flag = Boolean(enabled);
-  try {
-    sendWsPayloadToSessionUser('agent', aid, {
-      type: 'whitenoise_access_updated',
-      target_role: 'agent',
-      agent_id: aid,
-      whitenoise_access: flag
-    });
-    const clients = readDb('clients') || [];
-    clients.forEach(cl => {
-      if (cl && Number(cl.agent_id) === aid) {
-        sendWsPayloadToSessionUser('client', Number(cl.id), {
-          type: 'whitenoise_access_updated',
-          target_role: 'client',
-          agent_id: aid,
-          client_id: Number(cl.id),
-          whitenoise_access: Boolean(flag && cl.whitenoise_access)
-        });
-      }
-    });
-  } catch (e) {
-    console.error('broadcastWhitenoiseAccessForAgent error:', e);
-  }
-}
-
-function broadcastAppLinksAccessForAgent(agentId, enabled) {
-  const aid = Number(agentId);
-  if (!Number.isInteger(aid) || aid <= 0) return;
-  const flag = Boolean(enabled);
-  try {
-    sendWsPayloadToSessionUser('agent', aid, {
-      type: 'app_links_access_updated',
-      target_role: 'agent',
-      agent_id: aid,
-      app_links_access: flag
-    });
-    const clients = readDb('clients') || [];
-    clients.forEach(cl => {
-      if (cl && Number(cl.agent_id) === aid) {
-        sendWsPayloadToSessionUser('client', Number(cl.id), {
-          type: 'app_links_access_updated',
-          target_role: 'client',
-          agent_id: aid,
-          client_id: Number(cl.id),
-          app_links_access: Boolean(flag && cl.app_links_access)
-        });
-      }
-    });
-  } catch (e) {
-    console.error('broadcastAppLinksAccessForAgent error:', e);
-  }
-}
-
-function broadcastClientFeatureAccess(clientRec, opts = {}) {
-  if (!clientRec || clientRec.id == null) return;
-  const cid = Number(clientRec.id);
-  const aid = clientRec.agent_id != null ? Number(clientRec.agent_id) : null;
-  if (opts.whitenoise) {
-    periodStatsCache.clear();
-    const effWn = hasWhitenoiseAccess({ role: 'Client', id: cid, agent_id: aid, whitenoise_access: clientRec.whitenoise_access });
-    sendWsPayloadToSessionUser('client', cid, {
-      type: 'whitenoise_access_updated',
-      target_role: 'client',
-      agent_id: aid,
-      client_id: cid,
-      whitenoise_access: effWn
-    });
-  }
-  if (opts.appLinks) {
-    const effAl = hasAppLinksAccess({ role: 'Client', id: cid, agent_id: aid, app_links_access: clientRec.app_links_access });
-    sendWsPayloadToSessionUser('client', cid, {
-      type: 'app_links_access_updated',
-      target_role: 'client',
-      agent_id: aid,
-      client_id: cid,
-      app_links_access: effAl
-    });
-  }
-  if (opts.liveAccess) {
-    const effLa = hasLiveAccess({ role: 'Client', id: cid, agent_id: aid, live_access: clientRec.live_access });
-    sendWsPayloadToSessionUser('client', cid, {
-      type: 'live_access_access_updated',
-      target_role: 'client',
-      agent_id: aid,
-      client_id: cid,
-      live_access_enabled: effLa
-    });
-  }
-}
-
-function broadcastLiveAccessForConnectedUsers() {
-  try {
-    const cfg = readDb('settings') || {};
-    const agentsEnabled = Boolean(cfg.live_access_agents_enabled);
-    const clientsEnabled = Boolean(cfg.live_access_clients_enabled);
-    const clients = readDb('clients') || [];
-    const clientMap = new Map(clients.filter(Boolean).map(c => [Number(c.id), c]));
-    wss.clients.forEach(sock => {
-      if (sock.readyState !== 1 || !sock.user) return;
-      const r = normRole(sock.user.role);
-      if (r === 'agent') {
-        sock.send(JSON.stringify({
-          type: 'live_access_access_updated',
-          target_role: 'agent',
-          agent_id: Number(sock.user.id),
-          live_access_enabled: agentsEnabled,
-          live_access_clients_enabled: clientsEnabled
-        }));
-      } else if (r === 'client') {
-        const cid = Number(sock.user.id);
-        const cl = clientMap.get(cid);
-        const effLa = Boolean(clientsEnabled && cl && cl.live_access);
-        sock.send(JSON.stringify({
-          type: 'live_access_access_updated',
-          target_role: 'client',
-          client_id: cid,
-          live_access_enabled: effLa
-        }));
-      }
-    });
-  } catch (e) {
-    console.error('broadcastLiveAccessForConnectedUsers error:', e);
-  }
-}
-
-app.put('/api/owner/method-vault/agents/:id', requireAuth, (req, res) => {
-  if (normRole(req.sessionUser.role) !== 'owner') {
-    return res.status(403).json({ error: 'Forbidden. Owner access required.' });
-  }
-  const agentId = Number(req.params.id);
-  const agents = readDb('agents') || [];
-  const idx = agents.findIndex(a => Number(a.id) === agentId);
-  if (idx === -1) return res.status(404).json({ error: 'Agent not found.' });
-
-  const body = req.body || {};
-  const enabled = Boolean('method_vault_access' in body ? body.method_vault_access : body.enabled);
-  agents[idx].method_vault_access = enabled;
-  writeDb('agents', agents);
-
-  broadcastMethodVaultAccessForAgent(agentId, enabled);
-
-  logAudit(req.sessionUser.username || 'Owner', 'Toggle Method Vault Access', `${enabled ? 'Enabled' : 'Disabled'} Apps Method Video Vault for Agent ${agents[idx].username}`, 'agents');
-  sendInstantNotification({
-    recipient_role: 'agent',
-    recipient_id: agentId,
-    recipient_username: agents[idx].username,
-    title: enabled ? 'Apps Method Video Vault Enabled' : 'Apps Method Video Vault Disabled',
-    message: enabled
-      ? 'Owner enabled Apps Method Video Vault access for your panel. You can now upload app method videos and share timed access with your clients.'
-      : 'Owner disabled Apps Method Video Vault access for your panel.',
-    type: 'system',
-    category: 'system',
-    action_page: enabled ? 'method-vault' : 'dashboard',
-    actor_role: 'Owner',
-    actor_name: req.sessionUser.username || 'Owner'
-  });
-
-  res.json({ success: true, agent_id: agentId, username: agents[idx].username, method_vault_access: enabled, enabled });
-});
-
-// ── AGENT: Vault Bootstrap (Storage + Methods + Requests + Targets) ─
-app.get('/api/method-vault/agent/overview', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent') {
-    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
-  }
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Apps Method Video Vault access is not enabled for your account. Contact Owner.' });
-  }
-  const aid = Number(sessionUser.id);
-  const storage = getMethodVaultStorageStats();
-  const items = (readDb('method_vault_items') || [])
-    .filter(m => m && Number(m.agent_id) === aid)
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-
-  const agentUsedBytes = items.reduce((s, m) => s + Number(m.video_size || 0), 0);
-  const requests = (readDb('method_vault_requests') || [])
-    .filter(r => r && Number(r.agent_id) === aid)
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-
-  const nowMs = Date.now();
-  const grants = (readDb('method_vault_grants') || []).filter(g => g && Number(g.agent_id) === aid);
-  const activeGrants = grants.filter(g => !g.revoked && new Date(g.expires_at || 0).getTime() > nowMs);
-
-  // Agent's clients & groups/channels for direct send picker
-  const clients = (readDb('clients') || [])
-    .filter(c => c && Number(c.agent_id) === aid)
-    .map(c => ({ id: Number(c.id), username: c.username, status: c.status || 'active' }))
-    .sort((a, b) => a.username.localeCompare(b.username));
-
-  const convs = (readDb('chat_conversations') || [])
-    .filter(c => c && Number(c.owner_agent_id) === aid && (c.type === 'agent_group' || c.type === 'agent_channel'))
-    .map(c => ({
-      id: Number(c.id),
-      type: c.type,
-      title: c.title || (c.type === 'agent_channel' ? 'Channel' : 'Client Group'),
-      member_count: Math.max(0, (Array.isArray(c.participants) ? c.participants.length : 1) - 1)
-    }));
-
-  res.json({
-    storage: { ...storage, agent_used_bytes: agentUsedBytes },
-    methods: items.map(m => ({
-      id: Number(m.id),
-      app_name: m.app_name,
-      description: m.description || '',
-      links: Array.isArray(m.links) ? m.links : [],
-      default_hours: Number(m.default_hours || 3),
-      active: m.active !== false,
-      has_video: Boolean(m.video_file && safeResolveVaultVideoPath(m.video_file) && fs.existsSync(safeResolveVaultVideoPath(m.video_file))),
-      video_size: Number(m.video_size || 0),
-      original_name: m.original_name || '',
-      created_at: m.created_at,
-      updated_at: m.updated_at || m.created_at
-    })),
-    requests: requests.slice(0, 200),
-    active_grants_count: activeGrants.length,
-    pending_requests_count: requests.filter(r => r.status === 'pending').length,
-    clients,
-    groups: convs
-  });
-});
-
-// ── AGENT: Upload / Create New Method (Disk-Streamed, 25GB + 15GB Free Guard) ─
-app.post('/api/method-vault/agent/items', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent') {
-    return res.status(403).json({ error: 'Forbidden. Agent account required.' });
-  }
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Apps Method Video Vault access is not enabled for your account.' });
-  }
-
-  // Pre-flight storage & VPS disk safety check BEFORE receiving upload
-  const preStats = getMethodVaultStorageStats();
-  if (preStats.vps_low_disk) {
-    return res.status(507).json({ error: 'VPS free disk space is below the 15 GB safety limit. Delete older videos before uploading to protect main system data.' });
-  }
-  if (preStats.cap_reached) {
-    return res.status(507).json({ error: '25 GB Method Vault storage cap reached. Please delete older videos to free space.' });
-  }
-
-  methodVaultVideoUpload.single('video')(req, res, (uploadErr) => {
-    if (uploadErr) {
-      if (req.file && req.file.filename) unlinkVaultVideoSafe(req.file.filename);
-      if (uploadErr.code === 'LIMIT_FILE_SIZE') {
-        return res.status(413).json({ error: 'Video exceeds maximum single-file limit of 500 MB.' });
-      }
-      return res.status(400).json({ error: uploadErr.message || 'Video upload failed.' });
     }
-
-    const uploadedFile = req.file || null;
-    const cleanupUploaded = () => {
-      if (uploadedFile && uploadedFile.filename) unlinkVaultVideoSafe(uploadedFile.filename);
-    };
-
-    try {
-      const appName = String(req.body?.app_name || '').trim().slice(0, 100);
-      if (!appName) {
-        cleanupUploaded();
-        return res.status(400).json({ error: 'App Name is required.' });
+    const agentsList = readDb('agents') || [];
+    let aDirty = false;
+    for (const ag of agentsList) {
+      if (ag && Object.prototype.hasOwnProperty.call(ag, 'method_vault_access')) {
+        delete ag.method_vault_access;
+        aDirty = true;
       }
-      const description = String(req.body?.description || '').trim().slice(0, 2000);
-      const links = sanitizeMethodLinks(req.body?.links);
-      const rawHours = Number(req.body?.default_hours);
-      const defaultHours = (Number.isFinite(rawHours) && rawHours >= 0.25 && rawHours <= 168) ? Math.round(rawHours * 100) / 100 : 3;
-      const active = String(req.body?.active ?? 'true') !== 'false';
-
-      if (!uploadedFile && !description && links.length === 0) {
-        return res.status(400).json({ error: 'Please attach a video, method description, or at least one link.' });
-      }
-
-      // Post-upload hard 25 GB & 15 GB free-disk verification
-      if (uploadedFile) {
-        const postStats = getMethodVaultStorageStats();
-        if (postStats.used_bytes > METHOD_VAULT_MAX_BYTES) {
-          cleanupUploaded();
-          return res.status(507).json({ error: 'Upload rejected: exceeds the 25 GB Method Vault storage cap. Delete older videos to free space.' });
-        }
-        if (postStats.vps_low_disk) {
-          cleanupUploaded();
-          return res.status(507).json({ error: 'Upload rejected: VPS free disk space dropped below the 15 GB safety threshold.' });
-        }
-      }
-
-      const items = readDb('method_vault_items') || [];
-      const nowIso = new Date().toISOString();
-      const ext = uploadedFile ? path.extname(uploadedFile.filename).toLowerCase() : '';
-      const record = {
-        id: nextId(items, 'method_vault_items'),
-        agent_id: Number(sessionUser.id),
-        agent_username: sessionUser.username,
-        app_name: appName,
-        description,
-        links,
-        default_hours: defaultHours,
-        active,
-        video_file: uploadedFile ? uploadedFile.filename : '',
-        video_mime: uploadedFile ? resolveMethodMimeFromExt(ext, uploadedFile.mimetype) : '',
-        video_size: uploadedFile ? Number(uploadedFile.size || 0) : 0,
-        original_name: uploadedFile ? String(uploadedFile.originalname || '').slice(0, 140) : '',
-        created_at: nowIso,
-        updated_at: nowIso
-      };
-
-      items.unshift(record);
-      writeDb('method_vault_items', items);
-      if (uploadedFile && uploadedFile.path) {
-        optimizeMp4FastStartInBackground(uploadedFile.path);
-        probeAndThumbMethodVideoInBackground(record.id, uploadedFile.path, record.video_file);
-      }
-      logAudit(sessionUser.username || 'Agent', 'Add Method Vault Item', `Saved "${appName}" (${record.video_size ? Math.round(record.video_size / 1048576 * 10) / 10 + ' MB' : 'text/links only'})`, 'method_vault_items');
-
-      res.json({ success: true, item: record, storage: getMethodVaultStorageStats() });
-    } catch (err) {
-      cleanupUploaded();
-      console.error('[METHOD-VAULT] Save error:', err);
-      res.status(500).json({ error: 'Failed to save app method.' });
     }
-  });
-});
-
-// ── AGENT: High-Speed Parallel Raw-Binary Video Upload (Direct positional disk streaming, zero-copy) ─
-const MEDIA_VAULT_TMP_DIR = path.join(MEDIA_VAULT_ROOT, 'tmp');
-const methodVaultChunkSessions = new Map();
-const METHOD_VAULT_CHUNK_LIMIT = 16 * 1024 * 1024; // Allow up to 16 MB per parallel chunk for maximum line-rate speed
-const methodVaultChunkUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: METHOD_VAULT_CHUNK_LIMIT, files: 1 }
-});
-
-function mergeVaultIntervals(intervals) {
-  if (!Array.isArray(intervals) || intervals.length === 0) return { merged: [], totalBytes: 0 };
-  const sorted = intervals
-    .filter(iv => Array.isArray(iv) && iv.length === 2 && iv[1] > iv[0])
-    .sort((a, b) => a[0] - b[0]);
-  if (!sorted.length) return { merged: [], totalBytes: 0 };
-  const merged = [[sorted[0][0], sorted[0][1]]];
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = merged[merged.length - 1];
-    const cur = sorted[i];
-    if (cur[0] <= prev[1]) {
-      if (cur[1] > prev[1]) prev[1] = cur[1];
-    } else {
-      merged.push([cur[0], cur[1]]);
-    }
-  }
-  let totalBytes = 0;
-  for (const iv of merged) totalBytes += (iv[1] - iv[0]);
-  return { merged, totalBytes };
-}
-
-function recordVaultSegment(sess, start, end) {
-  if (!sess || end <= start) return 0;
-  sess.intervals.push([start, end]);
-  const { merged, totalBytes } = mergeVaultIntervals(sess.intervals);
-  sess.intervals = merged;
-  sess.receivedBytes = totalBytes;
-  sess.updatedAt = Date.now();
-  return totalBytes;
-}
-
-function closeChunkSession(uploadId, removeTmp = false) {
-  const sess = methodVaultChunkSessions.get(uploadId);
-  if (!sess) return;
-  sess.aborted = true;
-  methodVaultChunkSessions.delete(uploadId);
-  if (sess.fd !== null && sess.fd !== undefined) {
-    const fdToClose = sess.fd;
-    sess.fd = null;
-    try { fs.closeSync(fdToClose); } catch (_) {}
-  }
-  if (removeTmp && sess.tmpPath) {
-    try { if (fs.existsSync(sess.tmpPath)) fs.unlinkSync(sess.tmpPath); } catch (_) {}
-  }
-}
-
-function cleanupStaleChunkSessions() {
-  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
-  for (const [uid, sess] of methodVaultChunkSessions.entries()) {
-    if (!sess || (sess.updatedAt < cutoff && !sess.activeWrites)) {
-      closeChunkSession(uid, true);
-    }
-  }
-}
-
-app.post('/api/method-vault/agent/upload-init', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Apps Method Video Vault access is not enabled for your account.' });
-  }
-  cleanupStaleChunkSessions();
-
-  const preStats = getMethodVaultStorageStats();
-  if (preStats.vps_low_disk) {
-    return res.status(507).json({ error: 'VPS free disk space is below the 15 GB safety limit. Delete older videos before uploading.' });
-  }
-  if (preStats.cap_reached) {
-    return res.status(507).json({ error: '25 GB Method Vault storage cap reached. Please delete older videos to free space.' });
-  }
-
-  const fileName = String(req.body?.file_name || '').trim();
-  const fileSize = Number(req.body?.file_size || 0);
-  const fileMime = String(req.body?.file_mime || '').toLowerCase();
-  const ext = path.extname(fileName).toLowerCase();
-
-  if (!fileName || !METHOD_VAULT_ALLOWED_EXT.has(ext)) {
-    return res.status(400).json({ error: 'Only MP4, WebM, MOV, or M4V video files are allowed.' });
-  }
-  if (fileMime && !METHOD_VAULT_ALLOWED_MIME.has(fileMime) && fileMime !== 'application/octet-stream') {
-    return res.status(400).json({ error: 'Unsupported video file type.' });
-  }
-  if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > METHOD_VAULT_MAX_FILE_BYTES) {
-    return res.status(413).json({ error: 'Video exceeds maximum single-file limit of 500 MB.' });
-  }
-  if ((preStats.used_bytes + fileSize) > METHOD_VAULT_MAX_BYTES) {
-    return res.status(507).json({ error: 'This video exceeds the remaining 25 GB Method Vault storage cap. Delete older videos first.' });
-  }
-
-  let fd = null;
-  let tmpPath = '';
-  try {
-    ensureMethodVaultDir();
-    if (!fs.existsSync(MEDIA_VAULT_TMP_DIR)) fs.mkdirSync(MEDIA_VAULT_TMP_DIR, { recursive: true });
-    const uploadId = `mvup_${Number(sessionUser.id)}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    tmpPath = path.join(MEDIA_VAULT_TMP_DIR, `${uploadId}.part`);
-    // Open persistent file descriptor & pre-size target file for parallel positional writes (zero file re-open overhead)
-    fd = fs.openSync(tmpPath, 'w+');
-    fs.ftruncateSync(fd, fileSize);
-    methodVaultChunkSessions.set(uploadId, {
-      uploadId,
-      agentId: Number(sessionUser.id),
-      originalName: fileName.slice(0, 140),
-      ext,
-      mime: resolveMethodMimeFromExt(ext, fileMime),
-      expectedSize: fileSize,
-      intervals: [],
-      receivedBytes: 0,
-      nextChunkIndex: 0,
-      fd,
-      tmpPath,
-      activeWrites: 0,
-      aborted: false,
-      updatedAt: Date.now()
-    });
-    res.json({
-      success: true,
-      upload_id: uploadId,
-      chunk_size: 896 * 1024,
-      max_chunk_size: 896 * 1024,
-      concurrency: 4,
-      mode: 'raw-parallel'
-    });
+    if (aDirty) writeDb('agents', agentsList);
   } catch (err) {
-    if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} }
-    if (tmpPath) { try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {} }
-    console.error('[METHOD-VAULT] upload-init error:', err);
-    res.status(500).json({ error: 'Could not initialize video upload.' });
+    console.warn('[CLEANUP] Legacy Apps Method purge warning:', err && err.message);
   }
-});
-
-function writeFullBufferAtOffset(fd, buffer, fileOffset, cb) {
-  let writtenTotal = 0;
-  const step = () => {
-    if (writtenTotal >= buffer.length) return cb(null, writtenTotal);
-    fs.write(fd, buffer, writtenTotal, buffer.length - writtenTotal, fileOffset + writtenTotal, (err, bytesWritten) => {
-      if (err) return cb(err);
-      if (!bytesWritten || bytesWritten <= 0) return cb(new Error('Disk write made no progress'));
-      writtenTotal += bytesWritten;
-      step();
-    });
-  };
-  step();
-}
-
-app.post('/api/method-vault/agent/upload-chunk', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-
-  const contentType = String(req.headers['content-type'] || '').toLowerCase();
-  const isMultipart = contentType.startsWith('multipart/form-data');
-
-  // FAST PATH: Raw binary chunk collected cleanly and written in a single atomic positional pwrite
-  if (!isMultipart) {
-    const uploadId = String(req.headers['x-upload-id'] || req.query.upload_id || '').trim();
-    const rawOffset = req.headers['x-chunk-offset'] !== undefined ? req.headers['x-chunk-offset'] : req.query.offset;
-    const offset = Number(rawOffset);
-    const rawLen = req.headers['x-chunk-length'] !== undefined ? req.headers['x-chunk-length'] : req.query.len;
-    const expectedLenHeader = (rawLen !== undefined && rawLen !== '') ? Number(rawLen) : null;
-    const contentLenHeader = req.headers['content-length'] !== undefined ? Number(req.headers['content-length']) : null;
-
-    const sess = methodVaultChunkSessions.get(uploadId);
-    if (!sess || sess.aborted || sess.fd === null || Number(sess.agentId) !== Number(sessionUser.id)) {
-      return res.status(404).json({ error: 'Upload session expired or not found. Please retry.' });
-    }
-    if (!Number.isInteger(offset) || offset < 0 || offset >= sess.expectedSize) {
-      return res.status(400).json({ error: 'Invalid chunk byte offset.' });
-    }
-    if (contentLenHeader !== null && Number.isFinite(contentLenHeader)) {
-      if (contentLenHeader <= 0) return res.status(400).json({ error: 'Empty upload chunk.' });
-      if (contentLenHeader > METHOD_VAULT_CHUNK_LIMIT) {
-        return res.status(413).json({ error: 'Chunk size exceeds server limit.' });
-      }
-      if (offset + contentLenHeader > sess.expectedSize) {
-        return res.status(413).json({ error: 'Chunk exceeds expected file size.' });
-      }
-    }
-
-    if (req.socket && typeof req.socket.setNoDelay === 'function') {
-      try { req.socket.setNoDelay(true); } catch (_) {}
-    }
-
-    const parts = [];
-    let receivedLen = 0;
-    let finished = false;
-    sess.activeWrites += 1;
-    sess.updatedAt = Date.now();
-
-    const finishOnce = (statusCode, payload) => {
-      if (finished) return;
-      finished = true;
-      sess.activeWrites = Math.max(0, sess.activeWrites - 1);
-      if (!res.headersSent) {
-        res.setHeader('X-No-Compression', '1');
-        res.setHeader('X-Accel-Buffering', 'no');
-        res.status(statusCode).json(payload);
-      }
-    };
-
-    req.on('data', (buf) => {
-      if (finished || !buf || !buf.length) return;
-      if (sess.aborted || sess.fd === null) {
-        req.destroy();
-        return finishOnce(409, { error: 'Upload was cancelled.' });
-      }
-      receivedLen += buf.length;
-      if (receivedLen > METHOD_VAULT_CHUNK_LIMIT || (offset + receivedLen) > sess.expectedSize) {
-        req.destroy();
-        return finishOnce(413, { error: 'Chunk exceeded allowed size.' });
-      }
-      parts.push(buf);
-      sess.updatedAt = Date.now();
-    });
-
-    req.on('end', () => {
-      if (finished) return;
-      if (sess.aborted || sess.fd === null) {
-        return finishOnce(409, { error: 'Upload was cancelled.' });
-      }
-      if (receivedLen <= 0) {
-        return finishOnce(400, { error: 'Empty upload chunk.' });
-      }
-      if (expectedLenHeader !== null && Number.isFinite(expectedLenHeader) && receivedLen !== expectedLenHeader) {
-        return finishOnce(400, { error: 'Incomplete chunk received; please retry.' });
-      }
-      const chunkBuf = parts.length === 1 ? parts[0] : Buffer.concat(parts, receivedLen);
-      writeFullBufferAtOffset(sess.fd, chunkBuf, offset, (ioErr) => {
-        if (finished) return;
-        if (ioErr) {
-          console.error('[METHOD-VAULT] raw chunk write error:', ioErr);
-          return finishOnce(500, { error: 'Failed writing video chunk to storage.' });
-        }
-        const receivedBytes = recordVaultSegment(sess, offset, offset + chunkBuf.length);
-        finishOnce(200, { success: true, offset, written: chunkBuf.length, received_bytes: receivedBytes });
-      });
-    });
-
-    const onDisconnect = () => {
-      if (!finished && !req.complete) {
-        finished = true;
-        sess.activeWrites = Math.max(0, sess.activeWrites - 1);
-      }
-    };
-    req.on('aborted', onDisconnect);
-    req.on('close', onDisconnect);
-
-    req.on('error', (streamErr) => {
-      console.error('[METHOD-VAULT] raw chunk stream error:', streamErr && streamErr.message ? streamErr.message : streamErr);
-      finishOnce(400, { error: 'Network error receiving video chunk.' });
-    });
-    return;
-  }
-
-  // BACKWARD-COMPATIBLE MULTIPART FALLBACK (for any cached legacy client tab)
-  methodVaultChunkUpload.single('chunk')(req, res, (err) => {
-    if (err) return res.status(400).json({ error: err.message || 'Chunk upload failed.' });
-    const uploadId = String(req.body?.upload_id || '').trim();
-    const chunkIndex = parseInt(req.body?.chunk_index, 10);
-    const sess = methodVaultChunkSessions.get(uploadId);
-    if (!sess || sess.aborted || sess.fd === null || Number(sess.agentId) !== Number(sessionUser.id)) {
-      return res.status(404).json({ error: 'Upload session expired or not found. Please retry.' });
-    }
-    if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
-      return res.status(400).json({ error: 'Empty upload chunk.' });
-    }
-    const explicitOffset = req.body?.chunk_offset !== undefined ? Number(req.body.chunk_offset) : NaN;
-    let writeOffset = 0;
-    if (Number.isInteger(explicitOffset) && explicitOffset >= 0) {
-      writeOffset = explicitOffset;
-    } else {
-      if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
-        return res.status(400).json({ error: 'Invalid chunk index.' });
-      }
-      if (chunkIndex < sess.nextChunkIndex) {
-        sess.updatedAt = Date.now();
-        return res.json({ success: true, received_bytes: sess.receivedBytes, duplicate: true });
-      }
-      if (chunkIndex !== sess.nextChunkIndex) {
-        return res.status(409).json({ error: 'Chunk out of order. Please retry upload.' });
-      }
-      writeOffset = sess.receivedBytes;
-    }
-    if ((writeOffset + req.file.buffer.length) > Math.min(METHOD_VAULT_MAX_FILE_BYTES, sess.expectedSize + 1024)) {
-      closeChunkSession(uploadId, true);
-      return res.status(413).json({ error: 'Uploaded video exceeded expected size limit.' });
-    }
-    sess.activeWrites += 1;
-    fs.write(sess.fd, req.file.buffer, 0, req.file.buffer.length, writeOffset, (ioErr) => {
-      sess.activeWrites = Math.max(0, sess.activeWrites - 1);
-      if (ioErr) {
-        console.error('[METHOD-VAULT] upload-chunk write error:', ioErr);
-        return res.status(500).json({ error: 'Failed writing video chunk to storage.' });
-      }
-      const receivedBytes = recordVaultSegment(sess, writeOffset, writeOffset + req.file.buffer.length);
-      if (!Number.isInteger(explicitOffset)) sess.nextChunkIndex += 1;
-      res.json({ success: true, received_bytes: receivedBytes });
-    });
-  });
-});
-
-app.post('/api/method-vault/agent/upload-abort', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const uploadId = String(req.body?.upload_id || '').trim();
-  const sess = methodVaultChunkSessions.get(uploadId);
-  if (sess && Number(sess.agentId) === Number(sessionUser.id)) {
-    closeChunkSession(uploadId, true);
-  }
-  res.json({ success: true });
-});
-
-app.post('/api/method-vault/agent/upload-complete', requireAuth, async (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const uploadId = String(req.body?.upload_id || '').trim();
-  const sess = methodVaultChunkSessions.get(uploadId);
-  if (!sess || Number(sess.agentId) !== Number(sessionUser.id)) {
-    return res.status(404).json({ error: 'Upload session not found or expired.' });
-  }
-
-  let finalFilename = '';
-  const cleanupAll = () => {
-    closeChunkSession(uploadId, true);
-    if (finalFilename) unlinkVaultVideoSafe(finalFilename);
-  };
-
-  try {
-    // Wait briefly if a parallel chunk write callback is still finishing
-    let waitTicks = 0;
-    while (sess.activeWrites > 0 && waitTicks < 40) {
-      await new Promise(r => setTimeout(r, 50));
-      waitTicks += 1;
-    }
-
-    const appName = String(req.body?.app_name || '').trim().slice(0, 100);
-    if (!appName) {
-      cleanupAll();
-      return res.status(400).json({ error: 'App Name is required.' });
-    }
-    const description = String(req.body?.description || '').trim().slice(0, 2000);
-    const links = sanitizeMethodLinks(req.body?.links);
-    const rawHours = Number(req.body?.default_hours);
-    const defaultHours = (Number.isFinite(rawHours) && rawHours >= 0.25 && rawHours <= 168) ? Math.round(rawHours * 100) / 100 : 3;
-    const active = String(req.body?.active ?? 'true') !== 'false';
-
-    // Verify full contiguous byte coverage [0, expectedSize]
-    const { merged, totalBytes } = mergeVaultIntervals(sess.intervals);
-    const isComplete = merged.length === 1 && merged[0][0] === 0 && merged[0][1] === sess.expectedSize;
-    if (!isComplete || totalBytes < sess.expectedSize) {
-      cleanupAll();
-      return res.status(400).json({ error: 'Video upload was incomplete (missing data parts). Please retry.' });
-    }
-
-    if (!fs.existsSync(sess.tmpPath)) {
-      cleanupAll();
-      return res.status(400).json({ error: 'Uploaded file is missing. Please retry.' });
-    }
-
-    // Close open file descriptor before atomic rename
-    if (sess.fd !== null && sess.fd !== undefined) {
-      const fdToClose = sess.fd;
-      sess.fd = null;
-      try { fs.closeSync(fdToClose); } catch (_) {}
-    }
-
-    ensureMethodVaultDir();
-    finalFilename = `mv_${Number(sessionUser.id)}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${sess.ext}`;
-    const finalPath = safeResolveVaultVideoPath(finalFilename);
-    if (!finalPath) {
-      cleanupAll();
-      return res.status(500).json({ error: 'Invalid vault path.' });
-    }
-
-    fs.renameSync(sess.tmpPath, finalPath);
-    methodVaultChunkSessions.delete(uploadId);
-
-    const postStats = getMethodVaultStorageStats();
-    if (postStats.used_bytes > METHOD_VAULT_MAX_BYTES) {
-      unlinkVaultVideoSafe(finalFilename);
-      return res.status(507).json({ error: 'Upload rejected: exceeds the 25 GB Method Vault storage cap. Delete older videos to free space.' });
-    }
-    if (postStats.vps_low_disk) {
-      unlinkVaultVideoSafe(finalFilename);
-      return res.status(507).json({ error: 'Upload rejected: VPS free disk space dropped below the 15 GB safety threshold.' });
-    }
-
-    const stat = fs.statSync(finalPath);
-    const items = readDb('method_vault_items') || [];
-    const nowIso = new Date().toISOString();
-    const record = {
-      id: nextId(items, 'method_vault_items'),
-      agent_id: Number(sessionUser.id),
-      agent_username: sessionUser.username,
-      app_name: appName,
-      description,
-      links,
-      default_hours: defaultHours,
-      active,
-      video_file: finalFilename,
-      video_mime: sess.mime,
-      video_size: Number(stat.size || sess.receivedBytes || 0),
-      original_name: sess.originalName,
-      created_at: nowIso,
-      updated_at: nowIso
-    };
-    items.unshift(record);
-    writeDb('method_vault_items', items);
-    optimizeMp4FastStartInBackground(finalPath);
-    probeAndThumbMethodVideoInBackground(record.id, finalPath, finalFilename);
-    logAudit(sessionUser.username || 'Agent', 'Add Method Vault Item', `Saved "${appName}" (${Math.round(record.video_size / 1048576 * 10) / 10} MB)`, 'method_vault_items');
-
-    res.json({ success: true, item: record, storage: getMethodVaultStorageStats() });
-  } catch (err) {
-    cleanupAll();
-    console.error('[METHOD-VAULT] upload-complete error:', err);
-    res.status(500).json({ error: 'Failed to finalize uploaded video.' });
-  }
-});
-
-// ── AGENT: Update Method Details / Active Toggle ────────────────
-app.patch('/api/method-vault/agent/items/:id', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const aid = Number(sessionUser.id);
-  const id = Number(req.params.id);
-  const items = readDb('method_vault_items') || [];
-  const idx = items.findIndex(m => m && Number(m.id) === id && Number(m.agent_id) === aid);
-  if (idx === -1) return res.status(404).json({ error: 'Method not found.' });
-
-  const b = req.body || {};
-  if (b.app_name !== undefined) {
-    const nm = String(b.app_name || '').trim().slice(0, 100);
-    if (!nm) return res.status(400).json({ error: 'App Name cannot be empty.' });
-    items[idx].app_name = nm;
-  }
-  if (b.description !== undefined) items[idx].description = String(b.description || '').trim().slice(0, 2000);
-  if (b.links !== undefined) items[idx].links = sanitizeMethodLinks(b.links);
-  if (b.default_hours !== undefined) {
-    const h = Number(b.default_hours);
-    if (!Number.isFinite(h) || h < 0.25 || h > 168) return res.status(400).json({ error: 'Default timer must be between 0.25 and 168 hours.' });
-    items[idx].default_hours = Math.round(h * 100) / 100;
-  }
-  if (b.active !== undefined) items[idx].active = Boolean(b.active);
-  items[idx].updated_at = new Date().toISOString();
-  writeDb('method_vault_items', items);
-
-  res.json({ success: true, item: items[idx] });
-});
-
-// ── AGENT: Delete Method & Free Disk Space Immediately ──────────
-app.delete('/api/method-vault/agent/items/:id', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const aid = Number(sessionUser.id);
-  const id = Number(req.params.id);
-  const items = readDb('method_vault_items') || [];
-  const idx = items.findIndex(m => m && Number(m.id) === id && Number(m.agent_id) === aid);
-  if (idx === -1) return res.status(404).json({ error: 'Method not found.' });
-
-  const removed = items[idx];
-  if (removed.video_file) unlinkVaultVideoSafe(removed.video_file);
-  items.splice(idx, 1);
-  writeDb('method_vault_items', items);
-
-  // Revoke any active grants pointing to this deleted method
-  const grants = readDb('method_vault_grants') || [];
-  let gDirty = false;
-  for (const g of grants) {
-    if (g && Number(g.method_id) === id && !g.revoked) {
-      g.revoked = true;
-      gDirty = true;
-    }
-  }
-  if (gDirty) writeDb('method_vault_grants', grants);
-
-  logAudit(sessionUser.username || 'Agent', 'Delete Method Vault Item', `Deleted "${removed.app_name}" and freed disk storage`, 'method_vault_items');
-  res.json({ success: true, storage: getMethodVaultStorageStats() });
-});
-
-// ── AGENT: Approve or Decline a Client Method Request ───────────
-app.post('/api/method-vault/agent/requests/:id/resolve', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const aid = Number(sessionUser.id);
-  const reqId = Number(req.params.id);
-  const requests = readDb('method_vault_requests') || [];
-  const rIdx = requests.findIndex(r => r && Number(r.id) === reqId && Number(r.agent_id) === aid);
-  if (rIdx === -1) return res.status(404).json({ error: 'Request not found.' });
-
-  const reqItem = requests[rIdx];
-  if (reqItem.status !== 'pending') {
-    return res.status(409).json({ error: `Request #${reqId} is already ${reqItem.status}.` });
-  }
-
-  const action = String(req.body?.action || '').trim().toLowerCase();
-  if (action !== 'approve' && action !== 'decline') {
-    return res.status(400).json({ error: 'action must be "approve" or "decline".' });
-  }
-
-  const nowIso = new Date().toISOString();
-
-  if (action === 'decline') {
-    const reason = String(req.body?.reason || '').trim().slice(0, 300);
-    requests[rIdx] = {
-      ...reqItem,
-      status: 'declined',
-      decline_reason: reason,
-      resolved_at: nowIso,
-      resolved_by: sessionUser.username
-    };
-    writeDb('method_vault_requests', requests);
-
-    sendInstantNotification({
-      recipient_role: 'client',
-      recipient_id: Number(reqItem.client_id),
-      recipient_username: reqItem.client_username,
-      title: `App Method Request Declined (${reqItem.app_name})`,
-      message: `Your request for ${reqItem.app_name} method was declined by ${sessionUser.username}${reason ? ` — Reason: ${reason}` : ''}.`,
-      type: 'system',
-      category: 'general',
-      action_page: 'dashboard',
-      actor_role: 'Agent',
-      actor_name: sessionUser.username
-    });
-    return res.json({ success: true, request: requests[rIdx] });
-  }
-
-  // Approve: lookup method + client + create timed grant + send straight to Client's 1-to-1 Live Chat!
-  const items = readDb('method_vault_items') || [];
-  const methodItem = items.find(m => m && Number(m.id) === Number(reqItem.method_id) && Number(m.agent_id) === aid);
-  if (!methodItem) {
-    return res.status(404).json({ error: 'This app method was deleted from your Vault storage.' });
-  }
-
-  const clients = readDb('clients') || [];
-  const clientRec = clients.find(c => c && Number(c.id) === Number(reqItem.client_id) && Number(c.agent_id) === aid);
-  if (!clientRec) {
-    return res.status(404).json({ error: 'Client account not found.' });
-  }
-
-  const rawMinutes = Number(req.body?.duration_minutes);
-  const rawHours = Number(req.body?.duration_hours);
-  let durationMinutes = Math.round(Number(methodItem.default_hours || 3) * 60);
-  if (Number.isFinite(rawMinutes) && rawMinutes >= 5 && rawMinutes <= 10080) {
-    durationMinutes = Math.round(rawMinutes);
-  } else if (Number.isFinite(rawHours) && rawHours >= 0.1 && rawHours <= 168) {
-    durationMinutes = Math.round(rawHours * 60);
-  }
-  const customNote = String(req.body?.custom_note || '').trim().slice(0, 1200);
-  const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
-
-  const { conv } = getOrCreateAgentClientDirectConv(sessionUser, clientRec);
-
-  const grants = readDb('method_vault_grants') || [];
-  const grant = {
-    id: nextId(grants, 'method_vault_grants'),
-    agent_id: aid,
-    method_id: Number(methodItem.id),
-    app_name: methodItem.app_name,
-    scope: 'client',
-    client_id: Number(clientRec.id),
-    client_username: clientRec.username,
-    conversation_id: Number(conv.id),
-    request_id: reqId,
-    duration_minutes: durationMinutes,
-    expires_at: expiresAt,
-    custom_note: customNote,
-    revoked: false,
-    created_at: nowIso
-  };
-  grants.unshift(grant);
-  writeDb('method_vault_grants', grants);
-
-  const chatMsg = postMethodCardToConversation(sessionUser, conv.id, methodItem, grant, customNote);
-
-  requests[rIdx] = {
-    ...reqItem,
-    status: 'approved',
-    duration_minutes: durationMinutes,
-    grant_id: grant.id,
-    expires_at: expiresAt,
-    resolved_at: nowIso,
-    resolved_by: sessionUser.username
-  };
-  writeDb('method_vault_requests', requests);
-
-  const hrsLabel = durationMinutes >= 60
-    ? `${Math.floor(durationMinutes / 60)}h${durationMinutes % 60 ? ' ' + (durationMinutes % 60) + 'm' : ''}`
-    : `${durationMinutes}m`;
-
-  sendInstantNotification({
-    recipient_role: 'client',
-    recipient_id: Number(clientRec.id),
-    recipient_username: clientRec.username,
-    title: `App Method Unlocked: ${methodItem.app_name} (${hrsLabel})`,
-    message: `${sessionUser.username} approved your request and sent ${methodItem.app_name} method to your Live Chat. Auto-hides after ${hrsLabel}.`,
-    type: 'system',
-    category: 'general',
-    action_page: 'live-chat',
-    actor_role: 'Agent',
-    actor_name: sessionUser.username
-  });
-
-  logAudit(sessionUser.username || 'Agent', 'Approve Method Request', `Approved "${methodItem.app_name}" for ${clientRec.username} (${hrsLabel})`, 'method_vault_grants');
-  res.json({ success: true, request: requests[rIdx], grant, conversation_id: conv.id, message_id: chatMsg?.id || null });
-});
-
-// ── AGENT: Send Method Directly to Own Client 1-to-1 Chat OR Client Group/Channel ─
-app.post('/api/method-vault/agent/send', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'agent' || !hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  const aid = Number(sessionUser.id);
-  const methodId = Number(req.body?.method_id);
-  const items = readDb('method_vault_items') || [];
-  const methodItem = items.find(m => m && Number(m.id) === methodId && Number(m.agent_id) === aid);
-  if (!methodItem) return res.status(404).json({ error: 'App method not found in your storage.' });
-
-  const rawMinutes = Number(req.body?.duration_minutes);
-  const rawHours = Number(req.body?.duration_hours);
-  let durationMinutes = Math.round(Number(methodItem.default_hours || 3) * 60);
-  if (Number.isFinite(rawMinutes) && rawMinutes >= 5 && rawMinutes <= 10080) {
-    durationMinutes = Math.round(rawMinutes);
-  } else if (Number.isFinite(rawHours) && rawHours >= 0.1 && rawHours <= 168) {
-    durationMinutes = Math.round(rawHours * 60);
-  }
-  const customNote = String(req.body?.custom_note || '').trim().slice(0, 1200);
-  const nowIso = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
-
-  const targetConversationId = Number(req.body?.conversation_id || 0);
-  const targetClientId = Number(req.body?.client_id || 0);
-
-  let conv = null;
-  let grantScope = 'client';
-  let grantClientId = null;
-  let grantClientUsername = '';
-  let targetLabel = '';
-
-  if (targetConversationId > 0) {
-    const convs = readDb('chat_conversations') || [];
-    conv = convs.find(c => Number(c.id) === targetConversationId);
-    if (!conv || Number(conv.owner_agent_id) !== aid) {
-      return res.status(403).json({ error: 'Forbidden. You can only send methods to your own client chats or groups.' });
-    }
-    if (conv.type === 'agent_client') {
-      const otherKey = (conv.participants || []).find(k => String(k).startsWith('client:')) || '';
-      const cid = Number(otherKey.split(':')[1] || 0);
-      const clientRec = (readDb('clients') || []).find(c => Number(c.id) === cid && Number(c.agent_id) === aid);
-      if (!clientRec) return res.status(404).json({ error: 'Target client not found.' });
-      grantScope = 'client';
-      grantClientId = cid;
-      grantClientUsername = clientRec.username;
-      targetLabel = clientRec.username;
-    } else if (conv.type === 'agent_group' || conv.type === 'agent_channel') {
-      grantScope = 'conversation';
-      targetLabel = conv.title || 'Client Group';
-    } else {
-      return res.status(400).json({ error: 'Methods can only be sent to your Clients, Client Groups, or Channels.' });
-    }
-  } else if (targetClientId > 0) {
-    const clientRec = (readDb('clients') || []).find(c => c && Number(c.id) === targetClientId && Number(c.agent_id) === aid);
-    if (!clientRec) return res.status(404).json({ error: 'Client not found.' });
-    const created = getOrCreateAgentClientDirectConv(sessionUser, clientRec);
-    conv = created.conv;
-    grantScope = 'client';
-    grantClientId = Number(clientRec.id);
-    grantClientUsername = clientRec.username;
-    targetLabel = clientRec.username;
-  } else {
-    return res.status(400).json({ error: 'Select a target client or client group.' });
-  }
-
-  const grants = readDb('method_vault_grants') || [];
-  const grant = {
-    id: nextId(grants, 'method_vault_grants'),
-    agent_id: aid,
-    method_id: Number(methodItem.id),
-    app_name: methodItem.app_name,
-    scope: grantScope,
-    client_id: grantClientId,
-    client_username: grantClientUsername,
-    conversation_id: Number(conv.id),
-    duration_minutes: durationMinutes,
-    expires_at: expiresAt,
-    custom_note: customNote,
-    revoked: false,
-    created_at: nowIso
-  };
-  grants.unshift(grant);
-  writeDb('method_vault_grants', grants);
-
-  const chatMsg = postMethodCardToConversation(sessionUser, conv.id, methodItem, grant, customNote);
-
-  const hrsLabel = durationMinutes >= 60
-    ? `${Math.floor(durationMinutes / 60)}h${durationMinutes % 60 ? ' ' + (durationMinutes % 60) + 'm' : ''}`
-    : `${durationMinutes}m`;
-
-  if (grantScope === 'client' && grantClientId) {
-    sendInstantNotification({
-      recipient_role: 'client',
-      recipient_id: grantClientId,
-      recipient_username: grantClientUsername,
-      title: `New App Method Sent: ${methodItem.app_name} (${hrsLabel})`,
-      message: `${sessionUser.username} sent ${methodItem.app_name} method to your Live Chat. Auto-hides after ${hrsLabel}.`,
-      type: 'system',
-      category: 'general',
-      action_page: 'live-chat',
-      actor_role: 'Agent',
-      actor_name: sessionUser.username
-    });
-  }
-
-  logAudit(sessionUser.username || 'Agent', 'Send Method Video', `Sent "${methodItem.app_name}" to ${targetLabel} (${hrsLabel})`, 'method_vault_grants');
-  res.json({ success: true, grant, conversation_id: Number(conv.id), message_id: chatMsg?.id || null });
-});
-
-// ── CLIENT: List Active Apps + Active Unlocks + Request History ─
-app.get('/api/method-vault/client/catalog', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'client') {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Apps Method feature is not enabled by your Admin.' });
-  }
-  const clients = readDb('clients') || [];
-  const cl = clients.find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
-  const aid = Number(cl.agent_id || sessionUser.agent_id || 0);
-  if (!aid) return res.json({ apps: [], active_unlocks: [], requests: [] });
-
-  const allItems = (readDb('method_vault_items') || []).filter(m => m && Number(m.agent_id) === aid);
-  const itemMap = new Map(allItems.map(m => [Number(m.id), m]));
-
-  // Only Active apps are shown to the client for requesting (never expose video file or content before unlock!)
-  const apps = allItems
-    .filter(m => m.active !== false)
-    .map(m => ({
-      id: Number(m.id),
-      app_name: m.app_name,
-      has_video: Boolean(m.video_file),
-      links_count: Array.isArray(m.links) ? m.links.length : 0
-    }))
-    .sort((a, b) => a.app_name.localeCompare(b.app_name));
-
-  const convs = readDb('chat_conversations') || [];
-  const grants = readDb('method_vault_grants') || [];
-  const activeUnlocks = [];
-  for (const g of grants) {
-    if (!isGrantActiveForClient(g, sessionUser.id, aid, convs)) continue;
-    const m = itemMap.get(Number(g.method_id));
-    if (!m) continue;
-    activeUnlocks.push({
-      grant_id: Number(g.id),
-      method_id: Number(m.id),
-      app_name: m.app_name,
-      description: String(g.custom_note || m.description || ''),
-      links: Array.isArray(m.links) ? m.links : [],
-      has_video: Boolean(m.video_file && safeResolveVaultVideoPath(m.video_file) && fs.existsSync(safeResolveVaultVideoPath(m.video_file))),
-      video_size: Number(m.video_size || 0),
-      scope: g.scope,
-      conversation_id: Number(g.conversation_id || 0),
-      duration_minutes: Number(g.duration_minutes || 0),
-      expires_at: g.expires_at,
-      created_at: g.created_at
-    });
-  }
-
-  const myRequests = (readDb('method_vault_requests') || [])
-    .filter(r => r && Number(r.client_id) === Number(sessionUser.id) && Number(r.agent_id) === aid)
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
-    .slice(0, 30);
-
-  res.json({
-    apps,
-    catalog: apps,
-    active_unlocks: activeUnlocks,
-    requests: myRequests,
-    server_time: new Date().toISOString()
-  });
-});
-
-// ── CLIENT: Submit Single App Method Request ("Need" Button) ────
-app.post('/api/method-vault/client/request', requireAuth, (req, res) => {
-  const sessionUser = req.sessionUser;
-  if (normRole(sessionUser.role) !== 'client') {
-    return res.status(403).json({ error: 'Forbidden.' });
-  }
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Apps Method feature is not enabled by your Admin.' });
-  }
-  const clients = readDb('clients') || [];
-  const cl = clients.find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
-  const aid = Number(cl.agent_id || sessionUser.agent_id || 0);
-  const methodId = Number(req.body?.method_id);
-  if (!aid || !Number.isInteger(methodId) || methodId <= 0) {
-    return res.status(400).json({ error: 'Please select an app first.' });
-  }
-
-  const items = readDb('method_vault_items') || [];
-  const methodItem = items.find(m => m && Number(m.id) === methodId && Number(m.agent_id) === aid && m.active !== false);
-  if (!methodItem) {
-    return res.status(404).json({ error: 'Selected app method is not currently available.' });
-  }
-
-  const requests = readDb('method_vault_requests') || [];
-  const existingPending = requests.find(r =>
-    r &&
-    Number(r.client_id) === Number(sessionUser.id) &&
-    Number(r.agent_id) === aid &&
-    Number(r.method_id) === methodId &&
-    r.status === 'pending'
-  );
-  if (existingPending) {
-    return res.status(409).json({ error: `You already have a pending request for ${methodItem.app_name}. Please wait for Admin approval.` });
-  }
-
-  const nowIso = new Date().toISOString();
-  const rec = {
-    id: nextId(requests, 'method_vault_requests'),
-    agent_id: aid,
-    client_id: Number(sessionUser.id),
-    client_username: sessionUser.username,
-    method_id: methodId,
-    app_name: methodItem.app_name,
-    status: 'pending',
-    decline_reason: '',
-    grant_id: null,
-    created_at: nowIso,
-    resolved_at: null
-  };
-  requests.unshift(rec);
-  writeDb('method_vault_requests', requests);
-
-  sendInstantNotification({
-    recipient_role: 'agent',
-    recipient_id: aid,
-    title: `App Method Request: ${methodItem.app_name}`,
-    message: `Client ${sessionUser.username} requested the method for ${methodItem.app_name}. Open Apps Method Vault to Accept or Decline.`,
-    type: 'system',
-    category: 'general',
-    action_page: 'method-vault',
-    status: 'pending',
-    actor_role: 'Client',
-    actor_name: sessionUser.username,
-    metadata: { method_request_id: rec.id, method_id: methodId, client_id: sessionUser.id }
-  });
-
-  res.json({ success: true, request: rec });
-});
-
-// Optional non-blocking MP4 fast-start remux (moves moov atom before mdat if recorded on phone so playback starts instantly)
-function mp4NeedsFastStart(filePath) {
-  let fd = null;
-  try {
-    const ext = path.extname(String(filePath || '')).toLowerCase();
-    if (ext !== '.mp4' && ext !== '.m4v' && ext !== '.mov') return false;
-    const st = fs.statSync(filePath);
-    if (!st || st.size < 32) return false;
-    fd = fs.openSync(filePath, 'r');
-    const hdr = Buffer.alloc(16);
-    let pos = 0;
-    let seenMdat = false;
-    let hops = 0;
-    while (pos + 8 <= st.size && hops < 32) {
-      hops += 1;
-      fs.readSync(fd, hdr, 0, 16, pos);
-      let sz = hdr.readUInt32BE(0);
-      const type = hdr.slice(4, 8).toString('ascii');
-      if (sz === 1) sz = Number(hdr.readBigUInt64BE(8));
-      else if (sz === 0) sz = st.size - pos;
-      if (!Number.isFinite(sz) || sz < 8) break;
-      if (type === 'moov') return seenMdat;
-      if (type === 'mdat') seenMdat = true;
-      pos += sz;
-    }
-    return false;
-  } catch (_) {
-    return false;
-  } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} }
-  }
-}
-
-const fastStartCheckedFiles = new Set();
-function optimizeMp4FastStartInBackground(filePath) {
-  if (!filePath || fastStartCheckedFiles.has(filePath)) return;
-  fastStartCheckedFiles.add(filePath);
-  if (!mp4NeedsFastStart(filePath)) return;
-  const tmpOut = `${filePath}.faststart.mp4`;
-  execFile('ffmpeg', ['-y', '-loglevel', 'error', '-i', filePath, '-c', 'copy', '-movflags', '+faststart', tmpOut], { timeout: 45000 }, (err) => {
-    if (err) {
-      try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch (_) {}
-      return;
-    }
-    try {
-      const st = fs.existsSync(tmpOut) ? fs.statSync(tmpOut) : null;
-      if (st && st.size > 1024 && fs.existsSync(filePath)) {
-        fs.renameSync(tmpOut, filePath);
-      } else if (fs.existsSync(tmpOut)) {
-        fs.unlinkSync(tmpOut);
-      }
-    } catch (_) {
-      try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch (__) {}
-    }
-  });
-}
-
-// Non-blocking video metadata (duration/dimensions) + WhatsApp-style JPEG poster thumbnail extraction
-const vaultThumbInFlight = new Map();
-const vaultMetaProbed = new Set();
-
-function ensureVaultVideoThumb(videoFilePath, videoFileName) {
-  const thumbPath = safeResolveVaultThumbPath(videoFileName);
-  if (!videoFilePath || !thumbPath) return Promise.resolve(null);
-  if (fs.existsSync(thumbPath)) return Promise.resolve(thumbPath);
-  if (vaultThumbInFlight.has(thumbPath)) return vaultThumbInFlight.get(thumbPath);
-  ensureMethodVaultDir();
-  const tmpThumb = `${thumbPath}.${process.pid}.${Date.now()}.tmp.jpg`;
-  const runExtract = (seekSec) => new Promise((resolve) => {
-    execFile(
-      'ffmpeg',
-      ['-y', '-loglevel', 'error', '-ss', seekSec, '-i', videoFilePath, '-frames:v', '1', '-vf', "scale='min(560,iw)':-2", '-q:v', '4', tmpThumb],
-      { timeout: 15000 },
-      (err) => {
-        if (!err && fs.existsSync(tmpThumb)) {
-          try {
-            const st = fs.statSync(tmpThumb);
-            if (st && st.size > 256) {
-              fs.renameSync(tmpThumb, thumbPath);
-              return resolve(thumbPath);
-            }
-          } catch (_) {}
-        }
-        try { if (fs.existsSync(tmpThumb)) fs.unlinkSync(tmpThumb); } catch (_) {}
-        resolve(null);
-      }
-    );
-  });
-  const p = runExtract('00:00:01')
-    .then(res => res || runExtract('00:00:00'))
-    .finally(() => { vaultThumbInFlight.delete(thumbPath); });
-  vaultThumbInFlight.set(thumbPath, p);
-  return p;
-}
-
-function probeAndThumbMethodVideoInBackground(methodId, videoFilePath, videoFileName) {
-  if (!videoFilePath || !videoFileName || !fs.existsSync(videoFilePath)) return;
-  ensureVaultVideoThumb(videoFilePath, videoFileName).catch(() => {});
-  const probeKey = `${Number(methodId) || 0}:${videoFileName}`;
-  if (!methodId || vaultMetaProbed.has(probeKey)) return;
-  vaultMetaProbed.add(probeKey);
-  execFile(
-    'ffprobe',
-    ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,side_data_list:stream_tags=rotate:format=duration', '-of', 'json', videoFilePath],
-    { timeout: 10000 },
-    (err, stdout) => {
-      if (err || !stdout) return;
-      try {
-        const parsed = JSON.parse(stdout);
-        const durSec = Math.max(0, Math.round(Number(parsed?.format?.duration || 0)));
-        const stream0 = Array.isArray(parsed?.streams) ? parsed.streams[0] : null;
-        let w = Number(stream0?.width || 0);
-        let h = Number(stream0?.height || 0);
-        const rotTag = Number(stream0?.tags?.rotate || 0);
-        const sideRot = Array.isArray(stream0?.side_data_list)
-          ? Number((stream0.side_data_list.find(sd => sd && sd.rotation != null) || {}).rotation || 0)
-          : 0;
-        const rot = Math.abs(rotTag || sideRot) % 360;
-        if (rot === 90 || rot === 270) {
-          const tmp = w;
-          w = h;
-          h = tmp;
-        }
-        if (!durSec && !w && !h) return;
-        const items = readDb('method_vault_items') || [];
-        const idx = items.findIndex(m => m && Number(m.id) === Number(methodId));
-        if (idx !== -1) {
-          let dirty = false;
-          if (durSec > 0 && Number(items[idx].video_duration_sec || 0) !== durSec) {
-            items[idx].video_duration_sec = durSec;
-            dirty = true;
-          }
-          if (w > 0 && h > 0 && (Number(items[idx].video_width || 0) !== w || Number(items[idx].video_height || 0) !== h)) {
-            items[idx].video_width = w;
-            items[idx].video_height = h;
-            dirty = true;
-          }
-          if (dirty) writeDb('method_vault_items', items);
-        }
-      } catch (_) {}
-    }
-  );
-}
-
-// ── PROTECTED HTTP 206 RANGE VIDEO STREAMING (High-Speed Continuous + Timed + Role-Verified) ─
-function handleMethodVaultStream(req, res) {
-  const sessionUser = req.sessionUser;
-  const role = normRole(sessionUser.role);
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).json({ error: 'Access denied.' });
-  }
-
-  const rawId = Number(req.params.id);
-  if (!Number.isInteger(rawId) || rawId <= 0) {
-    return res.status(400).json({ error: 'Invalid video reference.' });
-  }
-
-  const isPreview = String(req.query.preview || '') === '1';
-  const items = readDb('method_vault_items') || [];
-  let methodItem = null;
-
-  if (role === 'agent' && isPreview) {
-    methodItem = items.find(m => m && Number(m.id) === rawId && Number(m.agent_id) === Number(sessionUser.id));
-    if (!methodItem) return res.status(404).json({ error: 'Video not found.' });
-  } else {
-    const grants = readDb('method_vault_grants') || [];
-    const grant = grants.find(g => g && Number(g.id) === rawId);
-    if (!grant) return res.status(404).json({ error: 'Method access not found.' });
-
-    if (role === 'agent') {
-      if (Number(grant.agent_id) !== Number(sessionUser.id)) {
-        return res.status(403).json({ error: 'Forbidden.' });
-      }
-    } else if (role === 'client') {
-      const clients = readDb('clients') || [];
-      const cl = clients.find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
-      const aid = Number(cl.agent_id || sessionUser.agent_id || 0);
-      if (!isGrantActiveForClient(grant, sessionUser.id, aid)) {
-        return res.status(403).json({ error: 'Method access timer has expired or been revoked.' });
-      }
-    } else {
-      return res.status(403).json({ error: 'Forbidden.' });
-    }
-
-    methodItem = items.find(m => m && Number(m.id) === Number(grant.method_id));
-    if (!methodItem) return res.status(404).json({ error: 'Video no longer exists.' });
-  }
-
-  const filePath = safeResolveVaultVideoPath(methodItem.video_file);
-  if (!filePath || !fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'Video file not found on storage.' });
-  }
-
-  let stat;
-  try {
-    stat = fs.statSync(filePath);
-  } catch (_) {
-    return res.status(404).json({ error: 'Unable to read video file.' });
-  }
-  const fileSize = stat.size;
-  const contentType = methodItem.video_mime || 'video/mp4';
-  const etag = `"mv-${fileSize}-${Math.floor(stat.mtimeMs)}"`;
-  const lastMod = stat.mtime.toUTCString();
-  const range = req.headers.range;
-  const isHead = req.method.toUpperCase() === 'HEAD';
-
-  // Lazily optimize any pre-existing MP4 whose moov atom is at EOF (deduplicated once per file)
-  optimizeMp4FastStartInBackground(filePath);
-
-  if (req.socket && typeof req.socket.setNoDelay === 'function') {
-    try { req.socket.setNoDelay(true); } catch (_) {}
-  }
-  try { req.setTimeout(0); } catch (_) {}
-  try { res.setTimeout(0); } catch (_) {}
-
-  // Private short-TTL caching + stable ETag/Last-Modified enables Chrome/Safari Range buffer continuity
-  // without ever allowing shared/proxy caching or breaking timed expiration.
-  res.setHeader('Cache-Control', 'private, max-age=180');
-  res.setHeader('ETag', etag);
-  res.setHeader('Last-Modified', lastMod);
-  res.setHeader('Content-Disposition', 'inline');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Accept-Ranges', 'bytes');
-
-  if (!range && req.headers['if-none-match'] && String(req.headers['if-none-match']).trim() === etag) {
-    return res.status(304).end();
-  }
-
-  if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
-    if (!match || (!match[1] && !match[2])) {
-      res.setHeader('Content-Range', `bytes */${fileSize}`);
-      return res.status(416).end();
-    }
-    let start;
-    let end;
-    if (!match[1] && match[2]) {
-      // Suffix byte range (e.g. bytes=-65536 used by players to inspect end-of-file moov atom)
-      const suffixLen = parseInt(match[2], 10);
-      if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
-        res.setHeader('Content-Range', `bytes */${fileSize}`);
-        return res.status(416).end();
-      }
-      start = Math.max(0, fileSize - suffixLen);
-      end = fileSize - 1;
-    } else {
-      start = parseInt(match[1], 10);
-      if (match[2]) {
-        end = Math.min(parseInt(match[2], 10), fileSize - 1);
-      } else {
-        // Balanced open-ended Range window:
-        // - 2 MB from byte 0 -> instant metadata + first ~10-15s playback without saturating TCP or proxy caps
-        // - 4 MB for subsequent ranges -> smooth line-rate continuous streaming with zero proxy stalling
-        const maxOpenWindow = start === 0 ? (2 * 1024 * 1024) : (4 * 1024 * 1024);
-        end = Math.min(start + maxOpenWindow - 1, fileSize - 1);
-      }
-    }
-    if (isNaN(start) || isNaN(end) || start < 0 || start > end || start >= fileSize) {
-      res.setHeader('Content-Range', `bytes */${fileSize}`);
-      return res.status(416).end();
-    }
-    const chunkSize = (end - start) + 1;
-    res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-      'Content-Length': chunkSize,
-      'Content-Type': contentType
-    });
-    if (isHead) return res.end();
-    const stream = fs.createReadStream(filePath, { start, end, highWaterMark: 256 * 1024 });
-    const cleanup = () => { if (!stream.destroyed) stream.destroy(); };
-    res.on('close', cleanup);
-    res.on('error', cleanup);
-    stream.on('error', () => {
-      cleanup();
-      if (!res.headersSent) res.status(500).end();
-      else if (!res.writableEnded) res.end();
-    });
-    stream.pipe(res);
-  } else {
-    res.writeHead(200, {
-      'Content-Length': fileSize,
-      'Content-Type': contentType
-    });
-    if (isHead) return res.end();
-    const stream = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
-    const cleanup = () => { if (!stream.destroyed) stream.destroy(); };
-    res.on('close', cleanup);
-    res.on('error', cleanup);
-    stream.on('error', () => {
-      cleanup();
-      if (!res.headersSent) res.status(500).end();
-      else if (!res.writableEnded) res.end();
-    });
-    stream.pipe(res);
-  }
-}
-
-app.get('/api/method-vault/stream/:id', requireAuth, handleMethodVaultStream);
-app.head('/api/method-vault/stream/:id', requireAuth, handleMethodVaultStream);
-
-async function handleMethodVaultThumb(req, res) {
-  const sessionUser = req.sessionUser;
-  const role = normRole(sessionUser.role);
-  if (!hasMethodVaultAccess(sessionUser)) {
-    return res.status(403).end();
-  }
-  const rawId = Number(req.params.id);
-  if (!Number.isInteger(rawId) || rawId <= 0) {
-    return res.status(400).end();
-  }
-  const isPreview = String(req.query.preview || '') === '1';
-  const items = readDb('method_vault_items') || [];
-  let methodItem = null;
-
-  if (role === 'agent' && isPreview) {
-    methodItem = items.find(m => m && Number(m.id) === rawId && Number(m.agent_id) === Number(sessionUser.id));
-    if (!methodItem) return res.status(404).end();
-  } else {
-    const grants = readDb('method_vault_grants') || [];
-    const grant = grants.find(g => g && Number(g.id) === rawId);
-    if (!grant) return res.status(404).end();
-    if (role === 'agent') {
-      if (Number(grant.agent_id) !== Number(sessionUser.id)) return res.status(403).end();
-    } else if (role === 'client') {
-      const clients = readDb('clients') || [];
-      const cl = clients.find(c => Number(c.id) === Number(sessionUser.id)) || sessionUser;
-      const aid = Number(cl.agent_id || sessionUser.agent_id || 0);
-      if (!isGrantActiveForClient(grant, sessionUser.id, aid)) return res.status(403).end();
-    } else {
-      return res.status(403).end();
-    }
-    methodItem = items.find(m => m && Number(m.id) === Number(grant.method_id));
-    if (!methodItem) return res.status(404).end();
-  }
-
-  const videoPath = safeResolveVaultVideoPath(methodItem.video_file);
-  if (!videoPath || !fs.existsSync(videoPath)) return res.status(404).end();
-
-  const thumbPath = await ensureVaultVideoThumb(videoPath, methodItem.video_file);
-  if (!thumbPath || !fs.existsSync(thumbPath)) return res.status(404).end();
-
-  let st;
-  try { st = fs.statSync(thumbPath); } catch (_) { return res.status(404).end(); }
-  const etag = `"mvth-${st.size}-${Math.floor(st.mtimeMs)}"`;
-  res.setHeader('Cache-Control', 'private, max-age=600');
-  res.setHeader('ETag', etag);
-  res.setHeader('Content-Type', 'image/jpeg');
-  res.setHeader('Content-Length', st.size);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (req.headers['if-none-match'] && String(req.headers['if-none-match']).trim() === etag) {
-    return res.status(304).end();
-  }
-  if (req.method.toUpperCase() === 'HEAD') return res.status(200).end();
-  const stream = fs.createReadStream(thumbPath);
-  stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
-  stream.pipe(res);
-}
-
-app.get('/api/method-vault/thumb/:id', requireAuth, handleMethodVaultThumb);
-app.head('/api/method-vault/thumb/:id', requireAuth, handleMethodVaultThumb);
+})();
 
 // ── CRITICAL: Safe API 404 handler (Must ALWAYS return JSON, never HTML) ─────
 app.all(['/api/*', '/crapi/*'], (req, res) => {

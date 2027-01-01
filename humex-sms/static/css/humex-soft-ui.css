@@ -1,0 +1,2815 @@
+/* ═══════════════════════════════════════════════════════════════════
+   HUMAX SMS — Carved Stone Soft-UI (Neumorphism) Design System v3
+   Single-element carved stone surfaces + unified dashboards + 8K type
+     1) porcelain_sapphire (default) — Cool Blue-Slate Stone (#d3dde8) + Royal Sapphire / Emerald
+     2) ivory_slate                  — Warm Limestone Stone  (#ddd3c3) + Deep Slate / Mineral Teal
+     3) [data-theme="dark"]          — Carved Obsidian Slate (#141923) + Electric Sapphire / Emerald
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── 1. Design Tokens: Cool Blue-Slate Stone (Default) ─────────── */
+:root,
+html[data-role-theme="porcelain_sapphire"],
+html[data-theme="light"] {
+  --neu-bg: #d3dde8;
+  --neu-canvas-grad: radial-gradient(circle at 12% 8%, #dde6f0 0%, #d3dde8 48%, #cad5e2 100%);
+  --neu-surface: #dce5ef;
+  --neu-surface-soft: #e3ebf3;
+  --neu-surface-hi: #eaf0f7;
+  --neu-surface-sink: #ccd6e2;
+  --neu-shade: rgba(102, 124, 152, 0.56);
+  --neu-shade-soft: rgba(112, 134, 162, 0.36);
+  --neu-shade-deep: rgba(84, 106, 134, 0.68);
+  --neu-light: rgba(255, 255, 255, 0.88);
+  --neu-light-soft: rgba(255, 255, 255, 0.62);
+  --neu-bevel: rgba(255, 255, 255, 0.62);
+  --neu-line: rgba(100, 120, 148, 0.24);
+  --neu-line-strong: rgba(84, 104, 132, 0.36);
+
+  --neu-ink: #0b1526;
+  --neu-ink-2: #1e2d45;
+  --neu-muted: #40526d;
+  --neu-subtle: #5a6d88;
+
+  --neu-accent: #1d4ed8;
+  --neu-accent-hover: #1e40af;
+  --neu-accent-soft: rgba(29, 78, 216, 0.12);
+  --neu-accent-ring: rgba(29, 78, 216, 0.22);
+  --neu-accent-2: #059669;
+  --neu-accent-2-hover: #047857;
+  --neu-accent-2-soft: rgba(5, 150, 105, 0.13);
+  --neu-warn: #b45309;
+  --neu-warn-soft: rgba(217, 119, 6, 0.15);
+  --neu-danger: #dc2626;
+  --neu-danger-soft: rgba(220, 38, 38, 0.13);
+
+  --neu-radius-xl: 22px;
+  --neu-radius-lg: 18px;
+  --neu-radius-md: 14px;
+  --neu-radius-sm: 11px;
+  --neu-radius-xs: 8px;
+
+  --neu-out-lg: 12px 12px 26px var(--neu-shade), -10px -10px 22px var(--neu-light);
+  --neu-out: 7px 7px 16px var(--neu-shade), -6px -6px 14px var(--neu-light);
+  --neu-out-sm: 4px 4px 10px var(--neu-shade-soft), -4px -4px 9px var(--neu-light);
+  --neu-out-xs: 2px 2px 6px var(--neu-shade-soft), -2px -2px 5px var(--neu-light);
+  --neu-in: inset 5px 5px 11px rgba(108, 130, 158, 0.46), inset -4px -4px 10px var(--neu-light);
+  --neu-in-sm: inset 3px 3px 7px rgba(108, 130, 158, 0.40), inset -3px -3px 7px var(--neu-light);
+  --neu-in-xs: inset 2px 2px 5px rgba(108, 130, 158, 0.36), inset -2px -2px 4px var(--neu-light);
+
+  --neu-btn-primary-shadow: 5px 6px 14px rgba(29, 78, 216, 0.34), -3px -3px 8px rgba(255, 255, 255, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --neu-btn-success-shadow: 5px 6px 14px rgba(5, 150, 105, 0.32), -3px -3px 8px rgba(255, 255, 255, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --neu-btn-warning-shadow: 5px 6px 14px rgba(180, 83, 9, 0.30), -3px -3px 8px rgba(255, 255, 255, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --neu-btn-danger-shadow: 5px 6px 14px rgba(220, 38, 38, 0.32), -3px -3px 8px rgba(255, 255, 255, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+
+  --neu-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --neu-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Align legacy tokens cleanly */
+  --sp-bg-canvas: var(--neu-bg);
+  --sp-bg-surface: var(--neu-surface);
+  --sp-bg-card: var(--neu-surface);
+  --sp-bg-hover: var(--neu-surface-soft);
+  --sp-text-primary: var(--neu-ink);
+  --sp-text-muted: var(--neu-muted);
+  --sp-border-color: var(--neu-line);
+  --theme-struct-bg: var(--neu-surface);
+  --theme-struct-side-bg: var(--neu-surface);
+  --theme-struct-text: var(--neu-ink);
+  --theme-struct-muted: var(--neu-muted);
+  --theme-struct-border: var(--neu-line);
+  --theme-struct-table-bg: var(--neu-surface-sink);
+  --theme-struct-table-text: var(--neu-ink-2);
+  --theme-btn-primary: var(--neu-accent);
+  --theme-btn-primary-hover: var(--neu-accent-hover);
+  --theme-accent-green: var(--neu-accent-2);
+}
+
+/* ── 2. Design Tokens: Warm Limestone & Deep Slate ─────────────── */
+html[data-role-theme="ivory_slate"][data-theme="light"] {
+  --neu-bg: #ddd3c3;
+  --neu-canvas-grad: radial-gradient(circle at 12% 8%, #e6ddd0 0%, #ddd3c3 50%, #d4c8b6 100%);
+  --neu-surface: #e5dcd0;
+  --neu-surface-soft: #ece5d9;
+  --neu-surface-hi: #f2ece2;
+  --neu-surface-sink: #d4cab9;
+  --neu-shade: rgba(124, 108, 86, 0.56);
+  --neu-shade-soft: rgba(134, 118, 96, 0.36);
+  --neu-shade-deep: rgba(102, 86, 66, 0.68);
+  --neu-light: rgba(255, 252, 245, 0.88);
+  --neu-light-soft: rgba(255, 252, 245, 0.62);
+  --neu-bevel: rgba(255, 252, 246, 0.62);
+  --neu-line: rgba(110, 96, 78, 0.24);
+  --neu-line-strong: rgba(94, 80, 62, 0.36);
+
+  --neu-ink: #1c1917;
+  --neu-ink-2: #292524;
+  --neu-muted: #524a42;
+  --neu-subtle: #6e655c;
+
+  --neu-accent: #1e293b;
+  --neu-accent-hover: #0f172a;
+  --neu-accent-soft: rgba(30, 41, 59, 0.11);
+  --neu-accent-ring: rgba(15, 118, 110, 0.22);
+  --neu-accent-2: #0f766e;
+  --neu-accent-2-hover: #115e59;
+  --neu-accent-2-soft: rgba(15, 118, 110, 0.13);
+
+  --neu-in: inset 5px 5px 11px rgba(130, 113, 90, 0.46), inset -4px -4px 10px var(--neu-light);
+  --neu-in-sm: inset 3px 3px 7px rgba(130, 113, 90, 0.40), inset -3px -3px 7px var(--neu-light);
+  --neu-in-xs: inset 2px 2px 5px rgba(130, 113, 90, 0.36), inset -2px -2px 4px var(--neu-light);
+
+  --neu-btn-primary-shadow: 5px 6px 14px rgba(30, 41, 59, 0.36), -3px -3px 8px rgba(255, 252, 245, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --neu-btn-success-shadow: 5px 6px 14px rgba(15, 118, 110, 0.32), -3px -3px 8px rgba(255, 252, 245, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* ── 3. Design Tokens: Carved Obsidian Slate (Dark Mode) ───────── */
+html[data-theme="dark"] {
+  --neu-bg: #141923;
+  --neu-canvas-grad: radial-gradient(circle at 12% 8%, #1c2433 0%, #141923 55%, #0f131b 100%);
+  --neu-surface: #1b2230;
+  --neu-surface-soft: #20293a;
+  --neu-surface-hi: #263145;
+  --neu-surface-sink: #121720;
+  --neu-shade: rgba(3, 6, 12, 0.78);
+  --neu-shade-soft: rgba(3, 6, 12, 0.56);
+  --neu-shade-deep: rgba(1, 3, 7, 0.90);
+  --neu-light: rgba(255, 255, 255, 0.065);
+  --neu-light-soft: rgba(255, 255, 255, 0.04);
+  --neu-bevel: rgba(255, 255, 255, 0.065);
+  --neu-line: rgba(148, 163, 184, 0.14);
+  --neu-line-strong: rgba(148, 163, 184, 0.22);
+
+  --neu-ink: #eef2f8;
+  --neu-ink-2: #d6deea;
+  --neu-muted: #98a6bc;
+  --neu-subtle: #7888a1;
+
+  --neu-accent: #3b82f6;
+  --neu-accent-hover: #2563eb;
+  --neu-accent-soft: rgba(59, 130, 246, 0.18);
+  --neu-accent-ring: rgba(59, 130, 246, 0.28);
+  --neu-accent-2: #10b981;
+  --neu-accent-2-hover: #059669;
+  --neu-accent-2-soft: rgba(16, 185, 129, 0.16);
+  --neu-warn: #f59e0b;
+  --neu-warn-soft: rgba(245, 158, 11, 0.16);
+  --neu-danger: #f87171;
+  --neu-danger-soft: rgba(248, 113, 113, 0.16);
+
+  --neu-out-lg: 12px 12px 26px var(--neu-shade), -8px -8px 18px var(--neu-light);
+  --neu-out: 7px 7px 16px var(--neu-shade), -5px -5px 12px var(--neu-light);
+  --neu-out-sm: 4px 4px 10px var(--neu-shade-soft), -3px -3px 8px var(--neu-light);
+  --neu-out-xs: 2px 2px 6px var(--neu-shade-soft), -2px -2px 5px var(--neu-light-soft);
+  --neu-in: inset 5px 5px 11px rgba(3, 6, 12, 0.72), inset -3px -3px 8px rgba(255, 255, 255, 0.05);
+  --neu-in-sm: inset 3px 3px 7px rgba(3, 6, 12, 0.64), inset -2px -2px 6px rgba(255, 255, 255, 0.045);
+  --neu-in-xs: inset 2px 2px 5px rgba(3, 6, 12, 0.56), inset -2px -2px 4px rgba(255, 255, 255, 0.035);
+
+  --neu-btn-primary-shadow: 5px 6px 15px rgba(3, 6, 12, 0.72), -2px -2px 7px rgba(96, 165, 250, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --neu-btn-success-shadow: 5px 6px 15px rgba(3, 6, 12, 0.72), -2px -2px 7px rgba(52, 211, 153, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  --neu-btn-warning-shadow: 5px 6px 15px rgba(3, 6, 12, 0.72), -2px -2px 7px rgba(251, 191, 36, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  --neu-btn-danger-shadow: 5px 6px 15px rgba(3, 6, 12, 0.72), -2px -2px 7px rgba(248, 113, 113, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+
+  --sp-bg-canvas: var(--neu-bg);
+  --sp-bg-surface: var(--neu-surface);
+  --sp-bg-card: var(--neu-surface);
+  --sp-bg-hover: var(--neu-surface-soft);
+  --sp-text-primary: var(--neu-ink);
+  --sp-text-muted: var(--neu-muted);
+  --sp-border-color: var(--neu-line);
+  --theme-struct-bg: var(--neu-surface);
+  --theme-struct-side-bg: var(--neu-surface);
+  --theme-struct-text: var(--neu-ink);
+  --theme-struct-muted: var(--neu-muted);
+  --theme-struct-border: var(--neu-line);
+  --theme-struct-table-bg: var(--neu-surface-sink);
+  --theme-struct-table-text: var(--neu-ink-2);
+}
+
+/* ── 4. Canvas, Optical Typography & Custom Scrollbars ─────────── */
+body.rmsui.adminui,
+body.rmsui.adminui .zy-main,
+body.rmsui.adminui .zy-body {
+  background-color: var(--neu-bg) !important;
+  background-image: var(--neu-canvas-grad) !important;
+  background-attachment: fixed !important;
+  color: var(--neu-ink) !important;
+  font-family: var(--neu-font-sans) !important;
+  font-size: 13.5px;
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+body.rmsui.adminui .page-content {
+  padding: 18px 20px 28px !important;
+}
+
+/* Sharp heading hierarchy */
+body.rmsui.adminui h1,
+body.rmsui.adminui .page-title,
+body.rmsui.adminui .zy-page-title {
+  font-family: var(--neu-font-sans) !important;
+  font-size: 21px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.025em !important;
+  color: var(--neu-ink) !important;
+  line-height: 1.25 !important;
+}
+body.rmsui.adminui h2,
+body.rmsui.adminui .zy-chart-title {
+  font-family: var(--neu-font-sans) !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.02em !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui h3,
+body.rmsui.adminui .card-title,
+body.rmsui.adminui .zy-panel-title {
+  font-family: var(--neu-font-sans) !important;
+  font-size: 14.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui h4 {
+  font-family: var(--neu-font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--neu-ink-2) !important;
+}
+
+/* Razor-sharp numeric, phone, OTP, rate & timestamp alignment */
+.kpi-val,
+.zy-kpi-val,
+.zy-kpi-value,
+.zy-stat-val,
+.stat-value,
+.zy-circle-txt b,
+.zy-strip-txt b,
+.zy-strip-txt i,
+.zy-num,
+.zy-amt,
+.zy-clock,
+#zy-utc-time,
+.badge,
+.zy-badge,
+table td,
+table th {
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Monospace optical precision for OTPs, phone numbers, keys & IDs */
+.monospace,
+code,
+pre,
+.zy-otp-code,
+.otp-code,
+.zy-col-number,
+.zy-dt-time,
+.zy-dt-date,
+.zy-clock,
+#zy-utc-time,
+.zy-chat-id-pill {
+  font-family: var(--neu-font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+  letter-spacing: 0.01em !important;
+}
+
+/* Custom sculpted scrollbars */
+body.rmsui.adminui ::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+body.rmsui.adminui ::-webkit-scrollbar-track {
+  background: var(--neu-surface-sink);
+  border-radius: 99px;
+  box-shadow: var(--neu-in-xs);
+}
+body.rmsui.adminui ::-webkit-scrollbar-thumb {
+  background: var(--neu-surface-hi);
+  border: 2px solid var(--neu-surface-sink);
+  border-radius: 99px;
+  box-shadow: var(--neu-out-xs);
+}
+body.rmsui.adminui ::-webkit-scrollbar-thumb:hover {
+  background: var(--neu-accent);
+}
+
+/* ── 5. Top Header Slab ────────────────────────────────────────── */
+body.rmsui.adminui .zy-header,
+body.rmsui.adminui .zy-header-row {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-bottom: 1px solid var(--neu-line) !important;
+  box-shadow: 0 7px 20px var(--neu-shade-soft), inset 0 1px 0 var(--neu-bevel) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.rmsui.adminui .zy-header::after {
+  content: "" !important;
+  height: 2px !important;
+  background: linear-gradient(90deg, var(--neu-accent) 0%, var(--neu-accent-2) 55%, transparent 100%) !important;
+  opacity: 0.72 !important;
+}
+
+body.rmsui.adminui .zy-side-toggle,
+body.rmsui.adminui .zy-bell-btn,
+body.rmsui.adminui .zy-notif-btn,
+body.rmsui.adminui .zy-topbar-btn,
+body.rmsui.adminui .zy-head-right > button {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--neu-out-sm) !important;
+  min-width: 40px;
+  min-height: 40px;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, color 0.14s ease !important;
+}
+body.rmsui.adminui .zy-side-toggle:hover,
+body.rmsui.adminui .zy-bell-btn:hover,
+body.rmsui.adminui .zy-notif-btn:hover,
+body.rmsui.adminui .zy-topbar-btn:hover {
+  color: var(--neu-accent) !important;
+  transform: translateY(-1px);
+  box-shadow: var(--neu-out) !important;
+}
+body.rmsui.adminui .zy-side-toggle:active,
+body.rmsui.adminui .zy-bell-btn:active,
+body.rmsui.adminui .zy-notif-btn:active,
+body.rmsui.adminui .zy-topbar-btn:active {
+  box-shadow: var(--neu-in-sm) !important;
+  transform: translateY(0);
+}
+body.rmsui.adminui .zy-hamb span {
+  background: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-bell-badge {
+  background: linear-gradient(145deg, #ef4444, #dc2626) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.45) !important;
+  font-weight: 800 !important;
+  font-size: 10px !important;
+}
+
+/* Breadcrumb recessed stone chip */
+body.rmsui.adminui .zy-crumb-left {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border-radius: 11px !important;
+  padding: 5px 13px !important;
+  color: var(--neu-muted) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.005em !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-crumb-left a {
+  color: var(--neu-accent) !important;
+  font-weight: 700 !important;
+  text-decoration: none !important;
+}
+body.rmsui.adminui .zy-crumb-left a:hover {
+  text-decoration: underline !important;
+}
+body.rmsui.adminui .zy-crumb-left .zy-sep {
+  color: var(--neu-subtle) !important;
+  margin: 0 6px !important;
+}
+body.rmsui.adminui .zy-crumb-left #breadcrumb {
+  color: var(--neu-ink) !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-crumb-clock {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border-radius: 10px !important;
+  padding: 4px 10px !important;
+  color: var(--neu-muted) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--neu-line) !important;
+}
+
+/* ── 6. Sidebar Carved Column ──────────────────────────────────── */
+body.rmsui.adminui .zy-side,
+body.rmsui.adminui .zy-sidenav,
+body.rmsui.adminui .zy-side-head,
+body.rmsui.adminui .zy-side-foot {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-right: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-side {
+  box-shadow: 10px 0 26px var(--neu-shade-soft), inset -1px 0 0 var(--neu-bevel) !important;
+}
+body.rmsui.adminui .zy-side-head {
+  border-bottom: 1px solid var(--neu-line) !important;
+  padding-bottom: 16px !important;
+}
+body.rmsui.adminui .zy-welcome {
+  color: var(--neu-ink) !important;
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.01em !important;
+}
+body.rmsui.adminui .zy-role {
+  color: var(--neu-accent) !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+}
+body.rmsui.adminui .zy-clock {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-muted) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border-radius: 9px !important;
+  padding: 4px 10px !important;
+  display: inline-block !important;
+  margin-top: 6px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-side-close {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--neu-out-sm) !important;
+  border: 1px solid var(--neu-bevel) !important;
+}
+body.rmsui.adminui .zy-avatar-lg,
+body.rmsui.adminui .zy-user .zy-ava,
+body.rmsui.adminui .zy-avatar-circle {
+  box-shadow: var(--neu-out-sm), 0 0 0 2px var(--neu-accent) !important;
+  border: 2px solid var(--neu-surface-hi) !important;
+  background: var(--neu-surface-hi) !important;
+}
+
+/* Sidebar nav items (clean idle, floating on hover, carved deep on active!) */
+body.rmsui.adminui .zy-snav,
+body.rmsui.adminui a.zy-snav {
+  background: transparent !important;
+  color: var(--neu-ink-2) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  margin: 4px 10px !important;
+  padding: 9px 12px !important;
+  font-size: 12.2px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.03em !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  transition: box-shadow 0.16s ease, color 0.14s ease, transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease !important;
+}
+body.rmsui.adminui .zy-sidenav .zy-snav .zy-snav-txt {
+  font-size: 12.2px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.035em !important;
+}
+body.rmsui.adminui .zy-snav:hover,
+body.rmsui.adminui a.zy-snav:hover {
+  background: var(--neu-surface-soft) !important;
+  color: var(--neu-accent) !important;
+  border-color: var(--neu-bevel) !important;
+  box-shadow: var(--neu-out-sm) !important;
+}
+body.rmsui.adminui .zy-snav.active,
+body.rmsui.adminui a.zy-snav.active,
+body.rmsui.adminui .zy-snav[aria-expanded="true"] {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-accent) !important;
+  border-color: var(--neu-line) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-snav .zy-ic {
+  background: var(--neu-surface-soft) !important;
+  color: var(--neu-muted) !important;
+  box-shadow: var(--neu-out-xs) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 9px !important;
+  width: 30px !important;
+  height: 30px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: all 0.16s ease !important;
+}
+body.rmsui.adminui .zy-snav:hover .zy-ic {
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-snav.active .zy-ic {
+  background: linear-gradient(145deg, var(--neu-accent), var(--neu-accent-hover)) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 2px 3px 8px rgba(29, 78, 216, 0.34) !important;
+}
+html[data-role-theme="ivory_slate"][data-theme="light"] body.rmsui.adminui .zy-snav.active .zy-ic {
+  box-shadow: 2px 3px 8px rgba(30, 41, 59, 0.36) !important;
+}
+body.rmsui.adminui .zy-ssub div,
+body.rmsui.adminui .zy-ssub a,
+body.rmsui.adminui .zy-ssub-item {
+  border-radius: 9px !important;
+  margin: 2px 12px 2px 20px !important;
+  padding: 7px 11px !important;
+  color: var(--neu-muted) !important;
+  font-size: 11.6px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.025em !important;
+  border: 1px solid transparent !important;
+  transition: all 0.14s ease !important;
+}
+body.rmsui.adminui .zy-ssub div:hover,
+body.rmsui.adminui .zy-ssub a:hover,
+body.rmsui.adminui .zy-ssub-item:hover {
+  color: var(--neu-accent) !important;
+  background: var(--neu-accent-soft) !important;
+}
+body.rmsui.adminui .zy-ssub div.active,
+body.rmsui.adminui .zy-ssub a.active,
+body.rmsui.adminui .zy-ssub-item.active {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border-color: var(--neu-line) !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-caret {
+  color: var(--neu-subtle) !important;
+}
+
+/* ── 7. Sculpted Cards, Dashboard Tiles, Strips, Circles & Panels ─ */
+body.rmsui.adminui .card,
+body.rmsui.adminui .zy-card,
+body.rmsui.adminui .zy-panel,
+body.rmsui.adminui .zy-chart-panel,
+body.rmsui.adminui .zy-kpi,
+body.rmsui.adminui .zy-kpi-card,
+body.rmsui.adminui .zy-stat-card,
+body.rmsui.adminui .stat-card:not(.stat-card-ims),
+body.rmsui.adminui .zy-sub-kpi,
+body.rmsui.adminui .zy-table-card,
+body.rmsui.adminui .zy-box,
+body.rmsui.adminui .zy-filter-card,
+body.rmsui.adminui .zy-filterbox,
+body.rmsui.adminui .zy-filterbar,
+body.rmsui.adminui .zy-hero-card,
+body.rmsui.adminui .zy-dash-card,
+body.rmsui.adminui .zy-lb-card,
+body.rmsui.adminui .zy-tile,
+body.rmsui.adminui .zy-strip,
+body.rmsui.adminui .zy-circle,
+body.rmsui.adminui .zy-balbox,
+body.rmsui.adminui .zy-cdr-control-bar,
+body.rmsui.adminui .zy-cdr2-notice-banner,
+body.rmsui.adminui .zy-mv-card {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-radius: var(--neu-radius-lg) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out) !important;
+  transition: transform 0.16s ease, box-shadow 0.18s ease !important;
+}
+
+body.rmsui.adminui .zy-tile:hover,
+body.rmsui.adminui .zy-circle:hover,
+body.rmsui.adminui .zy-kpi-card:hover,
+body.rmsui.adminui .stat-card:not(.stat-card-ims):hover {
+  transform: translateY(-2px);
+  box-shadow: var(--neu-out-lg) !important;
+}
+
+body.rmsui.adminui .zy-tile span {
+  color: var(--neu-ink) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.01em !important;
+}
+body.rmsui.adminui .zy-tile.zy-tile-on span {
+  color: var(--neu-accent-2) !important;
+}
+
+/* Dashboard circle stat rows (kills old flat #fff / #e0e0e0 boxes) */
+body.rmsui.adminui .zy-circle {
+  padding: 13px 15px !important;
+  border-radius: var(--neu-radius-md) !important;
+}
+body.rmsui.adminui .zy-circle-ic {
+  width: 50px !important;
+  height: 50px !important;
+  border-radius: 50% !important;
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-circle-txt b {
+  font-size: 22px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.025em !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-circle-txt i {
+  font-size: 10.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.06em !important;
+  color: var(--neu-muted) !important;
+}
+
+/* Replace old Windows-98 gray .zy-panel-head with sculpted stone slab */
+body.rmsui.adminui .zy-panel-head {
+  background: linear-gradient(180deg, var(--neu-surface-hi) 0%, var(--neu-surface) 100%) !important;
+  color: var(--neu-ink) !important;
+  border-bottom: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-lg) var(--neu-radius-lg) 0 0 !important;
+  font-weight: 800 !important;
+  font-size: 13.5px !important;
+  letter-spacing: -0.01em !important;
+  padding: 12px 16px !important;
+}
+body.rmsui.adminui .zy-panel-head .zy-ph-btn {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink-2) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 9px !important;
+  box-shadow: var(--neu-out-xs) !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+}
+body.rmsui.adminui .zy-panel-head .zy-ph-btn:hover {
+  color: var(--neu-accent) !important;
+}
+
+/* Sculpted KPI Icon Wells & Value Typography */
+body.rmsui.adminui .zy-kpi-icon,
+body.rmsui.adminui .kpi-icon,
+body.rmsui.adminui .stat-icon,
+body.rmsui.adminui .zy-stat-icon {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border-radius: 13px !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-kpi-title,
+body.rmsui.adminui .stat-label,
+body.rmsui.adminui .zy-filter-label {
+  color: var(--neu-muted) !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.055em !important;
+  text-transform: uppercase !important;
+}
+body.rmsui.adminui .zy-kpi-val,
+body.rmsui.adminui .zy-kpi-value,
+body.rmsui.adminui .kpi-val,
+body.rmsui.adminui .zy-stat-val,
+body.rmsui.adminui .stat-value {
+  color: var(--neu-ink) !important;
+  font-size: 25px !important;
+  letter-spacing: -0.03em !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+}
+body.rmsui.adminui .zy-kpi-foot {
+  border-top: 1px solid var(--neu-line) !important;
+  color: var(--neu-muted) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+}
+
+/* Vibrant sculpted IMS cards (keep rich color + add bevel & stone shadow) */
+body.rmsui.adminui .stat-card-ims {
+  border-radius: var(--neu-radius-lg) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: var(--neu-out) !important;
+}
+body.rmsui.adminui .stat-card-ims .stat-value,
+body.rmsui.adminui .stat-card-ims .stat-label {
+  color: #ffffff !important;
+}
+
+/* Chart area sunken gently inside its sculpted card */
+body.rmsui.adminui .zy-chart-box {
+  background: var(--neu-surface-soft) !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+  margin: 0 12px 12px !important;
+  padding: 12px !important;
+}
+
+/* Nested cards recessed cleanly (never double drop-shadow mud!) */
+body.rmsui.adminui .card .card,
+body.rmsui.adminui .zy-card .zy-card,
+body.rmsui.adminui .zy-panel .zy-panel,
+body.rmsui.adminui .zy-panel .zy-box,
+body.rmsui.adminui .modal-body .card {
+  background: var(--neu-surface-soft) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-md) !important;
+}
+
+/* ── 8. Carved Inset Inputs, Selects, Search & Filters ─────────── */
+body.rmsui.adminui input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+body.rmsui.adminui select,
+body.rmsui.adminui textarea,
+body.rmsui.adminui .zy-input,
+body.rmsui.adminui .zy-filter-input,
+body.rmsui.adminui .form-control,
+body.rmsui.adminui .dt-search input,
+body.rmsui.adminui .search-input,
+body.rmsui.adminui .zy-dt2-toolbar input,
+body.rmsui.adminui .zy-dt2-toolbar select {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border: 1.5px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  font-family: var(--neu-font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease !important;
+}
+body.rmsui.adminui input:not([type="checkbox"]):not([type="radio"]):focus,
+body.rmsui.adminui select:focus,
+body.rmsui.adminui textarea:focus,
+body.rmsui.adminui .zy-input:focus,
+body.rmsui.adminui .zy-filter-input:focus,
+body.rmsui.adminui .form-control:focus {
+  outline: none !important;
+  border-color: var(--neu-accent) !important;
+  background: var(--neu-surface-hi) !important;
+  box-shadow: var(--neu-in-xs), 0 0 0 3px var(--neu-accent-ring) !important;
+}
+body.rmsui.adminui input::placeholder,
+body.rmsui.adminui textarea::placeholder {
+  color: var(--neu-subtle) !important;
+  font-weight: 500 !important;
+}
+body.rmsui.adminui label {
+  color: var(--neu-ink-2);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+body.rmsui.adminui input[type="checkbox"],
+body.rmsui.adminui input[type="radio"] {
+  accent-color: var(--neu-accent);
+}
+body.rmsui.adminui .zy-filter-divider {
+  border-color: var(--neu-line) !important;
+}
+
+/* Single-element search & wrapped input de-doubling (no box inside box!) */
+body.rmsui.adminui .zy-search-wrap {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+body.rmsui.adminui .zy-search {
+  position: relative !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+body.rmsui.adminui .zy-search input {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border: 1.5px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  padding-left: 38px !important;
+  height: 36px !important;
+}
+body.rmsui.adminui .zy-search input:focus {
+  background: var(--neu-surface-hi) !important;
+  border-color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-xs), 0 0 0 3px var(--neu-accent-ring) !important;
+}
+body.rmsui.adminui .zy-search .zy-mag {
+  position: absolute !important;
+  left: 13px !important;
+  top: 50% !important;
+  bottom: auto !important;
+  transform: translateY(-50%) !important;
+  width: 15px !important;
+  height: 15px !important;
+  object-fit: contain !important;
+  pointer-events: none !important;
+  opacity: 0.72 !important;
+}
+body.rmsui.adminui .zy-s2-box {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border: 1.5px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  min-height: 36px;
+}
+body.rmsui.adminui .zy-s2-box input,
+body.rmsui.adminui .zy-search-box input,
+body.rmsui.adminui .zy-chat-composer-pill input,
+body.rmsui.adminui .zy-chat-composer-pill textarea,
+body.rmsui.adminui .input-group input:not([type="checkbox"]):not([type="radio"]) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  border-radius: 0 !important;
+}
+body.rmsui.adminui .zy-s2-box input:focus,
+body.rmsui.adminui .zy-search-box input:focus,
+body.rmsui.adminui .zy-chat-composer-pill input:focus,
+body.rmsui.adminui .zy-chat-composer-pill textarea:focus,
+body.rmsui.adminui .input-group input:focus {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+body.rmsui.adminui .zy-s2-drop {
+  background: var(--neu-surface) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-out-lg) !important;
+}
+body.rmsui.adminui .zy-toolbar-search {
+  background: var(--neu-surface-sink) !important;
+  border: 1.5px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-toolbar-search:focus {
+  background: var(--neu-surface-hi) !important;
+  border-color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-xs), 0 0 0 3px var(--neu-accent-ring) !important;
+}
+
+/* ── 9. Tactile Embossed Buttons ───────────────────────────────── */
+body.rmsui.adminui .btn,
+body.rmsui.adminui .zy-btn-grey,
+body.rmsui.adminui .zy-btn-filter-gray,
+body.rmsui.adminui .zy-btn-blue,
+body.rmsui.adminui .zy-btn-blue-solid,
+body.rmsui.adminui .zy-btn-green,
+body.rmsui.adminui .zy-btn-red,
+body.rmsui.adminui .zy-btn-amber,
+body.rmsui.adminui .zy-btn-orange,
+body.rmsui.adminui .zy-btn-outline,
+body.rmsui.adminui .zy-btn-reset,
+body.rmsui.adminui .zy-btn,
+body.rmsui.adminui .dt-btn,
+body.rmsui.adminui .dt-buttons .btn,
+body.rmsui.adminui .page-btn,
+body.rmsui.adminui .zy-pg-btn {
+  border-radius: var(--neu-radius-sm) !important;
+  font-family: var(--neu-font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.012em !important;
+  transition: transform 0.12s ease, box-shadow 0.14s ease, filter 0.14s ease, color 0.14s ease !important;
+}
+
+/* Neutral extruded stone buttons */
+body.rmsui.adminui .btn-outline,
+body.rmsui.adminui .btn-secondary,
+body.rmsui.adminui .btn-default,
+body.rmsui.adminui .zy-btn-grey,
+body.rmsui.adminui .zy-btn-filter-gray,
+body.rmsui.adminui .zy-btn-outline,
+body.rmsui.adminui .zy-btn-reset,
+body.rmsui.adminui .dt-buttons .btn,
+body.rmsui.adminui .dt-btn,
+body.rmsui.adminui .page-btn,
+body.rmsui.adminui .zy-pg-btn {
+  background: linear-gradient(145deg, var(--neu-surface-soft), var(--neu-surface)) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out-sm) !important;
+}
+body.rmsui.adminui .btn-outline:hover,
+body.rmsui.adminui .btn-secondary:hover,
+body.rmsui.adminui .zy-btn-grey:hover,
+body.rmsui.adminui .zy-btn-filter-gray:hover,
+body.rmsui.adminui .zy-btn-outline:hover,
+body.rmsui.adminui .zy-btn-reset:hover,
+body.rmsui.adminui .dt-buttons .btn:hover,
+body.rmsui.adminui .page-btn:hover,
+body.rmsui.adminui .zy-pg-btn:hover {
+  color: var(--neu-accent) !important;
+  transform: translateY(-1px);
+}
+body.rmsui.adminui .btn-outline:active,
+body.rmsui.adminui .btn-secondary:active,
+body.rmsui.adminui .zy-btn-grey:active,
+body.rmsui.adminui .zy-btn-filter-gray:active,
+body.rmsui.adminui .dt-buttons .btn:active,
+body.rmsui.adminui .page-btn.active,
+body.rmsui.adminui .zy-pg-btn.active {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border-color: var(--neu-line) !important;
+  transform: translateY(0);
+}
+
+/* Primary, Success, Warning & Danger embossed buttons */
+body.rmsui.adminui .btn-primary,
+body.rmsui.adminui .zy-btn-blue,
+body.rmsui.adminui .zy-btn-blue-solid {
+  background: linear-gradient(145deg, var(--neu-accent), var(--neu-accent-hover)) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: var(--neu-btn-primary-shadow) !important;
+}
+body.rmsui.adminui .btn-success,
+body.rmsui.adminui .zy-btn-green {
+  background: linear-gradient(145deg, var(--neu-accent-2), var(--neu-accent-2-hover)) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: var(--neu-btn-success-shadow) !important;
+}
+body.rmsui.adminui .btn-warning,
+body.rmsui.adminui .zy-btn-amber,
+body.rmsui.adminui .zy-btn-orange {
+  background: linear-gradient(145deg, #f59e0b, #d97706) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: var(--neu-btn-warning-shadow) !important;
+}
+body.rmsui.adminui .btn-danger,
+body.rmsui.adminui .zy-btn-red {
+  background: linear-gradient(145deg, #ef4444, #dc2626) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: var(--neu-btn-danger-shadow) !important;
+}
+body.rmsui.adminui .btn-primary:hover,
+body.rmsui.adminui .btn-success:hover,
+body.rmsui.adminui .btn-warning:hover,
+body.rmsui.adminui .btn-danger:hover,
+body.rmsui.adminui .zy-btn-blue:hover,
+body.rmsui.adminui .zy-btn-blue-solid:hover,
+body.rmsui.adminui .zy-btn-green:hover,
+body.rmsui.adminui .zy-btn-amber:hover,
+body.rmsui.adminui .zy-btn-orange:hover,
+body.rmsui.adminui .zy-btn-red:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+body.rmsui.adminui .btn-primary:active,
+body.rmsui.adminui .btn-success:active,
+body.rmsui.adminui .btn-warning:active,
+body.rmsui.adminui .btn-danger:active,
+body.rmsui.adminui .zy-btn-blue:active,
+body.rmsui.adminui .zy-btn-green:active,
+body.rmsui.adminui .zy-btn-red:active {
+  transform: translateY(0);
+  filter: brightness(0.96);
+}
+
+/* ── 10. Razor-Sharp DataTables (Covers zy-dt, zy-dt2 & legacy) ── */
+body.rmsui.adminui .table-wrap,
+body.rmsui.adminui .zy-table-wrap,
+body.rmsui.adminui .zy-dt-wrap,
+body.rmsui.adminui .dt-wrap,
+body.rmsui.adminui .table-responsive {
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  background: var(--neu-surface-soft) !important;
+  border: 1px solid var(--neu-line) !important;
+  -webkit-overflow-scrolling: touch;
+}
+body.rmsui.adminui .zy-dt2 {
+  background: var(--neu-surface) !important;
+  border-radius: var(--neu-radius-lg) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out) !important;
+  overflow: hidden;
+}
+body.rmsui.adminui .zy-dt2-toolbar,
+body.rmsui.adminui .zy-dt2-top,
+body.rmsui.adminui .zy-dt2-foot {
+  background: var(--neu-surface) !important;
+  color: var(--neu-muted) !important;
+  border-color: var(--neu-line) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+body.rmsui.adminui table.data-table,
+body.rmsui.adminui table.zy-table,
+body.rmsui.adminui table.zy-dt,
+body.rmsui.adminui table.zy-dt2-table,
+body.rmsui.adminui table.zy-cdr-table,
+body.rmsui.adminui .table-wrap > table,
+body.rmsui.adminui .zy-dt-wrap > table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  background: transparent !important;
+  width: 100%;
+}
+body.rmsui.adminui table.data-table thead th,
+body.rmsui.adminui table.zy-table thead th,
+body.rmsui.adminui table.zy-dt thead th,
+body.rmsui.adminui table.zy-dt2-table thead th,
+body.rmsui.adminui table.zy-cdr-table thead th,
+body.rmsui.adminui .table-wrap > table thead th,
+body.rmsui.adminui .zy-dt-wrap > table thead th {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink-2) !important;
+  font-family: var(--neu-font-sans) !important;
+  font-weight: 800 !important;
+  font-size: 10.8px !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  border-bottom: 1.5px solid var(--neu-line-strong) !important;
+  padding: 11px 12px !important;
+  white-space: nowrap;
+}
+body.rmsui.adminui table.data-table tbody td,
+body.rmsui.adminui table.zy-table tbody td,
+body.rmsui.adminui table.zy-dt tbody td,
+body.rmsui.adminui table.zy-dt2-table tbody td,
+body.rmsui.adminui table.zy-cdr-table tbody td,
+body.rmsui.adminui .table-wrap > table tbody td,
+body.rmsui.adminui .zy-dt-wrap > table tbody td {
+  color: var(--neu-ink) !important;
+  border-bottom: 1px solid var(--neu-line) !important;
+  font-size: 12.8px !important;
+  font-weight: 500 !important;
+  line-height: 1.45 !important;
+  padding: 10px 12px !important;
+  background: transparent !important;
+}
+body.rmsui.adminui table.zy-dt tbody tr:nth-child(even) td,
+body.rmsui.adminui table.zy-dt2-table tbody tr:nth-child(even) td,
+body.rmsui.adminui table.data-table tbody tr:nth-child(even) td {
+  background: rgba(100, 120, 148, 0.045) !important;
+}
+html[data-theme="dark"] body.rmsui.adminui table.zy-dt tbody tr:nth-child(even) td,
+html[data-theme="dark"] body.rmsui.adminui table.zy-dt2-table tbody tr:nth-child(even) td,
+html[data-theme="dark"] body.rmsui.adminui table.data-table tbody tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.022) !important;
+}
+body.rmsui.adminui table.data-table tbody tr:hover td,
+body.rmsui.adminui table.zy-table tbody tr:hover td,
+body.rmsui.adminui table.zy-dt tbody tr:hover td,
+body.rmsui.adminui table.zy-dt2-table tbody tr:hover td,
+body.rmsui.adminui table.zy-cdr-table tbody tr:hover td {
+  background: var(--neu-accent-soft) !important;
+}
+body.rmsui.adminui table.data-table tbody tr:last-child td,
+body.rmsui.adminui table.zy-table tbody tr:last-child td,
+body.rmsui.adminui table.zy-dt tbody tr:last-child td,
+body.rmsui.adminui table.zy-dt2-table tbody tr:last-child td {
+  border-bottom: none !important;
+}
+body.rmsui.adminui table.zy-dt2-table tfoot td {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  font-weight: 800 !important;
+  border-top: 1.5px solid var(--neu-line-strong) !important;
+}
+body.rmsui.adminui table.zy-dt .zy-empty,
+body.rmsui.adminui .empty-state {
+  color: var(--neu-muted) !important;
+  font-weight: 600 !important;
+}
+
+/* Badges & Status Pills */
+body.rmsui.adminui .badge,
+body.rmsui.adminui .zy-badge {
+  border-radius: 99px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.025em !important;
+  padding: 3px 9px !important;
+  box-shadow: var(--neu-out-xs) !important;
+}
+body.rmsui.adminui .zy-badge-active {
+  background: var(--neu-accent-2-soft) !important;
+  color: var(--neu-accent-2) !important;
+  border: 1px solid rgba(5, 150, 105, 0.28) !important;
+}
+body.rmsui.adminui .zy-badge-off {
+  background: var(--neu-danger-soft) !important;
+  color: var(--neu-danger) !important;
+  border: 1px solid rgba(220, 38, 38, 0.26) !important;
+}
+
+/* ── 11. Segmented Tabs, CDR Tabs, Pills & Pagers (Single Carved Element) ─ */
+body.rmsui.adminui .zy-tabs,
+body.rmsui.adminui .tab-bar,
+body.rmsui.adminui .zy-seg-tabs,
+body.rmsui.adminui .zy-cdr-tabs,
+body.rmsui.adminui .zy-crs-tabs,
+body.rmsui.adminui .zy-ud-al-tabs {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border-radius: var(--neu-radius-md) !important;
+  padding: 4px !important;
+  border: 1px solid var(--neu-line) !important;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+body.rmsui.adminui .zy-tabs button,
+body.rmsui.adminui .tab-bar button,
+body.rmsui.adminui .zy-seg-tabs button,
+body.rmsui.adminui .zy-cdr-tab,
+body.rmsui.adminui .zy-crs-tab,
+body.rmsui.adminui .zy-ud-al-tab {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+  color: var(--neu-muted) !important;
+  font-weight: 700 !important;
+  font-size: 12px !important;
+  border: 1px solid transparent !important;
+  padding: 7px 12px !important;
+  white-space: nowrap;
+  transition: all 0.14s ease !important;
+}
+body.rmsui.adminui .zy-tabs button:hover:not(.active),
+body.rmsui.adminui .tab-bar button:hover:not(.active),
+body.rmsui.adminui .zy-seg-tabs button:hover:not(.active),
+body.rmsui.adminui .zy-cdr-tab:hover:not(.active),
+body.rmsui.adminui .zy-crs-tab:hover:not(.active),
+body.rmsui.adminui .zy-ud-al-tab:hover:not(.active) {
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-tabs button.active,
+body.rmsui.adminui .tab-bar button.active,
+body.rmsui.adminui .zy-seg-tabs button.active,
+body.rmsui.adminui .zy-tab-btn.active,
+body.rmsui.adminui .zy-cdr-tab.active,
+body.rmsui.adminui .zy-crs-tab.active,
+body.rmsui.adminui .zy-ud-al-tab.active {
+  background: var(--neu-surface-hi) !important;
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-out-sm) !important;
+  border-color: var(--neu-bevel) !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-btn-pill,
+body.rmsui.adminui .zy-cols-btn {
+  background: linear-gradient(145deg, var(--neu-surface-soft), var(--neu-surface)) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-out-sm) !important;
+  font-family: var(--neu-font-sans) !important;
+  font-size: 12.2px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  transition: transform 0.12s ease, box-shadow 0.14s ease, color 0.14s ease !important;
+}
+body.rmsui.adminui .zy-btn-pill:hover,
+body.rmsui.adminui .zy-cols-btn:hover {
+  color: var(--neu-accent) !important;
+  transform: translateY(-1px);
+}
+body.rmsui.adminui .zy-btn-pill:active,
+body.rmsui.adminui .zy-cols-btn:active {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border-color: var(--neu-line) !important;
+  transform: translateY(0);
+}
+body.rmsui.adminui .zy-pager button {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink-2) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 9px !important;
+  box-shadow: var(--neu-out-xs) !important;
+  font-weight: 700 !important;
+  min-width: 32px;
+  height: 32px;
+}
+body.rmsui.adminui .zy-pager button.on,
+body.rmsui.adminui .zy-pager button.active {
+  background: linear-gradient(145deg, var(--neu-accent), var(--neu-accent-hover)) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--neu-btn-primary-shadow) !important;
+}
+body.rmsui.adminui .zy-pager button:disabled {
+  opacity: 0.45 !important;
+  box-shadow: none !important;
+  background: var(--neu-surface-sink) !important;
+}
+body.rmsui.adminui .zy-exp,
+body.rmsui.adminui .zy-toolbar-actions,
+body.rmsui.adminui .zy-cpt-quick-fills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ── 12. Live Chat & Method Vault Soft-UI ──────────────────────── */
+body.rmsui.adminui .zy-chat-left,
+body.rmsui.adminui .zy-chat-modal,
+body.rmsui.adminui .zy-chat-drawer {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-color: var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-chat-feed,
+body.rmsui.adminui .zy-chat-feed-stage {
+  background: var(--neu-bg) !important;
+}
+body.rmsui.adminui .zy-chat-composer-pill {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-chat-date-pill {
+  background: var(--neu-surface) !important;
+  color: var(--neu-muted) !important;
+  box-shadow: var(--neu-out-xs) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  font-weight: 700 !important;
+}
+
+/* ── 13. Modals, Dropdowns, Alerts & Toasts ────────────────────── */
+body.rmsui.adminui .modal {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-radius: var(--neu-radius-xl) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out-lg) !important;
+}
+body.rmsui.adminui .modal-header {
+  background: linear-gradient(180deg, var(--neu-surface-hi) 0%, var(--neu-surface) 100%) !important;
+  border-bottom: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-xl) var(--neu-radius-xl) 0 0 !important;
+}
+body.rmsui.adminui .modal-header h3 {
+  font-weight: 800 !important;
+  font-size: 15.5px !important;
+  letter-spacing: -0.015em !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .modal-header button {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--neu-out-sm) !important;
+  border: 1px solid var(--neu-bevel) !important;
+}
+body.rmsui.adminui .modal-header button:active {
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.adminui .toast {
+  background: var(--neu-surface-hi) !important;
+  color: var(--neu-ink) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--neu-out) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  font-weight: 600 !important;
+}
+body.rmsui.adminui .zy-user-menu,
+body.rmsui.adminui .zy-notif-dropdown,
+body.rmsui.adminui .dropdown-menu {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-radius: var(--neu-radius-md) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out-lg) !important;
+}
+body.rmsui.adminui .zy-alert {
+  background: var(--neu-surface-soft) !important;
+  color: var(--neu-ink) !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+}
+
+/* ── 14. Unified Carved Stone Dashboard (.zy-ud-*) ──────────────── */
+body.rmsui.adminui .zy-ud {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+body.rmsui.adminui .zy-ud-card {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: var(--neu-radius-lg) !important;
+  box-shadow: var(--neu-out) !important;
+  overflow: hidden;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-ud-card-head {
+  background: linear-gradient(180deg, var(--neu-surface-hi) 0%, var(--neu-surface) 100%) !important;
+  border-bottom: 1px solid var(--neu-line) !important;
+  padding: 13px 18px !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+body.rmsui.adminui .zy-ud-card-title {
+  color: var(--neu-ink) !important;
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.015em !important;
+}
+body.rmsui.adminui .zy-ud-card-title i {
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-ud-card-sub {
+  color: var(--neu-muted) !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+}
+
+/* Row 1: Today SMS + Today Earning side-by-side */
+body.rmsui.adminui .zy-ud-top-row-2col {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+  align-items: stretch !important;
+}
+body.rmsui.adminui .zy-ud-top-row-2col .zy-ud-hero-card,
+body.rmsui.adminui .zy-ud-top-row-2col .zy-ud-money-pair-single {
+  grid-column: span 1 !important;
+}
+body.rmsui.adminui .zy-ud-money-pair-single {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 0 !important;
+}
+body.rmsui.adminui .zy-ud-hero-card {
+  background: linear-gradient(145deg, var(--neu-surface-hi) 0%, var(--neu-surface) 100%) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out) !important;
+  padding: 20px 22px !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+body.rmsui.adminui .zy-ud-hero-label,
+body.rmsui.adminui .zy-ud-money-label {
+  color: var(--neu-muted) !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+}
+body.rmsui.adminui .zy-ud-hero-val {
+  color: var(--neu-ink) !important;
+  font-size: 34px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.12 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+body.rmsui.adminui .zy-ud-hero-sub,
+body.rmsui.adminui .zy-ud-money-sub {
+  color: var(--neu-subtle) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+body.rmsui.adminui .zy-ud-hero-badge {
+  width: 52px !important;
+  height: 52px !important;
+  border-radius: 15px !important;
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  border: 1px solid var(--neu-line) !important;
+  color: var(--neu-accent) !important;
+  font-size: 20px !important;
+}
+body.rmsui.adminui .zy-ud-money-card {
+  background: var(--neu-surface) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out) !important;
+  padding: 20px 22px !important;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+body.rmsui.adminui .zy-ud-money-ic {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 11px !important;
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-ud-money-ic.emerald {
+  color: var(--neu-accent-2) !important;
+}
+body.rmsui.adminui .zy-ud-money-ic.blue {
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-ud-money-val {
+  color: var(--neu-accent-2) !important;
+  font-size: 32px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.15 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Weekly Target Card (Client Dashboard) */
+body.rmsui.adminui .zy-ud-wt-card {
+  background: var(--neu-surface) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out) !important;
+  padding: 16px 20px !important;
+}
+body.rmsui.adminui .zy-ud-wt-title {
+  color: var(--neu-ink) !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-ud-wt-range,
+body.rmsui.adminui .zy-ud-wt-target,
+body.rmsui.adminui .zy-ud-wt-status-txt {
+  color: var(--neu-muted) !important;
+}
+body.rmsui.adminui .zy-ud-wt-val {
+  color: var(--neu-ink) !important;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+body.rmsui.adminui .zy-ud-wt-ic {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-ud-wt-ic.is-reached {
+  color: var(--neu-accent-2) !important;
+}
+body.rmsui.adminui .zy-ud-wt-track {
+  background: var(--neu-surface-sink) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: 99px !important;
+}
+body.rmsui.adminui .zy-ud-wt-fill {
+  background: linear-gradient(90deg, var(--neu-accent), var(--neu-accent-2)) !important;
+  border-radius: 99px !important;
+}
+body.rmsui.adminui .zy-ud-wt-fill.is-reached {
+  background: linear-gradient(90deg, #059669, #10b981) !important;
+}
+body.rmsui.adminui .zy-ud-wt-chip,
+body.rmsui.adminui .zy-ud-wt-badge {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink-2) !important;
+  border: 1px solid var(--neu-line) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.adminui .zy-ud-wt-badge.is-reached {
+  background: var(--neu-accent-2-soft) !important;
+  color: var(--neu-accent-2) !important;
+  border-color: rgba(5, 150, 105, 0.28) !important;
+  box-shadow: none !important;
+}
+body.rmsui.adminui .zy-ud-wt-pending-strip {
+  background: var(--neu-surface-soft) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-ud-wt-withdraw-btn {
+  background: linear-gradient(145deg, var(--neu-accent-2), var(--neu-accent-2-hover)) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 9px !important;
+  box-shadow: var(--neu-btn-success-shadow) !important;
+}
+body.rmsui.adminui .zy-ud-wt-hold-corner {
+  background: var(--neu-danger-soft) !important;
+  color: var(--neu-danger) !important;
+  border: 1px solid rgba(220, 38, 38, 0.26) !important;
+}
+
+/* Row 2: Full-width SMS Overview (4 cols on PC, 2x2 on tablet/mobile) */
+body.rmsui.adminui .zy-ud-volume-card-full {
+  grid-column: 1 / -1 !important;
+}
+body.rmsui.adminui .zy-ud-vol-grid-4 {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 14px !important;
+  padding: 16px !important;
+}
+body.rmsui.adminui .zy-ud-vol-box {
+  background: var(--neu-surface-sink) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-sm) !important;
+  padding: 14px 16px !important;
+}
+body.rmsui.adminui .zy-ud-vol-lbl {
+  color: var(--neu-muted) !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.045em !important;
+  text-transform: uppercase !important;
+}
+body.rmsui.adminui .zy-ud-vol-val {
+  color: var(--neu-ink) !important;
+  font-size: 24px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.025em !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Row 3: 7-Day Trend Chart + Account Snapshot side-by-side */
+body.rmsui.adminui .zy-ud-chart-snap-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.85fr) minmax(280px, 1fr) !important;
+  gap: 16px !important;
+  align-items: stretch !important;
+}
+body.rmsui.adminui .zy-ud-chart-snap-row .zy-ud-chart-card,
+body.rmsui.adminui .zy-ud-chart-snap-row .zy-ud-summary-card {
+  grid-column: auto !important;
+  display: flex;
+  flex-direction: column;
+}
+body.rmsui.adminui .zy-ud-today-pill {
+  background: var(--neu-accent-2-soft) !important;
+  color: var(--neu-accent-2) !important;
+  border: 1px solid rgba(5, 150, 105, 0.28) !important;
+  box-shadow: none !important;
+  font-weight: 800 !important;
+}
+body.rmsui.adminui .zy-ud-chart-wrap {
+  background: var(--neu-surface-soft) !important;
+  margin: 14px 16px 16px !important;
+  padding: 12px 14px !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+  width: auto !important;
+  min-height: 245px;
+}
+body.rmsui.adminui .zy-ud-sum-list {
+  padding: 8px 14px 14px !important;
+  gap: 10px;
+}
+body.rmsui.adminui .zy-ud-sum-item {
+  background: var(--neu-surface-sink) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  padding: 12px 14px !important;
+}
+body.rmsui.adminui a.zy-ud-sum-item:hover {
+  border-color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-ud-sum-ic {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 10px !important;
+  background: var(--neu-surface) !important;
+  box-shadow: var(--neu-out-xs) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-ud-sum-ic.is-red {
+  color: var(--neu-danger) !important;
+}
+body.rmsui.adminui .zy-ud-sum-lbl {
+  color: var(--neu-muted) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+}
+body.rmsui.adminui .zy-ud-sum-val {
+  color: var(--neu-ink) !important;
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums !important;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-ud-sum-val.is-red {
+  color: var(--neu-danger) !important;
+}
+
+/* ── 14b. Client Reference Cards: SMS Performance Today & Weekly Target ─ */
+body.rmsui.adminui .zy-cl-perf-card {
+  background: var(--neu-surface) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 22px !important;
+  box-shadow: var(--neu-out) !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+body.rmsui.adminui .zy-cl-perf-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 76px;
+  padding: 18px 22px 34px;
+  background: linear-gradient(125deg, #022c1e 0%, #064e34 48%, #0c7852 100%);
+  overflow: hidden;
+}
+body.rmsui.adminui .zy-cl-perf-banner-title {
+  position: relative;
+  z-index: 2;
+  color: #f8fafc;
+  font-family: var(--neu-font-sans);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+body.rmsui.adminui .zy-cl-perf-banner-art {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  width: 190px;
+  height: 70px;
+  pointer-events: none;
+  opacity: 0.92;
+}
+body.rmsui.adminui .zy-cl-perf-body {
+  position: relative;
+  z-index: 3;
+  margin-top: -22px;
+  background: var(--neu-surface-hi);
+  border-radius: 22px;
+  padding: 20px 18px 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 -4px 16px rgba(2, 44, 30, 0.14);
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-cl-perf-body {
+  background: var(--neu-surface);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35);
+}
+body.rmsui.adminui .zy-cl-perf-divider {
+  width: 1px;
+  height: 78px;
+  background: var(--neu-line-strong);
+  opacity: 0.55;
+}
+body.rmsui.adminui .zy-cl-perf-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+}
+body.rmsui.adminui .zy-cl-perf-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-cl-perf-ic {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.16));
+}
+body.rmsui.adminui .zy-cl-perf-lbl {
+  color: var(--neu-ink-2);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-cl-perf-val {
+  color: var(--neu-ink);
+  font-size: 36px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-cl-perf-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--neu-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-cl-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  flex-shrink: 0;
+}
+body.rmsui.adminui .zy-cl-info-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.4px solid var(--neu-accent);
+  color: var(--neu-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: help;
+  flex-shrink: 0;
+}
+
+/* Client Reference Weekly Target Card */
+body.rmsui.adminui .zy-cl-wt-card {
+  background: var(--neu-surface-hi) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  border-radius: 22px !important;
+  box-shadow: var(--neu-out) !important;
+  padding: 20px 22px !important;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-cl-wt-card {
+  background: var(--neu-surface) !important;
+}
+body.rmsui.adminui .zy-cl-wt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+body.rmsui.adminui .zy-cl-wt-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-cl-wt-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+body.rmsui.adminui .zy-cl-wt-title {
+  color: var(--neu-ink);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+body.rmsui.adminui .zy-cl-wt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  font-size: 14px;
+  font-weight: 800;
+  border: 1px solid rgba(5, 150, 105, 0.18);
+  white-space: nowrap;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-cl-wt-badge {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.25);
+}
+body.rmsui.adminui .zy-cl-wt-badge.is-amber {
+  background: var(--neu-warn-soft);
+  color: var(--neu-warn);
+  border-color: rgba(217, 119, 6, 0.24);
+}
+body.rmsui.adminui .zy-cl-wt-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--neu-ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+body.rmsui.adminui .zy-cl-wt-date i {
+  color: var(--neu-subtle);
+  font-size: 14px;
+}
+body.rmsui.adminui .zy-cl-wt-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) 1px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+body.rmsui.adminui .zy-cl-wt-amounts {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-cl-wt-earned {
+  color: var(--neu-ink);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-cl-wt-slash {
+  color: var(--neu-subtle);
+  font-size: 22px;
+  font-weight: 500;
+}
+body.rmsui.adminui .zy-cl-wt-goal {
+  color: #059669;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-cl-wt-goal {
+  color: #34d399;
+}
+body.rmsui.adminui .zy-cl-wt-divider {
+  width: 1px;
+  height: 54px;
+  background: var(--neu-line-strong);
+  opacity: 0.45;
+}
+body.rmsui.adminui .zy-cl-wt-pills {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-cl-wt-pill-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+body.rmsui.adminui .zy-cl-wt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--neu-surface-sink);
+  border: 1px solid var(--neu-line);
+  color: var(--neu-ink);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--neu-in-xs);
+}
+body.rmsui.adminui .zy-cl-wt-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
+}
+body.rmsui.adminui .zy-cl-wt-track {
+  flex: 1;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--neu-surface-sink);
+  box-shadow: var(--neu-in-xs);
+  border: 1px solid var(--neu-line);
+  overflow: hidden;
+}
+body.rmsui.adminui .zy-cl-wt-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #059669 100%);
+  transition: width 0.35s ease;
+}
+body.rmsui.adminui .zy-cl-wt-fill.is-reached {
+  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+}
+body.rmsui.adminui .zy-cl-wt-pct {
+  color: var(--neu-ink);
+  font-size: 16.5px;
+  font-weight: 800;
+  min-width: 38px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  body.rmsui.adminui .zy-cl-perf-banner {
+    padding: 15px 16px 32px;
+    min-height: 68px;
+  }
+  body.rmsui.adminui .zy-cl-perf-banner-title {
+    font-size: 16.5px;
+  }
+  body.rmsui.adminui .zy-cl-perf-banner-art {
+    width: 145px;
+    height: 58px;
+    right: 2px;
+  }
+  body.rmsui.adminui .zy-cl-perf-body {
+    padding: 16px 10px 14px;
+    gap: 6px;
+  }
+  body.rmsui.adminui .zy-cl-perf-top {
+    gap: 7px;
+  }
+  body.rmsui.adminui .zy-cl-perf-ic {
+    width: 30px;
+    height: 30px;
+  }
+  body.rmsui.adminui .zy-cl-perf-lbl {
+    font-size: 13.5px;
+  }
+  body.rmsui.adminui .zy-cl-perf-val {
+    font-size: 27px;
+  }
+  body.rmsui.adminui .zy-cl-perf-sub {
+    font-size: 11px;
+    gap: 4px;
+  }
+  body.rmsui.adminui .zy-cl-wt-card {
+    padding: 16px !important;
+  }
+  body.rmsui.adminui .zy-cl-wt-title {
+    font-size: 17.5px;
+  }
+  body.rmsui.adminui .zy-cl-wt-body {
+    grid-template-columns: minmax(0, 1.15fr) 1px minmax(0, 1fr);
+    gap: 10px;
+  }
+  body.rmsui.adminui .zy-cl-wt-earned {
+    font-size: 23px;
+  }
+  body.rmsui.adminui .zy-cl-wt-goal,
+  body.rmsui.adminui .zy-cl-wt-slash {
+    font-size: 16px;
+  }
+  body.rmsui.adminui .zy-cl-wt-pill {
+    font-size: 11.5px;
+    padding: 4px 9px;
+  }
+}
+
+@media (max-width: 380px) {
+  body.rmsui.adminui .zy-cl-perf-body,
+  body.rmsui.adminui .zy-cl-wt-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body.rmsui.adminui .zy-cl-perf-divider,
+  body.rmsui.adminui .zy-cl-wt-divider {
+    width: 100%;
+    height: 1px;
+  }
+  body.rmsui.adminui .zy-cl-wt-pills {
+    align-items: flex-start;
+  }
+}
+
+/* ── 14c. Clean Header: Hide Breadcrumb + Sculpted Range Ticker ("Phirki") ─ */
+body.rmsui.adminui .zy-crumb-left {
+  display: none !important;
+}
+body.rmsui.adminui .zy-head-left {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+body.rmsui.adminui .zy-htk-wrap {
+  display: none;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: none !important;
+  margin: 0 6px;
+}
+body.rmsui.adminui .zy-htk-bar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  gap: 8px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: hidden;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-htk-bar {
+  box-shadow: none;
+  background: transparent;
+}
+body.rmsui.adminui .zy-htk-bar.zy-rtk-prev-bar {
+  border-radius: 14px;
+  padding: 4px 6px;
+  background: var(--neu-surface-sink);
+  border: 1px solid var(--neu-line-strong);
+  box-shadow: var(--neu-in-sm);
+}
+body.rmsui.adminui .zy-htk-empty-btn {
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--neu-font-sans);
+  color: var(--neu-muted);
+  padding: 0 8px;
+  justify-content: flex-start;
+  width: auto;
+  max-width: 100%;
+}
+body.rmsui.adminui .zy-htk-empty-btn:hover {
+  color: var(--neu-accent);
+}
+body.rmsui.adminui .zy-htk-empty-btn.is-wn:hover {
+  color: #0d9488;
+}
+body.rmsui.adminui .zy-htk-empty-txt {
+  font-size: 12.2px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.rmsui.adminui .zy-htk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.32);
+}
+body.rmsui.adminui .zy-htk-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a7f3d0;
+  box-shadow: 0 0 0 2px rgba(167, 243, 208, 0.35);
+  animation: zyHtkPulse 1.8s ease-in-out infinite;
+}
+@keyframes zyHtkPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.85); }
+}
+body.rmsui.adminui .zy-htk-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 calc(100% - 32px), transparent 100%);
+}
+body.rmsui.adminui .zy-htk-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: zyTickerScroll 26s linear infinite;
+}
+body.rmsui.adminui .zy-htk-bar:hover .zy-htk-track,
+body.rmsui.adminui .zy-htk-bar:active .zy-htk-track {
+  animation-play-state: paused;
+}
+body.rmsui.adminui .zy-htk-group {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding-right: 22px;
+}
+@keyframes zyTickerScroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+body.rmsui.adminui .zy-htk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--neu-surface-hi);
+  border: 1px solid var(--neu-bevel);
+  box-shadow: var(--neu-out-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 12.2px;
+  font-weight: 700;
+  color: var(--neu-ink);
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-htk-chip {
+  background: var(--neu-surface-soft);
+}
+body.rmsui.adminui .zy-htk-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--neu-accent);
+  flex-shrink: 0;
+}
+body.rmsui.adminui .zy-htk-bar.is-wn .zy-htk-dot {
+  background: #0d9488;
+}
+body.rmsui.adminui .zy-htk-rng {
+  color: var(--neu-ink);
+  font-weight: 700;
+}
+body.rmsui.adminui .zy-htk-sep {
+  color: var(--neu-subtle);
+  font-weight: 600;
+}
+body.rmsui.adminui .zy-htk-app {
+  color: var(--neu-accent-2);
+  font-weight: 800;
+}
+body.rmsui.adminui .zy-htk-bar.is-wn .zy-htk-app {
+  color: #0f766e;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-htk-bar.is-wn .zy-htk-app {
+  color: #2dd4bf;
+}
+
+/* Agent Range Ticker management page */
+body.rmsui.adminui .zy-rtk-preview {
+  margin-bottom: 16px;
+}
+body.rmsui.adminui .zy-rtk-prev-empty {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--neu-surface-sink);
+  border: 1px dashed var(--neu-line-strong);
+  color: var(--neu-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+body.rmsui.adminui .zy-rtk-form {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.3fr) minmax(180px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+body.rmsui.adminui .zy-rtk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-rtk-field .zy-input {
+  height: 40px;
+  margin: 0;
+  width: 100%;
+}
+body.rmsui.adminui .zy-rtk-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+body.rmsui.adminui .zy-rtk-actions .btn {
+  height: 40px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+body.rmsui.adminui .zy-rtk-app-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--neu-accent-2-soft);
+  color: var(--neu-accent-2);
+  border: 1px solid rgba(5, 150, 105, 0.24);
+  font-weight: 800;
+  font-size: 12px;
+}
+
+@media (max-width: 768px) {
+  body.rmsui.adminui .zy-htk-wrap {
+    margin: 0 2px;
+  }
+  body.rmsui.adminui .zy-htk-bar {
+    height: 36px;
+    padding: 0;
+    gap: 6px;
+  }
+  body.rmsui.adminui .zy-htk-viewport {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18px, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  }
+  body.rmsui.adminui .zy-htk-badge {
+    height: 26px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+  body.rmsui.adminui .zy-htk-badge-txt {
+    display: none;
+  }
+  body.rmsui.adminui .zy-htk-chip {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  body.rmsui.adminui .zy-htk-group {
+    gap: 14px;
+    padding-right: 14px;
+  }
+  body.rmsui.adminui .zy-rtk-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body.rmsui.adminui .zy-rtk-actions {
+    width: 100%;
+  }
+  body.rmsui.adminui .zy-rtk-actions .btn {
+    flex: 1;
+  }
+}
+
+/* ── 15. Reduced Motion & Responsive Breakpoints ────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  body.rmsui.adminui *,
+  body.rmsui.adminui *::before,
+  body.rmsui.adminui *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  body.rmsui.adminui .zy-ud-vol-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+    padding: 14px !important;
+  }
+  body.rmsui.adminui .zy-ud-chart-snap-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+@media (max-width: 768px) {
+  body.rmsui.adminui .page-content {
+    padding: 12px 12px 24px !important;
+  }
+  body.rmsui.adminui .card,
+  body.rmsui.adminui .zy-card,
+  body.rmsui.adminui .zy-panel,
+  body.rmsui.adminui .zy-table-card,
+  body.rmsui.adminui .zy-dt2,
+  body.rmsui.adminui .zy-ud-card {
+    border-radius: var(--neu-radius-md) !important;
+  }
+  body.rmsui.adminui .zy-ud-hero-val {
+    font-size: 28px !important;
+  }
+  body.rmsui.adminui .zy-ud-money-val {
+    font-size: 26px !important;
+  }
+  body.rmsui.adminui .zy-ud-vol-val {
+    font-size: 21px !important;
+  }
+  body.rmsui.adminui .btn,
+  body.rmsui.adminui .zy-btn-grey,
+  body.rmsui.adminui .zy-btn-blue,
+  body.rmsui.adminui .zy-btn-green,
+  body.rmsui.adminui .zy-btn-red,
+  body.rmsui.adminui .zy-btn-amber,
+  body.rmsui.adminui .zy-btn-pill,
+  body.rmsui.adminui .zy-cols-btn {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 520px) {
+  body.rmsui.adminui .zy-ud-top-row-2col {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+  }
+  body.rmsui.adminui .zy-ud-hero-card,
+  body.rmsui.adminui .zy-ud-money-card {
+    padding: 16px !important;
+  }
+  body.rmsui.adminui .zy-ud-vol-grid-4 {
+    gap: 10px !important;
+    padding: 12px !important;
+  }
+}
+
+/* ── Polished Soft-UI Sidebar Footer (Language · Theme · Logout) ── */
+body.rmsui.adminui .zy-side-foot {
+  padding: 12px 12px 14px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  border-top: 1px solid var(--neu-line) !important;
+  background: var(--neu-surface) !important;
+  box-shadow: inset 0 1px 0 var(--neu-bevel) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-tools {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 8px !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-lang-wrap {
+  position: relative !important;
+  width: 100% !important;
+  display: flex !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn,
+body.rmsui.adminui .zy-side-foot .zy-theme-toggle-btn {
+  width: 100% !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  border-radius: 12px !important;
+  background: var(--neu-surface-hi) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  box-shadow: var(--neu-out-sm) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 7px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.02em !important;
+  cursor: pointer !important;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, color 0.14s ease, background-color 0.14s ease !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn i {
+  font-size: 15px !important;
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-theme-toggle-btn .zy-halfmoon-svg {
+  width: 16px !important;
+  height: 16px !important;
+  color: var(--neu-ink-2) !important;
+  flex-shrink: 0 !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn.is-ur {
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn:hover,
+body.rmsui.adminui .zy-side-foot .zy-theme-toggle-btn:hover {
+  transform: translateY(-1px) !important;
+  color: var(--neu-accent) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn:active,
+body.rmsui.adminui .zy-side-foot .zy-theme-toggle-btn:active {
+  transform: translateY(0) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-foot-lbl {
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.03em !important;
+  line-height: 1 !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-logout {
+  width: 100% !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  border-radius: 12px !important;
+  background: var(--neu-surface) !important;
+  color: #dc2626 !important;
+  border: 1px solid rgba(220, 38, 38, 0.22) !important;
+  box-shadow: var(--neu-out-sm) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  font-size: 12.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.03em !important;
+  cursor: pointer !important;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease, color 0.14s ease !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-logout i {
+  font-size: 13.5px !important;
+  color: #dc2626 !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-logout:hover {
+  background: rgba(220, 38, 38, 0.08) !important;
+  color: #b91c1c !important;
+  border-color: rgba(220, 38, 38, 0.35) !important;
+  transform: translateY(-1px) !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-logout:active {
+  transform: translateY(0) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.dark.adminui .zy-side-foot .zy-hdr-lang-btn,
+body.rmsui.dark.adminui .zy-side-foot .zy-theme-toggle-btn,
+body.dark.adminui .zy-side-foot .zy-hdr-lang-btn,
+body.dark.adminui .zy-side-foot .zy-theme-toggle-btn,
+[data-theme="dark"] body.rmsui.adminui .zy-side-foot .zy-hdr-lang-btn,
+[data-theme="dark"] body.rmsui.adminui .zy-side-foot .zy-theme-toggle-btn {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border-color: var(--neu-line) !important;
+}
+body.rmsui.dark.adminui .zy-side-foot .zy-side-logout,
+body.dark.adminui .zy-side-foot .zy-side-logout,
+[data-theme="dark"] body.rmsui.adminui .zy-side-foot .zy-side-logout {
+  color: #f87171 !important;
+  border-color: rgba(248, 113, 113, 0.28) !important;
+}
+body.rmsui.dark.adminui .zy-side-foot .zy-side-logout i,
+body.dark.adminui .zy-side-foot .zy-side-logout i {
+  color: #f87171 !important;
+}
+
+/* ── Whitenoise Separate Workspace Header Pill ─────────────────── */
+body.rmsui.adminui .zy-htk-wn-pill {
+  max-width: 340px !important;
+  padding: 5px 14px 5px 6px !important;
+  gap: 10px !important;
+  cursor: default !important;
+}
+body.rmsui.adminui .zy-htk-wn-badge {
+  background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(13, 148, 136, 0.30) !important;
+  gap: 6px !important;
+}
+body.rmsui.adminui .zy-htk-wn-txt {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: #0f766e !important;
+  white-space: nowrap !important;
+  letter-spacing: 0.01em !important;
+}
+body.rmsui.dark.adminui .zy-htk-wn-txt,
+body.dark.adminui .zy-htk-wn-txt {
+  color: #5eead4 !important;
+}
+
+/* ── Live Chat Avatar Privacy (no drag / selection / easy save) ── */
+.zy-chat-ava-img,
+.zy-avatar-lg img[data-user-avatar="1"] {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-user-drag: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+/* ── Redesigned Whitenoise Carved Soft-UI Dashboard (v2) ─────────── */
+body.rmsui.adminui .zy-wn-v2 .zy-wn-perf-banner {
+  background: linear-gradient(125deg, #042f2e 0%, #0f766e 52%, #0d9488 100%) !important;
+  align-items: center;
+  min-height: 82px;
+  padding: 18px 22px 36px;
+}
+body.rmsui.adminui .zy-wn-banner-left {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+body.rmsui.adminui .zy-wn-banner-meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(204, 251, 241, 0.88);
+}
+body.rmsui.adminui .zy-wn-banner-right {
+  position: relative;
+  z-index: 2;
+}
+body.rmsui.adminui .zy-wn-hero-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-family: var(--neu-font-sans);
+  font-size: 12.2px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+body.rmsui.adminui .zy-wn-hero-cta.is-ready {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f766e;
+  box-shadow: 0 4px 12px rgba(4, 47, 46, 0.25);
+}
+body.rmsui.adminui .zy-wn-hero-cta.is-ready:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+body.rmsui.adminui .zy-wn-hero-cta.is-muted {
+  background: rgba(255, 255, 255, 0.14);
+  color: #e6fffa;
+  cursor: default;
+}
+body.rmsui.adminui .zy-wn-perf-shell {
+  position: relative;
+  z-index: 3;
+  margin-top: -22px;
+  background: var(--neu-surface-hi);
+  border-radius: 22px;
+  padding: 14px 18px 18px;
+  box-shadow: 0 -4px 16px rgba(4, 47, 46, 0.14);
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-perf-shell {
+  background: var(--neu-surface);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35);
+}
+body.rmsui.adminui .zy-wn-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--neu-surface-sink);
+  box-shadow: var(--neu-in-sm);
+  margin-bottom: 14px;
+}
+body.rmsui.adminui .zy-wn-tab-btn {
+  height: 32px;
+  padding: 0 15px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--neu-muted);
+  font-family: var(--neu-font-sans);
+  font-size: 12.6px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+body.rmsui.adminui .zy-wn-tab-btn.is-active {
+  background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(13, 148, 136, 0.28);
+}
+body.rmsui.adminui .zy-wn-perf-body {
+  margin-top: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 8px 6px 14px !important;
+  border-radius: 0 !important;
+}
+body.rmsui.adminui .zy-wn-cur-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--neu-line-strong);
+}
+body.rmsui.adminui .zy-wn-cur-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--neu-surface-sink);
+  box-shadow: var(--neu-in-sm);
+}
+body.rmsui.adminui .zy-wn-cur-item span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--neu-muted);
+}
+body.rmsui.adminui .zy-wn-cur-item strong {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--neu-ink);
+}
+body.rmsui.adminui .zy-wn-cur-item.is-pend strong {
+  color: #d97706;
+}
+body.rmsui.adminui .zy-wn-cur-item.is-paid strong {
+  color: #059669;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-cur-item.is-pend strong {
+  color: #fbbf24;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-cur-item.is-paid strong {
+  color: #34d399;
+}
+body.rmsui.adminui .zy-wn-months-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+body.rmsui.adminui .zy-wn-month-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: var(--neu-surface-sink);
+  border: 1px solid transparent;
+  box-shadow: var(--neu-in-sm);
+}
+body.rmsui.adminui .zy-wn-month-row.is-current {
+  border-color: rgba(13, 148, 136, 0.32);
+}
+body.rmsui.adminui .zy-wn-month-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+}
+body.rmsui.adminui .zy-wn-month-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--neu-ink);
+}
+body.rmsui.adminui .zy-wn-month-sms {
+  font-size: 11.8px;
+  font-weight: 600;
+  color: var(--neu-muted);
+}
+body.rmsui.adminui .zy-wn-month-stats {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+body.rmsui.adminui .zy-wn-mstat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  min-width: 78px;
+}
+body.rmsui.adminui .zy-wn-mstat span {
+  font-size: 10.8px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--neu-muted);
+}
+body.rmsui.adminui .zy-wn-mstat strong {
+  font-size: 13.8px;
+  font-weight: 800;
+  color: var(--neu-ink);
+}
+body.rmsui.adminui .zy-wn-mstat.is-paid strong {
+  color: #059669;
+}
+body.rmsui.adminui .zy-wn-mstat.is-pend strong {
+  color: #d97706;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-mstat.is-paid strong {
+  color: #34d399;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-mstat.is-pend strong {
+  color: #fbbf24;
+}
+body.rmsui.adminui .zy-wn-cycle-bar-wrap {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--neu-line-strong);
+}
+body.rmsui.adminui .zy-wn-cycle-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--neu-surface-sink);
+  box-shadow: var(--neu-in-sm);
+  overflow: hidden;
+}
+body.rmsui.adminui .zy-wn-cycle-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0d9488 0%, #14b8a6 100%);
+}
+body.rmsui.adminui .zy-wn-cycle-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 11.6px;
+  font-weight: 600;
+  color: var(--neu-muted);
+}
+body.rmsui.adminui .zy-wn-ranges-card {
+  padding: 18px 20px !important;
+}
+body.rmsui.adminui .zy-wn-range-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+body.rmsui.adminui .zy-wn-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--neu-surface-sink);
+  box-shadow: var(--neu-in-sm);
+  min-width: 0;
+}
+body.rmsui.adminui .zy-wn-range-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+body.rmsui.adminui .zy-wn-range-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(13, 148, 136, 0.14);
+  color: #0d9488;
+  font-size: 13px;
+}
+body.rmsui.adminui .zy-wn-range-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--neu-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.rmsui.adminui .zy-wn-range-pref {
+  font-size: 11.2px;
+  font-weight: 600;
+  color: var(--neu-muted);
+}
+body.rmsui.adminui .zy-wn-range-rate {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f766e;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-wn-range-rate {
+  color: #2dd4bf;
+}
+body.rmsui.adminui .zy-wn-text-link {
+  font-size: 12.2px;
+  font-weight: 700;
+  color: #0d9488;
+  text-decoration: none;
+}
+body.rmsui.adminui .zy-wn-text-link:hover {
+  text-decoration: underline;
+}
+@media (max-width: 640px) {
+  body.rmsui.adminui .zy-wn-tabs {
+    display: flex;
+    width: 100%;
+  }
+  body.rmsui.adminui .zy-wn-tab-btn {
+    flex: 1;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  body.rmsui.adminui .zy-wn-month-stats {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  body.rmsui.adminui .zy-wn-mstat {
+    align-items: flex-start;
+    min-width: 0;
+  }
+}
+

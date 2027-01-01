@@ -33,7 +33,7 @@
     var cat = (s && Array.isArray(s.theme_catalog)) ? s.theme_catalog : [];
     var pickKey = (ut.theme_key && cat.some(function(t){ return t.key === ut.theme_key; }))
       ? ut.theme_key
-      : ((s && s.default_theme_key) || 'cobalt_emerald');
+      : ((s && s.default_theme_key) || 'porcelain_sapphire');
     var th = null;
     for (var i = 0; i < cat.length; i++) {
       if (cat[i] && cat[i].key === pickKey) { th = cat[i]; break; }
@@ -47,7 +47,7 @@
     r.setAttribute('data-theme', effectiveMode);
     if (th) {
       r.setAttribute('data-chrome-tone', th.structure_tone || 'light');
-      r.setAttribute('data-role-theme', th.key || 'cobalt_emerald');
+      r.setAttribute('data-role-theme', th.key || 'porcelain_sapphire');
     }
   } catch(e) {}
 })();
@@ -65,14 +65,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"></noscript>
 <link rel="stylesheet" href="/static/css/humex-global.css">
 <link rel="stylesheet" href="/static/css/humex-panel.css?v=20261226_v2">
 <link rel="stylesheet" href="/static/css/humex-admin-skin.css">
 <link rel="stylesheet" href="/static/css/humex-telecom.css">
+<link rel="stylesheet" href="/static/css/humex-soft-ui.css?v=20270101_v1">
 </head>
 <body class="light rmsui adminui">
 
@@ -95,10 +95,9 @@
       <div class="zy-head-left">
         <button class="zy-side-toggle" onclick="zyToggleSidebar()" title="Toggle Sidebar" aria-label="Toggle Sidebar"><i class="fas fa-bars"></i></button>
         <div class="zy-head-title" id="zy-logo" style="display:none;"><span class="zy-panel-badge"><img class="zy-badge-logo" src="/static/img/humex-sms-logo.png" alt="HUMAX SMS" onerror="this.style.display='none';"> <span class="zy-badge-name">HUMAX SMS</span></span></div>
-        <div class="zy-crumb">
-          <div class="zy-crumb-left"><a href="/ints/agent/SMSDashboard" data-page="dashboard" onclick="return window.zyNavClick ? window.zyNavClick(event, 'dashboard') : (event.preventDefault(), loadPage('dashboard'), false)">Home</a><span class="zy-sep">&raquo;</span><span id="breadcrumb">Dashboard</span></div>
-          <div class="zy-crumb-clock" style="display:none;"><i class="far fa-clock"></i> <span id="zy-utc-time">—</span> UTC</div>
-        </div>
+        <span id="breadcrumb" style="display:none;" aria-hidden="true"></span>
+        <div id="zy-header-ticker" class="zy-htk-wrap" data-role="agent" aria-live="off"></div>
+        <div class="zy-crumb" style="display:none;"><div class="zy-crumb-clock" style="display:none;"><span id="zy-utc-time">—</span></div></div>
       </div>
       <div class="zy-head-right">
         <button class="zy-bell-btn" onclick="window.HumexNotifications && window.HumexNotifications.toggleDropdown(event)" title="Notifications" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
@@ -126,15 +125,15 @@
 </div>
 <span id="live-stat" style="display:none"></span>
 
-<script defer src="/static/js/shared-brand-theme.js?v=20261230_v2"></script>
+<script defer src="/static/js/shared-brand-theme.js?v=20261231_v2"></script>
 <script defer src="/static/js/shared-profile-security.js"></script>
-<script defer src="/static/js/agent-engine.js"></script>
-<script defer src="/static/js/agent-shell.js?v=20261229_v5"></script>
-<script defer src="/static/js/shared-ui-kit.js?v=20261226_v1"></script>
+<script defer src="/static/js/agent-engine.js?v=20261231_v1"></script>
+<script defer src="/static/js/agent-shell.js?v=20270101_v1"></script>
+<script defer src="/static/js/shared-ui-kit.js?v=20270101_v1"></script>
 <script defer src="/static/js/shared-notifications.js?v=20261208_v4"></script>
 <script defer src="/static/js/shared-live-chat.js?v=20261226_v2"></script>
-<script defer src="/static/js/agent-pages.js?v=20261230_v3"></script>
-<script defer src="/static/js/shared-url-router.js?v=20261227_v1"></script>
+<script defer src="/static/js/agent-pages.js?v=20270101_v1"></script>
+<script defer src="/static/js/shared-url-router.js?v=20270101_v1"></script>
 <script defer src="/static/js/shared-i18n.js?v=20261212_v3"></script>
 <script defer src="/static/js/shared-flash.js"></script>
 <script async src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>

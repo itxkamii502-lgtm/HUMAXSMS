@@ -301,26 +301,8 @@
     }
   }
 
-  function syncMethodVaultAccessFromMe(meObj) {
-    if (!meObj || typeof meObj.method_vault_access !== 'boolean') return;
-    const allowed = Boolean(meObj.method_vault_access);
-    window.ZY_METHOD_VAULT_ACCESS = allowed;
-    const role = String(meObj.role || '').toLowerCase();
-    const setNav = (el, show) => {
-      if (!el) return;
-      el.classList.toggle('zy-nav-hidden', !show);
-      el.hidden = !show;
-      if (show) el.style.removeProperty('display');
-      else el.style.setProperty('display', 'none', 'important');
-    };
-    if (role === 'client') {
-      setNav(document.getElementById('nav-apps-method'), allowed);
-      if (!allowed && typeof window.zyCloseClientAppsMethodDrawer === 'function') {
-        window.zyCloseClientAppsMethodDrawer();
-      }
-    } else if (role === 'agent') {
-      setNav(document.getElementById('nav-method-vault'), allowed);
-    }
+  function syncMethodVaultAccessFromMe() {
+    window.ZY_METHOD_VAULT_ACCESS = false;
   }
 
   function isGroupConv(c) {
@@ -508,13 +490,13 @@
       if (avatarUrl) {
         return `
           <span class="zy-chat-ava-fallback">${iconHtml}</span>
-          <img class="zy-chat-ava-img" src="${esc(avatarUrl)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+          <img class="zy-chat-ava-img" src="${esc(avatarUrl)}" alt="" loading="lazy" decoding="async" draggable="false" oncontextmenu="return false;" onerror="this.remove()">
         `;
       }
       return iconHtml;
     }
     const imgHtml = avatarUrl
-      ? `<img class="zy-chat-ava-img" src="${esc(avatarUrl)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+      ? `<img class="zy-chat-ava-img" src="${esc(avatarUrl)}" alt="" loading="lazy" decoding="async" draggable="false" oncontextmenu="return false;" onerror="this.remove()">`
       : '';
     const isAdminPeer = peerRole === 'owner' || peerRole === 'agent';
     const dotHtml = isOnline
@@ -1475,17 +1457,6 @@
     }
 
     if (ev.type === 'chat:method_vault_access') {
-      const allowed = Boolean(ev.method_vault_access);
-      if (state.me) {
-        state.me.method_vault_access = allowed;
-        syncMethodVaultAccessFromMe(state.me);
-      } else {
-        window.ZY_METHOD_VAULT_ACCESS = allowed;
-      }
-      if (state.mounted && state.activeConvId) {
-        renderThreadArea(false);
-        loadMessages(state.activeConvId, { silent: true });
-      }
       return;
     }
 
@@ -4897,12 +4868,10 @@
     const isMulti = isCh || isGrp;
     const isAdminRole = Boolean(state.me && (state.me.role === 'owner' || state.me.role === 'agent'));
     const meRoleLower = String(state.me?.role || '').toLowerCase();
-    const hasMvAccess = state.me && typeof state.me.method_vault_access === 'boolean'
-      ? Boolean(state.me.method_vault_access)
-      : Boolean(window.ZY_METHOD_VAULT_ACCESS);
+    const hasMvAccess = false;
     const isAgentConv = conv.type === 'agent_client' || conv.type === 'agent_group' || conv.type === 'agent_channel';
-    const showAgentMvBtn = meRoleLower === 'agent' && hasMvAccess && isAgentConv;
-    const showClientMvBtn = meRoleLower === 'client' && hasMvAccess && isAgentConv;
+    const showAgentMvBtn = false;
+    const showClientMvBtn = false;
     const hideGroupDrawer = Boolean(isMulti && !conv.can_manage && ((state.me && state.me.role === 'client') || conv.hide_members));
     const isOnline = !isMulti && Boolean(conv.peer && conv.peer.online);
     const peerRole = !isMulti && conv.peer ? conv.peer.role : '';
@@ -5247,15 +5216,6 @@
     }
     const openClientAppsMethodFromChat = () => {
       closeMoreMenu();
-      if (!hasMvAccess) return;
-      window.ZY_METHOD_VAULT_ACCESS = true;
-      if (typeof window.zyOpenClientAppsMethodDrawer === 'function') {
-        window.zyOpenClientAppsMethodDrawer({
-          conversationId: conv.id,
-          conversationType: conv.type,
-          conversationTitle: conv.title
-        });
-      }
     };
     const mobMethodBtn = document.getElementById('zy-chat-mob-method-btn');
     if (mobMethodBtn) mobMethodBtn.addEventListener('click', openClientAppsMethodFromChat);
@@ -6185,6 +6145,7 @@
             });
             if (res && res.avatar_url && state.me) {
               state.me.avatar_url = res.avatar_url;
+              if (typeof window.zySyncUserSidebarAvatar === 'function') window.zySyncUserSidebarAvatar(res.avatar_url);
               if (typeof toast === 'function') toast('Profile photo updated!', 'success');
             }
           } catch (err) {
@@ -6203,6 +6164,7 @@
           try {
             await reqJson('/api/user/profile/avatar', { method: 'DELETE' });
             if (state.me) state.me.avatar_url = '';
+            if (typeof window.zySyncUserSidebarAvatar === 'function') window.zySyncUserSidebarAvatar('');
             if (typeof toast === 'function') toast('Profile photo removed.', 'success');
           } catch (err) {
             if (typeof toast === 'function') toast(err.message || 'Failed to remove photo', 'error');

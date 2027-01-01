@@ -63,7 +63,6 @@ const ZY_ADMIN_MENU = [
       ['General Settings', 'general-settings', 'fa-gear'],
       ['FX, Payterms & Limits', 'fx-limits-settings', 'fa-coins'],
       ['Theme & Appearance', 'theme-settings', 'fa-palette'],
-      ['Method Vault Access', 'method-vault-settings', 'fa-film'],
       ['Services & CLI', 'services-manager', 'fa-terminal'],
       ['Security Settings', 'security-settings', 'fa-user-shield'],
       ['Backup & Restore', 'backup-restore', 'fa-database'],
@@ -258,7 +257,6 @@ const ZY_ADMIN_LABELS = {
   'general-settings': 'General Settings',
   'fx-limits-settings': 'FX, Payterms & Limits',
   'theme-settings': 'Theme & Appearance',
-  'method-vault-settings': 'Method Vault Access',
   'security-settings': 'Security Settings',
   'my-profile': 'My Profile',
   'profile': 'My Profile',
@@ -467,17 +465,14 @@ window.renderDashboard = renderDashboard = async function () {
     zyUpdateBreadcrumb('dashboard', 'Dashboard');
   }
   try {
-    const [stats, daily, periodStats, ranges, agents, appLinksRes] = await Promise.all([
+    const [stats, daily, periodStats, agents] = await Promise.all([
       apiFetch('/api/dashboard/stats?workspace=main'),
       apiFetch('/api/sms/daily-stats?workspace=main'),
       apiFetch('/api/sms/period-stats?workspace=main').catch(() => null),
-      apiFetch('/api/numbers/sms-ranges?workspace=main'),
-      apiFetch('/api/agents?limit=200').catch(() => ({ data: [] })),
-      apiFetch('/api/app-links?dashboard=1&limit=10', { silent: true }).catch(() => ({ data: [] }))
+      apiFetch('/api/agents?limit=200').catch(() => ({ data: [] }))
     ]);
     if (window.zyIsNavStale && window.zyIsNavStale(_navSeq)) return;
-    const appLinks = Array.isArray(appLinksRes?.data) ? appLinksRes.data.slice(0, 10) : [];
-    if (!stats && !daily && !ranges && !agents) {
+    if (!stats && !daily && !agents) {
       if (c) {
         c.innerHTML = `<div class="zy-panel"><div class="zy-panel-body" style="text-align:center;padding:30px;">
           Dashboard could not load. <button class="zy-gear" onclick="renderDashboard()">Retry</button></div></div>`;
@@ -505,38 +500,20 @@ window.renderDashboard = renderDashboard = async function () {
     const last7Val = Number(p.last_7_days != null ? p.last_7_days : weeklyTraffic.reduce((a, b) => a + (Number(b) || 0), 0));
     const last30Val = Number(p.last_30_days != null ? p.last_30_days : (d.this_month || s.this_month || 0));
     const yearSmsVal = Number(p.year != null ? p.year : (s.this_year || 0));
-
-    const agentList = Array.isArray(agents) ? agents : ((agents && agents.data) || []);
-    const activeAgents = agentList.filter(a => String(a.status || 'active').toLowerCase() === 'active').length || agentList.length;
-
-    const rawRanges = Array.isArray(ranges) ? ranges : ((ranges && ranges.data) || []);
-    const sortedRanges = rawRanges
-      .filter(r => !(r.is_whitenoise || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5'))
-      .slice()
-      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-    const latestRanges = sortedRanges.slice(0, 5).map(r => {
-      const pts = r.payterms || {};
-      const wkRate = pts['Weekly'] !== undefined ? pts['Weekly'] : (pts['7/3'] !== undefined ? pts['7/3'] : (r.weekly_rate ?? r.payout ?? r.rate ?? 0.01));
-      const curr = r.currency === 'EUR' ? '€' : (r.currency === 'GBP' ? '£' : '$');
-      const rawDate = r.created_at || r.created || r.date_added || r.date || '';
-      const dateAdded = rawDate ? String(rawDate).replace('T', ' ').slice(0, 10) : 'Active';
-      return {
-        name: r.range_name || r.name || r.country || '—',
-        rateFormatted: `${curr}${typeof zyFmtMoney === 'function' ? zyFmtMoney(wkRate, 4) : Number(wkRate).toFixed(4)}`,
-        dateAdded,
-        isWn: false
-      };
-    });
-
-    const alertHtml = '';
+    const allTimeSms = Number(s.all_time_sms != null ? s.all_time_sms : (s.total_sms || 0));
+    const earnTodayUsd = Number(s.revenue_today != null ? s.revenue_today : (p.profit_today || 0));
+    const paidTotalUsd = Number(s.paid_total_usd || 0);
+    const pendingTotalUsd = Number(s.pending_total_usd || 0);
+    const holdTotalUsd = Number(s.hold_total_usd || 0);
+    const fmtUsd = v => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     if (typeof window.zyRenderUnifiedDashboard === 'function') {
       window.zyRenderUnifiedDashboard({
         containerId: 'page-content',
         roleLabel: 'Owner',
-        alertHtml,
+        alertHtml: '',
         showQuickAccess: false,
-        showLiveAccess: true,
+        showLiveAccess: false,
         weeklyTarget: null,
         rangesRoute: 'sms-ranges',
         reportsRoute: 'my-sms',
@@ -549,34 +526,31 @@ window.renderDashboard = renderDashboard = async function () {
           label: 'Today SMS',
           value: apiTodaySms,
           yesterday: apiYestSms,
-          subtitle: 'Live API SMS traffic today (UTC)',
-          icon: 'fa-check',
+          subtitle: 'Live today (UTC)',
+          icon: 'fa-comment-sms',
           page: 'my-sms'
         },
-        moneyCards: [],
-        shortcuts: [
-          { label: 'Show Report', page: 'my-sms', icon: 'fa-comment-sms', tone: 'blue' },
-          { label: 'Bulk Allocation', page: 'bulk-allocation', icon: 'fa-diagram-project', tone: 'green' },
-          { label: 'Numbers Pool', page: 'my-numbers', icon: 'fa-mobile-screen', tone: 'blue' },
-          { label: 'Ranges Add', page: 'sms-ranges', icon: 'fa-table-list', tone: 'green' },
-          { label: 'Agent Requests', page: 'agent-requests', icon: 'fa-sim-card', tone: 'blue' },
-          { label: 'VPS Health', page: 'vps-health', icon: 'fa-server', tone: 'green' }
-        ].filter(sc => !(window.ZY_OWNER_HIDE_REQUEST_RECORDS && ZY_OWNER_HIDDEN_PAGES.has(sc.page))),
+        moneyCards: [
+          {
+            label: 'Today Earning',
+            value: fmtUsd(earnTodayUsd),
+            sub: 'Estimated revenue (UTC)',
+            icon: 'fa-coins'
+          }
+        ],
         volumes: [
-          { label: 'Yesterday SMS', value: yestSmsVal, page: 'my-sms' },
-          { label: 'SMS Last 7 Days', value: last7Val, page: 'my-sms' },
-          { label: 'SMS Last 30 Days', value: last30Val, page: 'my-sms' },
+          { label: 'Yesterday', value: yestSmsVal, page: 'my-sms' },
+          { label: 'Last 7 Days', value: last7Val, page: 'my-sms' },
+          { label: 'Last 30 Days', value: last30Val, page: 'my-sms' },
           { label: 'Yearly SMS', value: yearSmsVal, page: 'my-sms' }
         ],
-        summaryTitle: 'System Snapshot',
+        summaryTitle: 'Account Snapshot',
         summaryRows: [
-          { label: 'Active Agents', value: activeAgents.toLocaleString(), icon: 'fa-user-tie', page: 'agents' },
-          { label: 'Total Numbers', value: Number(s.total_numbers ?? s.active_numbers ?? 0).toLocaleString(), icon: 'fa-mobile-screen', page: 'my-numbers' },
-          { label: 'Today SMS', value: apiTodaySms.toLocaleString(), icon: 'fa-comment-sms', page: 'my-sms' },
-          { label: 'SMS Last 7 Days', value: last7Val.toLocaleString(), icon: 'fa-chart-line', page: 'my-sms' }
-        ],
-        latestRanges,
-        appLinks
+          { label: 'All-Time SMS', value: allTimeSms.toLocaleString(), icon: 'fa-database', page: 'my-sms' },
+          { label: 'All-Time Paid', value: fmtUsd(paidTotalUsd), icon: 'fa-circle-check', page: 'payout-requests' },
+          { label: 'Pending Payment', value: fmtUsd(pendingTotalUsd), icon: 'fa-clock', page: 'payout-requests' },
+          { label: 'Hold Payment', value: fmtUsd(holdTotalUsd), icon: 'fa-pause-circle', tone: holdTotalUsd > 0 ? 'red' : '', page: 'payout-requests' }
+        ]
       });
     }
   } catch (err) {

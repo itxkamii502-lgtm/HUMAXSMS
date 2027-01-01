@@ -2346,18 +2346,40 @@ function getAgentClientWeeklyTargetInfo(agentId = null) {
   return { target_pkr: targetPkr, target_source: targetSource };
 }
 
-function getActiveAgentPaymentHolds(agentId, clientId = null, allHoldsOverride = null) {
+function holdAppliesToClient(hold, clientId, clientUsername = '') {
+  if (!hold) return false;
+  const hCid = (hold.client_id != null && hold.client_id !== '') ? Number(hold.client_id) : null;
+  const cid = (clientId != null && clientId !== '') ? Number(clientId) : null;
+  const uName = String(clientUsername || '').trim().toLowerCase();
+  if (hCid != null && Number.isInteger(hCid) && hCid > 0) {
+    if (cid != null && Number.isInteger(cid) && cid > 0 && cid === hCid) return true;
+    const hUname = String(hold.client_username || '').trim().toLowerCase();
+    if (uName && hUname && hUname === uName) return true;
+    return false;
+  }
+  // Global (All Clients) hold: respect per-client exclusions
+  if (cid != null && Number.isInteger(cid) && cid > 0 && Array.isArray(hold.excluded_client_ids)) {
+    if (hold.excluded_client_ids.some(id => Number(id) === cid)) return false;
+  }
+  if (uName && Array.isArray(hold.excluded_client_usernames)) {
+    if (hold.excluded_client_usernames.some(u => String(u || '').trim().toLowerCase() === uName)) return false;
+  }
+  return true;
+}
+
+function getActiveAgentPaymentHolds(agentId, clientId = null, allHoldsOverride = null, clientUsername = '') {
   const aid = Number(agentId);
   if (!Number.isInteger(aid) || aid <= 0) return [];
   const all = Array.isArray(allHoldsOverride) ? allHoldsOverride : (readDb('client_payment_holds') || []);
   const cid = (clientId != null && clientId !== '') ? Number(clientId) : null;
+  const uName = String(clientUsername || '').trim();
   return all
     .filter(h => {
       if (!h || String(h.status || 'active').toLowerCase() !== 'active') return false;
       if (Number(h.agent_id) !== aid) return false;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_from || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(h.date_to || ''))) return false;
-      if (cid != null && Number.isInteger(cid) && cid > 0) {
-        return h.client_id == null || h.client_id === '' || Number(h.client_id) === cid;
+      if ((cid != null && Number.isInteger(cid) && cid > 0) || uName) {
+        return holdAppliesToClient(h, cid, uName);
       }
       return true;
     })
@@ -2403,15 +2425,9 @@ function doesPayoutRequestOverlapHold(pr, hold) {
   if (getPayoutRequestType(pr) !== 'weekly') return false;
   const prRole = String(pr.role || pr.recipient_role || '').toLowerCase();
   if (prRole && prRole !== 'client') return false;
-  if (hold.client_id != null && hold.client_id !== '') {
-    const hCid = Number(hold.client_id);
-    const prCid = Number(pr.client_id || pr.recipient_id || pr.user_id || 0);
-    const hUname = String(hold.client_username || '').trim().toLowerCase();
-    const prUname = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
-    const matchId = prCid > 0 && prCid === hCid;
-    const matchName = Boolean(hUname && prUname && hUname === prUname);
-    if (!matchId && !matchName) return false;
-  }
+  const prCid = Number(pr.client_id || pr.recipient_id || pr.user_id || 0) || null;
+  const prUname = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
+  if (!holdAppliesToClient(hold, prCid, prUname)) return false;
   const b = getWeeklyPayoutRequestBounds(pr);
   if (!b) return false;
   return String(hold.date_to || '') >= b.from && String(hold.date_from || '') <= b.to;
@@ -2478,9 +2494,12 @@ function parkOverlappingPayoutRequestsForHold(agentId, hold, actorUsername = 'Ag
   return parkedCount;
 }
 
-function restorePayoutRequestsForReleasedHold(agentId, releasedHoldId, remainingActiveHolds = []) {
+function restorePayoutRequestsForReleasedHold(agentId, releasedHoldId, remainingActiveHolds = [], opts = {}) {
   const aid = Number(agentId);
   const hid = Number(releasedHoldId);
+  const targetCid = (opts && opts.clientId != null && opts.clientId !== '') ? Number(opts.clientId) : null;
+  const targetUname = String((opts && opts.clientUsername) || '').trim().toLowerCase();
+  const hasClientScope = Boolean((targetCid != null && Number.isInteger(targetCid) && targetCid > 0) || targetUname);
   const payouts = readDb('payout_requests') || [];
   const nowIso = new Date().toISOString();
   let restoredCount = 0;
@@ -2489,7 +2508,15 @@ function restorePayoutRequestsForReleasedHold(agentId, releasedHoldId, remaining
     if (!pr) continue;
     const st = String(pr.status || '').trim().toLowerCase();
     if (st !== 'hold_pending') continue;
+    if (hasClientScope) {
+      const prCid = Number(pr.client_id || pr.recipient_id || pr.user_id || 0);
+      const prUname = String(pr.recipient_username || pr.username || pr.user || '').trim().toLowerCase();
+      const matchId = targetCid != null && targetCid > 0 && prCid === targetCid;
+      const matchName = Boolean(targetUname && prUname && prUname === targetUname);
+      if (!matchId && !matchName) continue;
+    }
     const matchedById = Number(pr.held_by_hold_id) === hid;
+    if (hasClientScope && !matchedById) continue;
     const remainingHit = findOverlappingActiveHoldForRequest(pr, remainingActiveHolds);
     if (!matchedById && remainingHit) continue;
     if (matchedById && remainingHit) {
@@ -17489,6 +17516,8 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
       status: 'active',
       created_at: h.created_at || null,
       created_by: h.created_by || '',
+      excluded_client_ids: Array.isArray(h.excluded_client_ids) ? h.excluded_client_ids.map(Number).filter(n => n > 0) : [],
+      excluded_clients_count: Array.isArray(h.excluded_client_ids) ? h.excluded_client_ids.filter(n => Number(n) > 0).length : 0,
       held_amount_pkr: 0,
       held_sms: 0,
       affected_client_ids: new Set()
@@ -17503,7 +17532,7 @@ function computeAgentClientPaymentTracker(agentId, requestedWeekStart = null, re
     clientById.set(cid, cl);
     if (uname) clientByUsername.set(uname, cl);
     clientAllWeeksMap.set(cid, new Map());
-    clientHoldsMap.set(cid, activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid));
+    clientHoldsMap.set(cid, activeAgentHolds.filter(h => holdAppliesToClient(h, cid, uname)));
     clientHoldTotalsMap.set(cid, new Map());
   }
 
@@ -18684,7 +18713,7 @@ app.get('/api/agent/client-payment-ledger', requireAuth, (req, res) => {
     const unameLow = String(cl.username || '').trim().toLowerCase();
     clientById.set(cid, cl);
     if (unameLow) clientByUsername.set(unameLow, cl);
-    const cHolds = activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid);
+    const cHolds = activeAgentHolds.filter(h => holdAppliesToClient(h, cid, unameLow));
     clientHoldsMap.set(cid, cHolds);
     ledgerMap.set(cid, {
       client_id: cid,
@@ -18989,7 +19018,7 @@ function recalcSubAgentCurrentWeekSms(agentId, opts = {}) {
     if (clientIdSet && !clientIdSet.has(cid)) continue;
 
     // Respect active payment holds
-    const clHolds = activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid);
+    const clHolds = activeAgentHolds.filter(h => holdAppliesToClient(h, cid, clRec.username || ''));
     if (findMatchingPaymentHold(isoDate, clHolds)) continue;
 
     const smsFx = Number(s.fx_usd_to_pkr) > 0 ? Number(s.fx_usd_to_pkr) : fxDefault;
@@ -19143,7 +19172,7 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
     const cid = Number(mc.id);
     const unameLow = String(mc.username || '').trim().toLowerCase();
     if (unameLow) memberUsernameMap.set(unameLow, cid);
-    clientHoldsMap.set(cid, activeAgentHolds.filter(h => h.client_id == null || Number(h.client_id) === cid));
+    clientHoldsMap.set(cid, activeAgentHolds.filter(h => holdAppliesToClient(h, cid, unameLow)));
   }
 
   // Build day metadata for current working week (Mon..Sun UTC)
@@ -20562,6 +20591,8 @@ app.post('/api/agent/payment-holds', requireAuth, (req, res) => {
     status: 'active',
     created_at: nowIso,
     created_by: String(sessionUser.username || '').trim(),
+    excluded_client_ids: [],
+    excluded_client_usernames: [],
     released_at: null,
     released_by: null
   };
@@ -20604,28 +20635,117 @@ app.post('/api/agent/payment-holds/:id/release', requireAuth, (req, res) => {
   if (Number(holds[idx].agent_id) !== aid) {
     return res.status(403).json({ error: 'Forbidden. You can only release your own payment holds.' });
   }
+
+  const targetHold = holds[idx];
+  const releaseAllFlag = Boolean(req.body?.release_all);
+  const rawTargetCid = req.body?.client_id;
+  const reqTargetCid = (rawTargetCid !== undefined && rawTargetCid !== null && rawTargetCid !== '' && String(rawTargetCid).toLowerCase() !== 'all')
+    ? Number(rawTargetCid)
+    : null;
+  const reqTargetUname = String(req.body?.client_username || '').trim();
+  const isGlobalHold = targetHold.client_id == null || targetHold.client_id === '';
   const nowIso = new Date().toISOString();
+  const actorName = String(sessionUser.username || '').trim();
+
+  // Per-client unhold on a shared "All Clients" hold: exclude ONLY that client so all other clients stay held!
+  if (isGlobalHold && !releaseAllFlag && ((reqTargetCid != null && Number.isInteger(reqTargetCid) && reqTargetCid > 0) || reqTargetUname)) {
+    const clients = readDb('clients') || [];
+    const targetClient = clients.find(c =>
+      c &&
+      Number(c.agent_id) === aid &&
+      ((reqTargetCid && Number(c.id) === reqTargetCid) ||
+       (reqTargetUname && String(c.username || '').trim().toLowerCase() === reqTargetUname.toLowerCase()))
+    );
+    if (!targetClient) {
+      return res.status(404).json({ error: 'Client not found under your account.' });
+    }
+    const cid = Number(targetClient.id);
+    const cUname = String(targetClient.username || '').trim();
+    const prevExIds = Array.isArray(targetHold.excluded_client_ids)
+      ? targetHold.excluded_client_ids.map(Number).filter(n => Number.isInteger(n) && n > 0)
+      : [];
+    const prevExNames = Array.isArray(targetHold.excluded_client_usernames)
+      ? targetHold.excluded_client_usernames.map(u => String(u || '').trim()).filter(Boolean)
+      : [];
+    if (!prevExIds.includes(cid)) prevExIds.push(cid);
+    if (cUname && !prevExNames.some(u => u.toLowerCase() === cUname.toLowerCase())) prevExNames.push(cUname);
+
+    const remainingClientsStillHeld = clients.some(c =>
+      c &&
+      Number(c.agent_id) === aid &&
+      String(c.status || 'active').toLowerCase() !== 'deleted' &&
+      !prevExIds.includes(Number(c.id))
+    );
+
+    if (remainingClientsStillHeld) {
+      holds[idx] = {
+        ...targetHold,
+        excluded_client_ids: prevExIds,
+        excluded_client_usernames: prevExNames,
+        updated_at: nowIso
+      };
+    } else {
+      holds[idx] = {
+        ...targetHold,
+        excluded_client_ids: prevExIds,
+        excluded_client_usernames: prevExNames,
+        status: 'released',
+        released_at: nowIso,
+        released_by: actorName
+      };
+    }
+    writeDb('client_payment_holds', holds);
+    const remainingActive = getActiveAgentPaymentHolds(aid, null, holds);
+    let releasedRequestsCount = 0;
+    try {
+      releasedRequestsCount = restorePayoutRequestsForReleasedHold(aid, holdId, remainingActive, {
+        clientId: cid,
+        clientUsername: cUname
+      });
+    } catch (e) {
+      console.error('Failed to restore hold_pending payout requests for client:', e);
+    }
+    periodStatsCache.clear();
+    try { _agentPaymentTrackerCache.clear(); } catch (_) {}
+    logAudit(actorName || 'Agent', 'Release Client Payment Hold', `Unhold client ${cUname || ('#' + cid)} from payment hold #${holdId} (${targetHold.date_from} → ${targetHold.date_to})${remainingClientsStillHeld ? ' · other clients remain on hold' : ' · all clients released'}${releasedRequestsCount ? ` · restored ${releasedRequestsCount} request(s) to pending` : ''}`, 'client_payment_holds');
+    const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
+    return res.json({
+      success: true,
+      partial_release: remainingClientsStillHeld,
+      released_client_id: cid,
+      released_client_username: cUname,
+      hold: holds[idx],
+      released_requests_count: releasedRequestsCount,
+      active_holds: tracker.active_holds || [],
+      total_held_pkr: Number(tracker.total_held_pkr || 0)
+    });
+  }
+
   holds[idx] = {
-    ...holds[idx],
+    ...targetHold,
     status: 'released',
     released_at: nowIso,
-    released_by: String(sessionUser.username || '').trim()
+    released_by: actorName
   };
   writeDb('client_payment_holds', holds);
   const remainingActive = getActiveAgentPaymentHolds(aid, null, holds);
   let releasedRequestsCount = 0;
   try {
-    releasedRequestsCount = restorePayoutRequestsForReleasedHold(aid, holdId, remainingActive);
+    releasedRequestsCount = restorePayoutRequestsForReleasedHold(aid, holdId, remainingActive, {
+      clientId: isGlobalHold ? null : Number(targetHold.client_id),
+      clientUsername: isGlobalHold ? '' : String(targetHold.client_username || '')
+    });
   } catch (e) {
     console.error('Failed to restore hold_pending payout requests:', e);
   }
   periodStatsCache.clear();
   try { _agentPaymentTrackerCache.clear(); } catch (_) {}
   const scopeLabel = holds[idx].client_username ? `client ${holds[idx].client_username}` : 'ALL clients';
-  logAudit(sessionUser.username || 'Agent', 'Release Client Payment Hold', `Released payment hold #${holdId} for ${scopeLabel} (${holds[idx].date_from} → ${holds[idx].date_to})${releasedRequestsCount ? ` · restored ${releasedRequestsCount} request(s) to pending` : ''}`, 'client_payment_holds');
+  logAudit(actorName || 'Agent', 'Release Client Payment Hold', `Released payment hold #${holdId} for ${scopeLabel} (${holds[idx].date_from} → ${holds[idx].date_to})${releasedRequestsCount ? ` · restored ${releasedRequestsCount} request(s) to pending` : ''}`, 'client_payment_holds');
   const tracker = computeAgentClientPaymentTracker(aid, null, 'old');
   res.json({
     success: true,
+    partial_release: false,
     hold: holds[idx],
     released_requests_count: releasedRequestsCount,
     active_holds: tracker.active_holds || [],
@@ -27555,7 +27675,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     const clAidForPend = Number(clAgentForPend);
     if (Number.isInteger(clAidForPend) && clAidForPend > 0) {
       clientActiveHoldsForPending = (batchCtx && batchCtx.activeHoldsByAgentId && batchCtx.activeHoldsByAgentId.has(clAidForPend))
-        ? (batchCtx.activeHoldsByAgentId.get(clAidForPend) || []).filter(h => h.client_id == null || h.client_id === '' || Number(h.client_id) === userId)
+        ? (batchCtx.activeHoldsByAgentId.get(clAidForPend) || []).filter(h => holdAppliesToClient(h, userId, myUsername))
         : getActiveAgentPaymentHolds(clAidForPend, userId);
     }
   }
@@ -27716,7 +27836,7 @@ function computeUserSplitWallets(sessionUser, allPayoutsOverride = null, refDate
     requestWindowOpen = (dayOffsetNow === 0 || dayOffsetNow === 1); // Strictly 2 days per week (Mon & Tue UTC)
 
     const preAgentHolds = (batchCtx && Number.isInteger(clAidNum) && clAidNum > 0)
-      ? (batchCtx.activeHoldsByAgentId.get(clAidNum) || []).filter(h => h.client_id == null || h.client_id === '' || Number(h.client_id) === userId)
+      ? (batchCtx.activeHoldsByAgentId.get(clAidNum) || []).filter(h => holdAppliesToClient(h, userId, myUsername))
       : null;
     const rawAgentHold = computeClientHeldBreakdown(clAgentId, userId, scopedSms, fxRate, refDate, preAgentHolds);
     const activeHoldsForCl = rawAgentHold.active_holds || [];

@@ -4529,33 +4529,37 @@ window.zyRenderUnifiedDashboard = function (cfg) {
       : '';
     const isClientWt = roleLow === 'client';
     if (isClientWt) {
-      const wtSmsChip = wtChips[0] || '';
-      const wtSecondChip = wtChips[1] || '';
-      const wtTargetIconSvg = `<svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true" style="display:block;flex-shrink:0;">
+      const wtTargetIconSvg = `<svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true" style="display:block;flex-shrink:0;">
         <circle cx="17" cy="19" r="13.5" fill="none" stroke="#1d4ed8" stroke-width="3.2"/>
         <circle cx="17" cy="19" r="8.2" fill="none" stroke="#2563eb" stroke-width="2.8"/>
         <circle cx="17" cy="19" r="3.4" fill="#1d4ed8"/>
         <path d="M18.2 17.8 L30.2 5.8 M30.2 5.8 L25.6 5.8 M30.2 5.8 L30.2 10.4" stroke="#2563eb" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
       </svg>`;
-      const wtTrendIconSvg = `<svg viewBox="0 0 18 16" width="15" height="14" aria-hidden="true" style="display:block;flex-shrink:0;">
-        <rect x="1.5" y="9.5" width="3" height="5" rx="1" fill="currentColor" opacity="0.85"/>
-        <rect x="6.5" y="7" width="3" height="7.5" rx="1" fill="currentColor" opacity="0.92"/>
-        <rect x="11.5" y="4" width="3" height="10.5" rx="1" fill="currentColor"/>
-        <path d="M2 7.2 L7.2 4.4 L11.5 5.2 L16 1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <path d="M13.2 1.4 H16.1 V4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-      </svg>`;
-      const wtMiniSmsSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" style="display:block;flex-shrink:0;">
-        <path d="M4.5 3.5h11A2.5 2.5 0 0 1 18 6v7a2.5 2.5 0 0 1-2.5 2.5H9.2L5.5 18.2v-2.7H4.5A2.5 2.5 0 0 1 2 13V6a2.5 2.5 0 0 1 2.5-2.5z" fill="#2563eb"/>
-        <circle cx="7" cy="9.5" r="1.2" fill="#fff"/>
-        <circle cx="10" cy="9.5" r="1.2" fill="#fff"/>
-        <circle cx="13" cy="9.5" r="1.2" fill="#fff"/>
-      </svg>`;
-      const wtMiniWalletSvg = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" style="display:block;flex-shrink:0;">
-        <path d="M3.5 6.2c0-.9.65-1.65 1.54-1.8l8.1-1.3c1.02-.17 1.96.62 1.96 1.65V6H4.8c-.72 0-1.3.08-1.3.2z" fill="#059669"/>
-        <rect x="2.5" y="6" width="14.5" height="10.5" rx="2.4" fill="#10b981"/>
-        <rect x="11.5" y="9.2" width="6.2" height="4" rx="1.4" fill="#059669"/>
-        <circle cx="13.6" cy="11.2" r="1" fill="#ecfdf5"/>
-      </svg>`;
+      const fmtCompactWtDate = (rawLabel) => {
+        const s = String(rawLabel || '').trim();
+        const m = s.match(/(\d{4})-(\d{2})-(\d{2})\s*[→–-]\s*(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) return s || 'Mon–Sun';
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const fMon = months[Math.max(0, Math.min(11, Number(m[2]) - 1))] || m[2];
+        const tMon = months[Math.max(0, Math.min(11, Number(m[5]) - 1))] || m[5];
+        return `${m[3]} ${fMon} – ${m[6]} ${tMon}`;
+      };
+      const compactDateText = fmtCompactWtDate(wt.rangeLabel);
+      const wtGoalClean = wt.targetLabel ? String(wt.targetLabel).replace(/^\s*\/\s*/, '').trim() : '';
+      const hasHold = Boolean(holdData);
+      const holdAmtText = hasHold ? String(holdData.totalText || 'Rs. 0') : 'Rs. 0';
+      const holdSubText = hasHold ? 'Paused Balance' : 'No Active Hold';
+      const holdBoxHtml = hasHold
+        ? `<button type="button" class="zy-cl-wt-box is-hold" title="${zyEsc(holdTooltip)}" onclick="window.zyOpenWtHoldDetail()">
+            <div class="zy-cl-wt-box-lbl"><i class="fas fa-pause-circle" aria-hidden="true"></i><span>Hold Payment</span></div>
+            <div class="zy-cl-wt-box-val zy-ud-num">${zyEsc(holdAmtText)}</div>
+            <div class="zy-cl-wt-box-sub">${zyEsc(holdSubText)}</div>
+          </button>`
+        : `<div class="zy-cl-wt-box is-hold-empty">
+            <div class="zy-cl-wt-box-lbl"><i class="fas fa-pause-circle" aria-hidden="true"></i><span>Hold Payment</span></div>
+            <div class="zy-cl-wt-box-val zy-ud-num">${zyEsc(holdAmtText)}</div>
+            <div class="zy-cl-wt-box-sub">${zyEsc(holdSubText)}</div>
+          </div>`;
       weeklyTargetHtml = `
         <!-- Client Reference Weekly Target Card -->
         <div class="zy-ud-card zy-cl-wt-card${wtReached ? ' is-reached' : ''}">
@@ -4564,28 +4568,18 @@ window.zyRenderUnifiedDashboard = function (cfg) {
               ${wtTargetIconSvg}
               <div class="zy-cl-wt-title">${zyEsc(wt.title || 'Weekly Target')}</div>
             </div>
-            <div class="zy-cl-wt-head-right">
-              ${holdBadgeHtml}
-              <span class="zy-cl-wt-badge zy-ud-num${wtReached ? ' is-reached' : (wt.badgeTone === 'amber' ? ' is-amber' : '')}">
-                ${wtReached ? '<i class="fas fa-circle-check"></i>' : wtTrendIconSvg}
-                <span>${zyEsc(wt.badgeText || `${wtDispPct.toFixed(wtDispPct % 1 === 0 ? 0 : 1)}%`)}</span>
-              </span>
+            <div class="zy-cl-wt-date-pill zy-ud-num" title="${zyEsc(wt.rangeLabel || 'Mon–Sun')}">
+              <i class="far fa-calendar-days" aria-hidden="true"></i>
+              <span>${zyEsc(compactDateText)}</span>
             </div>
           </div>
-          <div class="zy-cl-wt-date zy-ud-num">
-            <i class="far fa-calendar-days" aria-hidden="true"></i>
-            <span>${zyEsc(wt.rangeLabel || 'Mon–Sun')}</span>
-          </div>
-          <div class="zy-cl-wt-body">
-            <div class="zy-cl-wt-amounts zy-ud-num">
-              <span class="zy-cl-wt-earned">${zyEsc(wt.primaryValue || '0')}</span>
-              ${wt.targetLabel ? `<span class="zy-cl-wt-slash">/</span><span class="zy-cl-wt-goal">${zyEsc(String(wt.targetLabel).replace(/^\s*\/\s*/, ''))}</span>` : ''}
+          <div class="zy-cl-wt-boxes">
+            <div class="zy-cl-wt-box is-earn">
+              <div class="zy-cl-wt-box-lbl"><span>Weekly Earning</span></div>
+              <div class="zy-cl-wt-box-val zy-ud-num">${zyEsc(wt.primaryValue || 'Rs. 0')}</div>
+              <div class="zy-cl-wt-box-sub zy-ud-num">${wtGoalClean ? `Target: ${zyEsc(wtGoalClean)}` : 'Mon–Sun'}</div>
             </div>
-            <div class="zy-cl-wt-divider" aria-hidden="true"></div>
-            <div class="zy-cl-wt-pills">
-              ${wtSmsChip ? `<div class="zy-cl-wt-pill-row"><span class="zy-cl-wt-pill zy-ud-num">${wtMiniSmsSvg}<span>${zyEsc(wtSmsChip)}</span></span></div>` : ''}
-              ${wtSecondChip ? `<div class="zy-cl-wt-pill-row">${wtMiniWalletSvg}<span class="zy-cl-wt-pill zy-cl-wt-pill-left zy-ud-num">${zyEsc(wtSecondChip)}</span></div>` : ''}
-            </div>
+            ${holdBoxHtml}
           </div>
           <div class="zy-cl-wt-bar-row">
             <div class="zy-cl-wt-track" role="progressbar" aria-valuenow="${Math.round(wtPct)}" aria-valuemin="0" aria-valuemax="100">

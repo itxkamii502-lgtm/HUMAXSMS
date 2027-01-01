@@ -5294,16 +5294,25 @@ window.zyAgtOpenHeldRequestModal = function(payoutId, holdId) {
     </div>
   `, `
     <button type="button" class="zy-btn-grey" onclick="closeModal()">Keep Hold Pending</button>
-    ${h ? `<button type="button" class="btn btn-primary btn-sm" style="background:#d97706;border-color:#d97706;" onclick="zyAgtReleaseHoldFromQueue(${Number(h.id)})"><i class="fas fa-play"></i> Unhold / Release</button>` : ''}
+    ${h ? `<button type="button" class="btn btn-primary btn-sm" style="background:#d97706;border-color:#d97706;" onclick="zyAgtReleaseHoldFromQueue(${Number(h.id)}, ${Number(r?.client_id || r?.recipient_id || 0)}, '${zyEsc(r?.username || r?.user || '')}')"><i class="fas fa-play"></i> Unhold / Release</button>` : ''}
   `);
 };
 
-window.zyAgtReleaseHoldFromQueue = async function(holdId) {
+window.zyAgtReleaseHoldFromQueue = async function(holdId, clientId = 0, clientUsername = '') {
   try {
-    const res = await apiFetch(`/api/agent/payment-holds/${Number(holdId)}/release`, { method: 'POST' });
+    const body = {};
+    if (Number(clientId) > 0) body.client_id = Number(clientId);
+    if (clientUsername) body.client_username = String(clientUsername);
+    const res = await apiFetch(`/api/agent/payment-holds/${Number(holdId)}/release`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
     if (res && res.success) {
       closeModal();
-      toast('Payment hold released — you can now pay this request.', 'success');
+      const msg = res.partial_release && (res.released_client_username || clientUsername)
+        ? `Hold released for ${res.released_client_username || clientUsername} — other clients remain on hold.`
+        : 'Payment hold released — you can now pay this request.';
+      toast(msg, 'success');
       pgClientPaymentRequests(window._zyAgtCprTab || 'pending', { workspace: window._zyAgtCprWorkspace || 'main' });
     } else {
       toast(res?.error || 'Could not release hold', 'error');
@@ -5975,8 +5984,15 @@ function zyCptRenderActiveHoldsPanel(d) {
   if (!holds.length) return '';
   const totalHeld = Number(d?.total_held_pkr || holds.reduce((s, h) => s + Number(h.held_amount_pkr || 0), 0));
   const itemsHtml = holds.map(h => {
-    const scopeTxt = h.client_username ? `Client: ${zyEsc(h.client_username)}` : 'All Clients';
-    const reasonHtml = h.reason ? ` <span class="text-muted">&middot; ${zyEsc(h.reason)}</span>` : '';
+    const isGlobalHold = h.client_id == null || h.client_id === '';
+    const exCnt = Number(h.excluded_clients_count || (Array.isArray(h.excluded_client_ids) ? h.excluded_client_ids.length : 0));
+    const scopeTxt = h.client_username
+      ? `Client: ${zyEsc(h.client_username)}`
+      : (exCnt > 0 ? `All Clients (${exCnt} unheld)` : 'All Clients');
+    const btnLabel = isGlobalHold ? 'Unhold All' : 'Unhold / Release';
+    const releaseArgs = isGlobalHold
+      ? `${Number(h.id)}, null, '', true`
+      : `${Number(h.id)}, ${Number(h.client_id || 0)}, '${zyEsc(h.client_username || '')}', false`;
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.75);border:1px solid #fcd34d;">
         <div style="min-width:0;font-size:12px;">
@@ -5988,8 +6004,8 @@ function zyCptRenderActiveHoldsPanel(d) {
           </div>
           ${h.reason ? `<div style="font-size:11px;color:#78350f;margin-top:2px;">Note: ${zyEsc(h.reason)}</div>` : ''}
         </div>
-        <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${Number(h.id)})">
-          <i class="fas fa-play"></i> Unhold / Release
+        <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${releaseArgs})">
+          <i class="fas fa-play"></i> ${btnLabel}
         </button>
       </div>`;
   }).join('');
@@ -6062,7 +6078,7 @@ function zyCptRender(preserveFocus = false) {
             ${hp.reason ? `<div style="font-size:10.5px;color:#78350f;margin-top:2px;">Note: ${zyEsc(hp.reason)}</div>` : ''}
             ${hp.created_at ? `<div style="font-size:10px;color:#64748b;">Held since: ${zyEsc(String(hp.created_at).slice(0, 10))}</div>` : ''}
           </div>
-          <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${Number(hp.hold_id)})">
+          <button type="button" class="btn btn-outline btn-xs" style="border-color:#d97706;color:#92400e;background:#fff;white-space:nowrap;" onclick="zyCptReleaseHold(${Number(hp.hold_id)}, ${Number(hc.client_id)}, '${zyEsc(hc.username || '')}', false)">
             <i class="fas fa-play"></i> Unhold / Release
           </button>
         </div>`).join('') || '<span style="color:#64748b;font-size:11.5px;">—</span>';
@@ -6900,12 +6916,25 @@ window.zyCptSubmitHold = async function(ev) {
   }
 };
 
-window.zyCptReleaseHold = async function(holdId) {
+window.zyCptReleaseHold = async function(holdId, clientId = null, clientUsername = '', releaseAll = false) {
   if (!holdId) return;
   try {
-    const res = await apiFetch(`/api/agent/payment-holds/${Number(holdId)}/release`, { method: 'POST' });
+    const body = {};
+    if (releaseAll) {
+      body.release_all = true;
+    } else {
+      if (clientId != null && Number(clientId) > 0) body.client_id = Number(clientId);
+      if (clientUsername) body.client_username = String(clientUsername);
+    }
+    const res = await apiFetch(`/api/agent/payment-holds/${Number(holdId)}/release`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
     if (res && res.success) {
-      toast('Payment hold released — balance returned to normal payable pool', 'success');
+      const msg = res.partial_release && (res.released_client_username || clientUsername)
+        ? `Hold released for ${res.released_client_username || clientUsername} — other clients remain on hold.`
+        : 'Payment hold released — balance returned to normal payable pool';
+      toast(msg, 'success');
       await zyCptFetchAndRender(window._zyCptState.mode, false);
     } else {
       toast(res?.error || 'Failed to release hold', 'error');

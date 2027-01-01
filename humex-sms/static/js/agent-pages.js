@@ -441,8 +441,8 @@ function zyBuildAutoFirst25CardHtml({ enabled, scope, cbId, handlerName }) {
   const isWn = scope === 'whitenoise';
   const scopeTitle = isWn ? 'Whitenoise Auto Rule' : 'Auto Rule';
   const activeDesc = isWn
-    ? 'First 25/range self-allocate; 25+ uses Request.'
-    : 'First 25/range self-allocate; 25+ uses Request.';
+    ? 'First 20/range self-allocate; 20+ uses Request.'
+    : 'First 20/range self-allocate; 20+ uses Request.';
   const offDesc = isWn
     ? 'Off — Whitenoise uses Request mode.'
     : 'Off — ranges use manual mode.';
@@ -464,7 +464,7 @@ function zyBuildAutoFirst25CardHtml({ enabled, scope, cbId, handlerName }) {
         </div>
         <label style="display:inline-flex;align-items:center;gap:10px;cursor:pointer;padding:8px 14px;border-radius:8px;border:1px solid ${enabled ? '#10b981' : 'var(--sp-border,#cbd5e1)'};background:var(--sp-bg-surface,#ffffff);font-weight:700;font-size:12.5px;color:var(--sp-text-primary);user-select:none;">
           <input type="checkbox" id="${cbId}" ${enabled ? 'checked' : ''} onchange="${handlerName}(this.checked, this)" style="width:17px;height:17px;accent-color:#059669;cursor:pointer;">
-          <span>${enabled ? 'Auto 25 Rule: On' : 'Auto 25 Rule'}</span>
+          <span>${enabled ? 'Auto 20 Rule: On' : 'Auto 20 Rule'}</span>
         </label>
       </div>
     </div>`;
@@ -506,9 +506,9 @@ window.zyCrsToggleAutoFirst25Mode = async function(checked, cbEl) {
       window._zyCrsState.auto_first25_request_mode = Boolean(res.auto_first25_request_mode);
       zyCrsRenderAuto25Card();
       zyCrsRenderTable();
-      if (typeof toast === 'function') toast(res.message || 'Auto First-25 rule updated!', 'success');
+      if (typeof toast === 'function') toast(res.message || 'Auto First-20 rule updated!', 'success');
     } else {
-      throw new Error(res?.error || 'Failed to update Auto First-25 rule');
+      throw new Error(res?.error || 'Failed to update Auto First-20 rule');
     }
   } catch (err) {
     if (window._zyCrsState) window._zyCrsState.auto_first25_request_mode = prev;
@@ -528,9 +528,9 @@ window.zyWnToggleAutoFirst25Mode = async function(checked, cbEl) {
     if (res && res.success) {
       window._zyWnAuto25Enabled = Boolean(res.wn_auto_first25_request_mode ?? res.enabled);
       zyWnRenderAuto25Card();
-      if (typeof toast === 'function') toast(res.message || 'Whitenoise Auto First-25 rule updated!', 'success');
+      if (typeof toast === 'function') toast(res.message || 'Whitenoise Auto First-20 rule updated!', 'success');
     } else {
-      throw new Error(res?.error || 'Failed to update Whitenoise Auto First-25 rule');
+      throw new Error(res?.error || 'Failed to update Whitenoise Auto First-20 rule');
     }
   } catch (err) {
     window._zyWnAuto25Enabled = prev;
@@ -679,9 +679,9 @@ function zyCrsSyncSaveAllBtn() {
 function zyCrsGetRowDraft(r) {
   const dirty = (window._zyCrsState.dirty || {})[r.range_id];
   const isWnRow = Boolean(r.is_whitenoise || r.rate_locked || String(r.provider || '').toLowerCase().includes('whitenoise') || String(r.payout_schedule || '').toLowerCase() === 'monthly30_5');
-  const baseBatch = Math.max(1, parseInt(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25), 10) || 25);
+  const baseBatch = Math.max(1, parseInt(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 20), 10) || 20);
   const baseDaily = Math.max(1, parseInt(r.daily_request_limit, 10) || 1);
-  const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 25));
+  const baseMaxHold = Math.max(baseBatch, parseInt(r.max_hold_limit, 10) || Math.max(baseBatch, 20));
   const baseAllocMode = r.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
   const baseRate = isWnRow ? '2' : (r.client_rate_pkr != null ? String(r.client_rate_pkr) : '');
   const baseKeepPct = isWnRow ? '100' : (r.sub_agent_agent_keep_pct != null ? String(r.sub_agent_agent_keep_pct) : '100');
@@ -709,9 +709,9 @@ function zyCrsEnsureDirty(rangeId) {
     const base = (st.ranges || []).find(x => Number(x.range_id) === Number(rangeId));
     if (!base) return null;
     const isWnRow = Boolean(base.is_whitenoise || base.rate_locked || String(base.provider || '').toLowerCase().includes('whitenoise') || String(base.payout_schedule || '').toLowerCase() === 'monthly30_5');
-    const baseBatch = Math.max(1, parseInt(base.batch_size || (Array.isArray(base.allowed_quantities) ? base.allowed_quantities[0] : 25), 10) || 25);
+    const baseBatch = Math.max(1, parseInt(base.batch_size || (Array.isArray(base.allowed_quantities) ? base.allowed_quantities[0] : 20), 10) || 20);
     const baseDaily = Math.max(1, parseInt(base.daily_request_limit, 10) || 1);
-    const baseMaxHold = Math.max(baseBatch, parseInt(base.max_hold_limit, 10) || Math.max(baseBatch, 25));
+    const baseMaxHold = Math.max(baseBatch, parseInt(base.max_hold_limit, 10) || Math.max(baseBatch, 20));
     const baseAllocMode = base.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
     st.dirty[rangeId] = {
       client_rate_pkr: isWnRow ? '2' : (base.client_rate_pkr != null ? String(base.client_rate_pkr) : ''),
@@ -973,8 +973,8 @@ function zyCrsRenderTable() {
                 </td>
                 <td>
                   <input type="number" id="crs-batch-${r.range_id}" class="zy-input zy-crs-num" min="1" max="1000" style="width:74px;height:32px;padding:0 8px;font-weight:700;"
-                         value="${Number(draft.batch_size || 25)}"
-                         title="Numbers per batch request/allocation (default 25)"
+                         value="${Number(draft.batch_size || 20)}"
+                         title="Numbers per batch request/allocation (default 20)"
                          oninput="zyCrsOnBatchInput(${Number(r.range_id)}, this)">
                   <div style="font-size:10.5px;color:var(--sp-text-muted);margin-top:2px;">nums / batch</div>
                 </td>
@@ -987,8 +987,8 @@ function zyCrsRenderTable() {
                 </td>
                 <td>
                   <input type="number" id="crs-hold-${r.range_id}" class="zy-input zy-crs-num" min="1" max="5000" style="width:78px;height:32px;padding:0 8px;font-weight:700;"
-                         value="${Number(draft.max_hold_limit || 25)}"
-                         title="Maximum active numbers 1 client can hold in this range (set 25, 50, 100, etc.)"
+                         value="${Number(draft.max_hold_limit || 20)}"
+                         title="Maximum active numbers 1 client can hold in this range (default 20; editable to 50, 100, etc.)"
                          oninput="zyCrsOnMaxHoldInput(${Number(r.range_id)}, this)">
                   <div style="font-size:10.5px;color:var(--sp-text-muted);margin-top:2px;">max / client</div>
                 </td>
@@ -1001,7 +1001,7 @@ function zyCrsRenderTable() {
                     <option value="self_allocate" ${draft.allocation_mode === 'self_allocate' ? 'selected' : ''}>Self-Allocate</option>
                   </select>
                   <div id="crs-mode-hint-${r.range_id}" style="font-size:10.5px;color:${st.auto_first25_request_mode ? '#059669' : 'var(--sp-text-muted)'};margin-top:2px;">
-                    ${st.auto_first25_request_mode ? 'Auto: &lt;25 Self &rarr; Req' : (draft.allocation_mode === 'self_allocate' ? 'Instant pool add' : 'Agent approval')}
+                    ${st.auto_first25_request_mode ? 'Auto: &lt;20 Self &rarr; Req' : (draft.allocation_mode === 'self_allocate' ? 'Instant pool add' : 'Agent approval')}
                   </div>
                 </td>
                 <td>
@@ -1040,9 +1040,9 @@ window.zyCrsViewRangeSpec = function(rangeId) {
   const agentPkr = Number(r.agent_rate_pkr || 0);
   const draft = zyCrsGetRowDraft(r);
   const clPkr = ptInfo.isWn ? 2 : Number(draft.client_rate_pkr || r.client_rate_pkr || 0);
-  const batchSize = Number(draft.batch_size || r.batch_size || 25);
+  const batchSize = Number(draft.batch_size || r.batch_size || 20);
   const dailyAdds = Number(draft.daily_request_limit || r.daily_request_limit || 1);
-  const maxHold = Math.max(batchSize, Number(draft.max_hold_limit || r.max_hold_limit || 25));
+  const maxHold = Math.max(batchSize, Number(draft.max_hold_limit || r.max_hold_limit || 20));
   const naCell = `<span class="zy-na">N/A</span>`;
   const wUsd = ptInfo.active.includes('Weekly') ? Number(pts['Weekly'] ?? pts['7/3'] ?? agentUsd) : null;
   const mUsd = ptInfo.active.includes('Monthly') ? Number(pts['Monthly'] ?? pts['30/5'] ?? agentUsd) : null;
@@ -1537,7 +1537,7 @@ window.zyCrsSaveRow = async function(rangeId) {
       return;
     }
   }
-  const batchSize = Math.min(1000, Math.max(1, parseInt(draft.batch_size, 10) || 25));
+  const batchSize = Math.min(1000, Math.max(1, parseInt(draft.batch_size, 10) || 20));
   const dailyLimit = Math.min(50, Math.max(1, parseInt(draft.daily_request_limit, 10) || 1));
   const maxHold = Math.min(5000, Math.max(batchSize, parseInt(draft.max_hold_limit, 10) || batchSize));
   const allocMode = draft.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';
@@ -1610,7 +1610,7 @@ window.zyCrsSaveAllModified = async function() {
     if (!isWnRow && (r.configured || (r.client_rate_pkr != null && Number(r.client_rate_pkr) > 0))) {
       touchesExisting = true;
     }
-    const batchSize = Math.min(1000, Math.max(1, parseInt(d.batch_size, 10) || 25));
+    const batchSize = Math.min(1000, Math.max(1, parseInt(d.batch_size, 10) || 20));
     const dailyLimit = Math.min(50, Math.max(1, parseInt(d.daily_request_limit, 10) || 1));
     const maxHold = Math.min(5000, Math.max(batchSize, parseInt(d.max_hold_limit, 10) || batchSize));
     const allocMode = d.allocation_mode === 'self_allocate' ? 'self_allocate' : 'request';

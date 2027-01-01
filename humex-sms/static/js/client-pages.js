@@ -52,8 +52,8 @@ async function pgSmsRanges(opts) {
     const subEl = document.getElementById('cl-ranges-sub');
     if (subEl && rateCardRes?.auto_first25_request_mode) {
       subEl.textContent = isWnWs
-        ? 'Monthly {W} Whitenoise ranges in PKR. First 25 numbers per range auto Self-Allocate; beyond 25 uses Request.'
-        : 'Agent-approved Weekly (API) PKR ranges. First 25 numbers per range auto Self-Allocate; beyond 25 uses Request.';
+        ? 'Monthly {W} Whitenoise ranges in PKR. First 20 numbers per range auto Self-Allocate; beyond 20 uses Request.'
+        : 'Agent-approved Weekly (API) PKR ranges. First 20 numbers per range auto Self-Allocate; beyond 20 uses Request.';
     }
 
     const host = document.getElementById('cl-ranges-table-host');
@@ -166,11 +166,11 @@ async function pgSmsRanges(opts) {
       const totalHeldCount = Number(r.total_held_count != null ? r.total_held_count : (heldCount + adminAssignedCount));
       const isAdminReturnOnly = Boolean(r.admin_return_only || r.block_reason === 'admin_assigned_only');
       const roomCount = Math.max(0, Number(r.available || 0));
-      const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25) || 25));
+      const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 20) || 20));
       const dailyAddsLimit = Math.max(1, Number(r.daily_adds_limit || r.daily_request_limit || 1));
       const todayAddsUsed = Number(r.today_adds_used || 0);
       const dailyLimitNums = Math.max(batchSize, Number(r.daily_numbers_limit || (batchSize * dailyAddsLimit)));
-      const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 25));
+      const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 20));
       const todayNums = Number(r.today_numbers || 0);
       const maxReqNow = isAdminReturnOnly ? 0 : (r.max_requestable_now != null ? Number(r.max_requestable_now) : Math.max(0, Math.min(batchSize, dailyLimitNums - todayNums, maxHoldNums - heldCount)));
       const hasPendingReq = Boolean(r.has_pending_request || Number(r.pending_request_count || 0) > 0 || r.block_reason === 'pending_request');
@@ -205,7 +205,7 @@ async function pgSmsRanges(opts) {
         if (reqBlocked && (blockReason === 'hold_limit' || blockReason === 'daily_limit' || blockReason === 'pending_request')) {
           actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="${zyEsc(lockTip)}"><i class="fas fa-lock"></i> ${zyEsc(lockShort)}</button>`;
         } else if (roomCount <= 0) {
-          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers in pool right now.">Not Available</button>`;
+          actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" onclick="toast('Not available this range.', 'warning')" title="Not available this range — no free numbers in pool right now.">Not available this range</button>`;
         } else {
           actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn zy-btn-alloc-solid" onclick="zyOpenSelfAllocateModal('${zyEsc(rName)}', ${rId || 'null'}, window._zyClPolicy, window._zyClRangesReloadFn || pgSmsRanges, ZY_CLIENT_RANGE_LIST[${i}])" title="Self-Allocate Numbers (${roomCount.toLocaleString()} free)"><i class="fas fa-bolt"></i> Self-Alloc</button>`;
         }
@@ -213,7 +213,7 @@ async function pgSmsRanges(opts) {
         const isPend = blockReason === 'pending_request';
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn ${isPend ? 'is-pend' : 'is-muted'}" disabled title="${zyEsc(lockTip)}"><i class="fas ${isPend ? 'fa-clock' : 'fa-lock'}"></i> ${zyEsc(lockShort)}</button>`;
       } else if (roomCount <= 0) {
-        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" disabled title="Not Available — no free numbers in pool right now.">Not Available</button>`;
+        actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-muted" onclick="toast('Not available this range.', 'warning')" title="Not available this range — no free numbers in pool right now.">Not available this range</button>`;
       } else {
         actionBtnHtml = `<button type="button" class="apx-btn apx-btn-small zy-cl-act-btn is-req" onclick="zyOpenClientRateCardRequestModal(${i})" title="Request Numbers (up to ${maxReqNow} now)">Request</button>`;
       }
@@ -288,12 +288,19 @@ window.zyOpenClientRateCardRequestModal = function(i) {
   if (r.allocation_mode === 'self_allocate' && typeof window.zyOpenSelfAllocateModal === 'function') {
     return window.zyOpenSelfAllocateModal(rName, rId, window._zyClPolicy, window._zyClRangesReloadFn || pgSmsRanges, r);
   }
+  const poolFree = r.available != null || r.owner_free_count != null || r.free_count != null
+    ? Math.max(0, Number(r.available ?? r.owner_free_count ?? r.free_count ?? 0))
+    : null;
+  if (poolFree !== null && poolFree <= 0) {
+    toast('Not available this range.', 'warning');
+    return;
+  }
   const clientRatePkr = Number(r.client_rate_pkr ?? r.rate ?? r.payout ?? 0);
-  const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 25) || 25));
+  const batchSize = Math.max(1, Number(r.batch_size || (Array.isArray(r.allowed_quantities) ? r.allowed_quantities[0] : 20) || 20));
   const dailyAddsLimit = Math.max(1, Number(r.daily_adds_limit || r.daily_request_limit || 1));
   const todayAddsUsed = Number(r.today_adds_used || 0);
   const dailyLimitNums = Math.max(batchSize, Number(r.daily_numbers_limit || (batchSize * dailyAddsLimit)));
-  const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 25));
+  const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 20));
   const heldCount = Number(r.held_count || 0);
   const todayNums = Number(r.today_numbers || 0);
   const maxReqNow = r.max_requestable_now != null ? Number(r.max_requestable_now) : Math.max(0, Math.min(batchSize, dailyLimitNums - todayNums, maxHoldNums - heldCount));
@@ -390,7 +397,7 @@ window.zySubmitClientRateCardRequest = async function(rangeId, rangeName) {
   if (typeof window.zySetModalAlert === 'function') window.zySetModalAlert('cl-rc-err', '');
   if (!qty || qty <= 0) {
     if (typeof window.zySetModalAlert === 'function') window.zySetModalAlert('cl-rc-err', 'Please select an allowed number batch before submitting.');
-    else toast('Please select an allowed number quantity (up to 25/day)', 'error');
+    else toast('Please select an allowed number quantity (up to 20/day)', 'error');
     return;
   }
   if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
@@ -454,11 +461,11 @@ function zyViewClientRange(i) {
   const adminAssignedCount = Number(r.admin_assigned_count || 0);
   const totalHeldCount = Number(r.total_held_count != null ? r.total_held_count : (heldCount + adminAssignedCount));
   const isAdminReturnOnly = Boolean(r.admin_return_only || r.block_reason === 'admin_assigned_only');
-  const batchSize = Math.max(1, Number(r.batch_size || 25));
+  const batchSize = Math.max(1, Number(r.batch_size || 20));
   const dailyAddsLimit = Math.max(1, Number(r.daily_adds_limit || r.daily_request_limit || 1));
   const todayAddsUsed = Number(r.today_adds_used || 0);
   const dailyLimitNums = Math.max(batchSize, Number(r.daily_numbers_limit || (batchSize * dailyAddsLimit)));
-  const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 25));
+  const maxHoldNums = Math.max(batchSize, Number(r.max_hold_limit || 20));
   const todayNums = Number(r.today_numbers || 0);
   const reqBlocked = isAdminReturnOnly || r.can_request_now === false || r.requested_today === true || r.can_request_today === false;
   const roomCount = Math.max(0, Number(r.available || 0));
@@ -490,7 +497,7 @@ function zyViewClientRange(i) {
           <div><span style="color:#64748b;">Status:</span> ${r.active !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-red">Inactive</span>'}</div>
           ${isAdminReturnOnly
             ? `<div><span style="color:#64748b;">Mode:</span> <b style="color:#b45309;">Admin Assigned (Return Only)</b></div>`
-            : `<div><span style="color:#64748b;">Add Mode:</span> <b>${r.auto_first25_request_mode ? (rowSelfAlloc ? 'Auto Self-Allocate (First 25)' : 'Request (25+ Agent Approval)') : (rowSelfAlloc ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)')}</b></div>
+            : `<div><span style="color:#64748b;">Add Mode:</span> <b>${r.auto_first25_request_mode ? (rowSelfAlloc ? `Auto Self-Allocate (First ${Number(r.self_alloc_cap || 20)})` : `Request (${Number(r.self_alloc_cap || 20)}+ Agent Approval)`) : (rowSelfAlloc ? 'Self-Allocate (Instant)' : 'Request (Agent Approval)')}</b></div>
                <div><span style="color:#64748b;">Batch Size:</span> <b>${batchSize} numbers</b></div>
                <div><span style="color:#64748b;">Daily Limit:</span> <b>${todayAddsUsed}/${dailyAddsLimit} adds (${todayNums}/${dailyLimitNums} nums)</b></div>
                <div><span style="color:#64748b;">Max Hold:</span> <b>${heldCount} / ${maxHoldNums} active</b></div>`}

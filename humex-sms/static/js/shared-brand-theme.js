@@ -420,6 +420,19 @@
     }
 
     function applyTheme(pref) {
+      const locPath = String((typeof window !== 'undefined' && window.location && window.location.pathname) || '').toLowerCase();
+      if (locPath === '/login' || locPath === '/ints/login' || locPath.endsWith('/login.html') || locPath === '/') {
+        if (document.documentElement) {
+          document.documentElement.setAttribute('data-theme', 'light');
+          document.documentElement.setAttribute('data-role-theme', 'porcelain_sapphire');
+          document.documentElement.style.colorScheme = 'light';
+        }
+        if (document.body) {
+          document.body.classList.remove('dark');
+          document.body.classList.add('light');
+        }
+        return 'light';
+      }
       let choice = pref;
       if (choice === 'system') {
         const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -621,8 +634,13 @@
     const ctrlBorder = isLightChrome ? '#cbd5e1' : 'rgba(255, 255, 255, 0.25)';
 
     if (document.documentElement) {
-      document.documentElement.setAttribute('data-chrome-tone', theme.structure_tone || 'light');
-      document.documentElement.setAttribute('data-role-theme', theme.key || 'porcelain_sapphire');
+      const onLogin = isLoginPage();
+      document.documentElement.setAttribute('data-chrome-tone', onLogin ? 'light' : (theme.structure_tone || 'light'));
+      document.documentElement.setAttribute('data-role-theme', onLogin ? 'porcelain_sapphire' : (theme.key || 'porcelain_sapphire'));
+      if (onLogin) {
+        document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.style.colorScheme = 'light';
+      }
     }
 
     // 1. Update Document Title

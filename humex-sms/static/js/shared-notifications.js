@@ -19,7 +19,7 @@
   const SHOW_ALL_ROUTE = ROLE === 'client' ? 'news' : 'notifications';
 
   const DEFAULT_PREFS = {
-    live_toast: true,
+    live_toast: false,
     sound_enabled: true,
     categories: {
       numbers: true,
@@ -33,7 +33,8 @@
     const src = (raw && typeof raw === 'object') ? raw : {};
     const cats = (src.categories && typeof src.categories === 'object') ? src.categories : {};
     return {
-      live_toast: src.live_toast !== false,
+      // Live floating popups are intentionally disabled — notifications stay inside the Bell dropdown until clicked.
+      live_toast: false,
       sound_enabled: src.sound_enabled !== false,
       categories: {
         numbers: cats.numbers !== false,
@@ -256,52 +257,9 @@
     return stack;
   }
 
-  function showLiveBanner(notif) {
-    if (!notif) return;
-    const cat = inferCategory(notif);
-    if (!state.prefs.live_toast) return;
-    if (state.prefs.categories && state.prefs.categories[cat] === false) return;
-
-    const stack = ensureLiveStack();
-    const vm = visualMeta(notif);
-    const toast = document.createElement('div');
-    toast.className = `zy-notif-live-toast tone-${vm.tone}`;
-    toast.innerHTML = `
-      <div class="zy-nlt-icon tone-${vm.tone}"><i class="fas ${vm.icon}"></i></div>
-      <div class="zy-nlt-body">
-        <div class="zy-nlt-head">
-          <span class="zy-nlt-title">${esc(notif.title || 'New Notification')}</span>
-          <span class="zy-nlt-time">Live</span>
-        </div>
-        <div class="zy-nlt-msg">${esc(notif.message || notif.body || '')}</div>
-        ${buildChipsHtml(notif, false)}
-      </div>
-      <button type="button" class="zy-nlt-close" aria-label="Dismiss"><i class="fas fa-times"></i></button>
-    `;
-
-    const dismiss = () => {
-      toast.classList.add('is-leaving');
-      setTimeout(() => toast.remove(), 220);
-    };
-
-    toast.querySelector('.zy-nlt-close').addEventListener('click', (e) => {
-      e.stopPropagation();
-      dismiss();
-    });
-
-    toast.addEventListener('click', () => {
-      dismiss();
-      openNotificationTarget(notif);
-    });
-
-    stack.prepend(toast);
-    while (stack.children.length > 3) {
-      stack.lastElementChild.remove();
-    }
-
-    let timer = setTimeout(dismiss, 6500);
-    toast.addEventListener('mouseenter', () => clearTimeout(timer));
-    toast.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 3200); });
+  function showLiveBanner(_notif) {
+    // Disabled by design: notifications update the Bell badge silently and are shown inside the Notification Bell when clicked.
+    return;
   }
 
   function resolveSafeRoute(actionPage) {
@@ -533,7 +491,6 @@
           const catAllowed = !state.prefs.categories || state.prefs.categories[enriched.category] !== false;
           if (catAllowed) {
             if (state.prefs.sound_enabled) playChime();
-            if (state.prefs.live_toast) showLiveBanner(enriched);
           }
         });
         if (hasPaidPayout && window.ZyPayoutReceiptModal && typeof window.ZyPayoutReceiptModal.checkUnseenOnBoot === 'function') {
@@ -983,14 +940,14 @@
     const p = state.prefs;
     const html = `
       <div class="zy-np-prefs-wrap">
-        <div class="zy-np-pref-section-title">Delivery & Real-Time Alerts</div>
-        <label class="zy-np-pref-row">
+        <div class="zy-np-pref-section-title">Delivery & Bell Alerts</div>
+        <div class="zy-np-pref-row">
           <div>
-            <div class="zy-np-pref-name">Live Alert Banner</div>
-            <div class="zy-np-pref-desc">Show an instant top-right alert popup the same second an event occurs.</div>
+            <div class="zy-np-pref-name">Notification Bell Only</div>
+            <div class="zy-np-pref-desc">New notifications appear silently inside your Bell icon and open only when you click it.</div>
           </div>
-          <input type="checkbox" id="zy-pref-live-toast" ${p.live_toast ? 'checked' : ''}>
-        </label>
+          <span style="font-size:11px;font-weight:700;color:var(--zy-success,#16a34a);">Active</span>
+        </div>
         <label class="zy-np-pref-row">
           <div>
             <div class="zy-np-pref-name">Notification Sound Chime</div>
@@ -1060,7 +1017,7 @@
       if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
           const next = normalizePrefs({
-            live_toast: !!document.getElementById('zy-pref-live-toast')?.checked,
+            live_toast: false,
             sound_enabled: !!document.getElementById('zy-pref-sound')?.checked,
             categories: {
               numbers: !!document.getElementById('zy-pref-cat-numbers')?.checked,
@@ -1128,7 +1085,6 @@
     const catAllowed = !state.prefs.categories || state.prefs.categories[cat] !== false;
     if (catAllowed) {
       if (state.prefs.sound_enabled) playChime();
-      if (state.prefs.live_toast) showLiveBanner(enriched);
     }
   }
 

@@ -997,24 +997,25 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
     ? Math.max(0, Number(rangeObj.available ?? rangeObj.owner_free_count ?? rangeObj.free_count ?? 0))
     : null;
   if (poolStock !== null && poolStock <= 0) {
-    if (typeof toast === 'function') toast(`No free numbers are currently available for "${rangeName}". Please choose another range or try again later.`, 'warning');
+    if (typeof toast === 'function') toast('Not available this range.', 'warning');
     return;
   }
   const isClientSelf = rangeObj && rangeObj.max_requestable_now != null;
   const isAuto25Client = isClientSelf && Boolean(rangeObj.auto_first25_request_mode);
   const maxByDaily = (!isClientSelf && Number(policy.daily_limit) > 0) ? Math.max(0, Number(policy.daily_remaining ?? 0)) : Infinity;
   const maxByTotal = (!isClientSelf && Number(policy.total_limit) > 0) ? Math.max(0, Number(policy.total_remaining ?? 0)) : Infinity;
-  const rangeBatchSize = isClientSelf ? Math.max(1, Number(rangeObj.batch_size || 25)) : 10;
-  const rangeMaxHold = isClientSelf ? Math.max(rangeBatchSize, Number(rangeObj.max_hold_limit || 25)) : 50;
+  const rangeBatchSize = isClientSelf ? Math.max(1, Number(rangeObj.batch_size || 20)) : 10;
+  const rangeMaxHold = isClientSelf ? Math.max(rangeBatchSize, Number(rangeObj.max_hold_limit || 20)) : 50;
   const rangeDailyAdds = isClientSelf ? Math.max(1, Number(rangeObj.daily_adds_limit || rangeObj.daily_request_limit || 1)) : 1;
   const rangeTodayAdds = isClientSelf ? Number(rangeObj.today_adds_used || 0) : 0;
-  const selfCapRem = isAuto25Client ? Math.max(0, Number(rangeObj.self_alloc_remaining ?? (25 - Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0)))) : Infinity;
+  const autoSelfCap = Math.max(1, Number(rangeObj.self_alloc_cap || 20));
+  const selfCapRem = isAuto25Client ? Math.max(0, Number(rangeObj.self_alloc_remaining ?? (autoSelfCap - Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0)))) : Infinity;
   const clientCap = isClientSelf ? Math.max(0, Math.min(selfCapRem, Number(rangeObj.max_requestable_now || 0))) : Infinity;
   const maxAllowed = Math.min(maxByDaily, maxByTotal, clientCap, poolStock !== null ? poolStock : Infinity, 5000);
   const blocked = maxAllowed <= 0 && (isClientSelf || Number(policy.daily_limit) > 0 || Number(policy.total_limit) > 0);
   if (blocked) {
     let blockMsg = isAuto25Client
-      ? `First 25 Self-Allocate numbers in "${rangeName}" are already allocated. Use Request to add more.`
+      ? `First ${autoSelfCap} Self-Allocate numbers in "${rangeName}" are already allocated. Use Request to add more.`
       : `Daily limit reached for "${rangeName}" (${rangeTodayAdds}/${rangeDailyAdds} adds today).`;
     if (isClientSelf && rangeObj.block_reason === 'hold_limit') {
       blockMsg = `Maximum active holding limit reached for "${rangeName}" (${Number(rangeObj.held_count || 0)}/${rangeMaxHold}). Return previous-day numbers first to allocate more.`;
@@ -1026,7 +1027,7 @@ window.zyOpenSelfAllocateModal = async function(rangeName, rangeId, passedPolicy
   }
   const isAgentPanel = !isClientSelf && (String(window.USER_ROLE || window.ROLE || '').toLowerCase() === 'agent' || Boolean(window.AGENT_ID));
   const limitHint = isAuto25Client
-    ? `First 25 Auto Self-Alloc: <b>${Math.min(25, Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0))}/25</b> · Remaining Self-Alloc: <b>${selfCapRem}</b> · Max Hold: <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b>`
+    ? `First ${autoSelfCap} Auto Self-Alloc: <b>${Math.min(autoSelfCap, Number(rangeObj.total_held_count ?? rangeObj.held_count ?? 0))}/${autoSelfCap}</b> · Remaining Self-Alloc: <b>${selfCapRem}</b> · Max Hold: <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b>`
     : (isClientSelf
       ? `Batch: <b>${rangeBatchSize}</b> · Today Adds: <b>${rangeTodayAdds}/${rangeDailyAdds}</b> · Max Hold: <b>${Number(rangeObj.held_count || 0)}/${rangeMaxHold}</b>`
       : window.zyFormatAllocLimitHint(policy, 'allocate'));
@@ -5200,19 +5201,19 @@ window.zyConfirm = function (message, opts = {}) {
 
     const wrap = document.createElement('div');
     wrap.id = 'zy-confirm-overlay';
-    wrap.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.58);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+    wrap.className = 'zy-dlg-overlay';
     wrap.innerHTML = `
-      <div style="background:var(--bg-surface,#ffffff);color:var(--text-primary,#0f172a);border:1px solid var(--border-color,#e2e8f0);border-radius:12px;max-width:440px;width:100%;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;">
-        <div style="padding:14px 18px;border-bottom:1px solid var(--border-color,#e2e8f0);display:flex;align-items:center;gap:10px;background:${isDanger ? '#fef2f2' : '#f8fafc'};">
-          <span style="width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:${isDanger ? '#fee2e2' : '#dbeafe'};color:${isDanger ? '#dc2626' : '#2563eb'};font-size:14px;">
+      <div class="zy-dlg-card${isDanger ? ' is-danger' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="zy-dlg-head">
+          <span class="zy-dlg-ic">
             <i class="fas ${isDanger ? 'fa-triangle-exclamation' : 'fa-circle-question'}"></i>
           </span>
-          <span style="font-weight:700;font-size:14.5px;color:#0f172a;">${esc(title)}</span>
+          <span class="zy-dlg-title">${esc(title)}</span>
         </div>
-        <div style="padding:18px;font-size:13.5px;line-height:1.55;color:var(--text-secondary,#334155);white-space:pre-line;">${esc(message)}</div>
-        <div style="padding:12px 18px;border-top:1px solid var(--border-color,#e2e8f0);display:flex;justify-content:flex-end;gap:8px;background:var(--bg-subtle,#f8fafc);">
-          <button type="button" id="zy-confirm-cancel" class="btn btn-sm" style="padding:7px 14px;border-radius:7px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-weight:600;cursor:pointer;">${esc(cancelLabel)}</button>
-          <button type="button" id="zy-confirm-ok" class="btn btn-sm" style="padding:7px 16px;border-radius:7px;border:none;background:${isDanger ? '#dc2626' : '#2563eb'};color:#ffffff;font-weight:600;cursor:pointer;">${esc(okLabel)}</button>
+        <div class="zy-dlg-body zy-dlg-msg">${esc(message)}</div>
+        <div class="zy-dlg-foot">
+          <button type="button" id="zy-confirm-cancel" class="zy-dlg-btn zy-dlg-btn-cancel">${esc(cancelLabel)}</button>
+          <button type="button" id="zy-confirm-ok" class="zy-dlg-btn zy-dlg-btn-ok">${esc(okLabel)}</button>
         </div>
       </div>`;
     document.body.appendChild(wrap);
@@ -5246,22 +5247,22 @@ window.zyPrompt = function (message, defaultValue = '', opts = {}) {
 
     const wrap = document.createElement('div');
     wrap.id = 'zy-prompt-overlay';
-    wrap.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.58);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+    wrap.className = 'zy-dlg-overlay';
     wrap.innerHTML = `
-      <div style="background:var(--bg-surface,#ffffff);color:var(--text-primary,#0f172a);border:1px solid var(--border-color,#e2e8f0);border-radius:12px;max-width:440px;width:100%;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;">
-        <div style="padding:14px 18px;border-bottom:1px solid var(--border-color,#e2e8f0);display:flex;align-items:center;gap:10px;background:#f8fafc;">
-          <span style="width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:#dbeafe;color:#2563eb;font-size:14px;">
+      <div class="zy-dlg-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="zy-dlg-head">
+          <span class="zy-dlg-ic">
             <i class="fas fa-pen-to-square"></i>
           </span>
-          <span style="font-weight:700;font-size:14.5px;color:#0f172a;">${esc(title)}</span>
+          <span class="zy-dlg-title">${esc(title)}</span>
         </div>
-        <div style="padding:18px;">
-          <div style="font-size:13.5px;line-height:1.5;color:var(--text-secondary,#334155);margin-bottom:10px;">${esc(message)}</div>
-          <input type="text" id="zy-prompt-input" value="${esc(defaultValue)}" placeholder="${esc(placeholder)}" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13.5px;outline:none;">
+        <div class="zy-dlg-body">
+          <div class="zy-dlg-msg zy-dlg-msg-gap">${esc(message)}</div>
+          <input type="text" id="zy-prompt-input" class="zy-dlg-input" value="${esc(defaultValue)}" placeholder="${esc(placeholder)}">
         </div>
-        <div style="padding:12px 18px;border-top:1px solid var(--border-color,#e2e8f0);display:flex;justify-content:flex-end;gap:8px;background:var(--bg-subtle,#f8fafc);">
-          <button type="button" id="zy-prompt-cancel" class="btn btn-sm" style="padding:7px 14px;border-radius:7px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-weight:600;cursor:pointer;">${esc(cancelLabel)}</button>
-          <button type="button" id="zy-prompt-ok" class="btn btn-sm" style="padding:7px 16px;border-radius:7px;border:none;background:#2563eb;color:#ffffff;font-weight:600;cursor:pointer;">${esc(okLabel)}</button>
+        <div class="zy-dlg-foot">
+          <button type="button" id="zy-prompt-cancel" class="zy-dlg-btn zy-dlg-btn-cancel">${esc(cancelLabel)}</button>
+          <button type="button" id="zy-prompt-ok" class="zy-dlg-btn zy-dlg-btn-ok">${esc(okLabel)}</button>
         </div>
       </div>`;
     document.body.appendChild(wrap);

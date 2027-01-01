@@ -108,6 +108,8 @@
       ? user.theme_key
       : '';
 
+    const isClientThemeLocked = Boolean(user.theme_locked_to_agent) || String(user.role || '').trim().toLowerCase() === 'client';
+
     // Sync user's saved theme_mode on first visit if localStorage has no override
     try {
       if (!localStorage.getItem('theme') && (user.theme_mode === 'light' || user.theme_mode === 'dark' || user.theme_mode === 'system')) {
@@ -245,17 +247,17 @@
           </div>` : ''}
         </div>
 
-        <!-- CARD 3: APPEARANCE & THEME -->
+        <!-- CARD 3: APPEARANCE & DISPLAY MODE -->
         <div id="pro-theme-card" class="zy-pro-card">
           <div class="zy-pro-card-head">
             <div>
-              <div class="zy-pro-card-title">APPEARANCE &amp; THEME</div>
-              <div class="zy-pro-card-sub">Choose your Display Mode and select an Owner-approved Portal Theme</div>
+              <div class="zy-pro-card-title">${isClientThemeLocked ? 'DISPLAY MODE' : 'APPEARANCE &amp; THEME'}</div>
+              <div class="zy-pro-card-sub">${isClientThemeLocked ? 'Choose your preferred Light, Dark, or System display mode' : 'Choose your Display Mode and select an Owner-approved Portal Theme'}</div>
             </div>
           </div>
 
           <div style="font-size:12px; font-weight:700; color:var(--sp-text-secondary); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.4px;">Display Mode</div>
-          <div class="zy-pro-theme-grid" style="margin-bottom:20px;">
+          <div class="zy-pro-theme-grid" style="margin-bottom:${isClientThemeLocked ? '0' : '20px'};">
             <button type="button" id="theme-opt-light" class="zy-pro-theme-opt ${themeChoice === 'light' ? 'active' : ''}" onclick="window.HumexProfile.setThemePreference('light')">
               <span class="zy-pro-theme-ic"><i class="fas fa-sun"></i></span>
               <div>
@@ -279,7 +281,7 @@
             </button>
           </div>
 
-          <div style="border-top:1px solid var(--sp-border, #e2e8f0); padding-top:16px;">
+          ${isClientThemeLocked ? '' : `<div style="border-top:1px solid var(--sp-border, #e2e8f0); padding-top:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
               <div>
                 <div style="font-size:12px; font-weight:700; color:var(--sp-text-secondary); text-transform:uppercase; letter-spacing:0.4px;">Portal Theme (Owner-Approved)</div>
@@ -310,7 +312,7 @@
                 </button>
               `).join('')}
             </div>
-          </div>
+          </div>`}
         </div>
 
         <!-- CARD 4: CHANGE PASSWORD -->
@@ -649,6 +651,9 @@
   }
 
   async function selectPortalTheme(themeKey) {
+    if (String((activeProfileUser && activeProfileUser.role) || sessionStorage.getItem('session_role') || '').trim().toLowerCase() === 'client' || (activeProfileUser && activeProfileUser.theme_locked_to_agent)) {
+      return;
+    }
     const cleanKey = themeKey ? String(themeKey).trim() : '';
     try {
       const res = await fetch('/api/user/profile/update', {

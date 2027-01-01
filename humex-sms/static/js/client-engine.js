@@ -258,7 +258,7 @@ function pagination(current, total, perPage, onPage) {
   return `<div class="pagination"><span class="pg-info">${info}</span>${first}${prev}${nums}${next}${last}</div>`;
 }
 
-// ── Theme ─────────────────────────────────────────────────────────
+// ── Theme (Light/Dark Mode Per User; Portal Palette Inherited From Agent) ──
 function toggleTheme() {
   if (window.HumexHeaderTools && typeof window.HumexHeaderTools.toggleDarkLight === 'function') {
     window.HumexHeaderTools.toggleDarkLight();

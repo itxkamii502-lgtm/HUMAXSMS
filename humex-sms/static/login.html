@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light" data-role-theme="porcelain_sapphire">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light only">
 <title>HUMAX SMS | Login</title>
 <link rel="icon" type="image/png" href="/static/img/humex-sms-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +15,12 @@
 <script>
 (function(){
   try {
+    var r = document.documentElement;
+    if (r) {
+      r.setAttribute('data-theme', 'light');
+      r.setAttribute('data-role-theme', 'porcelain_sapphire');
+      r.style.colorScheme = 'light';
+    }
     var s = window.__BRAND_SETTINGS__;
     if (!s) {
       var c = localStorage.getItem('app_brand_settings');
@@ -22,27 +29,16 @@
     if (s && s.site_name) {
       document.title = s.site_name + ' | Login';
     }
-    var cat = (s && Array.isArray(s.theme_catalog)) ? s.theme_catalog : [];
-    var defKey = (s && s.default_theme_key) || 'porcelain_sapphire';
-    var th = null;
-    for (var i = 0; i < cat.length; i++) {
-      if (cat[i] && cat[i].key === defKey) { th = cat[i]; break; }
-    }
-    if (th && document.documentElement) {
-      var r = document.documentElement;
-      r.style.setProperty('--theme-btn-primary', th.primary_btn || '#1d4ed8');
-      r.style.setProperty('--theme-btn-primary-hover', th.primary_btn_hover || '#1e40af');
-      r.style.setProperty('--brand-primary', th.primary_btn || '#1d4ed8');
-      r.style.setProperty('--brand-hover', th.primary_btn_hover || '#1e40af');
-    }
   } catch(e) {}
 })();
 </script>
-<script defer src="/static/js/shared-brand-theme.js?v=20261231_v2"></script>
+<script defer src="/static/js/shared-brand-theme.js?v=20270101_v7"></script>
 <script defer src="/static/js/shared-auth-guard.js"></script>
 <style>
 :root,
-html[data-role-theme="porcelain_sapphire"] {
+html[data-role-theme],
+html[data-theme] {
+  color-scheme: light;
   --lg-bg: #d3dde8;
   --lg-bg-grad: radial-gradient(circle at 18% 12%, #dfe8f2 0%, #d3dde8 52%, #c9d4e2 100%);
   --lg-surface: #dce5ef;
@@ -60,44 +56,6 @@ html[data-role-theme="porcelain_sapphire"] {
   --lg-in: inset 4px 4px 9px rgba(108, 130, 158, 0.46), inset -4px -4px 9px var(--lg-light);
   --lg-out-sm: 4px 4px 10px rgba(108, 130, 158, 0.40), -4px -4px 10px var(--lg-light);
   --lg-btn-shadow: 6px 7px 16px rgba(29, 78, 216, 0.36), -4px -4px 10px rgba(255, 255, 255, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
-html[data-role-theme="ivory_slate"] {
-  --lg-bg: #ddd3c3;
-  --lg-bg-grad: radial-gradient(circle at 18% 12%, #e8dfd2 0%, #ddd3c3 52%, #d2c6b4 100%);
-  --lg-surface: #e5dcd0;
-  --lg-surface-hi: #f2ece2;
-  --lg-shade: rgba(124, 108, 86, 0.56);
-  --lg-light: rgba(255, 252, 245, 0.88);
-  --lg-ink: #1c1917;
-  --lg-muted: #524a42;
-  --lg-subtle: #6e655c;
-  --lg-accent: #1e293b;
-  --lg-accent-hover: #0f172a;
-  --lg-accent-2: #0f766e;
-  --lg-ring: rgba(15, 118, 110, 0.22);
-  --lg-out: 14px 14px 30px var(--lg-shade), -11px -11px 24px var(--lg-light);
-  --lg-in: inset 4px 4px 9px rgba(130, 113, 90, 0.46), inset -4px -4px 9px var(--lg-light);
-  --lg-out-sm: 4px 4px 10px rgba(130, 113, 90, 0.40), -4px -4px 10px var(--lg-light);
-  --lg-btn-shadow: 6px 7px 16px rgba(30, 41, 59, 0.36), -4px -4px 10px rgba(255, 252, 245, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-html[data-theme="dark"] {
-  --lg-bg: #141923;
-  --lg-bg-grad: radial-gradient(circle at 18% 12%, #1d2534 0%, #141923 55%, #0f131b 100%);
-  --lg-surface: #1b2230;
-  --lg-surface-hi: #242d3f;
-  --lg-shade: rgba(3, 6, 12, 0.78);
-  --lg-light: rgba(255, 255, 255, 0.065);
-  --lg-ink: #eef2f8;
-  --lg-muted: #98a6bc;
-  --lg-subtle: #7888a1;
-  --lg-accent: #3b82f6;
-  --lg-accent-hover: #2563eb;
-  --lg-accent-2: #10b981;
-  --lg-ring: rgba(59, 130, 246, 0.28);
-  --lg-out: 14px 14px 30px var(--lg-shade), -9px -9px 20px var(--lg-light);
-  --lg-in: inset 4px 4px 10px rgba(3, 6, 12, 0.70), inset -3px -3px 8px rgba(255, 255, 255, 0.048);
-  --lg-out-sm: 4px 4px 10px rgba(3, 6, 12, 0.56), -3px -3px 8px var(--lg-light);
-  --lg-btn-shadow: 6px 7px 18px rgba(3, 6, 12, 0.72), -2px -2px 8px rgba(96, 165, 250, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -131,12 +89,6 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
 }
-html[data-theme="dark"] body {
-  background-color: #071324;
-  background-image:
-    linear-gradient(160deg, rgba(4, 12, 26, 0.56) 0%, rgba(7, 25, 48, 0.48) 52%, rgba(5, 34, 34, 0.52) 100%),
-    url('/static/img/sms-login-bg.jpg');
-}
 
 /* ── Sculpted Centered Login Card ── */
 .login-card {
@@ -156,10 +108,6 @@ html[data-theme="dark"] body {
   position: relative;
   z-index: 1;
   box-sizing: border-box;
-}
-html[data-theme="dark"] .login-card {
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.58), 0 8px 20px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 @keyframes cardFadeIn {
   from { opacity: 0; transform: translateY(8px) scale(0.99); }

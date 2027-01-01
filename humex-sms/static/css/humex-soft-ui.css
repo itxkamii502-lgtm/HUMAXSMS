@@ -1241,51 +1241,408 @@ body.rmsui.adminui .zy-chat-date-pill {
   font-weight: 700 !important;
 }
 
-/* ── 13. Modals, Dropdowns, Alerts & Toasts ────────────────────── */
-body.rmsui.adminui .modal {
+/* ── 13. Modals, Dialogs, Overlays, Drawers, Popovers & Toasts ─── */
+
+/* Shared frosted backdrop for all modal/dialog overlays */
+body.rmsui.adminui .modal-overlay,
+body.rmsui.adminui #modal-overlay,
+body.rmsui.adminui .zy-dlg-overlay,
+body.rmsui.adminui .zy-modal-backdrop,
+body.rmsui.adminui .zy-cdr2-terms-backdrop,
+body.rmsui.adminui .zy-chat-modal-backdrop,
+body.rmsui.adminui .zy-cg-backdrop,
+body.rmsui.adminui .zy-clear-chat-backdrop,
+body.rmsui.adminui .zy-seen-backdrop,
+body.rmsui.adminui .zy-pr-overlay,
+body.rmsui.adminui #zy-payout-receipt-overlay,
+body.rmsui.adminui .zy-chat-night-overlay,
+body.rmsui.adminui .zy-chat-drop-overlay,
+body.rmsui.adminui .zy-mv-wa-exp-overlay {
+  background: rgba(8, 14, 26, 0.56) !important;
+  backdrop-filter: blur(8px) saturate(115%) !important;
+  -webkit-backdrop-filter: blur(8px) saturate(115%) !important;
+}
+
+/* Primary modal shell, confirm/prompt dialogs, CDR2 terms, Live Chat modals, payout receipt & avatar cropper */
+body.rmsui.adminui .modal,
+body.rmsui.adminui #modal.zy-modal,
+body.rmsui.adminui .zy-modal,
+body.rmsui.adminui .modal-content,
+body.rmsui.adminui .modal-box,
+body.rmsui.adminui .zy-dlg-card,
+body.rmsui.adminui .zy-cdr2-terms-card,
+body.rmsui.adminui .zy-chat-modal,
+body.rmsui.adminui .zy-chat-mv-modal,
+body.rmsui.adminui .zy-mv-chat-send-dialog,
+body.rmsui.adminui .zy-cg-modal,
+body.rmsui.adminui .zy-clear-chat-modal,
+body.rmsui.adminui .zy-chat-seen-modal,
+body.rmsui.adminui .zy-lc-qn-modal,
+body.rmsui.adminui .zy-ava-crop-modal,
+body.rmsui.adminui .zy-pr-card,
+body.rmsui.adminui .zy-pr-lb-card,
+body.rmsui.adminui .zy-chat-night-card,
+body.rmsui.adminui .zy-chat-drop-card {
   background: var(--neu-surface) !important;
   color: var(--neu-ink) !important;
   border-radius: var(--neu-radius-xl) !important;
   border: 1px solid var(--neu-bevel) !important;
-  box-shadow: var(--neu-out-lg) !important;
+  box-shadow: 0 28px 64px rgba(7, 13, 26, 0.42), 0 8px 20px rgba(7, 13, 26, 0.22), inset 0 1px 0 var(--neu-bevel) !important;
 }
-body.rmsui.adminui .modal-header {
+
+html[data-theme="dark"] body.rmsui.adminui .modal,
+html[data-theme="dark"] body.rmsui.adminui #modal.zy-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-dlg-card,
+html[data-theme="dark"] body.rmsui.adminui .zy-cdr2-terms-card,
+html[data-theme="dark"] body.rmsui.adminui .zy-chat-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-cg-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-clear-chat-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-chat-seen-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-ava-crop-modal,
+html[data-theme="dark"] body.rmsui.adminui .zy-pr-card,
+html[data-theme="dark"] body.rmsui.adminui .zy-chat-night-card,
+html[data-theme="dark"] body.rmsui.adminui .zy-chat-drop-card {
+  box-shadow: 0 32px 72px rgba(0, 0, 0, 0.72), 0 10px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Modal / Drawer / Dialog headers */
+body.rmsui.adminui .modal-header,
+body.rmsui.adminui .zy-dlg-head,
+body.rmsui.adminui .zy-cdr2-terms-head,
+body.rmsui.adminui .zy-chat-modal-head,
+body.rmsui.adminui .zy-chat-drawer-head,
+body.rmsui.adminui .zy-lang-pop-head {
   background: linear-gradient(180deg, var(--neu-surface-hi) 0%, var(--neu-surface) 100%) !important;
+  color: var(--neu-ink) !important;
   border-bottom: 1px solid var(--neu-line) !important;
   border-radius: var(--neu-radius-xl) var(--neu-radius-xl) 0 0 !important;
 }
-body.rmsui.adminui .modal-header h3 {
+body.rmsui.adminui .zy-dlg-card.is-danger .zy-dlg-head {
+  background: linear-gradient(180deg, var(--neu-danger-soft) 0%, var(--neu-surface) 100%) !important;
+}
+body.rmsui.adminui .modal-header h3,
+body.rmsui.adminui .zy-dlg-title,
+body.rmsui.adminui .zy-cdr2-terms-title,
+body.rmsui.adminui .zy-chat-modal-head h3,
+body.rmsui.adminui .zy-chat-modal-head h4,
+body.rmsui.adminui .zy-chat-drawer-head h3,
+body.rmsui.adminui .zy-chat-drawer-head h4 {
   font-weight: 800 !important;
   font-size: 15.5px !important;
   letter-spacing: -0.015em !important;
   color: var(--neu-ink) !important;
 }
-body.rmsui.adminui .modal-header button {
+body.rmsui.adminui .zy-cdr2-terms-sub {
+  color: var(--neu-muted) !important;
+}
+body.rmsui.adminui .modal-header button,
+body.rmsui.adminui .zy-cdr2-terms-x {
   background: var(--neu-surface) !important;
   color: var(--neu-ink) !important;
   border-radius: 10px !important;
   box-shadow: var(--neu-out-sm) !important;
   border: 1px solid var(--neu-bevel) !important;
 }
-body.rmsui.adminui .modal-header button:active {
+body.rmsui.adminui .modal-header button:active,
+body.rmsui.adminui .zy-cdr2-terms-x:active {
   box-shadow: var(--neu-in-xs) !important;
 }
-body.rmsui.adminui .toast {
+
+/* Modal / Dialog / Drawer bodies & footers */
+body.rmsui.adminui .modal-body,
+body.rmsui.adminui .zy-modal-body,
+body.rmsui.adminui .zy-dlg-body,
+body.rmsui.adminui .zy-cdr2-terms-body,
+body.rmsui.adminui .zy-chat-modal-body,
+body.rmsui.adminui .zy-chat-drawer-body {
+  background: transparent !important;
+  color: var(--neu-ink-2) !important;
+}
+body.rmsui.adminui .zy-modal-foot,
+body.rmsui.adminui .zy-dlg-foot,
+body.rmsui.adminui .zy-cdr2-terms-foot,
+body.rmsui.adminui .zy-chat-modal-foot,
+body.rmsui.adminui .modal .form-actions {
+  background: var(--neu-surface-sink) !important;
+  border-top: 1px solid var(--neu-line) !important;
+  border-radius: 0 0 var(--neu-radius-xl) var(--neu-radius-xl) !important;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.04) !important;
+}
+body.rmsui.adminui .modal .form-actions {
+  margin: 18px -22px -22px !important;
+  padding: 13px 20px !important;
+}
+
+/* Confirm & Prompt Dialog layout (.zy-dlg-*) */
+body.rmsui.adminui .zy-dlg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+body.rmsui.adminui .zy-dlg-card {
+  width: 100%;
+  max-width: 440px;
+  overflow: hidden;
+  animation: zyDlgPop 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes zyDlgPop {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+body.rmsui.adminui .zy-dlg-head {
+  padding: 15px 18px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+body.rmsui.adminui .zy-dlg-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--neu-accent-soft);
+  color: var(--neu-accent);
+  font-size: 14.5px;
+  box-shadow: var(--neu-in-xs);
+  border: 1px solid var(--neu-line);
+  flex-shrink: 0;
+}
+body.rmsui.adminui .zy-dlg-card.is-danger .zy-dlg-ic {
+  background: var(--neu-danger-soft);
+  color: var(--neu-danger);
+}
+body.rmsui.adminui .zy-dlg-body {
+  padding: 18px 20px;
+}
+body.rmsui.adminui .zy-dlg-msg {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--neu-ink-2);
+  white-space: pre-line;
+}
+body.rmsui.adminui .zy-dlg-msg-gap {
+  margin-bottom: 11px;
+}
+body.rmsui.adminui .zy-dlg-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 13px;
+  border-radius: var(--neu-radius-sm);
+  border: 1px solid var(--neu-line-strong);
+  background: var(--neu-surface-sink);
+  color: var(--neu-ink);
+  box-shadow: var(--neu-in-sm);
+  font-family: var(--neu-font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  outline: none;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+body.rmsui.adminui .zy-dlg-input:focus {
+  border-color: var(--neu-accent);
+  box-shadow: var(--neu-in-sm), 0 0 0 3px var(--neu-accent-ring);
+}
+body.rmsui.adminui .zy-dlg-foot {
+  padding: 13px 18px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+body.rmsui.adminui .zy-dlg-btn {
+  padding: 8px 16px;
+  border-radius: var(--neu-radius-sm);
+  font-family: var(--neu-font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 140ms ease, filter 120ms ease;
+}
+body.rmsui.adminui .zy-dlg-btn-cancel {
+  background: var(--neu-surface);
+  color: var(--neu-ink-2);
+  border: 1px solid var(--neu-bevel);
+  box-shadow: var(--neu-out-sm);
+}
+body.rmsui.adminui .zy-dlg-btn-cancel:hover {
+  background: var(--neu-surface-soft);
+}
+body.rmsui.adminui .zy-dlg-btn-cancel:active {
+  box-shadow: var(--neu-in-xs);
+  transform: translateY(1px);
+}
+body.rmsui.adminui .zy-dlg-btn-ok {
+  background: linear-gradient(180deg, var(--neu-accent) 0%, var(--neu-accent-hover) 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow: var(--neu-btn-primary-shadow);
+}
+body.rmsui.adminui .zy-dlg-card.is-danger .zy-dlg-btn-ok {
+  background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%);
+  box-shadow: var(--neu-btn-danger-shadow);
+}
+body.rmsui.adminui .zy-dlg-btn-ok:hover {
+  filter: brightness(1.06);
+}
+body.rmsui.adminui .zy-dlg-btn-ok:active {
+  transform: translateY(1px);
+}
+
+/* Carved inset summary cards, term blocks, and inline alerts inside modals */
+body.rmsui.adminui .zy-modal-summary-card,
+body.rmsui.adminui .zy-cpt-modal-summary,
+body.rmsui.adminui .zy-cdr2-term-item,
+body.rmsui.adminui .zy-cdr2-terms-check {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-sm) !important;
+}
+body.rmsui.adminui .zy-cdr2-term-h {
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-cdr2-term-p {
+  color: var(--neu-muted) !important;
+}
+body.rmsui.adminui .zy-cdr2-term-num {
+  background: var(--neu-surface-hi) !important;
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-out-xs) !important;
+  border: 1px solid var(--neu-bevel) !important;
+}
+body.rmsui.adminui .zy-cdr2-term-item.is-warn .zy-cdr2-term-num {
+  background: var(--neu-warn-soft) !important;
+  color: var(--neu-warn) !important;
+}
+body.rmsui.adminui .zy-cdr2-terms-ico {
+  background: var(--neu-accent-soft) !important;
+  color: var(--neu-accent) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+}
+body.rmsui.adminui .zy-modal-alert {
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-xs) !important;
+  border: 1px solid var(--neu-line) !important;
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-modal-alert.is-error {
+  background: var(--neu-danger-soft) !important;
+  border-color: rgba(220, 38, 38, 0.30) !important;
+  color: var(--neu-danger) !important;
+}
+body.rmsui.adminui .zy-modal-alert.is-success {
+  background: var(--neu-accent-2-soft) !important;
+  border-color: rgba(5, 150, 105, 0.30) !important;
+  color: var(--neu-accent-2) !important;
+}
+
+/* Modal form inputs & details boxes inside popups */
+body.rmsui.adminui .modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+body.rmsui.adminui .modal select,
+body.rmsui.adminui .modal textarea,
+body.rmsui.adminui .zy-chat-modal input:not([type="checkbox"]):not([type="radio"]),
+body.rmsui.adminui .zy-chat-modal select,
+body.rmsui.adminui .zy-chat-modal textarea {
+  background: var(--neu-surface-sink) !important;
+  color: var(--neu-ink) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-sm) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+body.rmsui.adminui .modal details,
+body.rmsui.adminui .zy-chat-modal details {
+  background: var(--neu-surface-sink) !important;
+  border: 1px solid var(--neu-line) !important;
+  border-radius: var(--neu-radius-md) !important;
+  box-shadow: var(--neu-in-xs) !important;
+}
+
+/* Side Drawers & Night/Drop Cards */
+body.rmsui.adminui .zy-chat-drawer {
+  background: var(--neu-surface) !important;
+  color: var(--neu-ink) !important;
+  border-left: 1px solid var(--neu-bevel) !important;
+  box-shadow: -18px 0 48px rgba(7, 13, 26, 0.32) !important;
+}
+body.rmsui.adminui .zy-night-card-btn {
   background: var(--neu-surface-hi) !important;
   color: var(--neu-ink) !important;
-  border-radius: 14px !important;
-  box-shadow: var(--neu-out) !important;
   border: 1px solid var(--neu-bevel) !important;
-  font-weight: 600 !important;
+  box-shadow: var(--neu-out-sm) !important;
+  border-radius: var(--neu-radius-sm) !important;
 }
+
+/* Popovers, Dropdowns, Datepicker & Language Switcher */
 body.rmsui.adminui .zy-user-menu,
 body.rmsui.adminui .zy-notif-dropdown,
+body.rmsui.adminui .zy-notif-popover,
+body.rmsui.adminui .zy-cols-popover,
+body.rmsui.adminui .zy-lang-popover,
+body.rmsui.adminui #zy-lang-popover,
+body.rmsui.adminui #zy-datepicker-popover.zy-dp-popover,
+body.rmsui.adminui .zy-dp-popover,
 body.rmsui.adminui .dropdown-menu {
   background: var(--neu-surface) !important;
   color: var(--neu-ink) !important;
   border-radius: var(--neu-radius-md) !important;
   border: 1px solid var(--neu-bevel) !important;
-  box-shadow: var(--neu-out-lg) !important;
+  box-shadow: 0 20px 46px rgba(7, 13, 26, 0.30), 0 6px 14px rgba(7, 13, 26, 0.16), inset 0 1px 0 var(--neu-bevel) !important;
+}
+html[data-theme="dark"] body.rmsui.adminui .zy-user-menu,
+html[data-theme="dark"] body.rmsui.adminui .zy-notif-dropdown,
+html[data-theme="dark"] body.rmsui.adminui .zy-notif-popover,
+html[data-theme="dark"] body.rmsui.adminui .zy-cols-popover,
+html[data-theme="dark"] body.rmsui.adminui .zy-lang-popover,
+html[data-theme="dark"] body.rmsui.adminui #zy-datepicker-popover.zy-dp-popover,
+html[data-theme="dark"] body.rmsui.adminui .dropdown-menu {
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.65), 0 6px 16px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+body.rmsui.adminui .zy-dp-popover button,
+body.rmsui.adminui .zy-dp-popover select,
+body.rmsui.adminui .zy-lang-popover button {
+  color: var(--neu-ink) !important;
+}
+body.rmsui.adminui .zy-dp-popover .zy-dp-day:hover,
+body.rmsui.adminui .zy-lang-popover button:hover,
+body.rmsui.adminui .zy-cols-popover label:hover {
+  background: var(--neu-surface-soft) !important;
+}
+
+/* Lightboxes & Loading Overlay */
+body.rmsui.adminui .zy-chat-lightbox,
+body.rmsui.adminui .zy-proof-lightbox,
+body.rmsui.adminui .zy-pr-lightbox {
+  background: rgba(5, 10, 20, 0.78) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+body.rmsui.adminui .zy-loading-overlay {
+  background: rgba(8, 14, 26, 0.42) !important;
+  backdrop-filter: blur(5px) !important;
+  -webkit-backdrop-filter: blur(5px) !important;
+  color: var(--neu-ink) !important;
+}
+
+/* Toasts & Floating Live Alerts */
+body.rmsui.adminui .toast,
+body.rmsui.adminui .zy-chat-alert-toast,
+body.rmsui.adminui .zy-notif-live-toast,
+body.rmsui.adminui #zy-pref-live-toast,
+body.rmsui.adminui .zy-pref-live-toast {
+  background: var(--neu-surface-hi) !important;
+  color: var(--neu-ink) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 36px rgba(7, 13, 26, 0.28), inset 0 1px 0 var(--neu-bevel) !important;
+  border: 1px solid var(--neu-bevel) !important;
+  font-weight: 600 !important;
 }
 body.rmsui.adminui .zy-alert {
   background: var(--neu-surface-soft) !important;
@@ -2339,6 +2696,9 @@ body.rmsui.adminui .zy-side-foot .zy-side-tools {
   width: 100% !important;
   margin: 0 !important;
   padding: 0 !important;
+}
+body.rmsui.adminui .zy-side-foot .zy-side-tools.is-single {
+  grid-template-columns: 1fr !important;
 }
 body.rmsui.adminui .zy-side-foot .zy-lang-wrap {
   position: relative !important;

@@ -1555,6 +1555,63 @@ function sendInstantNotification({
   }
 }
 
+function notifyAgentRangeOutOfStock(agentId, rangeId, rangeName, clientUser = null, opts = {}) {
+  try {
+    const agId = Number(agentId || 0);
+    if (!agId) return null;
+    const cleanRangeName = String(rangeName || 'Range').trim() || 'Range';
+    const cleanRangeKey = cleanRangeName.toLowerCase();
+    const numRangeId = rangeId ? Number(rangeId) : null;
+    const cooldownMs = 6 * 60 * 60 * 1000; // 6-hour dedup window per Agent + Range
+    const nowMs = Date.now();
+
+    const existing = readDb('notifications') || [];
+    const alreadyNotified = existing.some(n => {
+      if (!n || String(n.recipient_role || '').toLowerCase() !== 'agent') return false;
+      if (Number(n.recipient_id) !== agId) return false;
+      if (String(n.metadata?.reason || '') !== 'range_out_of_stock') return false;
+      const sameRange = (numRangeId && Number(n.range_id) === numRangeId) ||
+        (String(n.range_name || '').trim().toLowerCase() === cleanRangeKey);
+      if (!sameRange) return false;
+      if (!n.read) return true;
+      const ts = new Date(n.created || n.timestamp || 0).getTime();
+      return Number.isFinite(ts) && (nowMs - ts) < cooldownMs;
+    });
+    if (alreadyNotified) return null;
+
+    const clientName = clientUser ? String(clientUser.username || clientUser.full_name || '').trim() : '';
+    const agUser = opts.agentUsername || '';
+    const detail = opts.justDepleted
+      ? `Numbers finished in range "${cleanRangeName}" (0 free left).${clientName ? ` Client "${clientName}" took the last available number(s).` : ''}`
+      : `Numbers finished in range "${cleanRangeName}" (0 free available).${clientName ? ` Client "${clientName}" tried to add numbers from this range.` : ''}`;
+
+    return sendInstantNotification({
+      recipient_role: 'agent',
+      recipient_id: agId,
+      recipient_username: agUser,
+      title: `Range Out of Stock — ${cleanRangeName}`,
+      message: detail,
+      type: 'warning',
+      category: 'numbers',
+      action_page: opts.actionPage || 'sms-ranges',
+      status: 'out_of_stock',
+      range_id: numRangeId,
+      range_name: cleanRangeName,
+      count: 0,
+      actor_role: clientName ? 'Client' : 'System',
+      actor_name: clientName || 'System',
+      metadata: {
+        reason: 'range_out_of_stock',
+        remaining_free: 0,
+        ...(opts.justDepleted ? { just_depleted: true } : {})
+      }
+    });
+  } catch (err) {
+    console.error('notifyAgentRangeOutOfStock error:', err);
+    return null;
+  }
+}
+
 // ── SMS Ingestion, Scraping & Polling Engine ───────────────────
 function md5(str) {
   return crypto.createHash('md5').update(String(str || '')).digest('hex');
@@ -1800,7 +1857,8 @@ function getDateRangeBuckets() {
   const weekStartStr = startOfWeekUtc.toISOString().slice(0, 10);
 
   const monthStartStr = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`;
-  const yearStartStr = `${now.getUTCFullYear()}-01-01`;
+  // Rolling 365-day system year window (does not reset to 0 on calendar Jan 1)
+  const yearStartStr = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 364)).toISOString().slice(0, 10);
 
   return { todaySet, yesterdaySet, weekStartStr, monthStartStr, yearStartStr, now, todayStr: utcToday, yesterdayStr: yestUtc };
 }
@@ -2757,6 +2815,31 @@ function resolveSessionAgentId(user) {
     return Number((c && c.agent_id) || user.agent_id || 0) || null;
   }
   return null;
+}
+
+// Clients strictly inherit their parent Agent's portal theme palette (theme_key),
+// while Light/Dark display mode (theme_mode) remains independent per user.
+function resolveEffectiveUserThemePrefs(userObj, settingsObj = null, preloadedCatalog = null) {
+  const settings = settingsObj || (readDb('settings') || {});
+  const catalog = Array.isArray(preloadedCatalog) ? preloadedCatalog : getThemeCatalog(settings);
+  if (!userObj) return { theme_key: '', theme_mode: '' };
+  let paletteSource = userObj;
+  const roleStr = String(userObj.role || '').toLowerCase();
+  if (roleStr === 'client') {
+    const agentId = resolveSessionAgentId(userObj);
+    if (agentId) {
+      const agents = readDb('agents') || [];
+      const parentAg = agents.find(a => a && Number(a.id) === Number(agentId));
+      paletteSource = parentAg || null;
+    } else {
+      paletteSource = null;
+    }
+  }
+  const rawKey = paletteSource && paletteSource.theme_key ? String(paletteSource.theme_key).trim() : '';
+  const validKey = (rawKey && catalog.some(t => t.key === rawKey)) ? rawKey : '';
+  const rawMode = userObj && userObj.theme_mode ? String(userObj.theme_mode).trim().toLowerCase() : '';
+  const validMode = (rawMode === 'dark' || rawMode === 'light' || rawMode === 'system') ? rawMode : '';
+  return { theme_key: validKey, theme_mode: validMode };
 }
 
 function safeClientForOwner(c) {
@@ -3973,14 +4056,14 @@ function getAgentRangeClientPkrRate(acr, payterm = 'Weekly') {
 }
 
 // Default Per-Range Client Limits (overridden per range via Agent Client Rate Set):
-// - Default Batch Size: 25 numbers per batch
+// - Default Batch Size: 20 numbers per batch (matches 20/page Numbers view)
 // - Default Daily Limit: 1 addition/request per UTC day per range
-// - Default Max Hold: 25 active (+ pending) numbers held at a time per range (editable e.g. 50, 100, etc.)
-const CLIENT_RANGE_DEFAULT_BATCH_SIZE = 25;
+// - Default Max Hold: 20 active (+ pending) numbers held at a time per range (editable e.g. 50, 100, etc.)
+const CLIENT_RANGE_DEFAULT_BATCH_SIZE = 20;
 const CLIENT_RANGE_DEFAULT_DAILY_ADDS = 1;
-const CLIENT_RANGE_DEFAULT_MAX_HOLD = 25;
-const CLIENT_RANGE_FIRST_SELF_ALLOC_CAP = 25;
-const CLIENT_RANGE_DAILY_NUMBERS_MAX = 25;
+const CLIENT_RANGE_DEFAULT_MAX_HOLD = 20;
+const CLIENT_RANGE_FIRST_SELF_ALLOC_CAP = 20;
+const CLIENT_RANGE_DAILY_NUMBERS_MAX = 20;
 const CLIENT_RANGE_ACTIVE_HOLD_MAX = 50;
 const CLIENT_RANGE_WEEKLY_ADDS_MAX = 3;
 const CLIENT_RANGE_WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -12736,12 +12819,9 @@ function sendInjectedHtml(res, filePath, req = null) {
           const found = findUserAnywhere(sUser.username);
           if (found && found.user) {
             initialSessionUser.avatar_url = found.user.avatar_url || '';
-            if (found.user.theme_key && themeCatalog.some(t => t.key === found.user.theme_key)) {
-              userThemeKey = found.user.theme_key;
-            }
-            if (found.user.theme_mode === 'dark' || found.user.theme_mode === 'light' || found.user.theme_mode === 'system') {
-              userThemeMode = found.user.theme_mode;
-            }
+            const effPrefs = resolveEffectiveUserThemePrefs({ ...found.user, role: found.role || sUser.role }, settings, themeCatalog);
+            userThemeKey = effPrefs.theme_key;
+            userThemeMode = effPrefs.theme_mode;
             if (found.user.language === 'roman_ur' || found.user.language === 'en') {
               userLang = found.user.language;
             }
@@ -12789,18 +12869,36 @@ function sendInjectedHtml(res, filePath, req = null) {
     content = content.replace(/<div class="zy-avatar-lg"[^>]*>[\s\S]*?<\/div>/g, `<div class="zy-avatar-lg" style="background-color: #ffffff;"><img src="${logoUrlEsc}" alt="${siteNameEsc}" class="zy-ava-dp-img" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;background-color:#ffffff;"></div>`);
     content = content.replace(/<span class="zy-ava"[^>]*>[\s\S]*?<\/span>/g, `<span class="zy-ava" title="Profile" style="background-color: #ffffff;"><img src="${logoUrlEsc}" alt="${siteNameEsc}" class="zy-ava-dp-img" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;background-color:#ffffff;"></span>`);
 
+    const isLoginPage = baseName.includes('login');
     if (content.includes('<html')) {
-      content = content.replace(/<html([^>]*)>/i, `<html$1 data-theme="${effectiveDisplayMode}" data-chrome-tone="${effectiveTheme.structure_tone}" data-role-theme="${escHtml(effectiveTheme.key)}">`);
+      if (isLoginPage) {
+        content = content.replace(/<html([^>]*)>/i, (_m, attrs) => {
+          const cleaned = String(attrs || '')
+            .replace(/\s+data-theme="[^"]*"/gi, '')
+            .replace(/\s+data-chrome-tone="[^"]*"/gi, '')
+            .replace(/\s+data-role-theme="[^"]*"/gi, '');
+          return `<html${cleaned} data-theme="light" data-chrome-tone="light" data-role-theme="porcelain_sapphire">`;
+        });
+      } else {
+        content = content.replace(/<html([^>]*)>/i, (_m, attrs) => {
+          const cleaned = String(attrs || '')
+            .replace(/\s+data-theme="[^"]*"/gi, '')
+            .replace(/\s+data-chrome-tone="[^"]*"/gi, '')
+            .replace(/\s+data-role-theme="[^"]*"/gi, '');
+          return `<html${cleaned} data-theme="${effectiveDisplayMode}" data-chrome-tone="${effectiveTheme.structure_tone}" data-role-theme="${escHtml(effectiveTheme.key)}">`;
+        });
+      }
     }
-    if (effectiveDisplayMode === 'dark') {
+    if (!isLoginPage && effectiveDisplayMode === 'dark') {
       content = content.replace(/<body\s+class="light\b/i, '<body class="dark');
     }
 
-    const userThemePayload = { theme_key: userThemeKey, theme_mode: userThemeMode, language: userLang };
+    const userThemePayload = isLoginPage
+      ? { theme_key: '', theme_mode: 'light', language: 'en' }
+      : { theme_key: userThemeKey, theme_mode: userThemeMode, language: userLang };
     const isProdEnv = process.env.NODE_ENV === 'production';
     const guardEnabled = isProdEnv && process.env.CLIENT_GUARD_ENABLED === 'true';
     const protectOwner = process.env.GUARD_PROTECT_OWNER === 'true';
-    const isLoginPage = baseName.includes('login');
     const guardActive = guardEnabled && !isLoginPage && (!isOwnerSession || protectOwner);
     const prodGuardHtml = guardActive
       ? `\n  <script>window.__PROD_GUARD__=${JSON.stringify({ enabled: true })};</script>\n  <script src="/static/js/shared-prod-guard.js"></script>`
@@ -12813,13 +12911,7 @@ function sendInjectedHtml(res, filePath, req = null) {
     const accessFlagsScript = (!isLoginPage && initialAccessFlags)
       ? `\n    window.ZY_WHITENOISE_ACCESS = ${Boolean(initialAccessFlags.whitenoise)};\n    window.ZY_APP_LINKS_ACCESS = ${Boolean(initialAccessFlags.app_links)};\n    window.ZY_OWN_API_ACCESS = ${Boolean(initialAccessFlags.own_api)};\n    window.ZY_LIVE_ACCESS_ENABLED = ${Boolean(initialAccessFlags.live_access)};`
       : '';
-    const injection = `${prodGuardHtml}
-  <script>
-    window.__BRAND_SETTINGS__ = ${JSON.stringify(safeSettings)};
-    window.__USER_THEME__ = ${JSON.stringify(userThemePayload)};
-    window.__INITIAL_SESSION_USER__ = ${safeSessionJson};${accessFlagsScript}
-    try { localStorage.setItem('app_brand_settings', JSON.stringify(window.__BRAND_SETTINGS__)); } catch(e){}
-  </script>
+    const panelBrandStyles = isLoginPage ? '' : `
   <style id="zero-fouc-shield">
     .zy-header, .adminui .zy-header,
     .zy-header-row, .adminui .zy-header-row {
@@ -12881,7 +12973,14 @@ function sendInjectedHtml(res, filePath, req = null) {
       object-fit: cover !important; display: block !important; filter: none !important;
     }
   </style>
-  <style id="dynamic-brand-styles">${css}</style>
+  <style id="dynamic-brand-styles">${css}</style>`;
+    const injection = `${prodGuardHtml}
+  <script>
+    window.__BRAND_SETTINGS__ = ${JSON.stringify(safeSettings)};
+    window.__USER_THEME__ = ${JSON.stringify(userThemePayload)};
+    window.__INITIAL_SESSION_USER__ = ${safeSessionJson};${accessFlagsScript}
+    try { localStorage.setItem('app_brand_settings', JSON.stringify(window.__BRAND_SETTINGS__)); } catch(e){}
+  </script>${panelBrandStyles}
 `;
     if (content.includes('<head>')) {
       content = content.replace('<head>', `<head>\n${injection}`);
@@ -13877,8 +13976,7 @@ app.post('/api/auth/login', (req, res) => {
       source: source,
       agent_id: user.agent_id || null,
       commission_rate: user.commission_rate || 5.0,
-      theme_key: user.theme_key || '',
-      theme_mode: (user.theme_mode === 'dark' || user.theme_mode === 'light' || user.theme_mode === 'system') ? user.theme_mode : '',
+      ...resolveEffectiveUserThemePrefs({ ...user, role }),
       whitenoise_access: hasWhitenoiseAccess({ ...user, role, ...(ownerScope ? { owner_scope: ownerScope } : {}) }),
       app_links_access: hasAppLinksAccess({ ...user, role }),
       avatar_url: user.avatar_url || '',
@@ -14001,8 +14099,9 @@ app.get('/api/user/profile', (req, res) => {
   if (found.role === 'Client') {
     clientChatId = ensureSingleClientChatId(u.id);
   }
-  const themeCatalog = getThemeCatalog(readDb('settings') || {});
-  const validUserThemeKey = (u.theme_key && themeCatalog.some(t => t.key === u.theme_key)) ? u.theme_key : '';
+  const settingsForProf = readDb('settings') || {};
+  const themeCatalog = getThemeCatalog(settingsForProf);
+  const effProfTheme = resolveEffectiveUserThemePrefs({ ...u, role: found.role }, settingsForProf, themeCatalog);
   res.json({
     success: true,
     user: {
@@ -14015,8 +14114,9 @@ app.get('/api/user/profile', (req, res) => {
       email: u.email || '',
       phone: u.phone || u.contact || '',
       teams: u.teams || '',
-      theme_mode: (u.theme_mode === 'dark' || u.theme_mode === 'light' || u.theme_mode === 'system') ? u.theme_mode : '',
-      theme_key: validUserThemeKey,
+      theme_mode: effProfTheme.theme_mode,
+      theme_key: effProfTheme.theme_key,
+      theme_locked_to_agent: String(found.role || '').toLowerCase() === 'client',
       two_fa: !!u.two_fa,
       two_fa_backup_count: Array.isArray(u.two_fa_backup_codes) ? u.two_fa_backup_codes.length : 0,
       has_rate_pin: (found.role === 'Agent' || (normRole(found.role) === 'owner' && getOwnerScope(u) !== 'whitenoise')) ? Boolean(u.rate_pin_hash) : false,
@@ -14393,13 +14493,7 @@ app.post('/api/user/profile/update', (req, res) => {
     updates.email = cleanEmail;
     changedFields.push('email');
   }
-  if (theme_mode !== undefined) {
-    const cleanTheme = String(theme_mode).trim().toLowerCase();
-    if (!['light', 'dark', 'system'].includes(cleanTheme)) {
-      return res.status(400).json({ success: false, error: 'Invalid theme preference' });
-    }
-    updates.theme_mode = cleanTheme;
-  }
+  const isClientProfile = String(found.role || sessionUser.role || '').toLowerCase() === 'client';
   if (language !== undefined) {
     const cleanLang = String(language).trim().toLowerCase();
     if (!['en', 'roman_ur'].includes(cleanLang)) {
@@ -14407,7 +14501,16 @@ app.post('/api/user/profile/update', (req, res) => {
     }
     updates.language = cleanLang;
   }
-  if (theme_key !== undefined) {
+  // Light/Dark display mode (theme_mode) is independent per user (Clients included).
+  if (theme_mode !== undefined) {
+    const cleanTheme = String(theme_mode).trim().toLowerCase();
+    if (!['light', 'dark', 'system'].includes(cleanTheme)) {
+      return res.status(400).json({ success: false, error: 'Invalid theme preference' });
+    }
+    updates.theme_mode = cleanTheme;
+  }
+  // Portal theme palette (theme_key) is strictly inherited from parent Agent for Clients — ignore client overrides.
+  if (!isClientProfile && theme_key !== undefined) {
     const rawKey = String(theme_key || '').trim();
     if (!rawKey || rawKey === 'default' || rawKey === 'system_default') {
       updates.theme_key = '';
@@ -14424,6 +14527,8 @@ app.post('/api/user/profile/update', (req, res) => {
   if (changedFields.length > 0) {
     logAudit(sessionUser.username, 'Profile Updated', `Updated ${changedFields.join(', ')}`, 'Profile');
   }
+  const mergedForTheme = { ...found.user, ...updates, role: found.role || sessionUser.role };
+  const effOutTheme = resolveEffectiveUserThemePrefs(mergedForTheme);
   res.json({
     success: true,
     message: 'Profile updated successfully',
@@ -14432,8 +14537,9 @@ app.post('/api/user/profile/update', (req, res) => {
       email: updates.email !== undefined ? updates.email : (found.user.email || ''),
       phone: updates.phone !== undefined ? updates.phone : (found.user.phone || found.user.contact || ''),
       teams: updates.teams !== undefined ? updates.teams : (found.user.teams || ''),
-      theme_mode: updates.theme_mode !== undefined ? updates.theme_mode : (found.user.theme_mode || ''),
-      theme_key: updates.theme_key !== undefined ? updates.theme_key : (found.user.theme_key || ''),
+      theme_mode: effOutTheme.theme_mode,
+      theme_key: effOutTheme.theme_key,
+      theme_locked_to_agent: isClientProfile,
       language: updates.language !== undefined ? updates.language : (found.user.language || 'en')
     }
   });
@@ -14603,8 +14709,9 @@ app.get('/api/auth/me', (req, res) => {
   const dbUser = (found && found.user) || {};
   const clientChatId = sessionUser.role === 'Client' ? ensureSingleClientChatId(sessionUser.id) : '';
   const leaderboardVisible = hasClientLeaderboardVisible(sessionUser, dbUser);
-  const catalog = getThemeCatalog(readDb('settings') || {});
-  const validUserThemeKey = (dbUser.theme_key && catalog.some(t => t.key === dbUser.theme_key)) ? dbUser.theme_key : '';
+  const meSettings = readDb('settings') || {};
+  const catalog = getThemeCatalog(meSettings);
+  const effMeTheme = resolveEffectiveUserThemePrefs({ ...dbUser, role: sessionUser.role, agent_id: sessionUser.agent_id || dbUser.agent_id }, meSettings, catalog);
   res.json({
     success: true,
     id: sessionUser.id,
@@ -14624,8 +14731,9 @@ app.get('/api/auth/me', (req, res) => {
     alloc_mode: sessionUser.alloc_mode || null,
     alloc_daily_limit: sessionUser.alloc_daily_limit ?? null,
     alloc_total_limit: sessionUser.alloc_total_limit ?? null,
-    theme_key: validUserThemeKey,
-    theme_mode: (dbUser.theme_mode === 'dark' || dbUser.theme_mode === 'light' || dbUser.theme_mode === 'system') ? dbUser.theme_mode : '',
+    theme_key: effMeTheme.theme_key,
+    theme_mode: effMeTheme.theme_mode,
+    theme_locked_to_agent: String(sessionUser.role || '').toLowerCase() === 'client',
     maintenance_mode: isMaintenanceModeActive(),
     whitenoise_access: wnAccess,
     app_links_access: appLinksAccess,
@@ -15132,10 +15240,10 @@ app.get('/api/sms/period-stats', (req, res) => {
   const monthStartMs = monthStartUtc.getTime();
   const monthStartStr = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`;
 
-  // 4. Yearly SMS: calendar year (reads archives for the current year)
-  const yearStartUtc = new Date(Date.UTC(now.getUTCFullYear(), 0, 1, 0, 0, 0, 0));
+  // 4. Yearly SMS: rolling 365-day system window (reads archives across year boundaries)
+  const yearStartUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 364, 0, 0, 0, 0));
   const yearStartMs = yearStartUtc.getTime();
-  const yearStartStr = `${now.getUTCFullYear()}-01-01`;
+  const yearStartStr = yearStartUtc.toISOString().slice(0, 10);
 
   const wnRangesMapSum = buildRangesLookupMap();
   const wnTagsSum = getWhitenoiseProviderTags();
@@ -15556,7 +15664,8 @@ app.get('/api/whitenoise/dashboard-summary', requireAuth, (req, res) => {
   const last7StartYmd = new Date(yesterdayMs - 6 * 86400000).toISOString().slice(0, 10);
   const last30StartYmd = new Date(yesterdayMs - 29 * 86400000).toISOString().slice(0, 10);
   const monthStartYmd = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`;
-  const yearStartYmd = `${now.getUTCFullYear()}-01-01`;
+  // Rolling 365-day system window ending on Yesterday (does not reset on calendar Jan 1)
+  const yearStartYmd = new Date(yesterdayMs - 364 * 86400000).toISOString().slice(0, 10);
 
   // 7 completed days chart ending on Yesterday (never showing an empty/in-progress Today column)
   const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -16669,10 +16778,10 @@ app.put('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
     : ((ws === 'main' || ws === 'api') ? 'API Ranges' : 'API & Whitenoise Ranges');
   logAudit(
     sessionUser.username || 'Agent',
-    'Toggle Auto First-25 Rule',
+    'Toggle Auto First-20 Rule',
     enabled
-      ? `Enabled Auto Rule (${scopeLabel}): First 25 Self-Allocate -> Request (>25) immediately on live held numbers`
-      : `Disabled Auto First-25 Rule (${scopeLabel})`,
+      ? `Enabled Auto Rule (${scopeLabel}): First ${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} Self-Allocate -> Request (>${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP}) immediately on live held numbers`
+      : `Disabled Auto First-${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} Rule (${scopeLabel})`,
     'Rates'
   );
   const mainMode = isAgentAutoFirst25Enabled(agentId, agents, false);
@@ -16684,7 +16793,7 @@ app.put('/api/agent/auto-first25-mode', requireAuth, (req, res) => {
     auto_first25_request_mode: mainMode,
     wn_auto_first25_request_mode: wnMode,
     message: enabled
-      ? `Auto Rule enabled for ${scopeLabel}: <25 Self-Allocate, 25+ Request.`
+      ? `Auto Rule enabled for ${scopeLabel}: <${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP} Self-Allocate, ${CLIENT_RANGE_FIRST_SELF_ALLOC_CAP}+ Request.`
       : `Auto Rule disabled for ${scopeLabel}: classic mode active.`
   });
 });
@@ -19106,7 +19215,7 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
 
   const yesterdayYmd = addDaysYmd(todayYmd, -1);
   const thisMonthPrefix = todayYmd.slice(0, 7);
-  const thisYearPrefix = todayYmd.slice(0, 4);
+  const yearStartYmd = addDaysYmd(todayYmd, -364);
   const last7StartYmd = addDaysYmd(todayYmd, -6);
   const kpiToday = { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
   const kpiYesterday = { sms_count: 0, client_profit_pkr: 0, sub_agent_profit_pkr: 0 };
@@ -19203,7 +19312,7 @@ function computeSubAgentWeeklyLedger(agentId, subAgentId = null, requestedWeekSt
       kpiThisMonth.client_profit_pkr = round2(kpiThisMonth.client_profit_pkr + clPkr);
       kpiThisMonth.sub_agent_profit_pkr = round2(kpiThisMonth.sub_agent_profit_pkr + sSubPkr);
     }
-    if (smsDate && smsDate.startsWith(thisYearPrefix)) {
+    if (smsDate && smsDate >= yearStartYmd && smsDate <= todayYmd) {
       kpiThisYear.sms_count += 1;
       kpiThisYear.client_profit_pkr = round2(kpiThisYear.client_profit_pkr + clPkr);
       kpiThisYear.sub_agent_profit_pkr = round2(kpiThisYear.sub_agent_profit_pkr + sSubPkr);
@@ -34843,9 +34952,16 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
       : (isClient ? [...agentPoolAvailable, ...ownerPoolAvailable] : ownerPoolAvailable);
 
     if (available.length === 0) {
+      if (isClient && effClientAgentId) {
+        const outRngLabel = scrubWhitenoiseName(effMatchRname || range_name || 'Range', false);
+        notifyAgentRangeOutOfStock(effClientAgentId, effMatchRid, outRngLabel, sessionUser, {
+          agentUsername: agRecForStamp?.username || '',
+          actionPage: 'sms-ranges'
+        });
+      }
       return res.status(400).json({
         error: isClient
-          ? 'No free numbers are currently available in this range. Please choose another range or try again later.'
+          ? 'Not available this range.'
           : 'No free numbers are currently available in the Owner pool for this range.'
       });
     }
@@ -35038,6 +35154,13 @@ app.post('/api/numbers/agent-allocate', requireAuth, (req, res) => {
           actor_role: 'Client',
           actor_name: sessionUser.username
         });
+        if (available.length - toAllocate.length <= 0) {
+          notifyAgentRangeOutOfStock(effClientAgentId, canonicalRangeId, allocRngLabel, sessionUser, {
+            agentUsername: agRecForStamp?.username || '',
+            actionPage: 'sms-ranges',
+            justDepleted: true
+          });
+        }
       }
     } else if (isAgent) {
       const allocAgRate = formatNotifRate(allocFirst.agent_rate || allocFirst.payout, 'USD');
@@ -35574,7 +35697,7 @@ app.get('/api/numbers/allocation-history/:id/export', requireAuth, (req, res) =>
     const numIdSet = new Set((entry.number_ids || []).map(Number));
     let matched = numbers.filter(n => numIdSet.has(Number(n.id)));
     if (!matched.length && entry.range_id) {
-      matched = numbers.filter(n => Number(n.range_id) === Number(entry.range_id)).slice(0, entry.count || 25);
+      matched = numbers.filter(n => Number(n.range_id) === Number(entry.range_id)).slice(0, entry.count || CLIENT_RANGE_DEFAULT_BATCH_SIZE);
     }
 
     if (format === 'csv') {
@@ -36840,6 +36963,35 @@ function handleCreateNumberRequest(req, res) {
       const maxAllowedNow = Math.min(lim.batch_size, quota.daily_remaining, quota.hold_remaining);
       if (qty !== lim.batch_size && qty !== maxAllowedNow) {
         return res.status(400).json({ error: `Allowed number batch for "${resolvedRangeName}": ${lim.batch_size} numbers (or remaining capacity ${maxAllowedNow}).` });
+      }
+      const reqAgentOwnApi = Boolean(effectiveAgentId && isOwnerAgentOwnApiEnabled(effectiveAgentId));
+      const reqWnMap = buildRangesLookupMap();
+      const reqAllNumbers = readDb('numbers') || [];
+      let reqFreeCount = 0;
+      for (const n of reqAllNumbers) {
+        if (!n || n.client_id) continue;
+        if (isBlockedNumberRecord(n)) continue;
+        if (!isWnRange && isWhitenoiseRecord(n, reqWnMap, wnTags)) continue;
+        if (!matchesRangeRef(n, resolvedRangeId, resolvedRangeName)) continue;
+        if (reqAgentOwnApi) {
+          if (isAgentOwnNumber(n) && Number(n.owner_agent_id || n.agent_id) === Number(effectiveAgentId)) {
+            reqFreeCount += 1;
+          }
+          continue;
+        }
+        if (isAgentOwnNumber(n)) continue;
+        if ((effectiveAgentId && Number(n.agent_id) === Number(effectiveAgentId)) || !n.agent_id) {
+          reqFreeCount += 1;
+        }
+      }
+      if (reqFreeCount <= 0) {
+        if (effectiveAgentId) {
+          notifyAgentRangeOutOfStock(effectiveAgentId, resolvedRangeId, scrubWhitenoiseName(resolvedRangeName, false), sessionUser, {
+            agentUsername: effectiveAgentUsername || '',
+            actionPage: 'sms-ranges'
+          });
+        }
+        return res.status(400).json({ error: 'Not available this range.' });
       }
       stampedClientRatePkr = isWnRange ? WHITENOISE_FIXED_CLIENT_RATE_PKR : getAgentRangeClientPkrRate(acr, reqPtMeta.key);
     } else if (isAgent) {
